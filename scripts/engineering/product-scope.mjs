@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 const webPrefixes=['apps/web/','packages/ui/','packages/contracts/'];
 const webFiles=new Set(['pnpm-lock.yaml','pnpm-workspace.yaml','package.json','.npmrc','tsconfig.json','turbo.json','.github/workflows/website.yml']);
 // Opt out only for audited terminal UI files; new/unknown paths fail closed.
-const cliUiOnly = new Set(['app.tsx','approval-prompt.tsx','auth.tsx','message-input.tsx','message-list.tsx','mcp-panel.tsx','skills-panel.tsx','status-bar.tsx','tool-call-display.tsx','design/tokens.ts','design/theme.ts','design/symbols.ts','design/tokens.spec.ts','design/symbols.spec.ts','design/terminal-render.spec.tsx','markdown/ansi.tsx','markdown/format.ts'].map(p=>'apps/cli/src/ui/'+p));
+const cliUiOnly = new Set(['App.tsx','permissions/ApprovalPrompt.tsx','auth/AuthUI.tsx','composer/MessageInput.tsx','conversation/MessageList.tsx','panels/McpPanel.tsx','panels/SkillsPanel.tsx','layout/StatusBar.tsx','conversation/ToolCallDisplay.tsx','design/tokens.ts','design/theme.ts','design/symbols.ts','design/tokens.spec.ts','design/symbols.spec.ts','tests/terminalRender.spec.tsx','markdown/Ansi.tsx','markdown/format.ts'].map(p=>'apps/cli/src/ui/'+p));
 cliUiOnly.add('apps/cli/docs/design-system.md');
 export function affectedProducts(paths){
  return {

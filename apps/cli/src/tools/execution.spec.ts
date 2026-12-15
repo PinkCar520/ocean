@@ -23,7 +23,11 @@ it('keeps Agent and RPC read results and invalid-input failures consistent', asy
   const input = { path: 'package.json', limit: 1 };
   const result = await agent.file_read.execute(input, {});
   expect(await rpc('file_read', { ...input, sessionId: context.sessionId }, context.userId)).toEqual(result.data);
-  const invalid = await agent.file_read.execute({ ...input, limit: 1001 }, {});
+  const boundary = { ...input, limit: 2000 };
+  const boundaryResult = await agent.file_read.execute(boundary, {});
+  expect(boundaryResult.error).toBeUndefined();
+  expect(await rpc('file_read', { ...boundary, sessionId: context.sessionId }, context.userId)).toEqual(boundaryResult.data);
+  const invalid = await agent.file_read.execute({ ...input, limit: 2001 }, {});
   expect(invalid.errorCode).toBe('validation');
-  await expect(rpc('file_read', { ...input, limit: 1001, sessionId: context.sessionId }, context.userId)).rejects.toThrow('Invalid file read');
+  await expect(rpc('file_read', { ...input, limit: 2001, sessionId: context.sessionId }, context.userId)).rejects.toThrow('Invalid file read');
 });

@@ -28,16 +28,16 @@ it('isolates remote notebook snapshots by session and honors local denial rules'
     const file = path.join(workspace, 'note.ipynb');
     await writeFile(file, JSON.stringify({ nbformat: 4, nbformat_minor: 5, cells: [{ id: 'a', cell_type: 'markdown', metadata: {}, source: 'before' }] }));
     const rpc = createNotebookRpc(workspace);
-    await expect(rpc('notebook_read', { path: 'note.ipynb' }, 'alice')).rejects.toThrow('requires a session');
-    await rpc('notebook_read', { path: 'note.ipynb', sessionId: 'session-a' }, 'alice');
-    await expect(rpc('notebook_edit', { path: 'note.ipynb', sessionId: 'session-b', cell_id: 'a', new_source: 'forbidden' }, 'alice')).rejects.toThrow('current session');
-    await rpc('notebook_edit', { path: 'note.ipynb', sessionId: 'session-a', cell_id: 'a', new_source: 'after' }, 'alice');
+    await expect(rpc('NotebookRead', { path: 'note.ipynb' }, 'alice')).rejects.toThrow('requires a session');
+    await rpc('NotebookRead', { path: 'note.ipynb', sessionId: 'session-a' }, 'alice');
+    await expect(rpc('NotebookEdit', { path: 'note.ipynb', sessionId: 'session-b', cell_id: 'a', new_source: 'forbidden' }, 'alice')).rejects.toThrow('current session');
+    await rpc('NotebookEdit', { path: 'note.ipynb', sessionId: 'session-a', cell_id: 'a', new_source: 'after' }, 'alice');
     expect(JSON.parse(await readFile(file, 'utf8')).cells[0].source).toBe('after');
     await mkdir(path.join(workspace, '.ocean'), { recursive: true });
     await writeFile(path.join(workspace, '.ocean', 'settings.local.json'), JSON.stringify({ deny: ['NotebookEdit(note.ipynb)'] }));
     const deniedRpc = createNotebookRpc(workspace);
-    await deniedRpc('notebook_read', { path: 'note.ipynb', sessionId: 'session-a' }, 'alice');
-    await expect(deniedRpc('notebook_edit', { path: 'note.ipynb', sessionId: 'session-a', cell_id: 'a', new_source: 'blocked' }, 'alice')).rejects.toThrow('Local permission policy denied');
+    await deniedRpc('NotebookRead', { path: 'note.ipynb', sessionId: 'session-a' }, 'alice');
+    await expect(deniedRpc('NotebookEdit', { path: 'note.ipynb', sessionId: 'session-a', cell_id: 'a', new_source: 'blocked' }, 'alice')).rejects.toThrow('Local permission policy denied');
     expect(JSON.parse(await readFile(file, 'utf8')).cells[0].source).toBe('after');
   } finally { await rm(workspace, { recursive: true, force: true }); }
 });
@@ -105,7 +105,8 @@ it('reads local files through the same session-scoped device handler and enforce
     const rpc = createNotebookRpc(workspace);
     const result = await rpc('file_read', { path: 'source.txt', offset: 1, limit: 1, sessionId: 's' }, 'alice');
     expect(result).toMatchObject({ content: 'second', offset: 1 });
-    await expect(rpc('file_read', { path: 'source.txt', limit: 1001, sessionId: 's' }, 'alice')).rejects.toThrow('Invalid file read');
+    await expect(rpc('file_read', { path: 'source.txt', limit: 2000, sessionId: 's' }, 'alice')).resolves.toMatchObject({ content: expect.stringContaining('third'), offset: 0 });
+    await expect(rpc('file_read', { path: 'source.txt', limit: 2001, sessionId: 's' }, 'alice')).rejects.toThrow('Invalid file read');
     await expect(rpc('file_read', { path: '.env', sessionId: 's' }, 'alice')).rejects.toThrow();
     await expect(rpc('file_read', { path: '../outside', sessionId: 's' }, 'alice')).rejects.toThrow();
     await mkdir(path.join(workspace, '.ocean'), { recursive: true });

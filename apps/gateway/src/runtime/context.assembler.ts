@@ -45,6 +45,7 @@ export class ContextAssembler {
     const contextResults = await this.ragService.searchSimilarity(
       ctx.userMessage,
       3,
+      ctx.userId,
     );
     if (contextResults.length === 0) return { injected: false };
 

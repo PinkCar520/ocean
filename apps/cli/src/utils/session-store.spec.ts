@@ -26,6 +26,61 @@ describe('CLI local session store', () => {
     expect((await store.load(original.id, tempRoot)).messages).toEqual(fork.messages);
   });
 
+  it('forks a private plan by value and never overwrites another session plan', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-fork-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const original = await store.create(tempRoot);
+    const source = await store.openPlanFile(original.id, tempRoot);
+    await source.write('Inspect source first.', undefined, () => {});
+    const fork = await store.fork(original.id, tempRoot, 'forked-plan');
+    const destination = await new SessionStore(root).openPlanFile(fork.id, tempRoot);
+    expect(destination.path).not.toBe(source.path);
+    expect(destination.read()?.content).toBe('Inspect source first.');
+    await destination.write('Fork only.', destination.read()?.digest, () => {});
+    expect(source.read()?.content).toBe('Inspect source first.');
+    await expect(store.fork(original.id, tempRoot, fork.id)).rejects.toThrow('already in use');
+    expect(destination.read()?.content).toBe('Fork only.');
+    const blank = await store.create(tempRoot);
+    const blankFork = await store.fork(blank.id, tempRoot);
+    expect((await store.openPlanFile(blankFork.id, tempRoot)).read()).toBeUndefined();
+  });
+
+  it('rotates plan document identity on clear and preserves it across resume', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-clear-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const session = await store.create(tempRoot);
+    const before = await store.openPlanFile(session.id, tempRoot);
+    await before.write('Previous plan', undefined, () => {});
+    await store.save(session.id, tempRoot, [], { resetPlanFile: true });
+    const after = await new SessionStore(root).openPlanFile(session.id, tempRoot);
+    expect(after.path).not.toBe(before.path);
+    expect(after.read()).toBeUndefined();
+    expect(before.read()?.content).toBe('Previous plan');
+    const fork = await store.fork(session.id, tempRoot);
+    expect((await store.openPlanFile(fork.id, tempRoot)).read()).toBeUndefined();
+  });
+
+  it('binds a private plan to the root session and rejects child and foreign session access', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const original = await store.create(tempRoot);
+    const plan = await store.openPlanFile(original.id, tempRoot);
+    await plan.write('Root plan', undefined, () => {});
+    const resumed = await new SessionStore(root).openPlanFile(original.id, tempRoot);
+    expect(resumed.path).toBe(plan.path);
+    expect(resumed.read()?.content).toBe('Root plan');
+    const child = await store.create(tempRoot);
+    await store.saveSubagent(child.id, tempRoot, {
+      parentSessionId: original.id, toolCallId: 'call', agent: 'explore',
+      inputDigest: 'fixture', status: 'prepared',
+    });
+    await expect(store.openPlanFile(child.id, tempRoot)).rejects.toThrow('child sessions');
+    await expect(store.openPlanFile(original.id, path.join(tempRoot, 'other'))).rejects.toThrow('different workspace');
+  });
+
   it('rejects duplicate creation of an existing legacy session without changing its workspace or history', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-identity-'));
     const root = path.join(tempRoot, 'sessions');

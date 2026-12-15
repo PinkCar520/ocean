@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { authFetch } from './api-client';
+import { startLiveMicrophone } from './liveVoiceInput';
 
 interface UseVoiceInputProps {
   onResult: (text: string, isFinal: boolean) => void;
@@ -15,12 +17,14 @@ interface Recording {
   recorder?: MediaRecorder;
   audio?: AudioContext;
   frame?: number;
+  live?: Awaited<ReturnType<typeof startLiveMicrophone>>;
 }
 
 export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
   const [phase, setPhase] = useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle');
   const [isSupported, setSupported] = useState(false);
   const [audioVolumes, setAudioVolumes] = useState(emptyBars);
+  const [partialTranscript, setPartialTranscript] = useState('');
   const active = useRef<Recording | null>(null);
   const callbacks = useRef({ onResult, onError });
   callbacks.current = { onResult, onError };
@@ -39,6 +43,7 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
     active.current = null;
     if (!recording) return;
     recording.controller.abort();
+    recording.live?.cancel();
     if (recording.recorder && recording.recorder.state !== 'inactive') recording.recorder.stop();
     releaseMicrophone(recording);
   }, [releaseMicrophone]);
@@ -51,6 +56,7 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
   const cancel = useCallback(() => {
     discard();
     setAudioVolumes(emptyBars());
+    setPartialTranscript('');
     setPhase('idle');
   }, [discard]);
 
@@ -66,6 +72,40 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
         return;
       }
       recording.stream = stream;
+      const sessionResponse = await authFetch('/api/chat/audio/realtime-session', {
+        method: 'POST', signal: AbortSignal.any([recording.controller.signal, AbortSignal.timeout(15000)]),
+      });
+      if (active.current !== recording) return;
+      if (!sessionResponse.ok) throw new Error('Voice session could not start.');
+      const session = await sessionResponse.json();
+      if (active.current !== recording) return;
+      if (session?.mode === 'realtime' && typeof session.token === 'string' && session.token.length > 0 && session.token.length <= 4096) {
+        const finishLive = () => {
+          if (active.current !== recording) return false;
+          active.current = null;
+          releaseMicrophone(recording);
+          setAudioVolumes(emptyBars());
+          setPartialTranscript('');
+          setPhase('idle');
+          return true;
+        };
+        const live = await startLiveMicrophone(stream, session.token, recording.controller.signal, {
+          onReady: () => { if (active.current === recording) setPhase('recording'); },
+          onPartial: text => { if (active.current === recording) setPartialTranscript(text); },
+          onFinalizing: () => {
+            if (active.current !== recording) return;
+            releaseMicrophone(recording);
+            setPhase('transcribing');
+          },
+          onFinal: text => { if (finishLive() && text) callbacks.current.onResult(text, true); },
+          onError: error => { if (finishLive()) callbacks.current.onError?.(error); },
+          onLevel: level => { if (active.current === recording) setAudioVolumes(prev => [...prev.slice(1), level]); },
+        });
+        if (active.current !== recording) live.cancel();
+        else recording.live = live;
+        return;
+      }
+      if (session?.mode !== 'recorded') throw new Error('Invalid voice session.');
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
         .find((type) => MediaRecorder.isTypeSupported(type));
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
@@ -98,7 +138,7 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
           const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
           const form = new FormData();
           form.append('file', new Blob(chunks, { type: mime }), `audio.${extension}`);
-          const response = await fetch('/api/chat/audio/transcribe', {
+          const response = await authFetch('/api/chat/audio/transcribe', {
             method: 'POST',
             body: form,
             signal: recording.controller.signal,
@@ -143,7 +183,9 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
   }, [cancel, isSupported, releaseMicrophone]);
 
   const stop = useCallback(() => {
-    const recorder = active.current?.recorder;
+    const recording = active.current;
+    if (recording?.live) { setPhase('transcribing'); recording.live.finish(); return; }
+    const recorder = recording?.recorder;
     if (recorder?.state === 'recording') recorder.stop();
   }, []);
 
@@ -152,5 +194,5 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
     else if (phase === 'idle') void start();
   }, [phase, start, stop]);
 
-  return { isStarting: phase === 'starting', isRecording: phase === 'recording', isTranscribing: phase === 'transcribing', isSupported, audioVolumes, start, stop, cancel, toggle };
+  return { isStarting: phase === 'starting', isRecording: phase === 'recording', isTranscribing: phase === 'transcribing', isSupported, audioVolumes, partialTranscript, start, stop, cancel, toggle };
 }

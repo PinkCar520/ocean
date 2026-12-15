@@ -59,6 +59,25 @@ async function additionalScenarios(page, host, port, errors) {
   await expect(page.getByLabel('Recovered gateway session')).toHaveText(inquiryId, { timeout: 20000 });
   await expect(inquiry).toBeHidden();
   await expect(page.getByText('OCEAN_PROVIDER_OK', { exact: true })).toBeVisible();
+  const planId = scenarios[host + 'Plan'];
+  expect(planId).toBeTruthy();
+  await page.goto(fixtureURL(host, port, planId));
+  const review = page.getByRole('region', { name: 'chat.plan_review.title' });
+  const draft = review.getByText('Review the isolated fixture and verify its result.', { exact: true });
+  await expect(draft).toBeVisible();
+  await page.reload();
+  await expect(draft).toBeVisible();
+  const reviewed = page.waitForResponse(r => r.request().method() === 'POST' &&
+    /\/api\/runs\/[^/]+\/inquiries\/provider-review\/answer$/.test(new URL(r.url()).pathname));
+  await review.getByRole('button', { name: 'chat.plan_review.approve' }).click();
+  const receipt = await reviewed;
+  expect(receipt.status()).toBe(201);
+  expect(receipt.request().postDataJSON()).toEqual({ status: 'answered',
+    answers: { decision: 'approve', digest: expect.any(String) } });
+  expect(Boolean(await receipt.request().headerValue('authorization'))).toBe(host === 'desktop');
+  await expect(review).toBeHidden();
+  await expect(page.getByLabel('Recovered gateway session')).toHaveText(planId, { timeout: 20000 });
+  await expect(page.getByText('OCEAN_PROVIDER_OK', { exact: true })).toHaveCount(1);
   await page.goto(fixtureURL(host, port, streamId));
   const editor = page.locator('[contenteditable="true"]').first();
   await expect(editor).toBeVisible();
@@ -125,6 +144,7 @@ test('Electron ChatSession verifies Gateway approval, inquiry and streaming usin
   const electron = await _electron.launch({ executablePath: desktopRequire('electron'), args: [path.join(root, 'scripts/engineering/browser/electron-main.cjs'), '--no-sandbox'], env: { ...process.env } });
   try {
     const page = await electron.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.evaluate(value => sessionStorage.setItem('engineering-token', value), token);
     const errors = observe(page);
     await page.goto(fixtureURL('desktop', 5192));

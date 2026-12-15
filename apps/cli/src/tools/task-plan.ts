@@ -45,7 +45,7 @@ export function createTaskPlanTool(options: {
 
   return {
     name: 'task_plan',
-    description: 'Create and track the current session plan. Use start with ordered task subjects, update task status as work progresses, and call exit before making changes when planning is complete.',
+    description: 'Create and track the current session task list. Use start with ordered task subjects, update task status as work progresses, and exit to clear the list when work is complete. Task tracking does not enter permission Plan mode or authorize changes.',
     inputSchema: taskPlanInput,
     async isPlanMode() {
       const sessionId = options.getSessionId();
@@ -68,7 +68,9 @@ export function createTaskPlanTool(options: {
         switch (input.action) {
           case 'start':
             if (!input.subjects?.length) return { error: 'Provide 1–100 task subjects to start a plan.' };
-            plan = manager.start(input.subjects);
+            // TodoWrite/TaskCreate track work; only an independent permission
+            // transition enters Plan mode. Retain a legacy active restriction.
+            plan = manager.start(input.subjects, current?.mode ?? 'auto');
             break;
           case 'add':
             if (!input.subject) return { error: 'Provide a subject to add a task.' };
@@ -97,7 +99,7 @@ export function createTaskPlanTool(options: {
             volatilePlans.set(sessionId, plan);
           }
         }
-        return { ...plan, tasks: plan.tasks, message: statusMessage(input.action, plan) };
+        return { ...plan, tasks: plan.tasks, message: statusMessage(input.action, plan, current?.mode === 'plan') };
       } catch (error) {
         return { error: (error as Error).message || 'Unable to update the task plan.' };
       }
@@ -105,8 +107,8 @@ export function createTaskPlanTool(options: {
   };
 }
 
-function statusMessage(action: string, plan: TaskPlanSnapshot): string {
-  if (action === 'exit') return 'Plan mode ended; the task list was cleared.';
+function statusMessage(action: string, plan: TaskPlanSnapshot, legacyPlan: boolean): string {
+  if (action === 'exit') return legacyPlan ? 'Legacy plan ended; the task list was cleared.' : 'Task list cleared.';
   if (action === 'list') return `Current plan has ${plan.tasks.length} task(s).`;
   return `Plan revision ${plan.revision} saved with ${plan.tasks.length} task(s).`;
 }

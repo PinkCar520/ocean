@@ -72,3 +72,44 @@ it('retries a transient initial HTTP request once with unchanged messages and re
   expect(generate).toHaveBeenCalledTimes(2);
   expect(generate.mock.calls[0][0]).toEqual(generate.mock.calls[1][0]);
 });
+
+
+it('publishes reference shell names but dispatches the stable host identity under Skill scopes', async () => {
+  generate.mockReset();
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'new', toolName: 'Bash', input: { command: 'git status' } }] });
+  const execute = vi.fn();
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: '', tools: { bash: { inputSchema: {}, execute }, powershell: { inputSchema: {}, execute } } });
+  const history = [
+    { role: 'assistant' as const, content: [{ type: 'tool-call' as const, toolCallId: 'old', toolName: 'bash', input: { command: 'git log' } }] },
+    { role: 'tool' as const, content: [{ type: 'tool-result' as const, toolCallId: 'old', toolName: 'bash', output: { type: 'text' as const, value: 'receipt' } }] },
+    { role: 'user' as const, content: 'continue' },
+  ];
+  const before = JSON.stringify(history);
+  expect(await port.next(history, undefined, { skillToolScopes: [['bash']] })).toMatchObject({ kind: 'tools', calls: [{ id: 'new', name: 'bash', input: { command: 'git status' } }] });
+  const request = generate.mock.calls[0][0];
+  expect(Object.keys(request.tools)).toEqual(['Bash', 'PowerShell']);
+  expect(request.activeTools).toEqual(['Bash']);
+  expect(request.messages[0].content[0]).toMatchObject({ toolName: 'Bash', toolCallId: 'old' });
+  expect(request.messages[1].content[0]).toMatchObject({ toolName: 'Bash', toolCallId: 'old' });
+  expect(JSON.stringify(history)).toBe(before);
+  expect(request.tools.Bash.execute).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+
+it('removes checkpoint-dependent Git mutations from the model contract without changing the host definition', async () => {
+  generate.mockReset();
+  const execute = vi.fn();
+  const originalSchema = { legacy: true };
+  const hostTools = { local_git: { inputSchema: originalSchema, execute }, bash: { inputSchema: {}, execute } };
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: '', tools: hostTools });
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'git', toolName: 'local_git', input: { action: 'commit', paths: ['file.ts'], message: 'unsafe' } }] });
+  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git is not a model tool');
+  expect(Object.keys(generate.mock.calls[0][0].tools)).toEqual(['Bash']);
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'read', toolName: 'local_git', input: { action: 'status' } }] });
+  await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Legacy local_git is not a model tool');
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'alias', toolName: 'bash', input: { command: 'git status' } }] });
+  await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Internal shell tool alias is not a model tool');
+  expect(hostTools.local_git.inputSchema).toBe(originalSchema);
+  expect(execute).not.toHaveBeenCalled();
+});

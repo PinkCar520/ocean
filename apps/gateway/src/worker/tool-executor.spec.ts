@@ -157,6 +157,38 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     expect(toolExecute).not.toHaveBeenCalled();
   });
 
+  it.each(['echo', null, { echo: true }, ['echo', 1]])('rejects persisted malformed tool scope without execution (%p)', async (toolNames) => {
+    const { executor, toolExecute, hooks, tx } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { toolNames } },
+    });
+    await expect(executor.execute(toolJob({ name: 'approval.tool' }))).resolves.toMatchObject({ status: 'failed', retryable: false });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(hooks.run).not.toHaveBeenCalled();
+    expect(tx.runApproval.create).not.toHaveBeenCalled();
+  });
+
+  it('does not execute a previously selected tool removed by the current Gateway product ceiling', async () => {
+    const previous = process.env.OCEAN_GATEWAY_TOOL_NAMES;
+    process.env.OCEAN_GATEWAY_TOOL_NAMES = '["echo"]';
+    try {
+      const { executor, toolExecute, hooks, prisma, tx } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { nonInteractive: true, toolNames: ['approval.tool'] } },
+      });
+      prisma.runStep.findFirst.mockResolvedValueOnce({ id: 'model_step' });
+      tx.runStep.findFirst.mockImplementation(async ({ where }) => where.kind === 'model_call' ? { id: 'model_step' } : null);
+      await expect(executor.execute(toolJob({ name: 'approval.tool' }))).resolves.toMatchObject({ status: 'succeeded' });
+      expect(tx.runStep.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ output: { error: 'Tool approval.tool is disabled for this Run.' } }),
+      }));
+      expect(toolExecute).not.toHaveBeenCalled();
+      expect(hooks.run).not.toHaveBeenCalled();
+      expect(tx.runApproval.create).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_GATEWAY_TOOL_NAMES;
+      else process.env.OCEAN_GATEWAY_TOOL_NAMES = previous;
+    }
+  });
+
   it('returns a disabled-tool result without seeking approval or executing the tool', async () => {
     const { executor, toolExecute, hooks, prisma, tx, audit } = createExecutor({
       run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { nonInteractive: true, toolNames: [] } },
@@ -516,14 +548,14 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     const broker = { request: jest.fn().mockResolvedValue({ path: 'n.ipynb', mode: 'replace' }) };
     const pending = createExecutor();
     for (const tool of createDeviceTools(broker as never)) pending.registry.register(tool);
-    const job = toolJob({ name: 'local_notebook_edit', idempotencyKey: 'notebook-1', input: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } });
+    const job = toolJob({ name: 'NotebookEdit', idempotencyKey: 'notebook-1', input: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } });
     await pending.executor.execute(job);
     expect(pending.tx.runApproval.create).toHaveBeenCalled();
     expect(broker.request).not.toHaveBeenCalled();
-    const approved = createExecutor({ approval: { status: 'approved', toolName: 'local_notebook_edit', args: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } } });
+    const approved = createExecutor({ approval: { status: 'approved', toolName: 'NotebookEdit', args: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } } });
     for (const tool of createDeviceTools(broker as never)) approved.registry.register(tool);
     await approved.executor.execute(job);
-    expect(broker.request).toHaveBeenCalledWith('notebook_edit', { path: 'n.ipynb', mode: 'replace', cell_id: 'c1', new_source: 'x' }, { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1' });
+    expect(broker.request).toHaveBeenCalledWith('NotebookEdit', { path: 'n.ipynb', mode: 'replace', cell_id: 'c1', new_source: 'x' }, { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1' });
   });
 
   it.each([
@@ -927,4 +959,13 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     );
     expect(eventTypes).toContain('run.failed');
   });
+});
+
+it.each(['manual','auto'].flatMap(mode => ['planOnly', 'reviewBeforeExecution'].map(flag => [mode, flag])))('blocks out-of-scope tool execution for a recovered %s %s Run', async (interactionMode, flag) => {
+  const { executor, toolExecute } = createExecutor({ run: {
+    id: 'run_1', userId: 'user_1', status: 'running', metadata: { interactionMode, [flag]: true },
+  } });
+  const result = await executor.execute(toolJob({ name: 'echo' }));
+  expect(toolExecute).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ status: 'failed', retryable: false });
 });

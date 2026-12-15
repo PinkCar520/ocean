@@ -1,7 +1,7 @@
 import type { ModelMessage } from 'ai';
 import type { AgentModelDecision } from '@ocean/core';
-import { normalizeMessagesForAPI, ensureToolResultPairing } from './messageNormalization.js';
-import { ProviderStreamFailure, providerRetryDelay } from './providerRetry.js';
+import { normalizeMessagesForAPI, ensureToolResultPairing, projectModelRequestMessages } from './messageNormalization.js';
+import { ProviderStreamFailure, providerRetryDelay, isProviderContextOverflow } from './providerRetry.js';
 
 /** SDK exposes response.id (may generate a fallback if the provider omits it).
  * Keep it separate from the local durable group UUID. */
@@ -48,7 +48,7 @@ export function isNativeDeepSeek(model: unknown): boolean {
 export function providerMessages(model: unknown, messages: readonly ModelMessage[]): ModelMessage[] {
   const anthropic = isNativeAnthropic(model), deepseek = isNativeDeepSeek(model);
   const normalized: ModelMessage[] = [];
-  for (const message of normalizeMessagesForAPI(messages)) {
+  for (const message of normalizeMessagesForAPI(projectModelRequestMessages(messages))) {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) {
       normalized.push(message); continue;
     }
@@ -83,5 +83,5 @@ export function modelStreamError(error: unknown): Error {
   const status = typeof detail.statusCode === 'number' ? ' (HTTP ' + detail.statusCode + ')' : '';
   const message = typeof detail.message === 'string' ? detail.message : typeof error === 'string' ? error : 'Unknown provider error';
   const safe = message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]{8,}/gi, '[redacted]').slice(0, 500);
-  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error));
+  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error), isProviderContextOverflow(error), typeof detail.statusCode === 'number' && Number.isInteger(detail.statusCode) && detail.statusCode >= 100 && detail.statusCode <= 599 ? detail.statusCode : undefined);
 }

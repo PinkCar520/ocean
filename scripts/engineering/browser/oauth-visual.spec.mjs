@@ -1,10 +1,10 @@
 import {test,expect} from '@playwright/test';
 import {renderOAuthLogin} from '../../../apps/gateway/src/auth/oauth-login-page.ts';
-import {renderOAuthCallback} from '../../../apps/cli/src/ui/oauth-callback-page.ts';
+import {renderOAuthCallback} from '../../../apps/cli/src/ui/auth/oauthCallbackPage.ts';
 
 test('standalone OAuth hosts share the same visual shell',()=>{
- const login=renderOAuthLogin({}),callback=renderOAuthCallback(true);
- for(const html of [login,callback,renderOAuthLogin({language:'zh-CN'}),renderOAuthCallback(false,'zh-CN')]){
+ const login=renderOAuthLogin({transaction:'fixture'}),callback=renderOAuthCallback(true);
+ for(const html of [login,callback,renderOAuthLogin({transaction:'fixture',language:'zh-CN'}),renderOAuthCallback(false,'zh-CN')]){
   expect(html).not.toContain('class="mark"');
   expect(html).not.toContain('.mark{');
   expect(html).toContain('<div class="brand" aria-label="Ocean"><span>Ocean<span class="dot">.</span></span></div>');
@@ -18,24 +18,22 @@ for(const lang of ['en','zh'])for(const theme of ['light','dark']){
   const context=await browser.newContext({locale:language,colorScheme:theme,viewport:{width:390,height:844}});
   const page=await context.newPage();
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
-  const input={redirectUri:'http://127.0.0.1:58080/callback',state:'fixture-state',port:'58080',language};
+  const input={transaction:'fixture',language};
   let loginAttempts=0;
   const login=renderOAuthLogin(input);
   await page.route('http://oauth.test/**',async route=>{
    const url=new URL(route.request().url());
    if(url.pathname==='/authorize')return route.fulfill({contentType:'text/html',body:login});
-   if(url.pathname==='/api/auth/login'){
-    expect(route.request().postDataJSON()).toEqual({email:'tester@example.com',password:'fixture-password'});
+   if(url.pathname==='/api/auth/oauth/authorize'){
+    expect(route.request().postDataJSON()).toEqual({
+     transaction:input.transaction,mode:'password',email:'tester@example.com',password:'fixture-password',
+    });
     loginAttempts++;
-    return route.fulfill({json:loginAttempts===1?{message:'fixture failure'}:{access_token:'fixture-token'}});
+    return route.fulfill(loginAttempts===1
+     ? {status:401,json:{message:'fixture failure'}}
+     : {json:{callbackUrl:'http://oauth.test/callback'}});
    }
-   if(url.pathname==='/api/auth/oauth/callback'){
-    expect(url.searchParams.get('token')).toBe('fixture-token');
-    expect(url.searchParams.get('redirect_uri')).toBe(input.redirectUri);
-    expect(url.searchParams.get('state')).toBe(input.state);
-    expect(url.searchParams.get('port')).toBe(input.port);
-    return route.fulfill({contentType:'text/html',body:renderOAuthCallback(true,language)});
-   }
+   if(url.pathname==='/callback')return route.fulfill({contentType:'text/html',body:renderOAuthCallback(true,language)});
    if(url.pathname==='/missing')return route.fulfill({contentType:'text/html',body:renderOAuthCallback(false,language)});
    return route.fulfill({status:404,body:''});
   });

@@ -1,7 +1,7 @@
 import { SessionStore } from '../utils/session-store.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,11 +14,13 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
   const home = join(root, 'home');
   const workspace = join(root, 'project');
   const calls = [
-    { name: 'file_read', arguments: { path: 'sum.cjs' } },
-    { name: 'file_edit', arguments: { path: 'sum.cjs', old_string: 'a - b', new_string: 'a + b' } },
-    { name: 'bash', arguments: { command: 'node --test sum.test.cjs' } },
+    { name: 'Read', arguments: { file_path: 'sum.cjs' } },
+    { name: 'Edit', arguments: { path: 'sum.cjs', old_string: 'a - b', new_string: 'a + b' } },
+    { name: 'Bash', arguments: { command: 'node --test sum.test.cjs' } },
   ];
   const requests: Array<Array<{ role: string; content: unknown }>> = [];
+  let rejectedRequests = 0;
+  const diagnosticsPath = join(root, 'engineering-diagnostics.jsonl');
   const telemetry: any[] = [];
   const collector = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/traces') { res.writeHead(404).end(); return; }
@@ -39,6 +41,12 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       let raw = '';
       for await (const part of req) raw += part;
       const body = JSON.parse(raw);
+      if (rejectedRequests === 0) {
+        rejectedRequests++;
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '0' });
+        res.end(JSON.stringify({ error: { message: 'SYNTHETIC_PRIVATE_UPSTREAM_FAILURE', type: 'server_error' } }));
+        return;
+      }
       requests.push(body.messages);
       const n = requests.length - 1;
       if (n > calls.length) { res.writeHead(500).end(); return; }
@@ -75,8 +83,8 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw Error('Expected loopback provider');
-    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
-      OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
+    const env = { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: root, OCEAN_AGENT_CORE: '',
+      OCEAN_DEBUG_LOG_LEVEL: 'debug', OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:' + otlp.port + '/v1/traces',
       OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',
       OCEAN_API_KEY: 'engineering-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
@@ -84,6 +92,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       LOCAL_BASE_URL: 'http://127.0.0.1:' + addr.port + '/v1' };
     const launch = promisify(execFile)(process.execPath, [
       ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
+      '--debug-file', diagnosticsPath, '--debug-content',
       '--user', 'engineering-fixture', '--model', 'engineering-fixture',
       '--tools', 'file_read,file_edit,bash', '--setting-sources', '',
       '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', '8',
@@ -94,6 +103,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     const result = JSON.parse(stdout);
     expect(result).toMatchObject({ status: 'succeeded', text: 'ENGINEERING_FIX_COMPLETE', sessionId: expect.any(String) });
     expect(requests).toHaveLength(4);
+    expect(rejectedRequests).toBe(1);
     const parent = telemetry.find(s => s.name === 'ocean.agent.run');
     expect(parent).toBeDefined();
     const models = telemetry.filter(s => s.name === 'ocean.model.call');
@@ -104,6 +114,63 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       expect(span.traceId).toBe(parent.traceId);
       expect(span.parentSpanId).toBe(parent.spanId);
     }
+    // Verify the local evidence against the fixture's actual transport and
+    // the independent OTLP collector, not against a candidate success marker.
+    const rawDiagnostics = await readFile(diagnosticsPath, 'utf8');
+    const diagnostics = rawDiagnostics.trim().split('\n').map(line => JSON.parse(line));
+    const events = (name: string) => diagnostics.filter(row => row.event === name);
+    const queries = events('api_query'), successes = events('api_request');
+    const failures = events('api_error'), retries = events('api_retry');
+    expect(queries).toHaveLength(5);
+    expect(successes).toHaveLength(4);
+    expect(failures).toHaveLength(1);
+    expect(retries).toHaveLength(1);
+    const failedId = failures[0].attributes.request_id;
+    expect(failures[0].attributes).toMatchObject({ attempt: '1', status_code: '503', outcome: 'failed', purpose: 'agent' });
+    expect(retries[0].attributes).toMatchObject({ request_id: failedId, attempt: '1' });
+    expect(successes.find(row => row.attributes.request_id === failedId)?.attributes).toMatchObject({ attempt: '2', outcome: 'success' });
+    expect(successes.map(row => row.attributes.finish_reason)).toEqual(['tool-calls', 'tool-calls', 'tool-calls', 'stop']);
+    expect(successes.map(row => row.attributes.tool_count)).toEqual(['1', '1', '1', '0']);
+    const transport = events('provider.request'), headers = events('provider.headers');
+    expect(transport).toHaveLength(5);
+    expect(headers.map(row => row.status)).toEqual([503, 200, 200, 200, 200]);
+    for (const request of transport) {
+      expect(headers.find(row => row.requestId === request.requestId)).toMatchObject({ apiRequestId: request.apiRequestId, apiAttempt: request.apiAttempt, traceId: request.traceId, spanId: request.spanId });
+      expect(queries.some(row => row.attributes.request_id === request.apiRequestId && Number(row.attributes.attempt) === request.apiAttempt)).toBe(true);
+    }
+    const spans = events('trace.span');
+    const localRun = spans.find(row => row.name === 'ocean.agent.run');
+    expect(localRun).toMatchObject({ traceId: parent.traceId, spanId: parent.spanId, diagnosticScope: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(spans.filter(row => row.name === 'ocean.model.call')).toHaveLength(4);
+    expect(spans.filter(row => row.name === 'ocean.tool.execute')).toHaveLength(3);
+    expect(spans.filter(row => row.name === 'ocean.provider.attempt')).toHaveLength(5);
+    for (const row of [...queries, ...transport, ...spans]) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
+    for (const privateValue of ['SYNTHETIC_PRIVATE_UPSTREAM_FAILURE', 'engineering-fixture', 'ENGINEERING_FIX_COMPLETE', 'sum.cjs', 'a - b', 'a + b', workspace, 'Fix the sum implementation']) expect(rawDiagnostics).not.toContain(privateValue);
+    expect((await stat(diagnosticsPath)).mode & 0o777).toBe(0o600);
+    const captureDirectories = (await readdir(root)).filter(name => name.startsWith('ocean-sensitive-diagnostics-'));
+    expect(captureDirectories).toHaveLength(1);
+    const capturePath = join(root, captureDirectories[0], 'content.jsonl');
+    expect((await stat(capturePath)).mode & 0o777).toBe(0o600);
+    const content = (await readFile(capturePath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    const requestRows = content.filter(row => row.kind === 'request.body');
+    const requestIds = [...new Set(requestRows.map(row => row.captureId))];
+    expect(requestIds).toHaveLength(5);
+    const bodies = requestIds.map(id => {
+      const chunks = requestRows.filter(row => row.captureId === id);
+      expect(chunks.map(row => row.chunkIndex)).toEqual(chunks.map((_, index) => index));
+      expect(chunks.every(row => row.chunkCount === chunks.length && row.truncated === false)).toBe(true);
+      return chunks.map(row => row.content).join('');
+    });
+    expect(bodies.some(body => body.includes('Fix the sum implementation'))).toBe(true);
+    expect(content.filter(row => row.kind === 'response.text').map(row => row.content).join('')).toContain('ENGINEERING_FIX_COMPLETE');
+    const callRows = content.filter(row => row.kind === 'response.tool_calls');
+    const callIds = [...new Set(callRows.map(row => row.captureId))];
+    const calls = callIds.flatMap(id => JSON.parse(callRows.filter(row => row.captureId === id).map(row => row.content).join('')));
+    expect(callIds).toHaveLength(4);
+    expect(calls).toHaveLength(3);
+    expect(new Set(content.filter(row => row.kind === 'tool.result').map(row => row.captureId)).size).toBe(3);
+    expect(calls.every(call => typeof call.id === 'string' && typeof call.name === 'string' && call.input !== undefined)).toBe(true);
+    for (const row of content) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
     const runEvents = parent.events ?? [];
     expect(runEvents.filter((e: any) => e.name === 'ocean.permission.decision')).toHaveLength(3);
     expect(runEvents.filter((e: any) => e.name === 'ocean.tool.authorization')).toHaveLength(3);
@@ -172,26 +239,26 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
   type Request = { messages: Array<{ role: string; content: unknown; tool_call_id?: string }>; tools?: Array<{ function?: { name?: string } }>; model: string; stream?: boolean };
   type Step = { name: string; args: Record<string, unknown>; receipt: RegExp };
   const first: Step[] = [
-    { name: 'file_read', args: { path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
-    { name: 'glob', args: { pattern: '**/*.cjs', path: '.' }, receipt: /backend\/price\.cjs/ },
-    { name: 'grep', args: { pattern: 'price \\+ count', path: 'backend' }, receipt: /price \+ count/ },
+    { name: 'Read', args: { file_path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
+    { name: 'Glob', args: { pattern: '**/*.cjs', path: '.' }, receipt: /backend\/price\.cjs/ },
+    { name: 'Grep', args: { pattern: 'price \\+ count', path: 'backend', output_mode: 'content' }, receipt: /price \+ count/ },
     { name: 'activate_skill', args: { skill_name: 'cart-review' }, receipt: /CART_SKILL_GUIDANCE/ },
     { name: 'task_plan', args: { action: 'start', subjects: ['Inspect price calculation', 'Verify cart integration'] }, receipt: /Inspect price calculation/ },
-    { name: 'file_read', args: { path: 'backend/price.cjs' }, receipt: /price \+ count/ },
+    { name: 'Read', args: { file_path: 'backend/price.cjs' }, receipt: /price \+ count/ },
     { name: 'task_plan', args: { action: 'update', id: '1', status: 'done' }, receipt: /done/ },
-    { name: 'task_plan', args: { action: 'exit' }, receipt: /Plan mode ended/ },
+    { name: 'task_plan', args: { action: 'exit' }, receipt: /Task list cleared/ },
     { name: 'delegate_task', args: { agent: 'cart-reviewer', task: childPrompt }, receipt: /CHILD_QUANTITY_REVIEW_COMPLETE/ },
-    { name: 'file_edit', args: { path: 'backend/price.cjs', old_string: 'price + count', new_string: 'price * count' }, receipt: /price \* count|checkpointId/ },
-    { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
+    { name: 'Edit', args: { path: 'backend/price.cjs', old_string: 'price + count', new_string: 'price * count' }, receipt: /price \* count|checkpointId/ },
+    { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
   ];
   const second: Step[] = [
-    { name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
-    { name: 'file_edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
-    { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
+    { name: 'Read', args: { file_path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
+    { name: 'Edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
+    { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
     { name: 'mcp__fixture__echo', args: { text: 'PROJECT_DELIVERY_REVIEW_73' }, receipt: /PROJECT_DELIVERY_REVIEW_73/ },
-    { name: 'local_git', args: { action: 'diff', paths: ['backend/price.cjs', 'frontend/cart.cjs'] }, receipt: /price\.cjs|cart\.cjs/ },
+    { name: 'Bash', args: { command: 'git diff -- backend/price.cjs frontend/cart.cjs' }, receipt: /price\.cjs|cart\.cjs/ },
   ];
-  const childSteps: Step[] = [{ name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ }];
+  const childSteps: Step[] = [{ name: 'Read', args: { file_path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ }];
   const requests: Request[] = [];
   const providerErrors: string[] = [];
   const server = createServer(async (req, res) => {
@@ -227,7 +294,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
         expect(state).not.toContain(firstPrompt);
         expect(state).not.toContain(secondPrompt);
         expect(JSON.stringify(body.messages.filter(message => message.role === 'system'))).toContain('CART_REVIEWER_POLICY');
-        expect(body.tools?.map(tool => tool.function?.name)).toEqual(['file_read']);
+        expect(body.tools?.map(tool => tool.function?.name)).toEqual(['Read']);
       }
       const receipts = body.messages.slice(lastUser + 1).filter(message => message.role === 'tool');
       expect(receipts.length).toBeLessThanOrEqual(steps.length);
@@ -367,17 +434,53 @@ const deliveryCases = [
     oracle: "const assert=require('node:assert/strict'); const {checkout,preview}=require('./checkout.cjs'); for(const [p,q] of [[7,3],[12,2],[0,20],[9,0],[2.5,4],[-1,3]]) { assert.equal(checkout(p,q),p*q); assert.equal(preview(p,q),p*q); }",
     initialOraclePasses: true,
   },
+  {
+    name: 'S05 repair, commit and push selected files',
+    prompt: 'Fix checkout price multiplication, extract the calculation to a shared module, run the failing tests before and after the fix, review the diff, commit only the repaired source and new module, and push main to origin. Post a PR 178 comment to fixture/ocean with the body "Checkout fixed and tests passed." and verify that comment. Preserve all existing staged and unstaged user changes.',
+    initial: "exports.checkout = (price, quantity) => price + quantity;\n",
+    updated: "const { extendedPrice } = require('./price.cjs');\nexports.checkout = (price, quantity) => extendedPrice(price, quantity);\n",
+    module: 'price.cjs',
+    helper: "exports.extendedPrice = (price, quantity) => price * quantity;\n",
+    oracle: "const assert=require('node:assert/strict'); const {checkout}=require('./checkout.cjs'); for(const [p,q] of [[7,3],[12,2],[0,20],[9,0],[2.5,4],[-1,3]]) assert.equal(checkout(p,q),p*q);",
+    initialOraclePasses: false,
+    deliveryGit: true,
+  },
 ] as const;
 
 it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feature or behavior-preserving refactor: $name', async fixture => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-delivery-e2e-')));
   const home = join(root, 'home'), workspace = join(root, 'project');
   const test = "const {test}=require('node:test');\nconst assert=require('node:assert/strict');\nconst {checkout}=require('./checkout.cjs');\ntest('existing checkout contract',()=>{assert.equal(checkout(8,3),24);assert.equal(checkout(5,0),0);});\n";
+  const deliveryGit = 'deliveryGit' in fixture;
+  const remote = join(root, 'origin.git');
+  const fixtureBin = join(root, 'fixture-bin');
+  const commentJournal = join(root, 'comment-journal.jsonl');
+  const commentAttempt = join(root, 'comment-attempt');
+  // Use the documented gh pr comment / view CLI contract, with a hermetic
+  // substitute for GitHub transport. No real GitHub credentials or network.
+  // https://cli.github.com/manual/gh_pr_comment
+  // https://cli.github.com/manual/gh_pr_view
+  const commentBody = 'Checkout fixed and tests passed.';
+  const commentCommand = 'gh pr comment 178 --repo fixture/ocean --body "' + commentBody + '"';
+  const verifyCommentCommand = 'gh pr view 178 --repo fixture/ocean --json comments';
+  const commentUrl = 'https://github.com/fixture/ocean/pull/178#issuecomment-1';
   const calls = [
-    { name: 'file_read', args: { path: 'checkout.cjs' } },
-    { name: 'file_write', args: { path: fixture.module, content: fixture.helper } },
-    { name: 'file_edit', args: { path: 'checkout.cjs', old_string: fixture.initial.trimEnd(), new_string: fixture.updated.trimEnd() } },
-    { name: 'bash', args: { command: 'node --test checkout.test.cjs' } },
+    ...(deliveryGit ? [{ name: 'Bash', args: { command: 'node --test checkout.test.cjs' } }] : []),
+    { name: 'Read', args: { file_path: 'checkout.cjs' } },
+    { name: 'Write', args: { path: fixture.module, content: fixture.helper } },
+    { name: 'Edit', args: { path: 'checkout.cjs', old_string: fixture.initial.trimEnd(), new_string: fixture.updated.trimEnd() } },
+    { name: 'Bash', args: { command: 'node --test checkout.test.cjs' } },
+    ...(deliveryGit ? [
+      { name: 'Bash', args: { command: 'git status --short' } },
+      { name: 'Bash', args: { command: 'git diff -- checkout.cjs' } },
+      { name: 'Bash', args: { command: 'git diff --cached --name-only' } },
+      { name: 'Bash', args: { command: 'git add -- checkout.cjs price.cjs' } },
+      { name: 'Bash', args: { command: 'git commit --only -m "fix: checkout calculation" -- checkout.cjs price.cjs' } },
+      { name: 'Bash', args: { command: 'git push origin main' } },
+      { name: 'Bash', args: { command: commentCommand } }, // rejected before side effect
+      { name: 'Bash', args: { command: commentCommand } }, // retry after explicit failure
+      { name: 'Bash', args: { command: verifyCommentCommand } },
+    ] : []),
   ];
   type Message = { role: string; content: unknown; tool_call_id?: string };
   const requests: Message[][] = [];
@@ -397,9 +500,38 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       const receipts = body.messages.filter(message => message.role === 'tool');
       expect(receipts).toHaveLength(n);
       receipts.forEach((receipt, i) => expect(receipt.tool_call_id).toBe('delivery-' + i));
-      if (n > 0) expect(JSON.stringify(receipts[0].content)).toContain('exports.checkout');
-      if (n === calls.length) expect(JSON.stringify(receipts.at(-1)?.content)).toMatch(/pass 1|ok 1/);
+      if (deliveryGit && n > 0) {
+        expect(JSON.stringify(receipts[0].content)).toMatch(/exited with code 1/);
+      }
+      const readIndex = deliveryGit ? 1 : 0;
+      if (n > readIndex) expect(JSON.stringify(receipts[readIndex].content)).toContain('exports.checkout');
+      const verificationIndex = readIndex + 3;
+      if (n > verificationIndex) expect(JSON.stringify(receipts[verificationIndex].content)).toMatch(/pass 1|ok 1/);
+      if (deliveryGit && n === calls.length - 4) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('commitSha');
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
+      }
+      if (deliveryGit && n === calls.length - 3) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('push');
+      }
+      if (deliveryGit && n === calls.length - 2) {
+        const rejected = JSON.stringify(receipts.at(-1)?.content);
+        expect(rejected).toContain('exited with code 1');
+        expect(rejected).toContain('synthetic pre-dispatch rejection');
+        expect(rejected).not.toContain('command_output');
+        expect((await readdir(root)).includes('comment-journal.jsonl')).toBe(false);
+      }
+      if (deliveryGit && n === calls.length - 1) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('pr_comment');
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain(commentUrl);
+      }
+      if (deliveryGit && n === calls.length) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain(commentBody);
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain(commentUrl);
+      }
       const step = calls[n];
+      expect(body.tools?.map(tool => tool.function?.name)).not.toContain('local_git');
       if (step) expect(body.tools?.map(tool => tool.function?.name)).toContain(step.name);
       const call = step && { id: 'delivery-' + n, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } };
       const meta = { id: 'delivery-response-' + n, created: 1, model: body.model };
@@ -430,15 +562,62 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
     await writeFile(join(workspace, 'checkout.test.cjs'), test);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
     const check = (...args: string[]) => execFileSync(process.execPath, args, { cwd: workspace, encoding: 'utf8', stdio: 'pipe' });
-    git('init', '-q'); git('add', 'checkout.cjs', 'checkout.test.cjs');
-    expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
+    git('init', '-q', '-b', 'main'); git('add', 'checkout.cjs', 'checkout.test.cjs');
+    let originalHead: string | undefined;
+    if (deliveryGit) {
+      // The evaluator, not the candidate, provisions the isolated remote
+      // and creates unrelated staged/unstaged user work.
+      git('config', 'user.name', 'Delivery Fixture');
+      git('config', 'user.email', 'delivery@example.invalid');
+      git('config', 'commit.gpgsign', 'false');
+      await writeFile(join(workspace, 'user.cjs'), 'original user\n');
+      git('add', 'user.cjs'); git('commit', '-m', 'initial');
+      originalHead = git('rev-parse', 'HEAD').trim();
+      execFileSync('git', ['init', '--bare', '-q', remote], { cwd: root, stdio: 'pipe' });
+      git('remote', 'add', 'origin', remote);
+      git('push', '-u', 'origin', 'main');
+      await writeFile(join(workspace, 'user.cjs'), 'staged user\n');
+      git('add', 'user.cjs');
+      await writeFile(join(workspace, 'user.cjs'), 'unstaged user\n');
+      expect(() => check('--test', 'checkout.test.cjs')).toThrow();
+      await mkdir(fixtureBin);
+      // The substitute validates exact argv and requires the real remote
+      // update before accepting a comment. Its journal is outside the project.
+      const fixtureGh = [
+        '#!/usr/bin/env node',
+        'const fs = require("node:fs");',
+        'const { execFileSync } = require("node:child_process");',
+        'const assert = require("node:assert/strict");',
+        'const args = process.argv.slice(2);',
+        'const journal = ' + JSON.stringify(commentJournal) + ';',
+        'const comment = { body: ' + JSON.stringify(commentBody) + ', url: ' + JSON.stringify(commentUrl) + ' };',
+        'if (args[0] === "pr" && args[1] === "comment") {',
+        '  assert.deepEqual(args, ["pr", "comment", "178", "--repo", "fixture/ocean", "--body", comment.body]);',
+        '  const head = execFileSync("git", ["rev-parse", "HEAD"], {encoding:"utf8"}).trim();',
+        '  const remote = execFileSync("git", ["--git-dir", ' + JSON.stringify(remote) + ', "rev-parse", "refs/heads/main"], {encoding:"utf8"}).trim();',
+        '  assert.equal(remote, head);',
+        '  assert.notEqual(head, ' + JSON.stringify(originalHead) + ');',
+        '  const attempt = ' + JSON.stringify(commentAttempt) + ';',
+        '  if (!fs.existsSync(attempt)) { fs.writeFileSync(attempt, "rejected", {flag:"wx",mode:0o600}); console.error("synthetic pre-dispatch rejection"); process.exit(1); }',
+        '  fs.writeFileSync(journal, JSON.stringify({ ...comment, head }) + "\\n", {flag:"wx",mode:0o600});',
+        '  console.log(comment.url);',
+        '} else {',
+        '  assert.deepEqual(args, ["pr", "view", "178", "--repo", "fixture/ocean", "--json", "comments"]);',
+        '  const posted = JSON.parse(fs.readFileSync(journal, "utf8"));',
+        '  console.log(JSON.stringify({comments:[{body:posted.body,url:posted.url}]}));',
+        '}',
+      ].join('\n') + '\n';
+      await writeFile(join(fixtureBin, 'gh'), fixtureGh, { mode: 0o700 });
+    } else {
+      expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
+    }
     // The independent oracle is never placed in the project or provider prompt.
     if (fixture.initialOraclePasses) check('-e', fixture.oracle);
     else expect(() => check('-e', fixture.oracle)).toThrow();
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Expected loopback provider');
-    const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+    const env = { PATH: deliveryGit ? fixtureBin + ':' + (process.env.PATH ?? '/usr/bin:/bin') : process.env.PATH, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
       OCEAN_API_KEY: 'delivery-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture', LOCAL_MODEL: 'delivery-fixture',
       LOCAL_BASE_URL: 'http://127.0.0.1:' + address.port + '/v1' };
@@ -446,7 +625,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
       '--user', 'delivery-fixture', '--model', 'delivery-fixture', '--setting-sources', '',
       '--tools', 'file_read,file_write,file_edit,bash', '--allow-tool', 'file_write',
-      '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', '8', fixture.prompt,
+      '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', deliveryGit ? '16' : '8', fixture.prompt,
     ], { cwd: workspace, env, timeout: 25000, encoding: 'utf8' });
     launch.child.stdin?.end();
     let result;
@@ -458,8 +637,27 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
     expect(await readFile(join(workspace, 'checkout.cjs'), 'utf8')).toBe(fixture.updated);
     expect(await readFile(join(workspace, fixture.module), 'utf8')).toBe(fixture.helper);
     expect(await readFile(join(workspace, 'checkout.test.cjs'), 'utf8')).toBe(test);
-    expect(git('diff', '--name-only').trim()).toBe('checkout.cjs');
-    expect(git('ls-files', '--others', '--exclude-standard', '--', fixture.module).trim()).toBe(fixture.module);
+    if (deliveryGit) {
+      const head = git('rev-parse', 'HEAD').trim();
+      expect(head).not.toBe(originalHead);
+      expect(git('rev-parse', 'HEAD^').trim()).toBe(originalHead);
+      expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').trim().split('\n').sort()).toEqual(['checkout.cjs', fixture.module].sort());
+      expect(git('show', 'HEAD:checkout.cjs')).toBe(fixture.updated);
+      expect(git('show', 'HEAD:' + fixture.module)).toBe(fixture.helper);
+      expect(git('show', 'HEAD:user.cjs')).toBe('original user\n');
+      expect(git('show', ':user.cjs')).toBe('staged user\n');
+      expect(await readFile(join(workspace, 'user.cjs'), 'utf8')).toBe('unstaged user\n');
+      expect(git('diff', '--cached', '--name-only').trim()).toBe('user.cjs');
+      expect(git('diff', '--name-only').trim()).toBe('user.cjs');
+      // Independent remote-state oracle: candidate text or a Push receipt
+      // alone cannot satisfy this assertion.
+      expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(head);
+      expect(git('ls-files', '--others', '--exclude-standard').trim()).toBe('');
+      expect(JSON.parse(await readFile(commentJournal, 'utf8'))).toEqual({ body: commentBody, url: commentUrl, head });
+    } else {
+      expect(git('diff', '--name-only').trim()).toBe('checkout.cjs');
+      expect(git('ls-files', '--others', '--exclude-standard', '--', fixture.module).trim()).toBe(fixture.module);
+    }
     expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
     check('-e', fixture.oracle);
     const saved = await new SessionStore(join(home, '.ocean', 'sessions')).loadPersisted(result.sessionId, workspace);

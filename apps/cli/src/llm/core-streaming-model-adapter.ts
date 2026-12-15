@@ -1,3 +1,6 @@
+import { modelToolDefinitions, projectModelToolNames, hostModelToolInput } from './model-tool-names.js';
+import { captureModelResponse, captureProviderContent } from '../observability/contentCapture.js';
+import { observeApiResponse, observeFirstToken } from '../observability/logging.js';
 import { streamText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError, providerMessageIdentity } from './provider-continuation.js';
 import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
@@ -9,19 +12,19 @@ export function createAiSdkStreamingModelPort(options: {
   model: Parameters<typeof streamText>[0]['model'];
   systemPrompt: string;
   tools: Record<string, any>;
+  /** Actual successful response usage and the normalized messages it saw. */
+  onUsage?: (usage: unknown, messages: readonly ModelMessage[]) => void;
   onText?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
 }): AgentModelPort<ModelMessage> {
-  const definitions = Object.fromEntries(Object.entries(options.tools).map(([name, tool]) => {
-    const { execute: _execute, ...definition } = tool;
-    return [name, definition];
-  }));
+  const { definitions, hostName, validateModelCall } = modelToolDefinitions(options.tools);
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
-      const requestMessages = providerMessages(options.model, messages);
+      const requestMessages = projectModelToolNames(providerMessages(options.model, messages));
       return withProviderRetry(async markContentStarted => {
       let responseId: string | undefined;
-      let reportedUsage: { inputTokens?: number; outputTokens?: number } | undefined;
+      let reportedUsage: Parameters<typeof observeApiResponse>[0]['usage'];
+      let finishReason: Awaited<ReturnType<typeof streamText>['finishReason']> | undefined;
       const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean; metadata?: { signature?: string; redactedData?: string } }>();
       const anthropic = isNativeAnthropic(options.model);
       const rememberMetadata = (id: string, metadata: unknown) => {
@@ -43,8 +46,10 @@ export function createAiSdkStreamingModelPort(options: {
         const block = blocks.get(k);
         if (!block || block.ended) throw new Error('Provider content delta outside an open block');
         // Tool arguments are parsed by the SDK, not independently reconstructed here.
+        if (value.length > 0) observeFirstToken();
+        // Capture the decoded response once at settlement rather than every token.
         if (kind !== 'tool-input') block.text += value;
-        emit({ type: 'block-delta', id: k, kind, ...(kind === 'text' && { text: value }) });
+        emit({ type: 'block-delta', id: k, kind, length: value.length, ...(kind === 'text' && { text: value }) });
         if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }
       };
       const stop = (kind: ContentBlockKind, id: string) => {
@@ -66,7 +71,7 @@ export function createAiSdkStreamingModelPort(options: {
         // Keep definitions for historical tool results and response validation;
         // activeTools narrows only the current provider request. [] means none.
         activeTools: policy?.skillToolScopes.some(scope => scope !== null)
-          ? Object.keys(definitions).filter(name => skillScopesAllowTool(name, policy.skillToolScopes))
+          ? Object.keys(definitions).filter(name => skillScopesAllowTool(hostName(name), policy.skillToolScopes))
           : undefined,
         abortSignal: signal,
         maxRetries: 0,
@@ -75,6 +80,8 @@ export function createAiSdkStreamingModelPort(options: {
       });
       // Drain the provider stream before reading its final tool calls.
       let calls: Awaited<typeof result.toolCalls>;
+      let capturedResponse = false;
+      const visibleText = () => [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
       try {
         for await (const part of result.fullStream) {
           signal?.throwIfAborted();
@@ -98,17 +105,27 @@ export function createAiSdkStreamingModelPort(options: {
         signal?.throwIfAborted();
         if (failure !== undefined) throw modelStreamError(failure);
         calls = await result.toolCalls;
-        assertModelResponseComplete(await result.finishReason, calls.length);
+        finishReason = await result.finishReason;
+        captureModelResponse(visibleText(), calls);
+        capturedResponse = true;
+        observeApiResponse({ usage: reportedUsage, finishReason, toolCount: calls.length });
+        assertModelResponseComplete(finishReason, calls.length);
         if ([...blocks.values()].some(block => !block.ended)) throw new Error('Model response incomplete: unfinished content block');
       } catch (error) {
+        // An interrupted stream must not masquerade as a complete response.
+        // Do not serialize the provider error or hidden reasoning.
+        captureProviderContent('response.incomplete', { text: capturedResponse ? undefined : visibleText(), aggregatedResponseCaptured: capturedResponse });
         signal?.throwIfAborted();
         if (failure !== undefined) throw modelStreamError(failure);
         throw error;
       }
-      const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
+      const text = visibleText();
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       recordAgentUsage(reportedUsage);
-      emit({ type: 'request-end' });
+      if (!policy?.skillToolScopes.some(scope => scope !== null))
+        options.onUsage?.(reportedUsage, requestMessages);
+      observeApiResponse({ usage: reportedUsage, finishReason, textLength: text.length, thinkingLength: reasoning.length, toolCount: calls.length });
+      emit({ type: 'request-end', ...(typeof reportedUsage?.outputTokens === 'number' && { outputTokens: reportedUsage.outputTokens }) });
       const continuation = {
         ...providerMessageIdentity(responseId),
         ...(deepseek && reasoning ? { deepseekReasoning: reasoning } : {}),
@@ -118,15 +135,16 @@ export function createAiSdkStreamingModelPort(options: {
         }))),
       };
       if (calls.length) {
+        for (const call of calls) validateModelCall(call.toolName, call.input);
         return {
           kind: 'tools',
           ...continuation,
           text,
-          calls: calls.map(call => ({ id: call.toolCallId, name: call.toolName, input: call.input })),
+          calls: calls.map(call => ({ id: call.toolCallId, name: hostName(call.toolName), input: hostName(call.toolName) === 'file_read' ? hostModelToolInput(call.toolName, call.input) : call.input })),
         };
       }
       return { kind: 'complete', text, ...continuation };
-      }, canRetryInitialRequest(messages), signal);
+      }, canRetryInitialRequest(messages), signal, { messageCount: requestMessages.length, streaming: true });
     },
   };
 }

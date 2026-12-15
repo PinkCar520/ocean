@@ -105,6 +105,8 @@ export function mcpUserHome(scope: MCPToolScope, root?: string): string {
 @Injectable()
 export class MCPClientPool implements OnModuleDestroy {
   private readonly logger = new Logger(MCPClientPool.name);
+  private destroyed = false;
+  private readonly retiring = new Set<Promise<void>>();
   private readonly inlineSessions = new Map<string, InlineSessionEntry>();
   private readonly scopes = new Map<string, { manager: MCPClientManager; ready: Promise<void>; lastUsed: number; envVersion: string }>();
 
@@ -115,6 +117,20 @@ export class MCPClientPool implements OnModuleDestroy {
     private readonly rpcGateway: RpcGateway,
     @Optional() private readonly oauth?: MCPOAuthService,
   ) {}
+
+  private assertActive(): void {
+    if (this.destroyed) throw new Error('MCP pool is shutting down');
+  }
+
+  private retire(entry: { ready: Promise<void>; manager: MCPClientManager }): Promise<void> {
+    const cleanup = (async () => {
+      try { await entry.ready; } catch { /* initialization failure already surfaced */ }
+      await entry.manager.dispose();
+    })();
+    this.retiring.add(cleanup);
+    void cleanup.then(() => this.retiring.delete(cleanup), () => this.retiring.delete(cleanup));
+    return cleanup;
+  }
 
   protected createManager(): MCPClientManager {
     return new MCPClientManager(this.configService, this.moduleRef, this.rpcGateway);
@@ -139,6 +155,8 @@ export class MCPClientPool implements OnModuleDestroy {
     if (session.firstUse) {
       if (entry || this.inlineSessions.size >= 64) throw new Error('Inline MCP session capacity or identity conflict');
       if (!await session.renew()) throw new Error('Inline MCP ownership lost');
+      this.assertActive();
+      if (this.inlineSessions.has(key) || this.inlineSessions.size >= 64) throw new Error('Inline MCP session capacity or identity conflict');
       scope.signal?.throwIfAborted();
       const manager = this.createManager();
       const controller = new AbortController();
@@ -190,6 +208,7 @@ export class MCPClientPool implements OnModuleDestroy {
    * delivery can reestablish its approved config, but cannot replay a tool
    * invocation whose durable claim has an unknown outcome. */
   private async withServer<T>(scope: MCPToolScope, server: string, operation: (manager: MCPClientManager) => Promise<T>): Promise<T> {
+    this.assertActive();
     if (!scope.inlineServer) return operation(await this.managerFor(scope));
     mcpScopeKey(scope);
     if (scope.inlineServer.id !== server) throw new Error('Inline MCP target mismatch');
@@ -247,10 +266,12 @@ export class MCPClientPool implements OnModuleDestroy {
   }
 
   private async managerFor(scope: MCPToolScope): Promise<MCPClientManager> {
+    this.assertActive();
     const key = mcpScopeKey(scope);
     const userHome = mcpUserHome(scope);
     // Read before cache reuse so atomic replacement/removal revokes old credentials.
     const env = await readMCPUserEnv(userHome);
+    this.assertActive();
     const envVersion = createHash('sha256').update(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
     let entry = this.scopes.get(key);
     let retired: typeof entry;
@@ -265,10 +286,7 @@ export class MCPClientPool implements OnModuleDestroy {
         const oldest = [...this.scopes.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
         if (oldest) {
           this.scopes.delete(oldest[0]);
-          void (async () => {
-            try { await oldest[1].ready; } catch { /* init failure already surfaced */ }
-            await oldest[1].manager.dispose();
-          })();
+          void this.retire(oldest[1]).catch(() => this.logger.warn('MCP scope disposal failed'));
         }
       }
       const manager = this.createManager();
@@ -280,8 +298,7 @@ export class MCPClientPool implements OnModuleDestroy {
         lastUsed: Date.now(),
         ready: Promise.resolve().then(async () => {
           if (retired) {
-            try { await retired.ready; } catch { /* the original caller saw initialization failure */ }
-            await retired.manager.dispose();
+            await this.retire(retired);
           }
           const config = this.configLoader.loadConfig(scope.workspacePath, {
             userHome,
@@ -300,12 +317,17 @@ export class MCPClientPool implements OnModuleDestroy {
       entry = created;
       this.scopes.set(key, created);
       created.ready.catch((error) => {
-        if (this.scopes.get(key) === created) this.scopes.delete(key);
+        if (this.scopes.get(key) === created) {
+          this.scopes.delete(key);
+          void this.retire(created).catch(() => this.logger.warn('MCP scope disposal failed'));
+        }
         this.logger.warn(`MCP scope initialization failed: ${error instanceof Error ? error.message : 'unknown error'}`);
       });
     }
     entry.lastUsed = Date.now();
     await entry.ready;
+    this.assertActive();
+    if (this.scopes.get(key) !== entry) throw new Error('MCP scope was retired during initialization');
     return entry.manager;
   }
 
@@ -314,13 +336,12 @@ export class MCPClientPool implements OnModuleDestroy {
     await Promise.allSettled([...this.inlineSessions.entries()].map(([key, entry]) => this.closeInline(key, entry)));
     const entries = [...this.scopes.values()];
     this.scopes.clear();
-    await Promise.allSettled(entries.map(async (entry) => {
-      try { await entry.ready; } catch { /* initialization failure already surfaced to its caller */ }
-      await entry.manager.dispose();
-    }));
+    await Promise.allSettled(entries.map(entry => this.retire(entry)));
+    await Promise.allSettled([...this.retiring]);
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.destroyed = true;
     await this.invalidateAll();
   }
 }

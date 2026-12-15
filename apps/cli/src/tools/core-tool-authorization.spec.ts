@@ -40,3 +40,21 @@ describe('CLI shared Tool Runtime policy adapter', () => {
  });
 
 });
+
+it('uses the host-bound Bash permission engine at the actual authorization entry point',async()=>{
+ const policy={evaluateDecision:()=>{throw new Error('legacy fallback must not run');},getPolicyVersion:()=> 'v1'} as unknown as PermissionPolicy;
+ const input={command:'pwd'};
+ const context={runId:'r',invocationId:'c',toolName:'bash',input};
+ for(const decision of ['allow','ask','deny'] as const){
+   let evaluated=0;
+   const authorization=createCliToolAuthorization(policy,undefined,{bash:{
+     evaluateBashPermission:async candidate=>{expect(candidate).toBe(input);evaluated++;return decision;},
+   }});
+   expect(await authorization.evaluate(context)).toBe(decision);
+   expect(evaluated).toBe(1);
+ }
+ const authorization=createCliToolAuthorization(policy,undefined,{bash:{
+   evaluateBashPermission:async()=>{throw new Error('host unavailable');},
+ }});
+ expect(await authorization.evaluate(context)).toBe('deny');
+});

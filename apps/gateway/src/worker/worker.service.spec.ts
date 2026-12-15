@@ -151,6 +151,39 @@ describe('WorkerService', () => {
     }
   });
 
+  it('does not dispatch a later claimed job whose lease was lost while waiting', async () => {
+    const next = { ...job, id: 'outbox_2' };
+    const { worker, outbox, runner } = createWorker({ jobs: [job, next] });
+    outbox.renewLease.mockResolvedValue(false);
+    try {
+      worker.start();
+      await flush();
+      await flush();
+      expect(runner.execute).toHaveBeenCalledTimes(1);
+      expect(outbox.renewLease).toHaveBeenCalledWith(next.id, expect.any(String), 30_000, next.attempts);
+    } finally { worker.stop(); }
+  });
+
+  it('does not dispatch unstarted jobs after stop or overlap a restarted poll', async () => {
+    const next = { ...job, id: 'outbox_2' };
+    const { worker, outbox, runner } = createWorker({ jobs: [job, next] });
+    let release!: (value: unknown) => void;
+    runner.execute.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    try {
+      worker.start();
+      await flush();
+      expect(runner.execute).toHaveBeenCalledTimes(1);
+      worker.stop();
+      worker.start();
+      await flush();
+      expect(outbox.claimRunRequests).toHaveBeenCalledTimes(1);
+      worker.stop();
+      release({ jobId: job.id, runId: job.payload.runId, status: 'succeeded' });
+      await flush();
+      expect(runner.execute).toHaveBeenCalledTimes(1);
+    } finally { worker.stop(); }
+  });
+
   it('claims, executes and acknowledges a run job', async () => {
     const { worker, outbox, runner } = createWorker();
 
@@ -168,6 +201,7 @@ describe('WorkerService', () => {
     expect(outbox.markProcessed).toHaveBeenCalledWith(
       'outbox_1',
       expect.stringContaining('worker-'),
+      job.attempts,
     );
     expect(outbox.markFailed).not.toHaveBeenCalled();
   });
@@ -193,6 +227,7 @@ describe('WorkerService', () => {
       expect.stringContaining('worker-'),
       'db timeout',
       expect.any(Number),
+      job.attempts,
     );
     expect(outbox.markProcessed).not.toHaveBeenCalled();
   });
@@ -216,6 +251,7 @@ describe('WorkerService', () => {
     expect(outbox.markProcessed).toHaveBeenCalledWith(
       'outbox_1',
       expect.stringContaining('worker-'),
+      job.attempts,
     );
     expect(outbox.markFailed).not.toHaveBeenCalled();
   });
@@ -235,6 +271,7 @@ describe('WorkerService', () => {
       expect.stringContaining('worker-'),
       'connection reset',
       expect.any(Number),
+      job.attempts,
     );
   });
 

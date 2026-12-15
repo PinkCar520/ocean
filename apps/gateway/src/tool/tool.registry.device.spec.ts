@@ -12,8 +12,8 @@ it('registers device tools through the production dependency injection path', as
     { provide: DeviceRpcBroker, useValue: { request: jest.fn() } },
   ] }).compile();
   const registry = module.get(ToolRegistry);
-  expect(registry.get('local_notebook_read')?.inputSchema).toBeDefined();
-  expect(registry.get('local_notebook_edit')?.requiresApproval).toBe(true);
+  expect(registry.get('NotebookRead')?.inputSchema).toBeDefined();
+  expect(registry.get('NotebookEdit')?.requiresApproval).toBe(true);
   expect(registry.get('local_file_read')?.inputSchema).toBeDefined();
   for (const name of ['local_file_write', 'local_file_edit', 'local_file_patch']) {
     expect(registry.get(name)?.requiresApproval).toBe(true);

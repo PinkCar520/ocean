@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { join, posix, sep, resolve } from 'node:path';
 import ignore from 'ignore';
-import type { PermissionRuleOrigin } from '../permission-policy.js';
+import type { AutoPolicies, PermissionMode, PermissionRuleOrigin } from '../permission-policy.js';
 import { containsVulnerableUncPath } from '../shell/readOnlyValidation.js';
 
 export interface FilesystemPermissionContext {
@@ -535,7 +535,9 @@ export function internalResourceToolGrant(toolName: string, input: unknown): 'pr
  * grants. This reducer does not replace Host workspace/credential checks.
  */
 export interface FilesystemToolPermissionContext extends FilesystemPermissionContext {
-  mode: import('../permission-policy.js').PermissionMode;
+  mode: PermissionMode;
+  autoPolicies?: AutoPolicies;
+  planning?: boolean;
   pathsToCheck: readonly string[];
   evaluate: (candidate: string) => import('../permission-policy.js').PermissionDecision;
   /** Host proof of the actual working-root boundary. */
@@ -562,8 +564,9 @@ export type FilesystemToolPermissionResult = {
  * user choice before changing session state.
  */
 export type FilesystemPermissionSuggestion =
-  | { type: 'setMode'; mode: 'acceptEdits'; destination: 'session' }
+  | { type: 'setAutoPolicy'; policy: 'acceptEdits'; enabled: true; destination: 'session' }
   | { type: 'addRules'; rules: readonly { toolName: 'Read'; ruleContent: string }[]; behavior: 'allow'; destination: 'session' }
+  | { type: 'addRules'; rules: readonly { toolName: 'Bash'; ruleContent: string }[]; behavior: 'allow'; destination: 'localSettings' }
   | { type: 'addDirectories'; directories: readonly string[]; destination: 'session' };
 
 export function createReadRuleSuggestion(dirPath: string): FilesystemPermissionSuggestion | undefined {
@@ -596,12 +599,15 @@ export function generateSuggestions(
   if (operation !== 'read' && !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
   const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)]);
   const dirs = [...new Set(context.pathsToCheck.map(candidate => context.targetIsDirectory ? candidate : path.dirname(candidate)))];
-  const shouldSuggestAcceptEdits = context.mode === 'default' || context.mode === 'plan';
+  // Suggest acceptEdits whenever it is not already on: Manual/planning, and
+  // Auto without the switch (the default) still asks for edits, so the
+  // suggestion is what lets an approved edit proceed without re-asking.
+  const shouldSuggestAcceptEdits = context.autoPolicies?.acceptEdits !== true;
   if (operation === 'read' && outside) {
     return dirs.map(createReadRuleSuggestion).filter((suggestion): suggestion is FilesystemPermissionSuggestion => suggestion !== undefined);
   }
   const updates: FilesystemPermissionSuggestion[] = shouldSuggestAcceptEdits
-    ? [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] : [];
+    ? [{ type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' }] : [];
   if (operation !== 'read' && outside) {
     // Do not propose a filesystem root or network share as a session root.
     if (dirs.some(dir => dir === path.parse(dir).root || hasSuspiciousWindowsPathPattern(dir))) return [];
@@ -612,6 +618,8 @@ export function generateSuggestions(
 
 function checkFilesystemToolPermission(context: FilesystemToolPermissionContext, operation: 'read' | 'write'): FilesystemToolPermissionResult {
   const { pathsToCheck, evaluate, mode } = context;
+  const dontAsk = mode === 'auto' && context.autoPolicies?.dontAsk === true;
+  const planning = context.planning === true;
   if (pathsToCheck.length < 2 || pathsToCheck.some(candidate => !path.isAbsolute(candidate))) {
     return { behavior: 'deny', reason: 'Missing Host-resolved filesystem path evidence.' };
   }
@@ -628,16 +636,17 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   const safety = operation === 'write' ? checkPathSafetyForAutoEdit(request, resolved, context) : { safe: true as const };
   if (suspicious || !safety.safe) {
     return {
-      behavior: mode === 'dontAsk' ? 'deny' : 'ask',
+      behavior: dontAsk ? 'deny' : 'ask',
       reason: !safety.safe ? safety.message : 'Suspicious filesystem path requires manual verification.',
       requiresResolvedApproval: request !== resolved[0], requiresWorkingDirectory: context.outsideWorkingDirectory,
     };
   }
   // Reference internal Read/Edit carve-out. Keep Ocean's explicit
   // restrictions, credential checks and sensitive-path safety ahead of the
-  // exemption; managed-only, dontAsk and plan writes remain restrictive.
-  if (context.internalResources?.length && mode !== 'dontAsk' &&
-      !(operation === 'write' && mode === 'plan') &&
+  // exemption; managed-only, the Auto non-interactive policy and planning
+  // writes remain restrictive.
+  if (context.internalResources?.length && !dontAsk &&
+      !(operation === 'write' && planning) &&
       !decisions.some(result => result.managedRulesOnly)) {
     const internal = operation === 'read'
       ? checkReadableInternalPath(pathsToCheck, context.internalResources)
@@ -648,7 +657,7 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   if (outside) {
     if (operation === 'read' && context.explicitReadAllowed) return { behavior: 'allow', reason: 'Read or Edit rule authorizes the resolved target.' };
     if (operation === 'write' && context.explicitEditAllowed) return { behavior: 'allow', reason: 'Explicit Edit rule authorizes the resolved target.' };
-    if (mode === 'dontAsk' || decisions.some(result => result.managedRulesOnly)) return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
+    if (dontAsk || decisions.some(result => result.managedRulesOnly)) return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
     return {
       behavior: 'ask', reason: 'Path is outside allowed working directories.',
       requiresWorkingDirectory: true, requiresResolvedApproval: request !== resolved[0],

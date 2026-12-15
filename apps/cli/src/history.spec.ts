@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { PromptHistory } from './history.js';
 import { searchPrompts } from './hooks/useHistorySearch.js';
-import { verticalOffset } from './ui/message-input.js';
+import { verticalOffset } from './ui/composer/MessageInput.js';
 
 describe('prompt history', () => {
   it('persists independent user/project histories and prioritizes the current session', () => {

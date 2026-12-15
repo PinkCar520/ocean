@@ -53,18 +53,18 @@ describe('Run device RPC bridge', () => {
     const { created, rpc, broker, dispatcher } = setup();
     rpc.sendToHost.mockResolvedValue({ kind: 'notebook', parts: [{ type: 'text', text: 'hello' }] });
     const ctx = { runId: 'r-a', userId: 'db-a', toolCallId: 'call-a' };
-    const pending = broker.request('notebook_read', { path: 'n.ipynb' }, ctx);
+    const pending = broker.request('NotebookRead', { path: 'n.ipynb' }, ctx);
     await created;
     await dispatcher.poll();
     expect(await pending).toMatchObject({ kind: 'notebook' });
-    expect(rpc.sendToHost).toHaveBeenCalledWith(workspaceSnapshot.hostId, 'notebook_read', {
+    expect(rpc.sendToHost).toHaveBeenCalledWith(workspaceSnapshot.hostId, 'NotebookRead', {
       path: 'n.ipynb',
       sessionId: 's-a',
       workspaceSnapshot,
     });
-    expect(await broker.request('notebook_read', { path: 'n.ipynb' }, ctx)).toMatchObject({ kind: 'notebook' });
+    expect(await broker.request('NotebookRead', { path: 'n.ipynb' }, ctx)).toMatchObject({ kind: 'notebook' });
     expect(rpc.sendToHost).toHaveBeenCalledTimes(1);
-    await expect(broker.request('notebook_read', { path: 'other.ipynb' }, ctx)).rejects.toThrow('identity conflicts');
+    await expect(broker.request('NotebookRead', { path: 'other.ipynb' }, ctx)).rejects.toThrow('identity conflicts');
   });
 
   it('dispatches a validated local file read with its range and owned session', async () => {
@@ -99,20 +99,20 @@ describe('Run device RPC bridge', () => {
     const { created, rows, rpc, broker, dispatcher } = setup();
     rpc.sendToHost.mockRejectedValue(new Error('connection lost'));
     const ctx = { runId: 'r-a', userId: 'db-a', toolCallId: 'call-b' };
-    const pending = broker.request('notebook_edit', { path: 'n.ipynb', mode: 'delete', cell_id: 'a' }, ctx);
+    const pending = broker.request('NotebookEdit', { path: 'n.ipynb', mode: 'delete', cell_id: 'a' }, ctx);
     await created;
     await dispatcher.poll();
     await expect(pending).rejects.toThrow('result is unknown');
     expect([...rows.values()][0].status).toBe('uncertain');
     await dispatcher.poll();
-    await expect(broker.request('notebook_edit', { path: 'n.ipynb', mode: 'delete', cell_id: 'a' }, ctx)).rejects.toThrow('result is unknown');
+    await expect(broker.request('NotebookEdit', { path: 'n.ipynb', mode: 'delete', cell_id: 'a' }, ctx)).rejects.toThrow('result is unknown');
     expect(rpc.sendToHost).toHaveBeenCalledTimes(1);
   });
 
   it('cancels pending requests and preserves uncertainty after dispatch', async () => {
     const queued = setup();
     const ctx = { runId: 'r-a', userId: 'db-a', toolCallId: 'cancelled' };
-    const pending = queued.broker.request('notebook_read', { path: 'n.ipynb' }, ctx);
+    const pending = queued.broker.request('NotebookRead', { path: 'n.ipynb' }, ctx);
     await queued.created;
     queued.prisma.agentRun.findUnique.mockResolvedValue({ status: 'cancelled' });
     await expect(pending).rejects.toThrow('Run cancelled');
@@ -125,7 +125,7 @@ describe('Run device RPC bridge', () => {
     let dispatched!: () => void;
     const started = new Promise<void>(resolve => { dispatched = resolve; });
     active.rpc.sendToHost.mockImplementation(() => { dispatched(); return new Promise(resolve => { finish = resolve; }); });
-    const write = active.broker.request('notebook_edit', { path: 'n.ipynb', mode: 'delete', cell_id: 'a' }, { ...ctx, toolCallId: 'in-flight' });
+    const write = active.broker.request('NotebookEdit', { path: 'n.ipynb', mode: 'delete', cell_id: 'a' }, { ...ctx, toolCallId: 'in-flight' });
     await active.created;
     const delivery = active.dispatcher.poll();
     await started;
@@ -140,7 +140,7 @@ describe('Run device RPC bridge', () => {
     const { prisma, broker } = setup();
     prisma.session.findFirst.mockResolvedValue(null);
     const tools = createDeviceTools(broker);
-    expect(tools.find(tool => tool.name === 'local_notebook_edit')?.requiresApproval).toBe(true);
+    expect(tools.find(tool => tool.name === 'NotebookEdit')?.requiresApproval).toBe(true);
     await expect(tools[0].execute({ path: 'n.ipynb' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'c' })).rejects.toThrow('ownership');
     await expect(tools[1].execute({ path: 'n.ipynb', mode: 'insert', new_source: 'x' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'c' })).rejects.toThrow('cell_type');
     expect(prisma.outboxEvent.upsert).not.toHaveBeenCalled();
@@ -172,7 +172,7 @@ describe('Run device RPC bridge', () => {
 
   it('does not dispatch an expired request after a worker restart', async () => {
     const { created, rows, rpc, broker, dispatcher } = setup();
-    const pending = broker.request('notebook_read', { path: 'n.ipynb' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'expired' });
+    const pending = broker.request('NotebookRead', { path: 'n.ipynb' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'expired' });
     await created;
     [...rows.values()][0].payload.expiresAt = '2000-01-01T00:00:00.000Z';
     await dispatcher.poll();

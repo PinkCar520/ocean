@@ -32,7 +32,7 @@ export function formatTaskPlan(plan?: TaskPlanSnapshot): string {
     failed: '✗',
   };
   return [
-    `Plan mode: ${plan.mode} · revision ${plan.revision}`,
+    `${plan.mode === 'plan' ? 'Plan mode: plan' : 'Task list'} · revision ${plan.revision}`,
     ...plan.tasks.map((task) => `${statusIcon[task.status]} ${task.id}. ${task.subject}${task.owner ? ` [${task.owner}]` : ''}${task.blockedBy?.length ? ` ← ${task.blockedBy.join(', ')}` : ''}`),
   ].join('\n');
 }
@@ -51,10 +51,10 @@ export class SessionTaskManager {
     this.plan = clonePlan(snapshot ?? { revision: 0, mode: 'auto', tasks: [] });
   }
 
-  start(subjects: string[]): TaskPlanSnapshot {
+  start(subjects: string[], mode: WorkMode = 'plan'): TaskPlanSnapshot {
     this.plan = {
       revision: this.plan.revision + 1,
-      mode: 'plan',
+      mode,
       tasks: subjects.map((subject, index) => ({ id: String(index + 1), subject, status: 'todo' })),
     };
     return this.snapshot();

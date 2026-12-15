@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { SkillOrchestrator } from './skill.orchestrator';
 import { SkillLoader } from './skill.loader';
-import { PermissionService } from './permission.service';
 import { MCPModule } from '../mcp/mcp.module';
 import { RpcModule } from '../chat/rpc.module';
 import { SessionModule } from '../session/session.module';
@@ -47,7 +46,6 @@ import { SkillResolver } from '../runtime/skill.resolver';
   providers: [
     SkillLoader,
     SkillOrchestrator,
-    PermissionService,
     InteractiveManager,
     // Agent Runtime 拆分（第 2 项）：六个独立职责模块，Orchestrator 委托
     ModelRegistry,
@@ -60,7 +58,7 @@ import { SkillResolver } from '../runtime/skill.resolver';
   exports: [
     SkillLoader,
     SkillOrchestrator,
-    PermissionService,
+    PermissionModule,
     ModelRegistry,
     PromptComposer,
     ContextAssembler,

@@ -97,7 +97,7 @@ export async function runDaemon(options: DaemonOptions) {
 
       // Device RPC has no local approval handler: ask must fail closed.
       const aliases: Record<string, string> = {
-        notebook_read: 'file_read', read_file: 'file_read', ls: 'glob',
+        read_file: 'file_read', ls: 'glob',
         local_file_edit: 'file_edit', git_status: 'local_git', git_add: 'local_git',
         git_commit: 'local_git', git_push: 'local_git',
       };
@@ -123,15 +123,15 @@ export async function runDaemon(options: DaemonOptions) {
 
       // 2. Dispatch to New Atomic Tools or Legacy Switch
       switch (data.method) {
-        case 'notebook_read':
-        case 'notebook_edit':
+        case 'NotebookRead':
+        case 'NotebookEdit':
         case 'file_read':
         case 'file_write':
         case 'file_edit':
         case 'lsp':
         case 'file_patch':
           result = await notebookRpc(data.method, data.params || {}, effectiveUserId, data.id);
-          uiHint = ['notebook_edit', 'file_write', 'file_edit', 'file_patch'].includes(data.method) ? 'diff' : 'code';
+          uiHint = ['NotebookEdit', 'file_write', 'file_edit', 'file_patch'].includes(data.method) ? 'diff' : 'code';
           break;
 
         case 'create_local_project':

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { permissionRuleValueFromString, permissionRuleValueToString } from './permissionRuleParser.js';
+import { permissionRuleValueFromString, permissionRuleValueToString } from '@ocean/core';
 it('round trips scoped rules and never turns malformed input into a wider grant', () => {
   const value = { toolName: 'Bash', ruleContent: 'echo "(x)" \\path' };
   expect(permissionRuleValueFromString(permissionRuleValueToString(value))).toEqual(value);

@@ -149,7 +149,7 @@ export function createPromptHookEvaluator(getModel: () => LanguageModel) {
 
 
 export type SessionStartSource = 'startup' | 'resume' | 'clear';
-export type SessionEndReason = 'clear' | 'logout' | 'prompt_input_exit' | 'other';
+export type SessionEndReason = 'clear' | 'logout' | 'prompt_input_exit' | 'resume' | 'other';
 
 /** Session boundaries are observational; failure must not undo a committed
  * session transition or prevent bounded host shutdown. Reload trusted config
@@ -179,7 +179,7 @@ export function createSessionLifecycle() {
   return {
     async open(id: string, source: SessionStartSource, load: () => Pick<LifecycleHooks, 'run'>) {
       if (active?.id === id) { active.load = load; return; }
-      await close('other');
+      await close(source === 'resume' ? 'resume' : 'other');
       active = { id, load };
       await runSessionLifecycle(load, 'SessionStart', { session_id: id, source });
     },

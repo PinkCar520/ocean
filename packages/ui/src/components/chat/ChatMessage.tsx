@@ -1,7 +1,7 @@
 import React from 'react';
 import { 
   Sparkles, RotateCcw, Check, Copy, Pencil, ThumbsUp, ThumbsDown, FileText, Square,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, Volume2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -36,6 +36,8 @@ import { useInstalledSkills } from '../../lib/useInstalledSkills';
 
 interface ChatMessageProps {
   client?: typeof api;
+  speakingId?: string | null;
+  onToggleSpeech?: (message: any) => void;
   message: any;
   idx: number;
   isLast: boolean;
@@ -68,6 +70,8 @@ interface ChatMessageProps {
 
 export const ChatMessage = React.memo(({
   client = api,
+  speakingId,
+  onToggleSpeech,
   message: m,
   idx,
   isLast,
@@ -366,8 +370,8 @@ export const ChatMessage = React.memo(({
       <div key="message-actions" className={cn(
         "flex items-center gap-3 mt-2 transition-opacity duration-300 w-full",
         isUser ? "px-5 flex-row-reverse" : "pr-12 flex-row",
-        isAssistant && isLoading && isLast && "invisible",
-        !isLast && "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100"
+        isAssistant && isLoading && isLast && speakingId !== m.id && "invisible",
+        !isLast && speakingId !== m.id && "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100"
       )}>
         {isUser && m.createdAt && (
           <span className="ml-1 shrink-0 font-mono text-[10px] tracking-tighter text-muted-foreground/40">
@@ -382,6 +386,20 @@ export const ChatMessage = React.memo(({
                 <button onClick={() => copyToClipboard(m)} className="-ml-1.5 p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.copy')}>{copiedId === m.id ? <Check className="w-3.5 h-3.5 text-status-success" /> : <Copy className="w-3.5 h-3.5" />}</button>
               </TooltipTrigger>
               <TooltipContent side="bottom" variant="inverse">{copiedId === m.id ? t('common.copied') : t('common.copy')}</TooltipContent>
+            </Tooltip>
+          )}
+
+          {isAssistant && hasReplyText && (!isStreaming || speakingId === m.id) && onToggleSpeech && (
+            <Tooltip delayDuration={0}>
+              <TooltipTrigger asChild>
+                <button type="button" onClick={() => onToggleSpeech(m)}
+                  className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors"
+                  aria-pressed={speakingId === m.id}
+                  aria-label={speakingId === m.id ? t('chat.stop_read_aloud', 'Stop reading') : t('chat.read_aloud', 'Read aloud')}>
+                  {speakingId === m.id ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" variant="inverse">{speakingId === m.id ? t('chat.stop_read_aloud', 'Stop reading') : t('chat.read_aloud', 'Read aloud')}</TooltipContent>
             </Tooltip>
           )}
 

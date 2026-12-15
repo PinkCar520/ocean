@@ -13,7 +13,7 @@ const conversations: ConversationSummary[] = [{
 }]
 
 export function DesignContractFixture() {
-  const [mode, setMode] = React.useState('default')
+  const [mode, setMode] = React.useState('manual')
   const [selected, setSelected] = React.useState('')
   return <section aria-label="Design contract fixture" className="space-y-4">
     <div role="group" aria-label="Permission mode fixture" className="max-w-sm rounded-2xl border bg-card p-4">

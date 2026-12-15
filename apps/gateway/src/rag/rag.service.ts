@@ -1,35 +1,58 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { embed, embedMany, generateText } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { PIIService } from './pii.service';
+import { PERSISTED_EMBEDDING_DIMENSIONS, bindPersistedEmbeddingBatch, type BatchEmbeddingProviderPort } from '@ocean/core';
 import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 
 @Injectable()
 export class RAGService {
+  private readonly logger = new Logger(RAGService.name);
   constructor(
     @Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient,
     private readonly configService: ConfigService,
     private readonly piiService: PIIService,
   ) {}
 
-  private getEmbeddingModel() {
-    const baseURL =
-      this.configService.get<string>('RAG_EMBEDDING_API_BASE') ||
-      'https://dashscope.aliyuncs.com/compatible-mode/v1';
-    const apiKey =
-      this.configService.get<string>('RAG_EMBEDDING_API_KEY') ||
-      this.configService.get<string>('DASHSCOPE_API_KEY');
-    const model =
-      this.configService.get<string>('RAG_EMBEDDING_MODEL') ||
-      'text-embedding-v3';
-
-    return createOpenAI({
-      baseURL,
-      apiKey,
+  private getEmbeddingPort(): BatchEmbeddingProviderPort {
+    const defaultBase = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+    const baseURL = (this.configService.get<string>('RAG_EMBEDDING_API_BASE')?.trim() || defaultBase).replace(/\/+$/, '');
+    // Only the canonical DashScope endpoint may reuse its own provider key.
+    // A different endpoint must have a separately configured embedding key.
+    const apiKey = this.configService.get<string>('RAG_EMBEDDING_API_KEY')?.trim() ||
+      (baseURL === defaultBase ? this.configService.get<string>('DASHSCOPE_API_KEY')?.trim() : undefined);
+    // Do not silently change vector spaces for existing indexed data.
+    const model = this.configService.get<string>('RAG_EMBEDDING_MODEL')?.trim();
+    if (!model) throw new Error('RAG_EMBEDDING_MODEL must explicitly identify the index embedding model.');
+    if (model === 'text-embedding-v3') throw new Error('text-embedding-v3 does not support the persisted 1536-dimensional index. Configure a compatible model and reindex before switching.');
+    if (!apiKey) throw new Error('RAG embedding credentials are missing.');
+    const sdkModel = createOpenAI({
+      baseURL, apiKey,
+      fetch: (input, init) => globalThis.fetch(input, { ...init, redirect: 'error' }),
     }).embedding(model);
+    const options = {
+      model: sdkModel,
+      providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
+      maxRetries: 0,
+    };
+    return bindPersistedEmbeddingBatch(
+      async (value, abortSignal) => (await embed({ ...options, value, abortSignal })).embedding,
+      async (values, abortSignal) => (await embedMany({ ...options, values: [...values], abortSignal })).embeddings,
+    );
+  }
+
+  // Missing credentials or an explicitly incompatible model disable only the
+  // optional semantic enhancement. Never substitute an unknown vector space.
+  private optionalEmbeddingPort(): BatchEmbeddingProviderPort | undefined {
+    if (!this.configService.get<string>('RAG_EMBEDDING_MODEL')?.trim()) return undefined;
+    try { return this.getEmbeddingPort(); }
+    catch {
+      this.logger.warn('RAG embedding configuration unavailable; using text retrieval.');
+      return undefined;
+    }
   }
 
   private getChatModel() {
@@ -105,10 +128,7 @@ export class RAGService {
     if (!doc) throw new Error('Document record not found');
 
     const title = doc.title;
-    const embeddingKey =
-      this.configService.get<string>('RAG_EMBEDDING_API_KEY') ||
-      this.configService.get<string>('DASHSCOPE_API_KEY');
-    if (!embeddingKey) throw new Error('API Key is missing.');
+    const embeddingPort = this.optionalEmbeddingPort();
 
     const content = this.piiService.mask(rawContent);
     const chunkSize = 800;
@@ -119,13 +139,19 @@ export class RAGService {
 
     const contextualChunks: string[] = [];
     const llmBatchSize = 5;
-    for (let i = 0; i < chunks.length; i += llmBatchSize) {
+    // Plain indexing never invokes any cloud model. Contextual descriptions
+    // remain an enhancement only when both providers are configured.
+    if (!embeddingPort || !this.configService.get<string>('DASHSCOPE_API_KEY')?.trim()) {
+      contextualChunks.push(...chunks);
+    } else for (let i = 0; i < chunks.length; i += llmBatchSize) {
       const batch = chunks.slice(i, i + llmBatchSize);
       const batchResults = await Promise.all(
         batch.map(async (chunk) => {
           try {
             const { text: contextDescription } = await generateText({
               model: this.getChatModel(),
+              abortSignal: AbortSignal.timeout(15_000),
+              maxRetries: 0,
               system: `你是一个文档解析助手。请用 100 字以内的中文，为提供的文档片段写一个简短的“背景描述”。`,
               prompt: `整篇文档标题: ${title}\n\n当前分块内容:\n${chunk}\n\n请为这个分块提供背景描述：`,
             });
@@ -139,22 +165,29 @@ export class RAGService {
     }
 
     const embeddingBatchSize = 10;
-    const allEmbeddings: any[] = [];
-    for (let i = 0; i < contextualChunks.length; i += embeddingBatchSize) {
-      const batch = contextualChunks.slice(i, i + embeddingBatchSize);
-      const { embeddings } = await embedMany({
-        model: this.getEmbeddingModel(),
-        values: batch,
-      });
-      allEmbeddings.push(...embeddings);
+    let allEmbeddings: number[][] | undefined;
+    if (embeddingPort) {
+      try {
+        const vectors: number[][] = [];
+        for (let i = 0; i < contextualChunks.length; i += embeddingBatchSize) {
+          const batch = contextualChunks.slice(i, i + embeddingBatchSize);
+          vectors.push(...await embeddingPort.embedMany(batch, AbortSignal.timeout(30_000)));
+        }
+        allEmbeddings = vectors;
+      } catch {
+        // Never persist a partly valid batch or fabricate a vector. Keep the
+        // source text searchable even when the optional provider is down.
+        this.logger.warn('RAG embedding unavailable; indexing source text only.');
+        contextualChunks.splice(0, contextualChunks.length, ...chunks);
+      }
     }
 
     // Because 'embedding' is Unsupported("vector(1536)") in Prisma, it cannot be written using createMany.
     // We must use raw SQL to insert the native pgvector data.
     for (let i = 0; i < contextualChunks.length; i++) {
       const content = contextualChunks[i];
-      const embeddingArray = allEmbeddings[i];
-      const vectorStr = `[${embeddingArray.join(',')}]`;
+      const embeddingArray = allEmbeddings?.[i];
+      const vectorStr = embeddingArray ? `[${embeddingArray.join(',')}]` : null;
 
       await this.prisma.$executeRawUnsafe(
         `INSERT INTO document_chunks (id, "documentId", content, index, embedding) VALUES ($1, $2, $3, $4, $5::vector)`,
@@ -185,44 +218,67 @@ export class RAGService {
     return doc.id;
   }
 
-  async searchSimilarity(query: string, limit: number = 5) {
-    const { embedding } = await embed({
-      model: this.getEmbeddingModel(),
-      value: query,
-    });
-    const vectorStr = `[${embedding.join(',')}]`;
+  async searchSimilarity(query: string, limit: number = 5, userId?: string) {
+    const text = query.trim();
+    // Retrieval must not discover another user's documents simply because an
+    // embedding credential is missing. Match the upload/list owner identifier.
+    if (!text || !userId?.trim() || userId === 'system') return [];
+    const count = Number.isFinite(limit) ? Math.max(1, Math.min(50, Math.trunc(limit))) : 5;
+    const port = this.optionalEmbeddingPort();
+    let vectorStr: string | undefined;
+    if (port) {
+      try {
+        const embedding = await port.embed(text, AbortSignal.timeout(30_000));
+        vectorStr = `[${embedding.join(',')}]`;
+      } catch {
+        this.logger.warn('RAG embedding unavailable; using text retrieval.');
+      }
+    }
+    if (!vectorStr) {
+      // Older chunks can have NULL tsv. Compute a simple tsvector without
+      // rewriting existing rows; literal matching also supports CJK substrings.
+      return this.prisma.$queryRawUnsafe<any[]>(
+        `
+        SELECT dc.id, dc."documentId", dc.content, d.title,
+          ts_rank_cd(COALESCE(dc.tsv, to_tsvector('simple', dc.content)), websearch_to_tsquery('simple', $1))
+          + CASE WHEN strpos(lower(dc.content), lower($1)) > 0 THEN 1 ELSE 0 END AS rrf_score
+        FROM document_chunks dc JOIN documents d ON dc."documentId" = d.id
+        WHERE d."userId" = $3 AND d."spaceId" = 'work' AND d.status = 'indexed'
+          AND (COALESCE(dc.tsv, to_tsvector('simple', dc.content)) @@ websearch_to_tsquery('simple', $1)
+               OR strpos(lower(dc.content), lower($1)) > 0)
+        ORDER BY rrf_score DESC, dc.id LIMIT $2
+        `, text, count, userId,
+      );
+    }
 
-    const results: any[] = await this.prisma.$queryRawUnsafe(
+    return this.prisma.$queryRawUnsafe<any[]>(
       `
-      WITH vector_search AS (
-        SELECT id, (embedding <=> $1::vector) as distance,
-        ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector) as rank
-        FROM document_chunks
-        WHERE embedding IS NOT NULL
-        ORDER BY (embedding <=> $1::vector) ASC LIMIT 50
-      ),
-      text_search AS (
-        SELECT id, ts_rank_cd(tsv, websearch_to_tsquery('simple', $2)) as score,
-        ROW_NUMBER() OVER (ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('simple', $2)) DESC) as rank
-        FROM document_chunks
-        WHERE tsv @@ websearch_to_tsquery('simple', $2)
-        ORDER BY score DESC LIMIT 50
+      WITH eligible AS (
+        SELECT dc.id, dc."documentId", dc.content, dc.embedding, dc.tsv, d.title
+        FROM document_chunks dc JOIN documents d ON dc."documentId" = d.id
+        WHERE d."userId" = $4 AND d."spaceId" = 'work' AND d.status = 'indexed'
+      ), vector_search AS (
+        SELECT id, ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector, id) AS rank
+        FROM eligible WHERE embedding IS NOT NULL
+        ORDER BY embedding <=> $1::vector, id LIMIT 50
+      ), text_search AS (
+        SELECT id, ROW_NUMBER() OVER (ORDER BY
+          ts_rank_cd(COALESCE(tsv, to_tsvector('simple', content)), websearch_to_tsquery('simple', $2))
+          + CASE WHEN strpos(lower(content), lower($2)) > 0 THEN 1 ELSE 0 END DESC, id) AS rank
+        FROM eligible
+        WHERE COALESCE(tsv, to_tsvector('simple', content)) @@ websearch_to_tsquery('simple', $2)
+          OR strpos(lower(content), lower($2)) > 0
+        ORDER BY rank LIMIT 50
       )
-      SELECT dc.id, dc."documentId", dc.content, d.title,
-      COALESCE(1.0 / (60 + vs.rank), 0.0) + COALESCE(1.0 / (60 + ts.rank), 0.0) as rrf_score
-      FROM document_chunks dc
-      JOIN documents d ON dc."documentId" = d.id
+      SELECT dc.id, dc."documentId", dc.content, dc.title,
+        COALESCE(1.0 / (60 + vs.rank), 0.0) + COALESCE(1.0 / (60 + ts.rank), 0.0) AS rrf_score
+      FROM eligible dc
       LEFT JOIN vector_search vs ON dc.id = vs.id
       LEFT JOIN text_search ts ON dc.id = ts.id
       WHERE vs.id IS NOT NULL OR ts.id IS NOT NULL
-      ORDER BY rrf_score DESC LIMIT $3
-    `,
-      vectorStr,
-      query,
-      limit,
+      ORDER BY rrf_score DESC, dc.id LIMIT $3
+      `, vectorStr, text, count, userId,
     );
-
-    return results;
   }
 
   async getDocuments(projectId?: string, userId?: string) {

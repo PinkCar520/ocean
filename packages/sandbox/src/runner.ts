@@ -1,0 +1,95 @@
+import { execFile, type ChildProcess } from 'node:child_process';
+import { access, lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { SandboxConfig } from './config.js';
+import { getSandboxPlatform, getSandboxUnavailableReason } from './platform.js';
+
+const inside = (root: string, target: string) => {
+  const rel = path.relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+};
+
+/** Resolve the native Linux sandbox helper. It ships with this package
+ * (dist/native/ocean-sandbox-helper, compiled from
+ * native/ocean-sandbox-helper.c at build time); OCEAN_SANDBOX_HELPER
+ * may point at an explicit trusted build for development and CI. The
+ * helper is the security boundary, so it must not be writable by
+ * group/other or live inside a writable root. On macOS the backend is
+ * /usr/bin/sandbox-exec and no helper is needed, but an explicitly
+ * configured helper is still validated so a broken configuration fails
+ * closed instead of being silently ignored. */
+export async function resolveSandboxHelper(writable: readonly string[]): Promise<string | undefined> {
+  const platform = getSandboxPlatform();
+  const unavailable = getSandboxUnavailableReason(platform);
+  if (unavailable) throw new Error('Sandbox unavailable: ' + unavailable);
+  const configured = process.env.OCEAN_SANDBOX_HELPER;
+  if (platform.platform === 'macos' && !configured) return undefined;
+  const candidate = configured
+    ? (path.isAbsolute(configured) ? configured : undefined)
+    : fileURLToPath(new URL('./native/ocean-sandbox-helper', import.meta.url));
+  if (!candidate)
+    throw new Error('Sandbox enabled: OCEAN_SANDBOX_HELPER must be an absolute trusted helper path');
+  let executable: string;
+  try {
+    executable = await realpath(candidate);
+    const info = await lstat(executable);
+    if (!info.isFile() || (info.mode & 0o022) !== 0 ||
+        writable.some(dir => inside(dir, executable) || inside(dir, candidate)))
+      throw new Error('Unsafe sandbox helper executable');
+    await access(executable, constants.X_OK);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Unsafe')) throw error;
+    throw new Error('Sandbox enabled but helper is unavailable: ' + candidate +
+      ' (build @ocean/sandbox so dist/native/ocean-sandbox-helper exists, or set OCEAN_SANDBOX_HELPER)');
+  }
+  return executable;
+}
+
+export interface SandboxRunOptions {
+  cwd: string;
+  timeout: number;
+  maxBuffer: number;
+  signal?: AbortSignal;
+  /** Called after the policy is pinned and before execution starts;
+   * throw to abort if the host policy changed in the meantime. */
+  verifyPolicy?: () => void;
+  /** Observe the running child (progress reporting). The returned
+   * promise must settle with the child's result. */
+  observe?: (pending: Promise<{ stdout: string; stderr: string }> & { child: ChildProcess }) => Promise<{ stdout: string; stderr: string }>;
+}
+
+const execFileAsync = promisify(execFile);
+
+/** Run a shell command inside the OS sandbox. Fails closed: any setup
+ * error rejects and the command never runs unsandboxed. */
+export async function runSandboxedCommand(
+  command: string, config: SandboxConfig, options: SandboxRunOptions,
+): Promise<{ stdout: string; stderr: string }> {
+  const helperPath = await resolveSandboxHelper(config.filesystem.allowWrite);
+  options.signal?.throwIfAborted();
+  const base = await realpath(tmpdir());
+  const dir = await mkdtemp(path.join(base, 'ocean-sandbox-'));
+  const writableTmp = await mkdtemp(path.join(base, 'ocean-sandbox-tmp-'));
+  try {
+    const settings = path.join(dir, 'settings.json');
+    await writeFile(settings, JSON.stringify({ config, helperPath, writableTmp }), { flag: 'wx', mode: 0o600 });
+    options.verifyPolicy?.();
+    options.signal?.throwIfAborted();
+    const worker = fileURLToPath(new URL('./worker.js', import.meta.url));
+    const child = execFileAsync(
+      process.execPath, [worker, settings, command],
+      { cwd: options.cwd, timeout: options.timeout, maxBuffer: options.maxBuffer,
+        signal: options.signal, encoding: 'utf8', windowsHide: true },
+    ) as Promise<{ stdout: string; stderr: string }> & { child: ChildProcess };
+    return await (options.observe ? options.observe(child) : child);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    await rm(writableTmp, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+export type { ChildProcess };

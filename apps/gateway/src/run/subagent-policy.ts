@@ -15,7 +15,7 @@ export interface SubagentPolicy {
   instructions?: string;
   modelId?: string;
 }
-const readonlyTools = ['echo', 'local_file_read', 'local_notebook_read', 'grep', 'glob', 'ls', 'cat'];
+const readonlyTools = ['echo', 'local_file_read', 'NotebookRead', 'grep', 'glob', 'ls', 'cat'];
 const mcpOperations = ['mcp_list_tools', 'mcp_call_tool', 'mcp_list_resources', 'mcp_list_resource_templates', 'mcp_read_resource', 'mcp_list_prompts', 'mcp_get_prompt'];
 const isMcpOperation = (name: string) => mcpOperations.includes(name) || name.startsWith('mcp__');
 function validMcpServers(value: unknown): value is string[] {

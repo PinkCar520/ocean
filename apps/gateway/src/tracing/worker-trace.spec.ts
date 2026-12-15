@@ -2,12 +2,12 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
-import { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
+import { traceProviderAttempt, recordProviderRetryScheduled, traceCliRun, recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
   const stepId = '22222222-2222-4222-8222-222222222222';
-  const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; attrs: Record<string, unknown>; status: number; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+  const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; links: Array<{ traceId: string; spanId: string }>; attrs: Record<string, unknown>; status: number; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
   let sdk: NodeSDK;
 
   beforeAll(() => {
@@ -18,7 +18,7 @@ describe('content-free Worker OpenTelemetry', () => {
         export(batch, callback) {
           for (const s of batch) spans.push({
             name: s.name, traceId: s.spanContext().traceId, spanId: s.spanContext().spanId,
-            parentId: s.parentSpanContext?.spanId, attrs: { ...s.attributes }, status: s.status.code, events: s.events.map(e => ({ name: e.name, attributes: e.attributes })),
+            parentId: s.parentSpanContext?.spanId, links: s.links.map(link => ({ traceId: link.context.traceId, spanId: link.context.spanId })), attrs: { ...s.attributes }, status: s.status.code, events: s.events.map(e => ({ name: e.name, attributes: e.attributes })),
           });
           callback({ code: 0 });
         },
@@ -100,7 +100,40 @@ describe('content-free Worker OpenTelemetry', () => {
       await traceSubagentExecution(stepId, undefined, async () => traceWorkerTool({ runId }, async () => ({})));
       return { status: 'succeeded' as const };
     });
+    const delegatedId = 'ab'.repeat(32);
+    await traceSubagentExecution(delegatedId, undefined, () => traceCliRun({ runId, sessionId: delegatedId }, undefined, async () => ({}), true));
+    await traceCliRun({ runId, sessionId: delegatedId }, undefined, async () => ({}));
+    await traceSubagentExecution('private arbitrary session', undefined, async () => ({}));
+    await traceCliRun({ runId, sessionId: 'private arbitrary session' }, undefined, async () => ({}), true);
+    const producer = '00-11111111111111111111111111111111-2222222222222222-01';
+    await traceWorkerDelivery('model', { runId, jobId: stepId }, async () => ({ status: 'succeeded' as const }), producer);
+    await traceWorkerDelivery('tool', { runId, jobId: stepId }, async () => ({ status: 'succeeded' as const }), 'private invalid traceparent');
+    const providerError = new Error('private provider credential canary');
+    await traceWorkerDelivery('model', { runId }, async () => {
+      await expect(traceProviderAttempt('cli', 1, undefined, async () => { throw providerError; })).rejects.toBe(providerError);
+      recordProviderRetryScheduled('cli', 1, 0);
+      await traceProviderAttempt('cli', 2, undefined, async () => 'private provider output');
+      return { status: 'succeeded' as const };
+    });
     await sdk.shutdown();
+    const attempts = spans.filter(s => s.name === 'ocean.provider.attempt');
+    expect(attempts).toHaveLength(2);
+    expect(attempts.map(s => s.attrs['ocean.provider.attempt'])).toEqual([1, 2]);
+    expect(attempts.map(s => s.attrs['ocean.operation.outcome'])).toEqual(['failed', 'succeeded']);
+    expect(attempts[0].parentId).toBe(attempts[1].parentId);
+    const retryParent = spans.find(s => s.spanId === attempts[0].parentId)!;
+    expect(retryParent.events).toContainEqual(expect.objectContaining({ name: 'ocean.provider.retry_scheduled', attributes: expect.objectContaining({ 'ocean.provider.attempt': 1, 'ocean.provider.retry_delay_ms': 0 }) }));
+    expect(JSON.stringify(attempts)).not.toContain('private provider');
+    const linked = spans.find(s => s.name === 'ocean.worker.model_delivery' && s.attrs['ocean.job.id'] === stepId)!;
+    expect(linked.links).toEqual([{ traceId: '11111111111111111111111111111111', spanId: '2222222222222222' }]);
+    expect(linked.traceId).not.toBe(linked.links[0].traceId);
+    expect(spans.find(s => s.name === 'ocean.worker.tool_delivery' && s.attrs['ocean.job.id'] === stepId)?.links).toEqual([]);
+    const delegated = spans.find(s => s.name === 'ocean.subagent.execute' && s.attrs['ocean.child.session.id'] === delegatedId)!;
+    expect(delegated).toBeDefined();
+    const delegatedRun = spans.find(s => s.name === 'ocean.agent.run' && s.parentId === delegated.spanId)!;
+    expect(delegatedRun.attrs['ocean.session.id']).toBe(delegatedId);
+    expect(spans.filter(s => s.name === 'ocean.agent.run' && s.attrs['ocean.session.id'] === delegatedId)).toHaveLength(1);
+    expect(spans.filter(s => s.name === 'ocean.subagent.execute' && s.attrs['ocean.child.session.id'] === undefined)).toHaveLength(1);
     for (const operation of ['list_tools', 'list_prompts', 'get_prompt', 'list_resources', 'list_resource_templates', 'read_resource'])
       expect(spans.filter(s => s.name === 'ocean.mcp.' + operation)).toHaveLength(1);
     const child = spans.find(s => s.name === 'ocean.subagent.execute')!;

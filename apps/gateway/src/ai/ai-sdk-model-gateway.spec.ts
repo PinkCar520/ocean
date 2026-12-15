@@ -1,4 +1,4 @@
-jest.mock('ai', () => ({ streamText: jest.fn() }));
+jest.mock('ai', () => ({ streamText: jest.fn(), APICallError: { isInstance: jest.fn(() => false) } }));
 jest.mock('./model.factory', () => ({
   createChatModel: jest.fn(),
   createChatProviderOptions: jest.fn(() => ({
@@ -8,7 +8,7 @@ jest.mock('./model.factory', () => ({
 import { toUiMessage } from './ai-sdk-model-gateway';
 
 it('feeds notebook text and images back as multimodal tool content', () => {
-  const message = toUiMessage({ role: 'tool', toolCallId: 'call', toolName: 'local_notebook_read', result: {
+  const message = toUiMessage({ role: 'tool', toolCallId: 'call', toolName: 'NotebookRead', result: {
     kind: 'notebook', parts: [{ type: 'text', text: 'cell' }, { type: 'image', mediaType: 'image/png', base64: 'aGVsbG8=' }],
   } });
   expect(message.content[0]).toMatchObject({ output: { type: 'content', value: [
@@ -50,4 +50,69 @@ it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])
  const { ConfigService } = require('@nestjs/config');
  streamText.mockReturnValue({ textStream: (async function* () { yield 'partial'; })(), toolCalls: Promise.resolve([]), finishReason: Promise.resolve(finishReason) });
  await expect(new AiSdkModelGateway(new ConfigService()).generate({ messages: [{ role: 'user', text: 'hello' }] })).rejects.toThrow('Model response incomplete');
+});
+
+
+it('does not publish reasoning as an answer after a non-DeepSeek stream failure', async () => {
+  const { streamText } = require('ai');
+  const { createChatProviderOptions } = require('./model.factory');
+  const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');
+  const { ConfigService } = require('@nestjs/config');
+  createChatProviderOptions.mockReturnValueOnce(undefined);
+  const failure = new Error('provider stream interrupted');
+  const onDelta = jest.fn();
+  streamText.mockReturnValue({
+    textStream: (async function* () { yield 'partial'; throw failure; })(),
+    reasoningText: Promise.resolve('not an answer'),
+    toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop'),
+  });
+  await expect(new AiSdkModelGateway(new ConfigService()).generate({ messages: [], onDelta })).rejects.toBe(failure);
+  expect(onDelta.mock.calls).toEqual([['partial']]);
+});
+
+it('rejects a tool projection failure even after visible text', async () => {
+  const { streamText } = require('ai');
+  const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');
+  const { ConfigService } = require('@nestjs/config');
+  const failure = new Error('tool call projection failed');
+  streamText.mockReturnValue({
+    textStream: (async function* () { yield 'partial'; })(),
+    get toolCalls() { return Promise.reject(failure); },
+    finishReason: Promise.resolve('stop'),
+  });
+  await expect(new AiSdkModelGateway(new ConfigService()).generate({ messages: [] })).rejects.toBe(failure);
+});
+
+it('retains an SDK error callback even when the text iterator terminates normally', async () => {
+  const { streamText } = require('ai');
+  const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');
+  const { ConfigService } = require('@nestjs/config');
+  const failure = new Error('upstream stream failure');
+  const onDelta = jest.fn();
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    streamText.mockImplementationOnce((options: { onError: (value: { error: unknown }) => void }) => ({
+      textStream: (async function* () { yield 'partial'; options.onError({ error: failure }); })(),
+      toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop'),
+    }));
+    await expect(new AiSdkModelGateway(new ConfigService()).generate({ messages: [], onDelta })).rejects.toBe(failure);
+    expect(onDelta.mock.calls).toEqual([['partial']]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('does not return a successful result after a cancellation during streaming', async () => {
+  const { streamText } = require('ai');
+  const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');
+  const { ConfigService } = require('@nestjs/config');
+  const controller = new AbortController();
+  const failure = new Error('cancelled by caller');
+  const onDelta = jest.fn(() => controller.abort(failure));
+  streamText.mockReturnValue({
+    textStream: (async function* () { yield 'first'; yield 'late'; })(),
+    toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop'),
+  });
+  await expect(new AiSdkModelGateway(new ConfigService()).generate({ messages: [], onDelta, signal: controller.signal })).rejects.toBe(failure);
+  expect(onDelta.mock.calls).toEqual([['first']]);
 });

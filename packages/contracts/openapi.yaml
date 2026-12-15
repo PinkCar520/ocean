@@ -143,3 +143,111 @@ paths:
             application/json:
               schema: {$ref: "./schemas/domain.schema.json#/$defs/ActionReceipt"}
         "404": {description: Unknown action}
+  /v1/voice/turns:
+    post:
+      operationId: captureVoiceTurn
+      summary: Capture a final voice transcript for a trusted OLO device
+      description: >
+        Stores the transcript as a captured task. This is not an execution or
+        authorization endpoint. A deployment token must be provisioned with
+        exactly one subject/body binding; other identities are rejected.
+        Deployment must still restrict access and protect the transport.
+      security:
+        - OloVoiceCaptureToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subjectId, sessionId, sourceBodyId, transcript]
+              properties:
+                subjectId: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+                sessionId: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+                sourceBodyId: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+                transcript: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+      responses:
+        "202":
+          description: Transcript captured without executing tools
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessionId, taskId, status, message]
+                properties:
+                  sessionId: {type: string}
+                  taskId: {type: string}
+                  status: {const: captured}
+                  message: {type: string}
+        "401": {description: Missing or invalid voice capture credentials}
+        "403": {description: Subject or source body does not match the provisioned identity}
+        "409": {description: Conflicting task receipt}
+        "422": {description: Invalid request body}
+        "503": {description: Voice capture is not configured}
+  /v1/agent/turns:
+    post:
+      operationId: submitOrPollRemoteAgentTurn
+      summary: Explicit text-only remote Agent turn
+      description: >-
+        Opt-in server-provisioned identity and separate Agent token. Reuse the
+        same turnId and payload to query or recover a durable Run. Never invoke
+        this endpoint in parallel with local action execution for the same turn.
+        A pending or failed Run does not represent an Agent reply.
+      security:
+        - OloRemoteAgentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subjectId, sessionId, sourceBodyId, turnId, transcript]
+              properties:
+                subjectId: {type: string, minLength: 1, maxLength: 200, pattern: '\S', not: {pattern: '\u0000'}}
+                sessionId: {type: string, minLength: 1, maxLength: 200, pattern: '\S', not: {pattern: '\u0000'}}
+                sourceBodyId: {type: string, minLength: 1, maxLength: 200, pattern: '\S', not: {pattern: '\u0000'}}
+                turnId: {type: string, format: uuid}
+                transcript: {type: string, minLength: 1, maxLength: 16000, pattern: '\S', not: {pattern: '\u0000'}}
+      responses:
+        "200":
+          description: Actual terminal or blocked Run state; only succeeded has committed reply text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OloRemoteRunReceipt'
+        "202":
+          description: Queued or running; replay the same turn ID and request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OloRemoteRunReceipt'
+        "401": {description: Invalid Agent credentials}
+        "403": {description: Unbound identity}
+        "409": {description: Turn identity conflict}
+        "422": {description: Invalid turn}
+        "502": {description: Remote Agent unavailable or invalid reply}
+        "503": {description: Remote Agent disabled or invalid configuration}
+        "504": {description: Outcome unknown; retry same turn ID}
+components:
+  schemas:
+    OloRemoteRunReceipt:
+      type: object
+      additionalProperties: false
+      required: [runId, sessionId, turnId, status, message]
+      properties:
+        runId: {type: string}
+        sessionId: {type: string}
+        turnId: {type: string, format: uuid}
+        status: {enum: [queued, running, succeeded, failed, cancelled, paused, waiting_for_input, waiting_for_approval]}
+        message: {type: [string, 'null']}
+  securitySchemes:
+    OloRemoteAgentToken:
+      type: apiKey
+      in: header
+      name: X-OLO-Agent-Token
+    OloVoiceCaptureToken:
+      type: apiKey
+      in: header
+      name: X-OLO-Voice-Token

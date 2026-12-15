@@ -10,6 +10,7 @@ interface UseOceanInputProps {
   initialValue?: string;
   columns?: number;
   multiline?: boolean;
+  killRing?: boolean;
   onEnter?: (value: string, offset: number) => boolean | void; // Return true to keep value (completion)
   onTab?: (value: string, offset: number) => string | void; // Return new value if completed
   onUp?: (value: string, offset: number) => void;
@@ -25,7 +26,7 @@ interface UseOceanInputProps {
  * Manages text state, cursor position, and keyboard events manually.
  * Fixed: Proper Unicode/Chinese character support and stable cursor tracking.
  */
-export function useOceanInput({ initialValue = '', columns = 80, multiline = true, onEnter, onTab, onUp, onDown, onChange, onKey, onEmptyCtrlD, isActive = true, inputRouter }: UseOceanInputProps) {
+export function useOceanInput({ initialValue = '', columns = 80, multiline = true, killRing = true, onEnter, onTab, onUp, onDown, onChange, onKey, onEmptyCtrlD, isActive = true, inputRouter }: UseOceanInputProps) {
   const [value, renderValue] = useState(initialValue);
   const [cursorOffset, renderCursorOffset] = useState(initialValue.length);
   const valueRef = useRef(value);
@@ -69,7 +70,7 @@ export function useOceanInput({ initialValue = '', columns = 80, multiline = tru
     }
     if (key.escape) return;
     if (key.ctrl && input === 'd' && !cursor.text) { onEmptyCtrlD?.(); return; }
-    const next = editCursor(cursor, input, key, { multiline, killRing: true });
+    const next = editCursor(cursor, input, key, { multiline, killRing });
     if (next) apply(next);
   };
   useLayoutEffect(() => {
@@ -78,7 +79,7 @@ export function useOceanInput({ initialValue = '', columns = 80, multiline = tru
     return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
   }, [inputRouter, handleInput]);
   useInput(handleInput, { isActive: isActive && !inputRouter });
-  useLayoutEffect(() => () => clearKillRing(), []);
+  useLayoutEffect(() => killRing ? () => clearKillRing() : undefined, [killRing]);
 
   return {
     value,

@@ -20,14 +20,52 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     else process.env.HOME = previousHome;
     fs.rmSync(root, { recursive: true, force: true });
   });
+  it.each([
+    [{ mode: 'manual' }, 'ask', 'ask', 'ask'],
+    [{ mode: 'auto', autoPolicies: { acceptEdits: true } }, 'allow', 'ask', 'ask'],
+    [{ mode: 'auto', autoPolicies: { dontAsk: true } }, 'deny', 'deny', 'deny'],
+    [{ mode: 'auto', autoPolicies: { bypass: true } }, 'allow', 'allow', 'ask'],
+    [{ mode: 'manual', planning: true }, 'deny', 'deny', 'ask'],
+  ] as const)('preserves %j authority across nested and flat settings', (policy, edit, shell, forced) => {
+    const rules = { ask: ['Skill(review)'], deny: ['Skill(blocked)'] };
+    const { mode, ...rest } = policy;
+    for (const settings of [{ permissions: { defaultMode: mode, ...rest, ...rules } }, { ...policy, ...rules }]) {
+      fs.writeFileSync(path.join(root, '.ocean/settings.json'), JSON.stringify(settings));
+      const cli = new PermissionPolicy(root, root);
+      const gateway = new PermissionService(root);
+      for (const [name, input, expected] of [
+        ['file_edit', { path: path.join(root, 'src.ts') }, edit],
+        ['bash', { command: 'npm test' }, shell],
+        ['activate_skill', { skill_name: 'review' }, forced],
+        ['activate_skill', { skill_name: 'blocked' }, 'deny'],
+      ] as const) {
+        expect({ name, cli: cli.evaluate(name, input), gateway: gateway.evaluateTool(name, root, input) })
+          .toEqual({ name, cli: expected, gateway: expected });
+      }
+    }
+  });
+  it.each(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions', 'unknown-value'])(
+    'fails closed for legacy/unknown %s settings on both execution paths', (mode) => {
+      const rules = { ask: ['Skill(review)'], deny: ['Skill(blocked)'] };
+      for (const settings of [{ permissions: { defaultMode: mode, ...rules } }, { mode, ...rules }]) {
+        fs.writeFileSync(path.join(root, '.ocean/settings.json'), JSON.stringify(settings));
+        const cli = new PermissionPolicy(root, root);
+        const gateway = new PermissionService(root);
+        for (const name of ['file_edit', 'file_read', 'unknown']) {
+          expect({ name, cli: cli.evaluate(name, {}), gateway: gateway.evaluateTool(name, root, {}) })
+            .toEqual({ name, cli: 'deny', gateway: 'deny' });
+        }
+      }
+    });
   it('loads nested permission mode and rules on both execution paths', () => {
     fs.writeFileSync(path.join(root, '.ocean/settings.json'), JSON.stringify({
-      permissions: { defaultMode: 'dontAsk', allow: ['file_write'], ask: ['file_edit'], deny: ['file_read'] },
+      permissions: { defaultMode: 'auto', autoPolicies: { dontAsk: true }, allow: ['file_write'], ask: ['file_edit'], deny: ['file_read'] },
     }));
     const cli = new PermissionPolicy(root, root);
     const gateway = new PermissionService(root);
-    expect(cli.getMode()).toBe('dontAsk');
-    expect(gateway.getMode(root)).toBe('dontAsk');
+    expect(cli.getSelectedMode()).toBe('auto');
+    expect(gateway.getMode(root)).toBe('auto');
+    expect(gateway.getAutoPolicies(root)).toEqual({ dontAsk: true });
     expect(gateway.getRules(root)).toEqual(expect.arrayContaining([
       expect.objectContaining({ action: 'ask', pattern: 'file_edit' }),
     ]));
@@ -72,13 +110,13 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
   });
 
   it('keeps managed-only restriction monotonic across administrator drop-ins', () => {
-    const locked: PermissionSettings = { allowManagedPermissionRulesOnly: true, mode: 'default' };
-    const override: PermissionSettings = { allowManagedPermissionRulesOnly: false, mode: 'dontAsk' };
+    const locked: PermissionSettings = { allowManagedPermissionRulesOnly: true, mode: 'manual' };
+    const override: PermissionSettings = { allowManagedPermissionRulesOnly: false, mode: 'auto', autoPolicies: { dontAsk: true } };
     expect(mergeManagedPermissionSettings([locked, override])).toMatchObject({
-      allowManagedPermissionRulesOnly: true, mode: 'dontAsk',
+      allowManagedPermissionRulesOnly: true, mode: 'auto',
     });
     expect(mergeManagedPermissionSettings([override, locked])).toMatchObject({
-      allowManagedPermissionRulesOnly: true, mode: 'default',
+      allowManagedPermissionRulesOnly: true, mode: 'manual',
     });
     expect(mergeManagedPermissionSettings([override, {}]).allowManagedPermissionRulesOnly).toBe(false);
     expect(mergeManagedPermissionSettings([]).allowManagedPermissionRulesOnly).toBe(false);
@@ -108,9 +146,30 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     }
   });
 
+  it('enforces shared Bash subcommand restrictions without inheriting normalized allows',()=>{
+    fs.writeFileSync(path.join(root,'.ocean/settings.json'),JSON.stringify({
+      permissions:{allow:['Bash(pnpm test:*)'],deny:['Bash(git push:*)'],ask:['Bash(pnpm publish:*)']},
+    }));
+    const cli=new PermissionPolicy(root,root);
+    const gateway=new PermissionService(root);
+    for(const [command,expected] of [
+      ['pwd && git push','deny'],
+      ['nice git push','deny'],
+      ['env FOO=bar git push','deny'],
+      ['pwd | pnpm publish','ask'],
+      ['pnpm test','allow'],
+      ['nice pnpm test','ask'],
+      ['pwd && pnpm test','ask'],
+    ]){
+      expect(cli.evaluate('bash',{command})).toBe(expected);
+      expect(gateway.evaluateTool('local_bash',root,{command})).toBe(expected);
+    }
+  });
+
   it('uses reference-style Skill name rules in the shared policy across Hosts', () => {
     const settings: PermissionSettings = {
-      mode: 'bypassPermissions',
+      mode: 'auto',
+      autoPolicies: { bypass: true },
       allow: ['Skill'],
       deny: ['Skill(/blocked)', 'Skill(private-:*)'],
       ask: ['Skill(review)'],
@@ -133,8 +192,8 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     [{}, 'unknown', 'ask'],
     [{}, 'local_bash', 'ask'],
     [{}, 'file_read', 'allow'],
-    [{ mode: 'plan' }, 'file_write', 'deny'],
-    [{ mode: 'dontAsk' }, 'unknown', 'deny'],
+    [{ mode: 'manual', planning: true }, 'file_write', 'deny'],
+    [{ mode: 'auto', autoPolicies: { dontAsk: true } }, 'unknown', 'deny'],
     [{ allow: ['*'], deny: ['*'] }, 'file_read', 'deny'],
     [{ allow: ['unknown'] }, 'unknown', 'allow'],
     [{ deny: ['mcp__docs_internal'] }, 'mcp__docs_internal__read', 'deny'],

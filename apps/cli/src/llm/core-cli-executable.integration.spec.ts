@@ -46,13 +46,19 @@ it('reports the stored OAuth identity only when the corresponding credential is 
     const env = { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1',
       OCEAN_API_KEY: '', OCEAN_USER_ID: '', OCEAN_WORK_ID: '',
       OCEAN_GATEWAY_URL: 'http://127.0.0.1:1' };
-    const who = async (overrides: Record<string,string> = {}) => (await exec(process.execPath, [...cliTestArgs(), 'whoami'],
+    const who = async (overrides: Record<string,string> = {}) => (await exec(process.execPath, [...cliTestArgs(), 'status'],
       { cwd, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 10000 })).stdout;
     expect(await who()).toContain('GATEWAY_IDENTITY_FIXTURE');
     expect(await who({ OCEAN_API_KEY: 'oauth-fixture' })).toContain('GATEWAY_IDENTITY_FIXTURE');
     expect(await who({ OCEAN_API_KEY: 'unrelated-key' })).not.toContain('GATEWAY_IDENTITY_FIXTURE');
     expect(await who({ OCEAN_USER_ID: 'EXPLICIT_IDENTITY_FIXTURE' })).toContain('EXPLICIT_IDENTITY_FIXTURE');
-    await exec(process.execPath, [...cliTestArgs(), 'logout'], { cwd, env, timeout: 10000 });
+    const logout = (overrides: Record<string, string> = {}) => exec(process.execPath, [...cliTestArgs(), 'logout'],
+      { cwd, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 10000 });
+    await expect(logout({ OCEAN_API_KEY: 'env-fixture' })).rejects.toMatchObject({
+      code: 1, stdout: expect.stringContaining('OCEAN_API_KEY is set; unset it before logging out.'),
+    });
+    expect(await who()).toContain('GATEWAY_IDENTITY_FIXTURE');
+    expect((await logout()).stdout.trim()).toBe('✓ Successfully logged out from your Ocean account.');
     expect(await who()).toContain('Not logged in');
   } finally {
     await rm(root, { recursive: true, force: true });

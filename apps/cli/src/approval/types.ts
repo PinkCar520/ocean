@@ -22,6 +22,8 @@ export type ApprovalDecisionKind =
 export interface ApprovalRequest {
   toolName: string;
   toolCallId?: string;
+  approvalReason?: string;
+  sessionApprovalEligible?: boolean;
   args: Record<string, unknown>;
   sessionId: string;
   workspace: string;
@@ -43,6 +45,10 @@ export interface ApprovalDecision {
   /** once = only this call; session = grant the exact args for the session. */
   scope?: 'once' | 'session' | 'command' | 'skill' | 'permissionUpdates';
   reason?: string;
+  /** Trusted question response, distinct from permission updates or model arguments. */
+  inquiryResponse?: import('@ocean/contracts').AskUserQuestionResponse;
+  /** Trusted plan review, not a tool permission grant. */
+  planReviewResponse?: import('@ocean/core').PlanReviewResponse;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];
   persistUpdates?: () => Promise<void>;

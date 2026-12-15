@@ -90,6 +90,7 @@ it('publishes ordered content block events, with no reasoning or partial tool ar
   const port = createAiSdkStreamingModelPort({ model: { provider: 'deepseek.chat' } as any, systemPrompt: '', tools: { echo: { execute } }, onText, onStreamEvent: event => seen.push(event) });
   expect(await port.next([])).toMatchObject({ kind: 'tools', text: 'First second', deepseekReasoning: 'OPAQUE' });
   expect(seen.map(event => event.type)).toEqual(['request-start', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'request-end']);
+  expect(seen.filter(event => event.type === 'block-delta').map(event => event.length)).toEqual([5, 6, 16, 7]);
   expect(JSON.stringify(seen)).not.toContain('OPAQUE');
   expect(JSON.stringify(seen)).not.toContain('private');
   expect(onText.mock.calls.flat()).toEqual(['First', ' second']);
@@ -154,4 +155,30 @@ it('does not retry after any content block started', async () => {
   await expect(port.next([{ role: 'user', content: 'hello' }])).rejects.toThrow('HTTP 500');
   expect(stream).toHaveBeenCalledTimes(1);
   expect(onText.mock.calls).toEqual([['partial']]);
+});
+
+
+it('uses reference shell names for streaming requests and stable host dispatch', async () => {
+  stream.mockReset();
+  stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([{ toolCallId: 'shell', toolName: 'PowerShell', input: { command: 'Get-Location' } }]), finishReason: Promise.resolve('tool-calls') });
+  const execute = vi.fn();
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: { bash: { inputSchema: {}, execute }, powershell: { inputSchema: {}, execute } } });
+  expect(await port.next([{ role: 'user', content: 'inspect' }], undefined, { skillToolScopes: [['powershell']] })).toMatchObject({ kind: 'tools', calls: [{ id: 'shell', name: 'powershell' }] });
+  const request = stream.mock.calls[0][0];
+  expect(Object.keys(request.tools)).toEqual(['Bash', 'PowerShell']);
+  expect(request.activeTools).toEqual(['PowerShell']);
+  expect(request.tools.PowerShell.execute).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+
+it('rejects a provider attempt to invoke the legacy checkpoint-dependent Git commit', async () => {
+  stream.mockReset();
+  const execute = vi.fn();
+  stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([{ toolCallId: 'legacy', toolName: 'local_git', input: { action: 'commit', message: 'test' } }]), finishReason: Promise.resolve('tool-calls') });
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: { local_git: { inputSchema: {}, execute }, bash: { inputSchema: {}, execute } } });
+  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git is not a model tool');
+  stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([{ toolCallId: 'alias', toolName: 'bash', input: { command: 'git status' } }]), finishReason: Promise.resolve('tool-calls') });
+  await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Internal shell tool alias is not a model tool');
+  expect(execute).not.toHaveBeenCalled();
 });

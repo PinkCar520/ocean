@@ -4,6 +4,12 @@
  * 避免"默认密钥上线"类生产事故。
  */
 
+import {
+  CHAT_PROVIDER_API_KEY_ENV,
+  DEFAULT_CHAT_PROVIDER,
+  isChatProviderId,
+} from './chat-provider.env';
+
 export const WEAK_JWT_SECRETS = new Set([
   'ocean-secret-key-2024',
   'secret',
@@ -11,14 +17,6 @@ export const WEAK_JWT_SECRETS = new Set([
   'password',
   'jwt-secret',
 ]);
-
-const AI_PROVIDER_KEY_ENVS: Record<string, string> = {
-  dashscope: 'DASHSCOPE_API_KEY',
-  openai: 'OPENAI_API_KEY',
-  anthropic: 'ANTHROPIC_API_KEY',
-  deepseek: 'DEEPSEEK_API_KEY',
-  local: '', // local provider 不需要云端 key
-};
 
 export interface ConfigViolation {
   key: string;
@@ -63,14 +61,17 @@ export function validateProductionConfig(
   }
 
   // 3. AI 模型供应商 key：按默认 provider 要求
-  const provider = env.DEFAULT_AI_PROVIDER ?? 'dashscope';
-  const keyEnv =
-    AI_PROVIDER_KEY_ENVS[provider] ?? AI_PROVIDER_KEY_ENVS.dashscope;
-  if (keyEnv && !(env[keyEnv] ?? '')) {
-    violations.push({
-      key: keyEnv,
-      reason: `missing (required by DEFAULT_AI_PROVIDER=${provider})`,
-    });
+  const provider = env.DEFAULT_AI_PROVIDER || DEFAULT_CHAT_PROVIDER;
+  if (!isChatProviderId(provider)) {
+    violations.push({ key: 'DEFAULT_AI_PROVIDER', reason: 'unsupported provider' });
+  } else if (provider !== 'local') {
+    const keyEnv = CHAT_PROVIDER_API_KEY_ENV[provider];
+    if (!env[keyEnv]) {
+      violations.push({
+        key: keyEnv,
+        reason: `missing (required by DEFAULT_AI_PROVIDER=${provider})`,
+      });
+    }
   }
 
   return violations;

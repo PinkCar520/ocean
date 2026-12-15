@@ -27,9 +27,24 @@ jobs:
       - name: Build CLI executable and dependencies
         id: build-cli
         run: pnpm --filter '@ocean/cli...' build
+      - name: Install ripgrep
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install -y ripgrep
+          elif ! command -v rg >/dev/null; then
+            brew install ripgrep
+          fi
+      - name: Verify Ocean sandbox Landlock availability
+        if: runner.os == 'Linux'
+        run: bash apps/cli/scripts/checkSandboxLandlock.sh
+      - name: Verify real OS Sandbox filesystem containment
+        run: node apps/cli/scripts/sandboxContainment.mjs
       - name: Verify real native PTY and capture ANSI evidence
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
         run: python3 apps/cli/scripts/native-terminal-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
       - name: Verify compiled CLI login and interactive workflow
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
         run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
       - name: Verify compiled CLI slash commands and session state
         if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}

@@ -40,7 +40,7 @@ it.each([
         role: 'assistant',
         tool_calls: [{
           index: 0, id: callId, type: 'function',
-          function: { name: 'file_write', arguments: JSON.stringify({ path: 'effect.txt', content: 'fixture write' }) },
+          function: { name: 'Write', arguments: JSON.stringify({ path: 'effect.txt', content: 'fixture write' }) },
         }],
       };
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -72,7 +72,7 @@ it.each([
     async function awaitApproval() {
       const child = spawn(process.execPath, [
         ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
-        '--permission-mode', 'default', '--setting-sources', 'user', '--model', 'policy-fixture',
+        '--permission-mode', 'manual', '--setting-sources', 'user', '--model', 'policy-fixture',
         '--tools', 'file_write', '--permission-prompt-tool', 'stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
       ], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });

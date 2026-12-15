@@ -24,5 +24,5 @@ export function terminalRule(columns: number): string {
 export const cliHints = {
   select: '↑/↓ to navigate · Enter to confirm · Esc to cancel',
   approval: 'Use ↑/↓ to choose, Enter to confirm, Esc to deny.',
-  auth: 'Use arrow keys to select, Enter to confirm',
+  auth: 'Use arrow keys to select, Enter to confirm · Esc to exit',
 } as const;

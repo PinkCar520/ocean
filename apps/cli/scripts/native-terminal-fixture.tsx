@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Text, measureElement, useApp, type DOMElement } from 'ink';
-import { renderTerminal } from '../src/ui/input/renderTerminal.js';
-import { StatusBar } from '../src/ui/status-bar.js';
-import { MessageInput } from '../src/ui/message-input.js';
+import { renderTerminal } from '../src/ui/terminal/renderTerminal.js';
+import { StatusBar } from '../src/ui/layout/StatusBar.js';
+import { MessageInput } from '../src/ui/composer/MessageInput.js';
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Native terminal required');
 function Fixture() {

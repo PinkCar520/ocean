@@ -106,19 +106,19 @@ describe('ToolRuntime (Agent Runtime 拆分)', () => {
   it('routes notebook operations with a session and exposes ordered multimodal results', async () => {
     const { runtime, deps } = create();
     const withoutSession = await runtime.buildTools({ userId: 'u1', source: 'web', userMessage: 'read notebook' });
-    await expect(withoutSession.local_notebook_read.execute({ path: 'n.ipynb' })).resolves.toMatchObject({ error: expect.stringContaining('session') });
-    await expect(withoutSession.local_notebook_edit.execute({ path: 'n.ipynb' })).resolves.toMatchObject({ error: expect.stringContaining('session') });
+    await expect(withoutSession.NotebookRead.execute({ path: 'n.ipynb' })).resolves.toMatchObject({ error: expect.stringContaining('session') });
+    await expect(withoutSession.NotebookEdit.execute({ path: 'n.ipynb' })).resolves.toMatchObject({ error: expect.stringContaining('session') });
     expect(deps.rpcGateway.sendWorkspaceTool).not.toHaveBeenCalled();
 
     const withSession = await runtime.buildTools({ userId: 'u1', source: 'web', userMessage: 'read notebook' }, 'sess_1');
     const notebook = { kind: 'notebook', parts: [{ type: 'text', text: 'source' }, { type: 'image', mediaType: 'image/png', base64: 'aGVsbG8=' }] };
     deps.rpcGateway.sendWorkspaceTool.mockResolvedValueOnce(notebook);
-    const read = await withSession.local_notebook_read.execute({ path: 'n.ipynb' });
-    expect(deps.rpcGateway.sendWorkspaceTool).toHaveBeenCalledWith('u1', 'sess_1', 'notebook_read', { path: 'n.ipynb' });
-    expect(withSession.local_notebook_read.toModelOutput({ output: read })).toMatchObject({ type: 'content', value: [{ type: 'text', text: 'source' }, { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'aGVsbG8=' } }] });
-    await withSession.local_notebook_edit.execute({ path: 'n.ipynb', cell_id: 'c1', mode: 'replace', new_source: 'x' });
-    expect(deps.rpcGateway.sendWorkspaceTool).toHaveBeenCalledWith('u1', 'sess_1', 'notebook_edit', { path: 'n.ipynb', cell_id: 'c1', mode: 'replace', new_source: 'x' });
-    expect(deps.policyEvaluator.shouldWrap).toHaveBeenCalledWith('local_notebook_edit', false);
+    const read = await withSession.NotebookRead.execute({ path: 'n.ipynb' });
+    expect(deps.rpcGateway.sendWorkspaceTool).toHaveBeenCalledWith('u1', 'sess_1', 'NotebookRead', { path: 'n.ipynb' });
+    expect(withSession.NotebookRead.toModelOutput({ output: read })).toMatchObject({ type: 'content', value: [{ type: 'text', text: 'source' }, { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'aGVsbG8=' } }] });
+    await withSession.NotebookEdit.execute({ path: 'n.ipynb', cell_id: 'c1', mode: 'replace', new_source: 'x' });
+    expect(deps.rpcGateway.sendWorkspaceTool).toHaveBeenCalledWith('u1', 'sess_1', 'NotebookEdit', { path: 'n.ipynb', cell_id: 'c1', mode: 'replace', new_source: 'x' });
+    expect(deps.policyEvaluator.shouldWrap).toHaveBeenCalledWith('NotebookEdit', false);
   });
 
   it('会话模式：MCP 工具按策略判定走审批包装', async () => {
@@ -163,6 +163,7 @@ describe('ToolRuntime (Agent Runtime 拆分)', () => {
       userMessage: 'hi',
     });
     const result = await tools.rag_search.execute({ query: 'q', limit: 5 });
+    expect(deps.ragService.searchSimilarity).toHaveBeenCalledWith('q', 5, 'u1');
     expect(result).toEqual({
       status: 'Success',
       results: [{ title: 't', content: 'c', score: 0.2 }],

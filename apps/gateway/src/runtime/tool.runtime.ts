@@ -124,12 +124,12 @@ export class ToolRuntime {
         },
       }),
 
-      local_notebook_read: tool({
+      NotebookRead: tool({
         description: '读取本地 Jupyter Notebook 的单元及输出，供后续编辑使用。',
         inputSchema: z.object({ path: z.string().min(1).describe('Notebook 路径') }),
         execute: async ({ path }: { path: string }): Promise<any> => {
           if (!sessionId) return { error: 'Notebook access requires an authenticated session.' };
-          return this.rpcGateway.sendWorkspaceTool(currentUserId, sessionId, 'notebook_read', { path });
+          return this.rpcGateway.sendWorkspaceTool(currentUserId, sessionId, 'NotebookRead', { path });
         },
         toModelOutput: ({ output }: { output: any }) => {
           if (output?.kind !== 'notebook') return { type: 'json', value: output ?? null };
@@ -140,7 +140,7 @@ export class ToolRuntime {
         },
       } as any),
 
-      local_notebook_edit: tool({
+      NotebookEdit: tool({
         description: '替换、插入或删除本地 Notebook 单元；先读取文件，并按权限策略审批。',
         inputSchema: z.object({
           path: z.string().min(1), mode: z.enum(['replace', 'insert', 'delete']).optional(),
@@ -148,7 +148,7 @@ export class ToolRuntime {
         }).strict(),
         execute: async (input: any): Promise<any> => {
           if (!sessionId) return { error: 'Notebook editing requires an authenticated session and approval context.' };
-          return this.rpcGateway.sendWorkspaceTool(currentUserId, sessionId, 'notebook_edit', input);
+          return this.rpcGateway.sendWorkspaceTool(currentUserId, sessionId, 'NotebookEdit', input);
         },
       } as any),
 
@@ -167,6 +167,7 @@ export class ToolRuntime {
               const results = await this.ragService.searchSimilarity(
                 query,
                 limit,
+                currentUserId,
               );
               span.setAttribute('results_count', results.length);
               return {
@@ -174,7 +175,7 @@ export class ToolRuntime {
                 results: results.map((r) => ({
                   title: r.title,
                   content: r.content,
-                  score: r.distance,
+                  score: r.rrf_score ?? r.distance,
                 })),
               };
             },

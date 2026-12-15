@@ -11,12 +11,12 @@ try {
   await page.goto(url.href);
   await page.locator('#email').fill(process.env.OCEAN_BROWSER_AUTH_EMAIL);
   await page.locator('#password').fill('wrong-fixture-password');
-  const bad = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/login' && r.request().method() === 'POST');
+  const bad = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/oauth/authorize' && r.request().method() === 'POST');
   await page.locator('#submitBtn').click();
   expect((await bad).status()).toBe(401);
   await expect(page.locator('#error')).toBeVisible();
   await page.locator('#password').fill(process.env.OCEAN_BROWSER_AUTH_PASSWORD);
-  const login = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/login' && r.request().method() === 'POST');
+  const login = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/oauth/authorize' && r.request().method() === 'POST');
   await page.locator('#submitBtn').click();
   expect((await login).status()).toBe(201);
   await page.waitForURL(u => u.origin === callback.origin && u.pathname === callback.pathname);

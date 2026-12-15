@@ -1,0 +1,1 @@
+export const AUTO_CLASSIFIER = 'AUTO_CLASSIFIER';

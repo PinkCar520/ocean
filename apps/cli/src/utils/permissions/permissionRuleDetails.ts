@@ -1,5 +1,5 @@
 import type { PanelRule } from '../permission-policy.js';
-import { permissionRuleValueFromString } from './permissionRuleParser.js';
+import { permissionRuleValueFromString } from '@ocean/core';
 
 /** Display-only interpretation of Ocean's existing persisted Tool(specifier) grammar. */
 export function describeRule(pattern: string): string {

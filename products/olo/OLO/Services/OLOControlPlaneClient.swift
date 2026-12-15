@@ -46,6 +46,58 @@ enum OLOControlPlaneError: Error, LocalizedError {
     }
 }
 
+// Text-only remote receipts are deliberately separate from local Action receipts.
+enum OLORemoteAgentError: Error {
+    case unavailable
+    case invalidReceipt
+    case unknownOutcome
+    case terminal
+    case blocked
+}
+
+struct OLORemoteAgentReceipt: Decodable, Sendable {
+    let runId: String
+    let sessionId: UUID
+    let turnId: UUID
+    let status: String
+    let message: String?
+
+    static func validated(_ data: Data, httpStatus: Int, sessionID: UUID, turnID: UUID) throws -> Self {
+        guard data.count <= 262_144 else { throw OLORemoteAgentError.invalidReceipt }
+        let result = try JSONDecoder().decode(Self.self, from: data)
+        guard !result.runId.isEmpty, result.sessionId == sessionID, result.turnId == turnID else {
+            throw OLORemoteAgentError.invalidReceipt
+        }
+        switch (httpStatus, result.status) {
+        case (202, "queued"), (202, "running"):
+            guard result.message == nil else { throw OLORemoteAgentError.invalidReceipt }
+        case (200, "succeeded"):
+            guard let text = result.message, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw OLORemoteAgentError.invalidReceipt
+            }
+        case (200, "failed"), (200, "cancelled"):
+            guard result.message == nil else { throw OLORemoteAgentError.invalidReceipt }
+            throw OLORemoteAgentError.terminal
+        case (200, "paused"), (200, "waiting_for_input"), (200, "waiting_for_approval"):
+            guard result.message == nil else { throw OLORemoteAgentError.invalidReceipt }
+            throw OLORemoteAgentError.blocked
+        default: throw OLORemoteAgentError.invalidReceipt
+        }
+        return result
+    }
+}
+
+private final class OLORemoteNoRedirect: NSObject, URLSessionTaskDelegate {
+    nonisolated func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 private struct OLOQueuedControlPlaneRequest: Codable, Identifiable, Sendable {
     let id: UUID
     let path: String
@@ -179,6 +231,66 @@ actor OLOControlPlaneClient {
         guard http.statusCode == 202 else {
             throw OLOControlPlaneError.server(statusCode: http.statusCode)
         }
+    }
+
+    /// Explicit remote text conversation; never enqueued into the local Action outbox.
+    /// A timeout only ends the wait, not the durable server Run.
+    func remoteAgentReply(
+        _ transcript: String, subjectID: String, sessionID: UUID,
+        bodyID: String, turnID: UUID, token: String
+    ) async throws -> String {
+        guard let components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil,
+              components.path.isEmpty || components.path == "/",
+              components.scheme == "https" ||
+                (components.scheme == "http" && ["127.0.0.1", "::1", "[::1]"].contains(components.host ?? "")),
+              let host = components.host, !host.isEmpty, !token.isEmpty else {
+            throw OLORemoteAgentError.unavailable
+        }
+        var request = URLRequest(url: baseURL.appending(path: "/v1/agent/turns"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "X-OLO-Agent-Token")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "subjectId": subjectID, "sessionId": sessionID.uuidString.lowercased(),
+            "sourceBodyId": bodyID, "turnId": turnID.uuidString.lowercased(), "transcript": transcript
+        ])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 12
+        configuration.httpShouldSetCookies = false
+        let transport = URLSession(configuration: configuration)
+        defer { transport.finishTasksAndInvalidate() }
+        let delegate = OLORemoteNoRedirect()
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(25))
+        var knownRunID: String?
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            let (bytes, response) = try await transport.bytes(for: request, delegate: delegate)
+            guard let http = response as? HTTPURLResponse else { throw OLORemoteAgentError.invalidReceipt }
+            guard http.statusCode == 200 || http.statusCode == 202 else {
+                throw OLOControlPlaneError.server(statusCode: http.statusCode)
+            }
+            var data = Data()
+            for try await byte in bytes {
+                if data.count >= 262_144 { throw OLORemoteAgentError.invalidReceipt }
+                data.append(byte)
+            }
+            let result = try OLORemoteAgentReceipt.validated(
+                data, httpStatus: http.statusCode, sessionID: sessionID, turnID: turnID
+            )
+            if let knownRunID, knownRunID != result.runId { throw OLORemoteAgentError.invalidReceipt }
+            knownRunID = result.runId
+            if result.status == "succeeded", let text = result.message {
+                try Task.checkCancellation()
+                return text
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw OLORemoteAgentError.unknownOutcome
     }
 
     func receipt(actionID: String) async throws -> OLOActionReceiptContract {

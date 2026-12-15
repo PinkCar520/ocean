@@ -12,13 +12,8 @@ import { isPermissionSettings } from '@ocean/core';
 import { PermissionService } from './permission.service';
 import { PermissionSettings, PermissionMode } from './permission.types';
 
-const PERMISSION_MODES: PermissionMode[] = [
-  'default',
-  'acceptEdits',
-  'plan',
-  'dontAsk',
-  'bypassPermissions',
-];
+const PERMISSION_MODES: PermissionMode[] = ['manual', 'auto'];
+const AUTO_POLICY_KEYS = ['acceptEdits', 'dontAsk', 'bypass'];
 
 @Controller('api/permissions')
 export class PermissionController {
@@ -35,6 +30,8 @@ export class PermissionController {
 
     return {
       mode: settings.mode,
+      autoPolicies: settings.autoPolicies,
+      planning: settings.planning,
       maxMcpOutputTokens: settings.maxMcpOutputTokens,
       rules: rules.map((r) => ({
         action: r.action,
@@ -97,6 +94,17 @@ export class PermissionController {
     if (patch.mode && !PERMISSION_MODES.includes(patch.mode)) {
       throw new BadRequestException(`Invalid permission mode: ${patch.mode}`);
     }
+    if (patch.autoPolicies !== undefined) {
+      const autoPolicies: unknown = patch.autoPolicies;
+      if (!autoPolicies || typeof autoPolicies !== 'object' || Array.isArray(autoPolicies) ||
+          Object.entries(autoPolicies).some(([key, value]) =>
+            !AUTO_POLICY_KEYS.includes(key) || typeof value !== 'boolean')) {
+        throw new BadRequestException('Invalid autoPolicies: expected boolean acceptEdits/dontAsk/bypass flags.');
+      }
+    }
+    if (patch.planning !== undefined && typeof patch.planning !== 'boolean') {
+      throw new BadRequestException('Invalid planning: expected a boolean.');
+    }
 
     // A workspace edit must never persist settings inherited from another source.
     const filePath = path.join(targetDir, 'settings.json');
@@ -115,7 +123,7 @@ export class PermissionController {
     fs.writeFileSync(filePath, JSON.stringify(settings, null, 2), 'utf-8');
     this.permissionService.invalidateCache();
 
-    return { success: true, path: filePath, settings };
+    return { success: true, path: filePath, settings, effectiveMode: this.permissionService.getMode(workspacePath) };
   }
 
   /**
@@ -124,6 +132,6 @@ export class PermissionController {
    */
   @Get('mode')
   getMode(@Query('workspacePath') workspacePath?: string) {
-    return { mode: this.permissionService.getMode(workspacePath) };
+    return { mode: this.permissionService.getMode(workspacePath), autoPolicies: this.permissionService.getAutoPolicies(workspacePath) };
   }
 }

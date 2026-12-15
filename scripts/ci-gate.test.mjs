@@ -25,7 +25,9 @@ test('quality checks include types, unit tests, HTTP and fault regressions witho
 test('the full PostgreSQL gate builds and requires the local CLI before Worker E2E', () => {
  const ci = read('.github/workflows/ci.yml');
  const script = read('apps/gateway/scripts/verify-postgres.sh');
- assert.match(ci, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: bash apps\/gateway\/scripts\/verify-postgres\.sh --ci\s*\n/);
+ const postgres = ci.split('\n  postgres:')[1].split(/\n  [\w-]+:/)[0];
+ assert.match(postgres, /name: Install OLO service for real cross-service acceptance\s+run: \|\s+python -m venv "\$RUNNER_TEMP\/olo-live-venv"\s+"\$RUNNER_TEMP\/olo-live-venv\/bin\/python" -m pip install '\.\/products\/olo'/);
+ assert.match(postgres, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: \|\s+export OCEAN_E2E_OLO_PYTHON="\$RUNNER_TEMP\/olo-live-venv\/bin\/python"\s+test -x "\$OCEAN_E2E_OLO_PYTHON"\s+bash apps\/gateway\/scripts\/verify-postgres\.sh --ci\s*\n/);
  assert.match(script, /if .*--browser.*; then[\s\S]+?exit 0\nfi/);
  const full = script.slice(script.indexOf('exit 0\nfi') + 'exit 0\nfi'.length);
  assert.match(full, /pnpm --filter @ocean\/cli build[\s\S]+?export OCEAN_E2E_CLI_ENTRY="\$PWD\/apps\/cli\/dist\/index\.js"[\s\S]+?if \[\[ ! -s "\$OCEAN_E2E_CLI_ENTRY" \]\]; then[\s\S]+?exit 1\nfi[\s\S]+?pnpm --filter gateway exec jest --config \.\/test\/jest-e2e\.json --runInBand/);
@@ -156,12 +158,12 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
 test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
  const wf = read('.github/workflows/cli-agent-eval.yml');
  assert.match(wf, /on:\n  workflow_dispatch:\n  workflow_call:\n    secrets:\n      OCEAN_EVAL_API_KEY:\n        required: true\npermissions:\n  contents: read\n  actions: read/);
- assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-platform-integration')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
  const ci = read('.github/workflows/ci.yml');
  const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
  // Early Eval is independent of the mandatory deterministic quality aggregate.
  assert.doesNotMatch(caller, /^    needs:/m);
- assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
  assert.match(caller, /uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
  assert.doesNotMatch(caller, /continue-on-error|secrets: inherit/);
  const secretMap = caller.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1];

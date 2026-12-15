@@ -96,6 +96,6 @@ it('denies live project configuration decisions when the Host trust is revoked',
     expect(policy.evaluateDecision('file_write', {})).toMatchObject({ action: 'deny', source: 'invalid' });
     expect(policy.getPolicyVersion()).toBe('invalid');
     expect(() => policy.getSandboxPolicy(workspace)).toThrow();
-    await expect(policy.setWorkspaceMode('bypassPermissions')).rejects.toThrow();
+    await expect(policy.setWorkspaceMode('auto')).rejects.toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }
 });

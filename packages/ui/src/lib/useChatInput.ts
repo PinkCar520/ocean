@@ -22,6 +22,7 @@ interface UseChatInputProps {
     workspaceSnapshot?: WorkspaceSnapshot,
   ) => Promise<string | null>;
   workspacePath?: string;
+  onSessionCreated?: (id: string) => void;
   token: string | null;
   selectedModelId: string;
   reasoningEffort?: ReasoningEffort;
@@ -37,6 +38,7 @@ interface UseChatInputProps {
 export function useChatInput({
   sendMessage,
   createSession,
+  onSessionCreated,
   workspacePath,
   token,
   selectedModelId,
@@ -195,6 +197,7 @@ export function useChatInput({
       }
       activeSessionId = newId;
       sessionIdRef.current = newId;
+      onSessionCreated?.(newId);
       navigate(`/chat/${newId}`, { state: { autoSubmit: true } });
       return;
     }
@@ -255,7 +258,8 @@ export function useChatInput({
     isLoading, 
     sessionIdRef, 
     setIsLocalThinking, 
-    createSession, 
+    createSession,
+    onSessionCreated,
     workspacePath,
     navigate, 
     userScrolledUpRef, 

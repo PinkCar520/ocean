@@ -7,11 +7,14 @@ import { hasSuspiciousWindowsPathPattern } from './filesystem.js';
  */
 export type SessionPermissionUpdate =
   | (Omit<Extract<PermissionSettingsUpdate, { type: 'setMode' }>, 'destination'> & { destination: 'session' })
+  | (Omit<Extract<PermissionSettingsUpdate, { type: 'setAutoPolicy' }>, 'destination'> & { destination: 'session' })
   | (Omit<Extract<PermissionSettingsUpdate, { behavior: unknown }>, 'destination'> & { destination: 'session' })
   | { type: 'addDirectories' | 'removeDirectories'; directories: readonly string[]; destination: 'session' };
 
 export interface SessionPermissionContext {
   settings: PermissionSettings;
+  /** Only the host may clear this restriction after plan review. */
+  planning?: boolean;
   additionalWorkingDirectories: ReadonlyMap<string, { path: string; source: 'session' }>;
 }
 
@@ -55,6 +58,8 @@ export function applyPermissionUpdate(
       return { ...context, additionalWorkingDirectories: directories };
     }
     case 'setMode':
+    case 'setAutoPolicy':
+      return { ...context, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
     case 'addRules':
     case 'replaceRules':
     case 'removeRules':
@@ -94,4 +99,33 @@ export function supportsPersistence(destination: string): destination is import(
     destination === 'userSettings' ||
     destination === 'projectSettings'
   )
+}
+
+/** Planning is an independent restriction, never a replacement for the
+ * selected permission policy. The caller must authorize this transition. */
+export function transitionPlanningRestriction(
+  state: SessionPermissionContext,
+  direction: 'enter' | 'exit',
+): SessionPermissionContext {
+  if (Boolean(state.planning) === (direction === 'enter')) throw new Error('Invalid Plan transition.');
+  return { ...state, planning: direction === 'enter' };
+}
+
+/** Host supplies authoritative policy evidence, Core owns transition rules. */
+export function planningTransitionBlock(input: {
+  direction: 'enter' | 'exit';
+  planning: boolean;
+  dontAsk: boolean;
+  activeSession: boolean;
+  invalidPolicy: boolean;
+  managedRulesOnly: boolean;
+  managedMode: boolean;
+}): string | undefined {
+  const { direction } = input;
+  if (!input.activeSession || input.invalidPolicy || input.managedRulesOnly || input.managedMode)
+    return 'Plan mode transitions are unavailable under the active permission policy.';
+  if (direction === 'enter' && input.planning) return 'Already in Plan mode.';
+  if (direction === 'enter' && input.dontAsk) return 'Plan mode entry requires interactive approval.';
+  if (direction === 'exit' && !input.planning) return 'You are not in Plan mode.';
+  return undefined;
 }

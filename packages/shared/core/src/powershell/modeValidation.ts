@@ -1,39 +1,39 @@
-/** Reference PowerShell modeValidation.ts: original mode and link checks.
- * A mode allow is a candidate only, not a permission decision; Ocean's host
+/** Reference PowerShell modeValidation.ts: Auto-policy and link checks.
+ * An auto-policy allow is a candidate only, not a permission decision; Ocean's host
  * must still apply its path, policy, security and dispatch checks.
  */
-import type { PermissionMode } from '../permission-policy.js';
+import type { AutoPolicies, PermissionMode } from '../permission-policy.js';
 import type { PowerShellAstEvidence } from './ast.js';
 import type { ParsedPowerShellCommand } from './readOnlyValidation.js';
 import { deriveSecurityFlags, getPipelineSegments, PS_TOKENIZER_DASH_CHARS, argLeaksValue, isAllowlistedPipelineTail, isCwdChangingCmdlet, isSafeOutputCommand, resolveToCanonical, adaptFlatPowerShellEvidence } from './readOnlyValidation.js';
 
-type ToolPermissionContext = { mode: PermissionMode };
+type ToolPermissionContext = { mode: PermissionMode; autoPolicies?: AutoPolicies; planning?: boolean };
 type PermissionResult =
   | { behavior: 'passthrough'; message: string }
-  | { behavior: 'allow'; updatedInput: { command: string }; decisionReason: { type: 'mode'; mode: 'acceptEdits' } };
+  | { behavior: 'allow'; updatedInput: { command: string }; decisionReason: { type: 'autoPolicy'; policy: 'acceptEdits' } };
 
 /**
- * Filesystem-modifying cmdlets that are auto-allowed in acceptEdits mode.
+ * Filesystem-modifying cmdlets that are auto-allowed under the Auto accept-edits policy.
  * Stored as canonical (lowercase) cmdlet names.
  *
  * Tier 3 cmdlets with complex parameter binding removed — they fall through to
  * 'ask'. Only simple write cmdlets (first positional = -Path) are auto-allowed
  * here, and they get path validation via CMDLET_PATH_CONFIG in pathValidation.ts.
  */
-const ACCEPT_EDITS_ALLOWED_CMDLETS = new Set([
+const AUTO_EDIT_ALLOWED_CMDLETS = new Set([
   'set-content',
   'add-content',
   'remove-item',
   'clear-content',
 ])
 
-function isAcceptEditsAllowedCmdlet(name: string): boolean {
+function isAutoEditAllowedCmdlet(name: string): boolean {
   // resolveToCanonical handles aliases via COMMON_ALIASES, so e.g. 'rm' → 'remove-item',
   // 'ac' → 'add-content'. Any alias that resolves to an allowed cmdlet is automatically
   // allowed. Tier 3 cmdlets (new-item, copy-item, move-item, etc.) and their aliases
   // (mkdir, ni, cp, mv, etc.) resolve to cmdlets NOT in the set and fall through to 'ask'.
   const canonical = resolveToCanonical(name)
-  return ACCEPT_EDITS_ALLOWED_CMDLETS.has(canonical)
+  return AUTO_EDIT_ALLOWED_CMDLETS.has(canonical)
 }
 
 /**
@@ -107,51 +107,54 @@ export function isSymlinkCreatingCommand(cmd: {
 }
 
 /**
- * Checks if commands should be handled differently based on the current permission mode.
+ * Checks if commands should be handled differently based on the current
+ * permission mode and Auto policies.
  *
- * In acceptEdits mode, auto-allows filesystem-modifying PowerShell cmdlets.
+ * Under the Auto accept-edits policy, auto-allows filesystem-modifying PowerShell cmdlets.
  * Uses the AST to resolve aliases before checking the allowlist.
  *
  * @param input - The PowerShell command input
  * @param parsed - The parsed AST of the command
  * @param toolPermissionContext - Context containing mode and permissions
  * @returns
- * - 'allow' if the current mode permits auto-approval
- * - 'passthrough' if no mode-specific handling applies
+ * - 'allow' if the current policy permits auto-approval
+ * - 'passthrough' if no auto-policy handling applies
  */
 export function checkPermissionMode(
   input: { command: string },
   parsed: ParsedPowerShellCommand,
   toolPermissionContext: ToolPermissionContext,
 ): PermissionResult {
-  // Skip bypass and dontAsk modes (handled elsewhere)
+  // Skip the Auto bypass and non-interactive policies (handled elsewhere)
   if (
-    toolPermissionContext.mode === 'bypassPermissions' ||
-    toolPermissionContext.mode === 'dontAsk'
+    toolPermissionContext.mode === 'auto' &&
+    (toolPermissionContext.autoPolicies?.bypass ||
+      toolPermissionContext.autoPolicies?.dontAsk)
   ) {
     return {
       behavior: 'passthrough',
-      message: 'Mode is handled in main permission flow',
+      message: 'Auto policy is handled in main permission flow',
     }
   }
 
-  if (toolPermissionContext.mode !== 'acceptEdits') {
+  if (toolPermissionContext.mode !== 'auto' ||
+      !toolPermissionContext.autoPolicies?.acceptEdits) {
     return {
       behavior: 'passthrough',
-      message: 'No mode-specific validation required',
+      message: 'No auto-policy validation required',
     }
   }
 
-  // acceptEdits mode: check if all commands are filesystem-modifying cmdlets
+  // Auto accept-edits policy: check if all commands are filesystem-modifying cmdlets
   if (!parsed.valid) {
     return {
       behavior: 'passthrough',
-      message: 'Cannot validate mode for unparsed command',
+      message: 'Cannot validate auto policy for unparsed command',
     }
   }
 
   // SECURITY: Check for subexpressions, script blocks, or member invocations
-  // that could be used to smuggle arbitrary code through acceptEdits mode.
+  // that could be used to smuggle arbitrary code through the Auto accept-edits policy.
   const securityFlags = deriveSecurityFlags(parsed)
   if (
     securityFlags.hasSubExpressions ||
@@ -175,7 +178,7 @@ export function checkPermissionMode(
   if (segments.length === 0) {
     return {
       behavior: 'passthrough',
-      message: 'No commands found to validate for acceptEdits mode',
+      message: 'No commands found to validate for the Auto accept-edits policy',
     }
   }
 
@@ -202,7 +205,7 @@ export function checkPermissionMode(
         if (cmd.elementType !== 'CommandAst') continue
         if (isCwdChangingCmdlet(cmd.name)) hasCdCommand = true
         if (isSymlinkCreatingCommand(cmd)) hasSymlinkCreate = true
-        if (isAcceptEditsAllowedCmdlet(cmd.name)) hasWriteCommand = true
+        if (isAutoEditAllowedCmdlet(cmd.name)) hasWriteCommand = true
       }
     }
     if (hasCdCommand && hasWriteCommand) {
@@ -258,7 +261,7 @@ export function checkPermissionMode(
       }
       // SECURITY: nameType is computed from the raw name before stripModulePrefix.
       // 'application' = raw name had path chars (. \\ /). scripts\\Remove-Item
-      // strips to Remove-Item and would match ACCEPT_EDITS_ALLOWED_CMDLETS below,
+      // strips to Remove-Item and would match AUTO_EDIT_ALLOWED_CMDLETS below,
       // but PowerShell runs scripts\\Remove-Item.ps1. Same gate as isAllowlistedCommand.
       if (cmd.nameType === 'application') {
         return {
@@ -275,7 +278,7 @@ export function checkPermissionMode(
       //     path → cwd/$env:PATH → inside cwd → allow
       //   RUNTIME: PowerShell expands $env:PATH → deletes actual env value path
       // isAllowlistedCommand rejects non-StringConstant/Parameter; this is the
-      // acceptEdits parity gate.
+      // Auto accept-edits parity gate.
       //
       // Also check colon-bound expression metachars (same as isAllowlistedCommand's
       // colon-bound check). `Remove-Item -Path:(1 > /tmp/x)`:
@@ -320,10 +323,10 @@ export function checkPermissionMode(
       ) {
         continue
       }
-      if (!isAcceptEditsAllowedCmdlet(cmd.name)) {
+      if (!isAutoEditAllowedCmdlet(cmd.name)) {
         return {
           behavior: 'passthrough',
-          message: `No mode-specific handling for '${cmd.name}' in acceptEdits mode`,
+          message: `No auto-policy handling for '${cmd.name}' under the Auto accept-edits policy`,
         }
       }
       // SECURITY: Reject commands with unclassifiable argument types. 'Other'
@@ -331,13 +334,13 @@ export function checkPermissionMode(
       // can contain nested redirections or code that the parser cannot fully
       // decompose. isAllowlistedCommand (readOnlyValidation.ts) already
       // enforces this whitelist via argLeaksValue; this closes the same gap
-      // in acceptEdits mode. Without this, @{k='payload' > ~/.bashrc} as a
+      // under the Auto accept-edits policy. Without this, @{k='payload' > ~/.bashrc} as a
       // -Value argument passes because HashtableAst maps to 'Other'.
       // argLeaksValue also catches colon-bound variables (-Flag:$env:SECRET).
       if (argLeaksValue(cmd.name, cmd)) {
         return {
           behavior: 'passthrough',
-          message: `Arguments in '${cmd.name}' cannot be statically validated in acceptEdits mode`,
+          message: `Arguments in '${cmd.name}' cannot be statically validated under the Auto accept-edits policy`,
         }
       }
     }
@@ -365,17 +368,17 @@ export function checkPermissionMode(
         ) {
           continue
         }
-        if (!isAcceptEditsAllowedCmdlet(cmd.name)) {
+        if (!isAutoEditAllowedCmdlet(cmd.name)) {
           return {
             behavior: 'passthrough',
-            message: `No mode-specific handling for '${cmd.name}' in acceptEdits mode`,
+            message: `No auto-policy handling for '${cmd.name}' under the Auto accept-edits policy`,
           }
         }
         // SECURITY: Same argLeaksValue check as the main command loop above.
         if (argLeaksValue(cmd.name, cmd)) {
           return {
             behavior: 'passthrough',
-            message: `Arguments in nested '${cmd.name}' cannot be statically validated in acceptEdits mode`,
+            message: `Arguments in nested '${cmd.name}' cannot be statically validated under the Auto accept-edits policy`,
           }
         }
       }
@@ -387,18 +390,22 @@ export function checkPermissionMode(
     behavior: 'allow',
     updatedInput: input,
     decisionReason: {
-      type: 'mode',
-      mode: 'acceptEdits',
+      type: 'autoPolicy',
+      policy: 'acceptEdits',
     },
   }
 }
 
-/** Run the source mode classifier with native, complete flat AST evidence.
+/** Run the source auto-policy classifier with native, complete flat AST evidence.
  * Non-flat, malformed, path-like or redirection-containing evidence cannot
  * produce a new positive authorization candidate.
  */
-export function referencePowerShellMode(evidence: PowerShellAstEvidence | undefined, mode: PermissionMode): PermissionResult {
+export function referencePowerShellMode(
+  evidence: PowerShellAstEvidence | undefined,
+  policy: { mode: PermissionMode; autoPolicies?: AutoPolicies },
+): PermissionResult {
   const parsed = adaptFlatPowerShellEvidence(evidence);
-  if (!parsed) return { behavior: 'passthrough', message: 'Cannot validate mode without complete flat AST evidence' };
-  return checkPermissionMode({ command: parsed.evidence.source }, parsed, { mode });
+  if (!parsed) return { behavior: 'passthrough', message: 'Cannot validate auto policy without complete flat AST evidence' };
+  return checkPermissionMode({ command: parsed.evidence.source }, parsed,
+    { mode: policy.mode, autoPolicies: policy.autoPolicies });
 }

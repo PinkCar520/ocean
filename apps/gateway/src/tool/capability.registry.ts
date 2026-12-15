@@ -74,11 +74,11 @@ export const OCEAN_CAPABILITIES: Record<string, RegisteredCapability> = {
     capability: 'local.file.patch', execution: 'device', sideEffect: 'reversible_write',
     supportsIdempotency: false, supportsQuery: true, supportsCancel: false, defaultDecision: 'confirmed',
   },
-  local_notebook_read: {
+  NotebookRead: {
     capability: 'local.notebook.read', execution: 'device', sideEffect: 'read',
     supportsIdempotency: true, supportsQuery: true, supportsCancel: false, defaultDecision: 'allow',
   },
-  local_notebook_edit: {
+  NotebookEdit: {
     capability: 'local.notebook.edit', execution: 'device', sideEffect: 'reversible_write',
     supportsIdempotency: false, supportsQuery: true, supportsCancel: false, defaultDecision: 'confirmed',
   },

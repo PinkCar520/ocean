@@ -1,4 +1,5 @@
-import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, type PermissionDecision } from '@ocean/core';
+import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, stripWorkspaceEscalation, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, resolveAutoDecision as resolveCoreAutoDecision, AutoClassifierSession, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord } from '@ocean/core';
+import { AUTO_CLASSIFIER } from './auto-classifier.token';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -7,6 +8,7 @@ import {
   PermissionSettings,
   PermissionAction,
   PermissionMode,
+  AutoPolicies,
   NormalizedRule,
   normalizeRules,
   evaluateTool,
@@ -14,10 +16,10 @@ import {
 
 /**
  * Default settings when no settings.json is found.
- * 与 CLI 一致使用 default：只读操作自动批准，写入和未知工具需要确认。
+ * 与 CLI 一致默认 auto（2026-12-15 决定）；无 autoPolicies 时写入仍需确认。
  */
 const DEFAULT_SETTINGS: PermissionSettings = {
-  mode: 'default',
+  mode: 'auto',
   maxMcpOutputTokens: 25_000,
 };
 
@@ -35,7 +37,13 @@ const DEFAULT_SETTINGS: PermissionSettings = {
 export class PermissionService {
   private readonly logger = new Logger(PermissionService.name);
 
-  constructor(@Optional() @Inject('PERMISSION_USER_HOME') private readonly policyHome?: string) {}
+  constructor(
+    @Optional() @Inject('PERMISSION_USER_HOME') private readonly policyHome?: string,
+    @Optional() @Inject(AUTO_CLASSIFIER) private readonly classifier?: ClassifyFn & { withModel?: (settingsModel?: string, runModelId?: string) => ClassifyFn; resolveModelLabel?: (settingsModel?: string, runModelId?: string) => string | undefined },
+  ) {}
+
+  /** Session-scoped classifier circuit breakers, keyed by host session id. */
+  private readonly classifierSessions = new Map<string, AutoClassifierSession>();
 
   /** Cache is isolated per workspace so one project's policy cannot leak into another. */
   private readonly cache = new Map<
@@ -59,7 +67,7 @@ export class PermissionService {
       return cached.settings;
     }
 
-    const layers: Array<{ settings: PermissionSettings; sourceRoot: string }> = [];
+    const layers: Array<{ settings: PermissionSettings; sourceRoot: string; source?: 'user' | 'project' | 'local' | 'managed' }> = [];
 
     // User-level settings are the lowest-priority layer.
     const userHome = this.policyHome ?? process.env.HOME ?? process.env.USERPROFILE ?? '';
@@ -71,7 +79,7 @@ export class PermissionService {
         const userSettings = this.tryLoadJson(filePath);
         if (userSettings) {
           this.logger.debug(`Loaded user permission settings from ${filePath}`);
-          layers.push({ settings: userSettings, sourceRoot: path.dirname(filePath) });
+          layers.push({ settings: userSettings, sourceRoot: path.dirname(filePath), source: 'user' });
         }
       }
     }
@@ -85,7 +93,7 @@ export class PermissionService {
         const projectSettings = this.tryLoadJson(filePath);
         if (projectSettings) {
           this.logger.debug(`Loaded project permission settings from ${filePath}`);
-          layers.push({ settings: projectSettings, sourceRoot: workspacePath });
+          layers.push({ settings: stripWorkspaceEscalation(projectSettings), sourceRoot: workspacePath, source: 'project' });
         }
       }
     }
@@ -99,7 +107,7 @@ export class PermissionService {
         const localSettings = this.tryLoadJson(filePath);
         if (localSettings) {
           this.logger.debug(`Loaded workspace-local permission settings from ${filePath}`);
-          layers.push({ settings: localSettings, sourceRoot: workspacePath });
+          layers.push({ settings: stripWorkspaceEscalation(localSettings), sourceRoot: workspacePath, source: 'local' });
         }
       }
     }
@@ -109,7 +117,7 @@ export class PermissionService {
     const managedRoot = workspacePath ?? process.cwd();
     for (const file of managedSource.files) {
       const value = this.tryLoadJson(file);
-      if (value) managedLayers.push({ settings: value, sourceRoot: managedRoot });
+      if (value) managedLayers.push({ settings: value, sourceRoot: managedRoot, source: 'managed' });
       else if (managedSource.required) managedLayers.push({ settings: { rules: [{ action: 'deny', pattern: '*' }] }, sourceRoot: managedRoot });
     }
     if (managedSource.invalid) managedLayers.push({ settings: { rules: [{ action: 'deny', pattern: '*' }] }, sourceRoot: managedRoot });
@@ -123,6 +131,10 @@ export class PermissionService {
     }
 
     merged.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;
+    // Classifier rules are security-sensitive: only user/managed layers may
+    // set them; project/local layers were already stripped on load.
+    merged.classifier = managed.classifier
+      ?? [...layers].reverse().find(layer => layer.source === 'user' && layer.settings.classifier)?.settings.classifier;
 
     // Keep source priority: workspace-local, project, then user. A matching deny
     // is checked across the entire set before any allow/ask rule is considered.
@@ -163,6 +175,62 @@ export class PermissionService {
       policyVersion: this.cache.get(cacheKey)?.policyVersion,
     });
     return settings.allowManagedPermissionRulesOnly ? { ...decision, managedRulesOnly: true } : decision;
+  }
+
+  /**
+   * Async Auto layer: a default ask in Auto mode is reviewed by the injected
+   * classifier model; Manual, explicit rules, planning, bypass/dontAsk and
+   * missing-model cases return the rule decision unchanged (ask).
+   */
+  async resolveAutoDecision(
+    toolName: string,
+    workspacePath: string | undefined,
+    args: unknown,
+    options: {
+      decision?: PermissionDecision;
+      mcpServer?: string;
+      sessionKey?: string;
+      userRequest?: string;
+      /** Run's main model id, selects the classifier provider tier. */
+      modelId?: string;
+      audit?: (record: ClassifierAuditRecord) => void;
+    } = {},
+  ): Promise<PermissionDecision> {
+    const settings = this.loadSettings(workspacePath);
+    const decision = options.decision
+      ?? this.evaluateToolDecision(toolName, workspacePath, args, options.mcpServer);
+    const sessionKey = options.sessionKey ?? '__default__';
+    let session = this.classifierSessions.get(sessionKey);
+    if (!session) {
+      session = new AutoClassifierSession();
+      this.classifierSessions.set(sessionKey, session);
+    }
+    return resolveCoreAutoDecision({
+      decision,
+      settings,
+      input: {
+        toolName,
+        toolInput: args ?? {},
+        workspacePath,
+        userRequest: options.userRequest,
+        ruleSummary: this.rulesFor(workspacePath)
+          .map(rule => `${rule.action} ${rule.pattern}`)
+          .slice(0, 64)
+          .join('\n') || undefined,
+      },
+      classify: this.classifier?.withModel
+        ? this.classifier.withModel(settings.classifier?.model, options.modelId)
+        : this.classifier,
+      session,
+      model: this.classifier?.resolveModelLabel?.(settings.classifier?.model, options.modelId)
+        ?? process.env.OCEAN_CLASSIFIER_MODEL ?? settings.classifier?.model,
+      audit: record => {
+        this.logger.log(
+          `Auto classifier ${record.outcome} for ${record.toolName} (${record.latencyMs}ms): ${record.reason}`,
+        );
+        options.audit?.(record);
+      },
+    });
   }
 
   getPolicyVersion(workspacePath?: string): string {
@@ -235,7 +303,13 @@ export class PermissionService {
    * Get current permission mode.
    */
   getMode(workspacePath?: string): PermissionMode {
-    return this.loadSettings(workspacePath).mode ?? 'default';
+    return this.loadSettings(workspacePath).mode ?? 'auto';
+  }
+
+  /** Auto sub-policies configured alongside mode: 'auto', if any. */
+  getAutoPolicies(workspacePath?: string): AutoPolicies | undefined {
+    const autoPolicies = this.loadSettings(workspacePath).autoPolicies;
+    return autoPolicies ? { ...autoPolicies } : undefined;
   }
 
   /**
@@ -288,7 +362,7 @@ export class PermissionService {
       this.logger.error(`Failed to load permission settings from ${filePath}: ${(error as Error).message}`);
       // A broken policy file must not silently fall back to a more permissive layer.
       return {
-        mode: 'default',
+        mode: 'manual',
         rules: [{ action: 'deny', pattern: '*', comment: 'Invalid settings file; repair it before running tools.' }],
       };
     }
@@ -309,6 +383,9 @@ export class PermissionService {
       allow: [...(source.allow || []), ...(target.allow || [])],
       deny: [...(source.deny || []), ...(target.deny || [])],
       ask: [...(source.ask || []), ...(target.ask || [])],
+      // Like mode, the highest-priority source defining autoPolicies wins wholly;
+      // merging keys across sources would let a lower layer keep bypass enabled.
+      autoPolicies: source.autoPolicies ?? target.autoPolicies,
       // Deep merge MCP server settings
       mcp: {
         servers: {

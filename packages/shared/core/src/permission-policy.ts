@@ -1,12 +1,41 @@
+import { autoEditEligible } from './permissions/auto.js';
+import { permissionRuleValueFromString, permissionRuleValueToString, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
+import { literalBashReadOnly, splitLiteralBash } from './shell/bashReadOnly.js';
+import { agreesWithBashStructure } from './shell/bash/parsedCommand.js';
+import { bashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+export type PermissionMode = 'manual' | 'auto';
+
+/** Auto-only policy switches. They have no effect in Manual mode. */
+export interface AutoPolicies {
+  acceptEdits?: boolean;
+  dontAsk?: boolean;
+  bypass?: boolean;
+}
 export type PermissionAction = 'allow' | 'deny' | 'ask';
+
+/**
+ * Auto-mode classifier configuration. Security-sensitive: only user/managed
+ * layers may set it; workspace (project/local) layers are stripped by
+ * stripWorkspaceEscalation so a cloned repo cannot weaken its own review.
+ */
+export interface AutoClassifierConfig {
+  enabled?: boolean;
+  /** Model id understood by the host provider layer; unset = host default. */
+  model?: string;
+  timeoutMs?: number;
+  /** Shadow mode: classify and audit only, never change the ask decision. */
+  shadow?: boolean;
+  hardDeny?: string[];
+  softDeny?: string[];
+  allow?: string[];
+}
 
 export interface PermissionRule {
   action: PermissionAction;
@@ -17,6 +46,10 @@ export interface PermissionRule {
 
 export interface PermissionSettings {
   mode?: PermissionMode;
+  autoPolicies?: AutoPolicies;
+  classifier?: AutoClassifierConfig;
+  /** Independent read-only planning restriction, set by the host. */
+  planning?: boolean;
   /** Optional administrator-supplied policy version; otherwise derived from content. */
   version?: string;
   rules?: PermissionRule[];
@@ -24,7 +57,7 @@ export interface PermissionSettings {
   deny?: string[];
   ask?: string[];
   allowManagedPermissionRulesOnly?: boolean;
-  permissions?: { defaultMode?: PermissionMode; allow?: string[]; ask?: string[]; deny?: string[]; additionalDirectories?: string[] };
+  permissions?: { defaultMode?: PermissionMode; autoPolicies?: AutoPolicies; planning?: boolean; allow?: string[]; ask?: string[]; deny?: string[]; additionalDirectories?: string[] };
   mcp?: {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
@@ -48,9 +81,9 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const settings = value as Record<string, any>;
   const validActions = ['allow', 'deny', 'ask'];
-  const validModes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
+  const validModes = ['manual', 'auto'];
   const validPatterns = (items: unknown) => items === undefined
-    || (Array.isArray(items) && items.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 512));
+    || (Array.isArray(items) && items.every(isValidPermissionRuleText));
   const validMcp = settings.mcp === undefined || (!!settings.mcp && typeof settings.mcp === 'object' && !Array.isArray(settings.mcp)
     && (settings.mcp.servers === undefined || (!!settings.mcp.servers && typeof settings.mcp.servers === 'object'
       && !Array.isArray(settings.mcp.servers) && Object.values(settings.mcp.servers).every((server: any) =>
@@ -61,18 +94,44 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   const validPermissions = permissions === undefined || (!!permissions && typeof permissions === 'object'
     && !Array.isArray(permissions)
     && (permissions.defaultMode === undefined || validModes.includes(permissions.defaultMode))
+    && (permissions.planning === undefined || typeof permissions.planning === 'boolean')
+    && (permissions.autoPolicies === undefined || (!!permissions.autoPolicies && typeof permissions.autoPolicies === 'object'
+      && !Array.isArray(permissions.autoPolicies)
+      && (permissions.autoPolicies.acceptEdits === undefined || typeof permissions.autoPolicies.acceptEdits === 'boolean')
+      && (permissions.autoPolicies.dontAsk === undefined || typeof permissions.autoPolicies.dontAsk === 'boolean')
+      && (permissions.autoPolicies.bypass === undefined || typeof permissions.autoPolicies.bypass === 'boolean')))
     && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny)
     && (permissions.additionalDirectories === undefined || (Array.isArray(permissions.additionalDirectories) && permissions.additionalDirectories.length <= 128 && permissions.additionalDirectories.every((directory: unknown) => typeof directory === 'string' && directory.trim().length > 0 && directory.length <= 4096 && !directory.includes('\0')))));
+  const autoPolicies = settings.autoPolicies;
+  const validAutoPolicies = autoPolicies === undefined || (!!autoPolicies && typeof autoPolicies === 'object'
+    && !Array.isArray(autoPolicies)
+    && (autoPolicies.acceptEdits === undefined || typeof autoPolicies.acceptEdits === 'boolean')
+    && (autoPolicies.dontAsk === undefined || typeof autoPolicies.dontAsk === 'boolean')
+    && (autoPolicies.bypass === undefined || typeof autoPolicies.bypass === 'boolean'));
+  const classifier = settings.classifier;
+  const validClassifierList = (items: unknown) => items === undefined
+    || (Array.isArray(items) && items.length <= 64 && items.every((item: unknown) =>
+      typeof item === 'string' && item.trim().length > 0 && item.length <= 500));
+  const validClassifier = classifier === undefined || (!!classifier && typeof classifier === 'object'
+    && !Array.isArray(classifier)
+    && (classifier.enabled === undefined || typeof classifier.enabled === 'boolean')
+    && (classifier.shadow === undefined || typeof classifier.shadow === 'boolean')
+    && (classifier.model === undefined || (typeof classifier.model === 'string' && classifier.model.length <= 200))
+    && (classifier.timeoutMs === undefined || (Number.isInteger(classifier.timeoutMs)
+      && classifier.timeoutMs >= 100 && classifier.timeoutMs <= 60_000))
+    && validClassifierList(classifier.hardDeny) && validClassifierList(classifier.softDeny)
+    && validClassifierList(classifier.allow));
   const sandbox = settings.sandbox;
   const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
     && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean'));
-  return validPermissions && validSandbox
+  return validPermissions && validSandbox && validAutoPolicies && validClassifier
+    && (settings.planning === undefined || typeof settings.planning === 'boolean')
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
     && (settings.mode === undefined || validModes.includes(settings.mode))
     && validPatterns(settings.allow) && validPatterns(settings.deny) && validPatterns(settings.ask)
     && (settings.rules === undefined || (Array.isArray(settings.rules) && settings.rules.every((rule: any) =>
       rule && typeof rule === 'object' && validActions.includes(rule.action)
-      && typeof rule.pattern === 'string' && rule.pattern.length > 0 && rule.pattern.length <= 512
+      && isValidPermissionRuleText(rule.pattern)
       && (rule.skill === undefined || (typeof rule.skill === 'string' && rule.skill.length <= 128))
       && (rule.comment === undefined || (typeof rule.comment === 'string' && rule.comment.length <= 1_000)))))
     && validMcp
@@ -83,9 +142,38 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
 
 /** Resolve a settings file's permission mode while retaining its rule lists. */
 export function parsePermissionSettings(value: unknown): PermissionSettings | null {
-  if (!isPermissionSettings(value)) return null;
+  if (!isPermissionSettings(value) || hasRetiredNotebookSettings(value)) return null;
   const mode = value.mode ?? value.permissions?.defaultMode;
-  return mode === undefined ? value : { ...value, mode };
+  const autoPolicies = value.autoPolicies || value.permissions?.autoPolicies
+    ? { ...value.permissions?.autoPolicies, ...value.autoPolicies } : undefined;
+  const planning = value.planning ?? value.permissions?.planning;
+  return { ...value, ...(mode !== undefined && { mode }),
+    ...(autoPolicies !== undefined && { autoPolicies }),
+    ...(planning !== undefined && { planning }) };
+}
+
+/** Workspace-controlled settings (project/local layers, e.g. a cloned repo)
+ * must not escalate privileges: like Claude Code, an auto mode or bypass
+ * switch from those layers is ignored; only user/managed/session/command
+ * sources may grant them. Downgrading (manual, acceptEdits, dontAsk) stays. */
+export function stripWorkspaceEscalation(settings: PermissionSettings): PermissionSettings {
+  const stripPolicies = (policies?: AutoPolicies): AutoPolicies | undefined => {
+    if (!policies?.bypass) return policies;
+    const { bypass: _bypass, ...rest } = policies;
+    return Object.keys(rest).length ? rest : undefined;
+  };
+  const autoPolicies = stripPolicies(settings.autoPolicies);
+  const nestedPolicies = stripPolicies(settings.permissions?.autoPolicies);
+  const { mode, permissions, autoPolicies: _top, classifier: _classifier, ...rest } = settings;
+  const { defaultMode, autoPolicies: _nested, ...nestedRest } = permissions ?? {};
+  return {
+    ...rest,
+    ...(mode !== undefined && mode !== 'auto' ? { mode } : {}),
+    ...(autoPolicies !== undefined ? { autoPolicies } : {}),
+    ...(permissions ? { permissions: { ...nestedRest,
+      ...(defaultMode !== undefined && defaultMode !== 'auto' ? { defaultMode } : {}),
+      ...(nestedPolicies !== undefined ? { autoPolicies: nestedPolicies } : {}) } } : {}),
+  };
 }
 
 /** Managed-only restrictions are monotonic across Ocean administrator drop-ins.
@@ -107,6 +195,21 @@ export function wildcardToRegex(pattern: string): RegExp {
 
 export function matchRule(pattern: string, toolName: string): boolean {
   return wildcardToRegex(pattern).test(toolName);
+}
+
+const retiredNotebookNames = ['notebook_read', 'notebook_edit', 'local_notebook_read', 'local_notebook_edit'] as const;
+function retiredNotebookRule(pattern: string): boolean {
+  const { toolName } = permissionRuleValueFromString(pattern);
+  const matches = wildcardToRegex(toolName);
+  return retiredNotebookNames.some(name => matches.test(name) &&
+    !matches.test(name.endsWith('_read') ? 'NotebookRead' : 'NotebookEdit'));
+}
+function hasRetiredNotebookSettings(settings: PermissionSettings): boolean {
+  const patterns = [...(settings.rules ?? []).map(rule => rule.pattern),
+    ...(['allow', 'ask', 'deny'] as const).flatMap(action => [
+      ...(settings[action] ?? []), ...(settings.permissions?.[action] ?? []),
+    ])];
+  return patterns.some(retiredNotebookRule);
 }
 
 export function normalizeRules(settings: PermissionSettings, origin?: PermissionRuleOrigin): NormalizedRule[] {
@@ -141,14 +244,28 @@ export interface PermissionDecision {
   ruleId?: string;
   managedRulesOnly?: boolean;
   policyVersion: string;
-  source: 'invalid' | 'deny-rule' | 'plan' | 'mcp-server' | 'session' | 'rule' | 'mode' | 'read-only' | 'default';
+  source: 'invalid' | 'deny-rule' | 'plan' | 'mcp-server' | 'session' | 'rule' | 'mode' | 'read-only' | 'default' | 'classifier';
 }
 
 /** Stable policy fingerprint so approvals/audit can pin the exact rules used. */
 export function permissionPolicyVersion(settings: PermissionSettings, rules: NormalizedRule[] = []): string {
   if (settings?.version) return settings.version;
   const snapshot = JSON.stringify({
-    mode: settings?.mode ?? 'default',
+    mode: settings?.mode ?? 'auto',
+    autoPolicies: {
+      acceptEdits: settings?.autoPolicies?.acceptEdits === true,
+      dontAsk: settings?.autoPolicies?.dontAsk === true,
+      bypass: settings?.autoPolicies?.bypass === true,
+    },
+    planning: settings?.planning === true,
+    classifier: settings?.classifier ? {
+      enabled: settings.classifier.enabled !== false,
+      model: settings.classifier.model ?? null,
+      shadow: settings.classifier.shadow === true,
+      hardDeny: settings.classifier.hardDeny ?? [],
+      softDeny: settings.classifier.softDeny ?? [],
+      allow: settings.classifier.allow ?? [],
+    } : null,
     mcp: settings?.mcp ?? null,
     rules: rules.map((rule) => [rule.action, rule.pattern, rule.skill ?? null, rule.comment ?? null]),
   });
@@ -184,35 +301,60 @@ export function evaluateToolDecision(
   toolName: string,
   rules: NormalizedRule[],
   args?: any,
-  mode: PermissionMode = 'default',
+  mode: PermissionMode = 'manual',
   policyVersion = 'unversioned',
   mcpServer?: string,
+  options?: { autoPolicies?: AutoPolicies; planning?: boolean },
 ): PermissionDecision {
-  const matchingRules = rules.filter((rule) => permissionRuleMatches(rule, toolName, args, mcpServer));
+  const planning = options?.planning === true;
+  const autoPolicies = mode === 'auto' ? options?.autoPolicies : undefined;
+  const dontAsk = autoPolicies?.dontAsk === true;
+  if (retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
+    return decision('deny', 'Retired notebook tool identity in active policy; migrate settings before execution.', policyVersion, 'invalid');
+  }
+  // Both Hosts enforce recognized subcommand restrictions. Normalized
+  // candidates are strictly deny/ask evidence, never additional Allow inputs.
+  let shellRestrictions:string[]|undefined;
+  const matchingRules = rules.filter(rule=>{
+    if(permissionRuleMatches(rule,toolName,args,mcpServer))return true;
+    if(rule.action==='allow'||!['bash','local_bash','Bash'].includes(toolName)||
+        typeof args?.command!=='string'||!/^(?:Bash|bash|local_bash)\(/.test(rule.pattern))return false;
+    shellRestrictions??=bashRestrictionCandidates(args.command);
+    return shellRestrictions.some(command=>permissionRuleMatches(rule,toolName,{...args,command},mcpServer));
+  });
   const deny = matchingRules.find((rule) => rule.action === 'deny');
   if (deny) return matchingRuleDecision(deny, policyVersion);
 
+  // A user prompt must not convert a planning restriction into a writable grant.
+  if (planning && toolName !== 'EnterPlanMode' && toolName !== 'ExitPlanMode' && !isReadOnlyTool(toolName, args)) {
+    return decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'planning');
+  }
   const ask = matchingRules.find((rule) => rule.action === 'ask');
   if (ask) {
-    if (mode === 'dontAsk') {
-      return decision('deny', ask.comment ?? `dontAsk converts ask rule ${ask.pattern} to deny.`, policyVersion, 'rule', ask.id ?? `rule:ask:${ask.pattern}`);
+    if (dontAsk) {
+      return decision('deny', ask.comment ?? `Auto non-interactive policy converts ask rule ${ask.pattern} to deny.`, policyVersion, 'rule', ask.id ?? `rule:ask:${ask.pattern}`);
     }
     return matchingRuleDecision(ask, policyVersion);
   }
 
-  if (mode === 'plan') {
+  // Plan transitions are explicit interactive control actions, not a
+  // generic read exemption or an automatically allowed write.
+  if (toolName==='EnterPlanMode' || toolName==='ExitPlanMode' || toolName==='AskUserQuestion') {
+    return decision(dontAsk?'deny':'ask', 'Interactive control requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
+  }
+  if (planning) {
     return isReadOnlyTool(toolName, args)
-      ? decision('allow', `Plan mode permits read-only tool ${toolName}.`, policyVersion, 'read-only', 'mode:plan')
-      : decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'mode:plan');
+      ? decision('allow', `Plan mode permits read-only tool ${toolName}.`, policyVersion, 'read-only', 'planning')
+      : decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'planning');
   }
 
   const allow = matchingRules.find((rule) => rule.action === 'allow');
   if (allow) return matchingRuleDecision(allow, policyVersion);
 
-  if (mode === 'bypassPermissions') return decision('allow', 'bypassPermissions mode allows the tool.', policyVersion, 'mode', 'mode:bypassPermissions');
-  if (mode === 'acceptEdits' && isFileEditTool(toolName)) return decision('allow', 'acceptEdits mode permits file edits.', policyVersion, 'mode', 'mode:acceptEdits');
+  if (autoPolicies?.bypass) return decision('allow', 'Auto bypass policy allows the tool.', policyVersion, 'mode', 'auto:bypass');
+  if (autoPolicies?.acceptEdits && isFileEditTool(toolName)) return decision('allow', 'Auto edit policy permits file edits.', policyVersion, 'mode', 'auto:acceptEdits');
   if (isReadOnlyTool(toolName, args)) return decision('allow', `Read-only tool ${toolName}.`, policyVersion, 'read-only', 'read-only');
-  if (mode === 'dontAsk') return decision('deny', 'dontAsk mode denies tools without an allow grant.', policyVersion, 'default', 'mode:dontAsk');
+  if (dontAsk) return decision('deny', 'Auto non-interactive policy denies tools without an allow grant.', policyVersion, 'default', 'auto:dontAsk');
   return decision('ask', `Tool ${toolName} requires approval in ${mode} mode.`, policyVersion, 'default');
 }
 
@@ -220,9 +362,10 @@ export function evaluateTool(
   toolName: string,
   rules: NormalizedRule[],
   args?: any,
-  mode: PermissionMode = 'default',
+  mode: PermissionMode = 'manual',
+  options?: { autoPolicies?: AutoPolicies; planning?: boolean },
 ): PermissionAction {
-  return evaluateToolDecision(toolName, rules, args, mode).action;
+  return evaluateToolDecision(toolName, rules, args, mode, 'unversioned', undefined, options).action;
 }
 
 /** Deny is final; MCP grants may never override a tool-level ask rule. */
@@ -242,10 +385,10 @@ export function evaluatePermissionDecision(
   rules: NormalizedRule[],
   args?: unknown,
   mcpServer?: string,
-  options: { sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
+  options: { nativeWorkspace?: string; sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
-  if (!isPermissionSettings(settings)) {
-    return decision('deny', 'Invalid permission settings; denying by default.', 'invalid', 'invalid');
+  if (!parsePermissionSettings(settings) || retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
+    return decision('deny', 'Invalid permission settings or retired notebook identity; denying by default.', 'invalid', 'invalid');
   }
   const policyVersion = options.policyVersion ?? permissionPolicyVersion(settings, rules);
   const servers = settings.mcp?.servers;
@@ -263,23 +406,27 @@ export function evaluatePermissionDecision(
     return decision('deny', `MCP server ${serverName} is disabled or denied.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  if ((settings.mode ?? 'default') === 'plan') {
-    return evaluateToolDecision(toolName, rules, args, 'plan', policyVersion, serverName);
+  const mode = settings.mode ?? 'auto';
+  const policyOptions = { autoPolicies: settings.autoPolicies, planning: settings.planning };
+  const dontAsk = mode === 'auto' && settings.autoPolicies?.dontAsk === true;
+  if (settings.planning) {
+    return evaluateToolDecision(toolName, rules, args, mode, policyVersion, serverName, policyOptions);
   }
 
   if (matchingRules.some((rule) => rule.action === 'ask')) {
-    return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+    return evaluateToolDecision(toolName, rules, args, mode, policyVersion, serverName, policyOptions);
   }
 
   if (server?.permissions === 'ask') {
-    return settings.mode === 'dontAsk'
-      ? decision('deny', `dontAsk denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
+    return dontAsk
+      ? decision('deny', `Auto non-interactive policy denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
       : decision('ask', `MCP server ${serverName} requires approval.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
-  // Only a trusted native Host opts in. Explicit deny/ask, plan mode,
-  // managed-only policy and dontAsk keep their existing precedence.
+  // Only a trusted native Host opts in. Explicit deny/ask, the planning
+  // restriction, managed-only policy and the Auto non-interactive policy
+  // keep their existing precedence.
   const resource = options.internalResources && !settings.allowManagedPermissionRulesOnly &&
-    (settings.mode ?? 'default') !== 'dontAsk' && !serverName
+    !dontAsk && !serverName
     ? internalResourceToolGrant(toolName, args) : undefined;
   if (resource) {
     return decision('allow', 'Native Host internal resource: ' + resource, policyVersion, 'mode', 'internal:' + resource);
@@ -292,11 +439,19 @@ export function evaluatePermissionDecision(
     return decision('allow', `MCP server ${serverName} allows the tool.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+  const base = evaluateToolDecision(toolName, rules, args, mode, policyVersion, serverName, policyOptions);
+  if (settings.mode !== 'auto' || settings.allowManagedPermissionRulesOnly || serverName ||
+      base.source !== 'default' || base.action !== 'ask' || !options.nativeWorkspace) return base;
+  // Only native tools with the Host filesystem guard can use this policy.
+  // Remote devices retain their own approval and canonical path requirements.
+  if (autoEditEligible(toolName, (args as { path?: unknown } | undefined)?.path, options.nativeWorkspace)) {
+    return decision('allow', 'Auto permits a scoped native workspace edit.', policyVersion, 'mode', 'mode:auto:workspace-edit');
+  }
+  return base;
 }
 
 function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: any, mcpServer?: string): boolean {
-  const parsed = parseToolPattern(rule.pattern);
+  const parsed = permissionRuleValueFromString(rule.pattern);
   const aliases: Record<string, string[]> = {
     bash: ['bash', 'local_bash', 'Bash'],
     local_bash: ['bash', 'local_bash', 'Bash'],
@@ -308,15 +463,21 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     file_edit: ['local_file_edit', 'file_edit', 'Edit'],
     file_write: ['file_write', 'Write', 'Edit'],
     file_patch: ['file_patch', 'Edit'],
-    notebook_edit: ['notebook_edit', 'NotebookEdit', 'Edit'],
-    local_notebook_edit: ['local_notebook_edit', 'notebook_edit', 'NotebookEdit', 'Edit'],
-    local_notebook_read: ['local_notebook_read', 'file_read', 'Read'],
     local_git: ['local_git', 'Git'],
     activate_skill: ['activate_skill', 'Skill'],
     lsp: ['lsp', 'local_lsp', 'LSP'],
     local_lsp: ['lsp', 'local_lsp', 'LSP'],
   };
   const names = [...(Object.hasOwn(aliases, toolName) ? aliases[toolName] : [toolName])];
+  // Reference filesystem operation rules are distinct from tool identities.
+  // Scoped Read/Edit rules apply to notebook filesystem operations.
+  // Preserve restrictions, never inherit whole-tool allows.
+  if (toolName === 'NotebookRead' || toolName === 'NotebookEdit') {
+    if (parsed.ruleContent !== undefined || rule.action !== 'allow') {
+      names.push(toolName === 'NotebookRead' ? 'Read' : 'Edit');
+    }
+    if (toolName === 'NotebookRead' && rule.action !== 'allow') names.push('file_read', 'local_file_read');
+  }
   const server = mcpServer ?? /^mcp__(.+?):/.exec(toolName)?.[1]
     ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
   if (server) {
@@ -325,11 +486,11 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
       : toolName.startsWith(`${prefix}__`) ? toolName.slice(prefix.length + 2) : undefined;
     if (remoteName) names.push(prefix, `${prefix}:${remoteName}`, `${prefix}__${remoteName}`);
   }
-  if (!parsed) return names.some((name) => rule.regex.test(name));
+  if (parsed.toolName === rule.pattern) return names.some((name) => rule.regex.test(name));
   if (!names.includes(parsed.toolName)) return false;
-  if (parsed.content === undefined) return true;
+  if (parsed.ruleContent === undefined) return true;
 
-  const content = parsed.content;
+  const content = parsed.ruleContent;
   // Skill rules match the catalog identity, not arbitrary tool argument paths.
   // Reference behavior: exact name or explicit :* prefix; slash on rule is optional.
   if (toolName === 'activate_skill') {
@@ -355,7 +516,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
         matchesPowerShellRestriction(content.trim(), candidate, rule.action);
     });
   }
-  if (['Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+  if (['Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
     if (typeof args?.path === 'string') candidates.push(args.path);
     return candidates.some((candidate: string) => matchesFileRule(content, candidate, rule.origin));
@@ -419,18 +580,6 @@ function shellRuleMatches(pattern: string, command: string, caseInsensitive: boo
   return new RegExp(`^${regexPattern}$`, flags).test(command);
 }
 
-function parseToolPattern(pattern: string): { toolName: string; content?: string } | null {
-  const open = pattern.indexOf('(');
-  if (open <= 0 || !pattern.endsWith(')')) return null;
-  const toolName = pattern.slice(0, open);
-  const content = pattern.slice(open + 1, -1)
-    .replace(/\\\(/g, '(')
-    .replace(/\\\)/g, ')')
-    .replace(/\\\\/g, '\\');
-  if (!toolName || content === '' || content === '*') return { toolName };
-  return { toolName, content };
-}
-
 /** Collect the path-scoped Read denies from the actual layered rule set.
  * Whole-tool denies and non-file rules remain enforced by the live evaluator,
  * not represented as a misleading glob. Projection is advisory only.
@@ -438,22 +587,22 @@ function parseToolPattern(pattern: string): { toolName: string; content?: string
 export function getFileReadIgnorePatterns(rules: readonly NormalizedRule[], target: string): Map<string | null, string[]> {
   const pathRules = rules.flatMap(rule => {
     if (rule.action !== 'deny') return [];
-    const parsed = parseToolPattern(rule.pattern);
-    if (!parsed?.content || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
-    return [{ pattern: parsed.content, origin: rule.origin }];
+    const parsed = permissionRuleValueFromString(rule.pattern);
+    if (!parsed.ruleContent || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
+    return [{ pattern: parsed.ruleContent, origin: rule.origin }];
   });
   return groupFileReadIgnorePatterns(pathRules, target);
 }
 
 function isFileEditTool(toolName: string): boolean {
-  return ['local_file_edit', 'local_file_write', 'local_file_patch', 'file_edit', 'file_write', 'file_patch', 'edit', 'write', 'notebook_edit', 'local_notebook_edit']
+  return ['local_file_edit', 'local_file_write', 'local_file_patch', 'file_edit', 'file_write', 'file_patch', 'edit', 'write', 'notebookedit']
     .includes(toolName.toLowerCase());
 }
 
 export function isReadOnlyTool(toolName: string, args?: any): boolean {
   if ([
     'echo', 'web.get', 'artifact.load', 'rag_search', 'getBugInfo', 'searchBugs',
-    'local_file_read', 'file_read', 'local_notebook_read', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
+    'local_file_read', 'file_read', 'NotebookRead', 'AskUserQuestion', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
     'mcp__zentao:getBugInfo', 'mcp__zentao:searchBugs', 'mcp__zentao:getStoryInfo',
   ].includes(toolName)) return true;
 
@@ -464,34 +613,16 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
   }
 
   if (['bash', 'local_bash'].includes(toolName) && typeof args?.command === 'string') {
-    const tree = parseShellCommand(args.command);
-    if (tree.type !== 'command') return false;
-    const tokens = tree.words;
-    const executable = tokens[0].toLowerCase();
-    if (['pwd', 'whoami'].includes(executable)) return tokens.length === 1;
-    if (executable === 'ls') {
-      return tokens.slice(1).filter((token) => !token.startsWith('-')).every((operand) => !isExternalPath(operand));
-    }
-    if (executable === 'git') {
-      const subcommand = tokens[1]?.toLowerCase();
-      const safeSubcommands = new Set(['status', 'diff', 'log', 'branch', 'show']);
-      const safeFlags = new Set([
-        '--short', '--porcelain', '--porcelain=v1', '--porcelain=v2', '--stat', '--name-only', '--name-status',
-        '--oneline', '--cached', '--staged', '--no-ext-diff', '--no-textconv', '--decorate', '--max-count', '-n',
-      ]);
-      if (!subcommand || !safeSubcommands.has(subcommand)) return false;
-      const rest = tokens.slice(2);
-      if (rest.some((token) => token.startsWith('-') && !safeFlags.has(token) && !/^--max-count=\d+$/.test(token))) return false;
-      return rest.filter((token) => !token.startsWith('-')).every((token) => !isExternalPath(token));
-    }
+    // Preserve the generic policy's narrow command scope. Use the same
+    // literal grammar and independent structural proof as native Bash;
+    // arbitrary Git operands and flags are not read-only merely by verb.
+    const segments=splitLiteralBash(args.command);
+    if(segments?.length!==1||!agreesWithBashStructure(args.command,segments))return false;
+    const exe=segments[0].words[0];
+    if(exe==='git'&&!['status','diff','log','branch','show'].includes(segments[0].words[1]))return false;
+    return ['pwd','whoami','ls','git'].includes(exe)&&!!literalBashReadOnly(segments[0]);
   }
   return false;
-}
-
-function isExternalPath(value: string): boolean {
-  const normalized = value.replace(/\\/g, '/');
-  return normalized.startsWith('/') || normalized.startsWith('~') || /^[a-z]:/i.test(normalized)
-    || normalized.split('/').some((segment) => segment === '..');
 }
 
 export interface PermissionHookOutcome {
@@ -532,18 +663,19 @@ export function permissionHookVerdict(event: string, specific: Record<string, un
 export type PermissionSettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
 export type PermissionSettingsUpdate =
   | { destination: PermissionSettingsDestination; type: 'setMode'; mode: PermissionMode }
+  | { destination: PermissionSettingsDestination; type: 'setAutoPolicy'; policy: keyof AutoPolicies; enabled: boolean }
   | { destination: PermissionSettingsDestination; type: 'addDirectories' | 'removeDirectories'; directories: readonly string[] }
   | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
 
 function ruleIdentity(pattern: string): string {
-  const parsed = parseToolPattern(pattern);
-  return JSON.stringify(parsed ? [parsed.toolName, parsed.content ?? null] : [pattern, null]);
+  const parsed = permissionRuleValueFromString(pattern);
+  return JSON.stringify([parsed.toolName, parsed.ruleContent ?? null]);
 }
 
 /** Parse the whole request before any Host writes; unsupported destinations fail closed. */
 export function parsePermissionSettingsUpdate(value: unknown): PermissionSettingsUpdate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
-  const { destination, behavior, type, rules, mode, directories } = value as Record<string, unknown>;
+  const { destination, behavior, type, rules, mode, directories, policy, enabled } = value as Record<string, unknown>;
   if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
     throw new Error('Unsupported hook permission update destination.');
   }
@@ -556,6 +688,11 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
     if (!parsed?.mode) throw new Error('Invalid hook permission mode.');
     return { destination, type, mode: parsed.mode };
   }
+  if (type === 'setAutoPolicy') {
+    if ((policy !== 'acceptEdits' && policy !== 'dontAsk' && policy !== 'bypass') ||
+        typeof enabled !== 'boolean') throw new Error('Invalid hook Auto policy update.');
+    return { destination, type, policy: policy as keyof AutoPolicies, enabled };
+  }
   if ((type !== 'addRules' && type !== 'replaceRules' && type !== 'removeRules') ||
       (behavior !== 'allow' && behavior !== 'deny' && behavior !== 'ask') || !Array.isArray(rules)) {
     throw new Error('Unsupported hook permission update.');
@@ -565,9 +702,7 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
     const { toolName, ruleContent } = rule as Record<string, unknown>;
     if (typeof toolName !== 'string' || !toolName.trim() || /[()\u0000-\u001f\u007f]/.test(toolName) ||
         (ruleContent !== undefined && typeof ruleContent !== 'string')) throw new Error('Invalid hook permission rule.');
-    if (!ruleContent || ruleContent === '*') return toolName;
-    const escaped = ruleContent.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-    return toolName + '(' + escaped + ')';
+    return permissionRuleValueToString({ toolName, ruleContent: ruleContent === '*' ? undefined : ruleContent as string | undefined });
   });
   if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
   return { destination, type, behavior, patterns };
@@ -577,6 +712,9 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
  * Equivalent whole-tool spellings (e.g. Bash and Bash(*)) share one identity. */
 export function applyPermissionSettingsUpdate(settings: PermissionSettings, update: PermissionSettingsUpdate): PermissionSettings {
   if (update.type === 'setMode') return { ...settings, mode: update.mode };
+  if (update.type === 'setAutoPolicy') {
+    return { ...settings, mode: 'auto', autoPolicies: { ...settings.autoPolicies, [update.policy]: update.enabled } };
+  }
   if ('directories' in update) {
     const existing = settings.permissions?.additionalDirectories ?? [];
     const directories = update.type === 'addDirectories'
@@ -612,8 +750,8 @@ export function applyPermissionSettingsUpdate(settings: PermissionSettings, upda
 /** Command-origin grants reuse the permission grammar, but shell auto-allow is
  * limited to literal, single commands. Never match a compound script by prefix. */
 export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string, nativePowerShellVerified = false): boolean {
-  const parsed = parseToolPattern(pattern);
-  const name = parsed?.toolName ?? pattern;
+  const parsed = permissionRuleValueFromString(pattern);
+  const name = parsed.toolName;
   if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)) return false;
   const args = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
   if (['bash', 'local_bash', 'Bash'].includes(toolName)) {
@@ -623,13 +761,24 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
       !isPowerShellCommandGrantEligible(args.command) && !nativePowerShellVerified) return false;
   // Parameterized rules for unknown tool families have no trustworthy input
   // grammar; fail closed instead of falling back to arbitrary string prefixes.
-  if (parsed?.content !== undefined && ![
+  if (parsed.ruleContent !== undefined && ![
     'Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell',
-    'Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+    'Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read',
     'lsp', 'local_lsp', 'LSP', 'Git', 'local_git',
   ].includes(name)) return false;
   try {
     return permissionRuleMatches({ action: 'allow', pattern, regex: wildcardToRegex(pattern), origin }, toolName, args, mcpServer);
   } catch { return false; }
+}
+
+/** Untrusted remote interaction intent is a restriction of the host decision,
+ * never evidence of native filesystem authority. Native hosts evaluate their
+ * selected product policy directly with proven workspace scope. */
+export function restrictInteractionDecision(host:PermissionDecision,selection:unknown):PermissionDecision {
+  if(selection===undefined)return host;
+  if(selection!=='manual'&&selection!=='auto')return {...host,action:'deny',source:'invalid',reason:'Invalid Run permission selection.'};
+  if(selection==='auto'&&host.ruleId!=='auto:bypass')return host;
+  if(host.action!=='allow'||host.source!=='mode'||!(host.ruleId?.startsWith('mode:')||host.ruleId?.startsWith('auto:')))return host;
+  return {...host,action:'ask',source:'mode',ruleId:'mode:'+selection,reason:'This interaction requires confirmation for automatic Host grants.'};
 }

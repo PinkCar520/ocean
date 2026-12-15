@@ -1,7 +1,9 @@
 packages:
   - "apps/*"
+  - "packages/ink"
   - "packages/ui"
   - "packages/contracts"
+  - "packages/sandbox"
   - "packages/shared/*"
   - "packages/tools/*"
   - "agents/agp"
@@ -15,6 +17,7 @@ allowBuilds:
   electron: true
   esbuild: true
   msgpackr-extract: true
+  node-pty: true
   prisma: true
   protobufjs: true
   unrs-resolver: true

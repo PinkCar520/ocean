@@ -1,6 +1,7 @@
 import Foundation
 
 protocol AgentControlPlaneSyncing: Sendable {
+    func remoteAgentReply(_ request: AgentRequest, sessionID: UUID) async throws -> String
     func captureVoiceTranscript(_ text: String, sessionID: UUID) async
     func capture(request: AgentRequest) async
     func startAction(
@@ -21,6 +22,9 @@ protocol AgentControlPlaneSyncing: Sendable {
 }
 
 extension AgentControlPlaneSyncing {
+    func remoteAgentReply(_ request: AgentRequest, sessionID: UUID) async throws -> String {
+        throw OLORemoteAgentError.unavailable
+    }
     func retryPending() async {}
     func captureVoiceTranscript(_ text: String, sessionID: UUID) async {}
 }
@@ -106,6 +110,16 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
             // Local, user-confirmed Agent execution must not depend on
             // experimental remote capture availability.
         }
+    }
+
+    func remoteAgentReply(_ request: AgentRequest, sessionID: UUID) async throws -> String {
+        guard let client,
+              let token = ProcessInfo.processInfo.environment["OLO_REMOTE_AGENT_TOKEN"],
+              !token.isEmpty else { throw OLORemoteAgentError.unavailable }
+        return try await client.remoteAgentReply(
+            request.input, subjectID: subjectID, sessionID: sessionID,
+            bodyID: bodyID, turnID: request.id, token: token
+        )
     }
 
     func capture(request: AgentRequest) async {

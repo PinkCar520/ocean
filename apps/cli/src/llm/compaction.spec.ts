@@ -91,8 +91,9 @@ it('stops repeated failed compaction requests for the same session scope', async
  const options = { model: {}, systemPrompt: '', budget: 5000, scope: 'failure-test', persist: vi.fn() };
  await expect(compactContext(history(), options)).rejects.toThrow('Context compaction failed');
  await expect(compactContext(history(), options)).rejects.toThrow('Context compaction failed');
+ await expect(compactContext(history(), options)).rejects.toThrow('Context compaction failed');
  await expect(compactContext(history(), options)).rejects.toThrow('failure limit');
- expect(generate).toHaveBeenCalledTimes(2);
+ expect(generate).toHaveBeenCalledTimes(3);
  expect(options.persist).not.toHaveBeenCalled();
 });
 
@@ -276,7 +277,20 @@ it('preserves a short unresolved tool call when provider usage alone triggers co
   expect(persist).not.toHaveBeenCalled();
 });
 
-it('microcompacts stale tool results before invoking the summary model', async () => {
+const coldCompletedAt = '2026-12-11T00:00:00.000Z';
+const coldMicrocompact = {
+  mainThread: true, nowMs: Date.parse(coldCompletedAt) + 61 * 60_000,
+  config: { enabled: true, keepRecent: 2 },
+};
+function stampAssistantCompletion(messages: ModelMessage[]): void {
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === 'assistant')
+      messages[i] = { ...message, providerOptions: { ocean: { completedAt: coldCompletedAt } } };
+  }
+}
+
+it('microcompacts cold-cache tool results before invoking the summary model', async () => {
   generate.mockClear();
   const messages: ModelMessage[] = [{ role: 'user', content: 'inspect logs' }];
   for (let i = 0; i < 5; i++) {
@@ -285,10 +299,12 @@ it('microcompacts stale tool results before invoking the summary model', async (
       { role: 'tool', content: [{ type: 'tool-result', toolCallId: `micro-${i}`, toolName: 'bash', output: { type: 'text', value: 'x'.repeat(3000) } }] },
     );
   }
+  stampAssistantCompletion(messages);
   const original = JSON.stringify(messages);
   const persist = vi.fn();
   const result = await compactContext(messages, {
     model: {}, systemPrompt: '', budget: 1500, scope: 'microcompact-before-summary', persist,
+    microcompact: coldMicrocompact,
   });
   expect(result).not.toBe(messages);
   expect(contextTokens(result)).toBeLessThan(1500);
@@ -328,10 +344,12 @@ it('reports microcompact token savings without changing durable history', async 
     { role: 'assistant', content: [{ type: 'tool-call', toolCallId: `metric-${i}`, toolName: 'bash', input: {} }] },
     { role: 'tool', content: [{ type: 'tool-result', toolCallId: `metric-${i}`, toolName: 'bash', output: { type: 'text', value: 'x'.repeat(3000) } }] },
   );
+  stampAssistantCompletion(messages);
   const onMetrics = vi.fn();
   const before = JSON.stringify(messages);
   await compactContext(messages, {
     model: {}, systemPrompt: '', budget: 1500, scope: 'microcompact-metrics',
+    microcompact: coldMicrocompact,
     onMetrics, persist: vi.fn(),
   });
   expect(onMetrics).toHaveBeenCalledWith(expect.objectContaining({
@@ -428,4 +446,271 @@ it('does not summarize or persist after a blocked PreCompact and does not report
   generate.mockResolvedValue({ text: JSON.stringify(summary) });
   await expect(compactContext(history(), { model: {}, systemPrompt: '', budget: 5000, scope: 'hook-persist-failure', hooks: { run }, persist: async () => { throw new Error('disk unavailable'); } })).rejects.toThrow('Context compaction failed');
   expect(run).toHaveBeenCalledOnce();
+});
+
+
+it('uses a dedicated summary request model and accepts a complete JSON fence', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: '```json\n' + JSON.stringify(summary) + '\n```' });
+  const model = {}, summaryModel = { fixture: true };
+  const persist = vi.fn();
+  await compactContext(history(), { model, summaryModel, systemPrompt: '', budget: 5000, scope: 'dedicated-summary-model', persist });
+  expect(generate.mock.calls[0][0].model).toBe(summaryModel);
+  expect(persist).toHaveBeenCalledOnce();
+});
+
+
+it('recovers summary prompt overflow at closed historical boundaries and records omitted history', async () => {
+  generate.mockReset();
+  generate.mockRejectedValueOnce(new Error('context_length_exceeded'));
+  generate.mockResolvedValueOnce({ text: JSON.stringify(summary) });
+  let snapshot: Compaction | undefined;
+  const messages = history();
+  const original = JSON.stringify(messages);
+  const result = await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, scope: 'summary-ptl-retry', persist: async value => { snapshot = value; } });
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls[1][0].messages[0].content.length).toBeLessThan(generate.mock.calls[0][0].messages[0].content.length);
+  expect(JSON.parse(snapshot!.summary).historyOmitted).toBe(true);
+  expect(JSON.stringify(messages)).toBe(original);
+  expect(contextTokens(result)).toBeLessThan(5000);
+});
+
+
+it('manual compaction persists only the idle session revision and invokes manual hooks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-manual-compact-'));
+  try {
+    const { manualCompactSession } = await import('./manualCompact.js');
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const messages = history();
+    await store.save(session.id, root, messages);
+    generate.mockReset();
+    generate.mockResolvedValue({ text: JSON.stringify(summary) });
+    const run = vi.fn(async (_event: string, _input: Record<string, unknown>, _signal?: AbortSignal) => ({ blocked: false, reason: '' }));
+    const result = await manualCompactSession({ store, workspace: root, id: session.id, model: {}, systemPrompt: '',
+      instructions: 'Keep failed tests', hooks: { run }, budget: 50000, contextWindow: 64000 });
+    expect(result.after).toBeLessThan(result.before);
+    expect(result.session.compaction?.covered).toBe(messages.length);
+    expect((await store.loadPersisted(session.id, root)).messages).toEqual(messages);
+    expect(run.mock.calls.map(call => call[0])).toEqual(['PreCompact', 'PostCompact', 'SessionStart']);
+    expect(run).toHaveBeenCalledWith('PreCompact', { trigger: 'manual', custom_instructions: 'Keep failed tests' }, undefined);
+    expect(generate.mock.calls[0][0].messages[0].content).toContain('Keep failed tests');
+    await expect(store.saveManualCompaction(session.id, root, result.session.compaction!, 0)).rejects.toThrow('Session changed');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('reactively compacts a short transcript at a safe boundary and retains the latest request', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'prior task ' + 'history '.repeat(3000) },
+    { role: 'assistant', content: 'old answer' },
+    { role: 'user', content: 'Continue the exact current task' },
+  ];
+  const persist = vi.fn();
+  const result = await compactContext(messages, { model: {}, systemPrompt: '', budget: 24000,
+    reactive: true, boundary: 'user', usage: { totalTokens: 10, messageCount: messages.length },
+    scope: 'short-reactive', persist });
+  expect(result.at(-1)).toEqual(messages.at(-1));
+  expect(persist).toHaveBeenCalledWith(expect.objectContaining({ covered: 2 }));
+  expect(contextTokens(result)).toBeLessThan(contextTokens(messages));
+});
+
+
+it('extracts session memory into the existing manifest without activating a compact boundary and promotes it on pressure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-proactive-memory-'));
+  try {
+    const { maybeExtractSessionMemory, shouldExtractSessionMemory } = await import('./sessionMemoryExtraction.js');
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const original: ModelMessage[] = [
+      { role: 'user', content: 'history '.repeat(12000) },
+      { role: 'assistant', content: 'completed work' },
+    ];
+    const saved = await store.save(session.id, root, original);
+    expect(shouldExtractSessionMemory(saved)).toBe(true);
+    generate.mockReset();
+    generate.mockResolvedValue({ text: JSON.stringify(summary) });
+    const disabled = await maybeExtractSessionMemory({ store, session: saved, model: {}, systemPrompt: '', enabled: false });
+    expect(disabled).toBe(saved);
+    expect(generate).not.toHaveBeenCalled();
+    const extracted = await maybeExtractSessionMemory({ store, session: saved, model: {}, systemPrompt: '', enabled: true });
+    expect(extracted.sessionMemory?.covered).toBe(original.length);
+    expect(extracted.compaction).toBeUndefined();
+    expect(extracted.compactBoundary).toBeUndefined();
+    expect(extracted.messages).toEqual(original);
+    expect(store.sessionMemoryPath(session.id, root)).toBeDefined();
+    const restored = await new SessionStore(join(root, 'sessions')).loadPersisted(session.id, root);
+    expect(restored.sessionMemory).toEqual(extracted.sessionMemory);
+    expect(shouldExtractSessionMemory(restored)).toBe(false);
+    const extended: ModelMessage[] = [...original, { role: 'user', content: 'continue the task' }];
+    const persist = vi.fn();
+    const projected = await compactContext(extended, {
+      model: {}, systemPrompt: '', budget: 5000, sessionMemory: restored.sessionMemory, scope: 'reuse-memory', persist,
+    });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(persist).toHaveBeenCalledWith(restored.sessionMemory);
+    expect(projected.at(-1)).toEqual(extended.at(-1));
+    await store.save(session.id, root, []);
+    const cleared = await store.loadPersisted(session.id, root);
+    expect(cleared.sessionMemory).toBeUndefined();
+    expect(store.sessionMemoryPath(session.id, root)).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('does not trigger compaction solely because an edit receipt has a large UI preview', async () => {
+  generate.mockClear();
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'Add a model label' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'edit-ui', toolName: 'file_edit', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'edit-ui', toolName: 'file_edit', output: {
+      type: 'json', value: { data: { checkpointId: 'cp', path: 'StatusBar.tsx', replaced: true },
+        ui: { uiType: 'file_preview', props: { content: 'large file source '.repeat(5000) } } },
+    } }] },
+  ];
+  const original = structuredClone(messages);
+  const persist = vi.fn();
+  expect(contextTokens(messages)).toBeLessThan(1000);
+  await compactContext(messages, { model: {}, systemPrompt: '', budget: 1000, scope: 'edit-ui-budget', persist });
+  expect(messages).toEqual(original);
+  expect(generate).not.toHaveBeenCalled();
+  expect(persist).not.toHaveBeenCalled();
+});
+
+it('recognizes context overflow from structured and sanitized provider failures', async () => {
+  const { isPromptTooLongError } = await import('./compaction.js');
+  const { modelStreamError } = await import('./provider-continuation.js');
+  const upstream = Object.assign(new Error('Invalid request'), {
+    statusCode: 400, data: { error: { code: 'context_length_exceeded' } },
+  });
+  expect(isPromptTooLongError(upstream)).toBe(true);
+  expect(isPromptTooLongError(modelStreamError(upstream))).toBe(true);
+  expect(isPromptTooLongError({ statusCode: 413 })).toBe(true);
+  expect(isPromptTooLongError(modelStreamError({ statusCode: 413, message: 'Invalid request' }))).toBe(true);
+  expect(isPromptTooLongError({ statusCode: 401, message: 'Invalid credentials' })).toBe(false);
+  expect(isPromptTooLongError({ statusCode: 429, message: 'Rate limited' })).toBe(false);
+});
+
+it('budgets summary input against the summary prompt rather than unrelated agent instructions', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'Important historical context ' + 'alpha '.repeat(7000) },
+    { role: 'assistant', content: 'Historical response' },
+    { role: 'user', content: 'Continue current task' },
+  ];
+  const persist = vi.fn();
+  const result = await compactContext(messages, {
+    model: {}, systemPrompt: 'Agent-only instructions '.repeat(1200), budget: 6000,
+    contextWindow: 12000, outputReserve: 2000, toolReserve: 0, boundary: 'user',
+    scope: 'actual-summary-budget', persist,
+  });
+  expect(generate.mock.calls[0][0].messages[0].content).toContain('Important historical context');
+  expect(generate.mock.calls[0][0].messages[0].content).not.toContain('Agent-only instructions');
+  expect(JSON.parse(persist.mock.calls[0][0].summary).historyOmitted).toBeUndefined();
+  expect(result.at(-1)).toEqual(messages.at(-1));
+});
+
+
+it('compacts historical consecutive user messages but preserves the explicitly reserved active batch',async()=>{
+  generate.mockClear();
+  generate.mockResolvedValue({text:JSON.stringify(summary)});
+  const messages:ModelMessage[]=[
+    {role:'user',content:'old first '+ 'x'.repeat(9000)},
+    {role:'user',content:'old second '+ 'x'.repeat(9000)},
+    {role:'user',content:'batch first'},
+    {role:'user',content:'batch second'},
+  ];
+  const persist=vi.fn();
+  const projected=await compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist,activePromptBatch:{start:2,count:2}});
+  expect(persist).toHaveBeenCalledOnce();
+  // Reference sessionMemoryCompact chooses a retained suffix by token
+  // budget and API invariants, not by a prescribed number of messages.
+  const covered=persist.mock.calls[0]![0].covered;
+  expect(covered).toBeGreaterThan(0);
+  expect(covered).toBeLessThanOrEqual(2);
+  expect(projected.slice(1)).toEqual(messages.slice(covered));
+  expect(projected.slice(-2)).toEqual(messages.slice(2));
+  expect(contextTokens(projected)).toBeLessThan(1500);
+  for(const [request] of generate.mock.calls){
+    expect(JSON.stringify(request.messages)).not.toContain('batch first');
+    expect(JSON.stringify(request.messages)).not.toContain('batch second');
+  }
+  const refusedPersist=vi.fn();
+  await expect(compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist:refusedPersist,activePromptBatch:{start:0,count:4}})).rejects.toThrow(/no safe compaction boundary/i);
+  expect(refusedPersist).not.toHaveBeenCalled();
+});
+
+it('summarizes intact evidence instead of repeatedly clearing active tool outputs under pressure', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages: ModelMessage[] = [{ role: 'user', content: 'Investigate slash command' }];
+  for (let i = 0; i < 8; i++) messages.push(
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'evidence-'+i,
+      toolName: 'file_read', input: { path: 'source-'+i+'.ts' } }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'evidence-'+i,
+      toolName: 'file_read', output: { type: 'text', value: 'exact source evidence '+i+' '+ 'alpha '.repeat(2200) } }] },
+  );
+  stampAssistantCompletion(messages);
+  const original = JSON.stringify(messages);
+  const persist = vi.fn();
+  const projected = await compactContext(messages, {
+    model: {}, systemPrompt: '', budget: 10000, contextWindow: 64000, boundary: 'any',
+    scope: 'active-evidence', persist, microcompact: { ...coldMicrocompact, nowMs: Date.parse(coldCompletedAt)+1000 },
+  });
+  expect(generate).toHaveBeenCalledOnce();
+  const request = generate.mock.calls[0][0].messages[0].content;
+  expect(request).toContain('exact source evidence 0');
+  expect(request).not.toContain('Older tool output cleared');
+  expect(persist).toHaveBeenCalledOnce();
+  expect(contextTokens(projected)).toBeLessThan(10000);
+  expect(JSON.stringify(messages)).toBe(original);
+});
+
+it('uses the verified blocking limit after failed proactive compaction but not after reaching that limit', async () => {
+  const messages: ModelMessage[] = history();
+  generate.mockReset();
+  generate.mockRejectedValue(new Error('summary fixture failure'));
+  const persist = vi.fn();
+  const local = contextTokens(messages);
+  const budget = local - 1000;
+  const hardBudget = local + 1000;
+  const options = { model: {}, systemPrompt: '', budget, hardBudget, contextWindow: hardBudget + 10000,
+    outputReserve: 4096, toolReserve: 0, scope: 'verified-headroom', persist };
+  const original = await compactContext(messages, options);
+  expect(original).toEqual(messages);
+  expect(generate).toHaveBeenCalled();
+  expect(persist).not.toHaveBeenCalled();
+  await expect(compactContext(messages, {
+    ...options, scope: 'verified-blocking',
+    providerContextEstimate: () => ({ totalTokens: hardBudget + 1, additionalOverheadTokens: 0 }),
+  })).rejects.toThrow(/stage: summary_request/);
+});
+it('supports disabling proactive compaction while preserving manual recovery and hard bounds', async () => {
+  const messages = history();
+  const local = contextTokens(messages);
+  generate.mockClear();
+  const options = { model: {}, systemPrompt: '', budget: local - 1000, hardBudget: local + 1000,
+    contextWindow: local + 10000, outputReserve: 4096, toolReserve: 0, autoCompactEnabled: false, persist: vi.fn() };
+  expect(await compactContext(messages, options)).toEqual(messages);
+  expect(generate).not.toHaveBeenCalled();
+  await expect(compactContext(messages, {
+    ...options, providerContextEstimate: () => ({ totalTokens: local + 1001, additionalOverheadTokens: 0 }),
+  })).rejects.toThrow('Automatic compaction is disabled');
+});
+it('retains richer summary fields, invalidates the request anchor only on commit, and reports safe failure stages', async () => {
+  const messages = history();
+  const invalidate = vi.fn(), persist = vi.fn();
+  generate.mockReset();
+  generate.mockResolvedValueOnce({ text: JSON.stringify({ ...summary, fileEvidence: ['slashCommands.ts exports commandCatalog'] }) });
+  await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, persist,
+    scope: 'committed-anchor', onCommittedCompaction: invalidate });
+  expect(invalidate).toHaveBeenCalledOnce();
+  expect(JSON.parse(persist.mock.calls[0][0].summary).fileEvidence).toEqual(['slashCommands.ts exports commandCatalog']);
+  generate.mockResolvedValue({ text: '{"goal":' });
+  invalidate.mockClear();
+  await expect(compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, persist: vi.fn(),
+    scope: 'failed-anchor', onCommittedCompaction: invalidate })).rejects.toThrow(/stage: summary_validation/);
+  expect(invalidate).not.toHaveBeenCalled();
 });

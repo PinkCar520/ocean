@@ -43,6 +43,7 @@ describe('PromptComposer (Agent Runtime 拆分)', () => {
       userMessage: 'hi',
     });
     expect(prompt).toContain('当前登录用户工号: w10001');
+    expect(prompt).toContain('In both Manual and Auto');
     expect(prompt).toContain('当前在线的本地 CLI 节点: cli-a, cli-b');
   });
 

@@ -85,7 +85,7 @@ export function filterRulesByContentsMatchingInput<T>(
   // single space. PowerShell accepts any whitespace (tab, etc.) as separator,
   // but prefix rule matching uses `prefix + ' '` (literal space). Without this,
   // `rm\t./x` canonicalizes to `remove-item\t./x` and misses the deny rule
-  // `Remove-Item:*`, while acceptEdits auto-allow (using AST cmd.name) still
+  // `Remove-Item:*`, while the Auto accept-edits auto-allow (using AST cmd.name) still
   // matches — a deny-rule bypass. Build unconditionally (not just when the
   // canonical differs) so non-space-separated raw commands are also normalized.
   const rest = command.slice(rawCmdName.length).replace(/^\s+/, ' ')

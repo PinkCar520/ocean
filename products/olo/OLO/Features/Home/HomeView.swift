@@ -30,6 +30,8 @@ struct HomeView: View {
     @State private var toastText = ""
     @State private var toastShown = false
     @State private var listenTask: Task<Void, Never>?
+    @State private var remoteTask: Task<Void, Never>?
+    @State private var remoteGeneration = UUID()
     @Environment(\.scenePhase) private var scenePhase
     // Single tap is immediate; long press is a separate 350 ms gesture.
     @State private var pressActivated = false
@@ -115,6 +117,7 @@ struct HomeView: View {
             else if center.state == .privacy { center.state = .idle }
         }
         .onDisappear {
+            cancelRemoteWait()
             stopFaceDownMonitoring()
             center.voiceService?.setLevelHandler(nil)
             microphoneLevel = 0
@@ -303,6 +306,18 @@ struct HomeView: View {
             showToast("隐私模式下麦克风已暂停")
             return
         }
+        if center.remoteAgentEnabled, let pending = center.pendingRemoteRequest {
+            if remoteTask != nil {
+                cancelRemoteWait()
+                speech.stop()
+                isSpeaking = false
+                center.state = .error
+                showToast("已停止等待，轻触继续查询同一请求")
+            } else {
+                startRemote(pending)
+            }
+            return
+        }
         if center.state == .listening || (center.state == .needYou && listenTask != nil) {
             if !mode { finishListening() }
             return
@@ -438,6 +453,10 @@ struct HomeView: View {
         )
         center.lastVoiceRequest = request
         center.liveTranscript = ""
+        if center.remoteAgentEnabled {
+            startRemote(request)
+            return
+        }
         // The remote capture path is opt-in and observational. The existing
         // local permission/confirmation flow remains authoritative.
         if let sync = center.controlPlaneSync {
@@ -454,6 +473,12 @@ struct HomeView: View {
     /// and the native reminder confirmation sheet opens.
     @MainActor
     private func submitTypedInput() {
+        guard !center.privacyMode else { return }
+        if center.remoteAgentEnabled, let pending = center.pendingRemoteRequest {
+            showingTextInput = false
+            startRemote(pending)
+            return
+        }
         let trimmed = typedInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             showToast("说点什么…")
@@ -465,12 +490,17 @@ struct HomeView: View {
         showToast("正在理解")
         let request = AgentRequest(input: trimmed, source: .text, context: ContextSnapshot())
         center.lastVoiceRequest = request
+        if center.remoteAgentEnabled {
+            startRemote(request)
+            return
+        }
         center.state = .idle
         route(request)
     }
 
     @MainActor
     private func standby() {
+        cancelRemoteWait()
         speech.stop()
         isSpeaking = false
         voiceMode = false
@@ -487,6 +517,54 @@ struct HomeView: View {
         showingAgentSheet = false
         withAnimation { center.state = center.privacyMode ? .privacy : .idle }
         if !center.privacyMode { showToast("已回到待机") }
+    }
+
+    @MainActor
+    private func cancelRemoteWait() {
+        remoteGeneration = UUID()
+        remoteTask?.cancel()
+        remoteTask = nil
+    }
+
+    @MainActor
+    private func startRemote(_ request: AgentRequest) {
+        guard !center.privacyMode, remoteTask == nil, center.remoteAgentEnabled else { return }
+        guard center.agentRuntime?.isBusy != true else {
+            showToast("本地任务正在处理，请先完成")
+            return
+        }
+        guard center.pendingRemoteRequest == nil || center.pendingRemoteRequest?.id == request.id else { return }
+        center.pendingRemoteRequest = request
+        let generation = UUID()
+        remoteGeneration = generation
+        center.state = .thinking
+        voiceMode = true
+        showToast("正在等待远程回复")
+        remoteTask = Task { @MainActor in
+            defer {
+                if remoteGeneration == generation { remoteTask = nil }
+            }
+            do {
+                guard let sync = center.controlPlaneSync else { throw OLORemoteAgentError.unavailable }
+                let text = try await sync.remoteAgentReply(request, sessionID: center.remoteConversationID)
+                try Task.checkCancellation()
+                guard remoteGeneration == generation, !center.privacyMode else { return }
+                center.pendingRemoteRequest = nil
+                center.state = .idle
+                speak(text)
+            } catch OLORemoteAgentError.terminal {
+                guard remoteGeneration == generation, !Task.isCancelled, !center.privacyMode else { return }
+                center.pendingRemoteRequest = nil
+                center.state = .error
+                showToast("远程任务未完成")
+                speak("远程任务未完成。")
+            } catch {
+                guard remoteGeneration == generation, !Task.isCancelled, !center.privacyMode else { return }
+                // Never fall back to local actions or create a fresh turn after an ambiguous result.
+                center.state = .error
+                showToast("远程回复未确认，轻触重试同一请求")
+            }
+        }
     }
 
     @MainActor

@@ -15,7 +15,7 @@ import { ApiKeyService } from '../auth/api-key.service';
 import { OCEAN_SESSION_COOKIE, readCookie } from '../auth/auth-cookie';
 import { OrchestratorService } from './orchestrator.service';
 import { WorkspaceHostService } from '../workspace/workspace-host.service';
-import { workspaceSnapshotSchema } from '@ocean/contracts';
+import { workspaceHostMethodSchema, workspaceSnapshotSchema } from '@ocean/contracts';
 
 export class RemoteRpcError extends Error {}
 
@@ -216,7 +216,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // 下发指令到特定用户的 CLI 并等待返回结果
   async sendToCli(userId: string, method: string, params: any): Promise<any> {
-    if (method === 'notebook_read' || method === 'notebook_edit') {
+    if (method === 'NotebookRead' || method === 'NotebookEdit') {
       if (typeof params?.sessionId !== 'string' || !params.sessionId) throw new Error('Notebook RPC requires a session.');
       const session = await this.prisma.session.findFirst({
         where: { id: params.sessionId, user: { workId: userId } }, select: { id: true },
@@ -249,7 +249,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async sendWorkspaceTool(
     workId: string,
     sessionId: string | undefined,
-    method: 'file_read' | 'notebook_read' | 'notebook_edit',
+    method: 'file_read' | 'NotebookRead' | 'NotebookEdit',
     input: Record<string, unknown>,
   ): Promise<any> {
     if (sessionId) {
@@ -275,6 +275,8 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   async sendToHost(hostId: string, method: string, params: any): Promise<any> {
+    const supported = workspaceHostMethodSchema.safeParse(method);
+    if (!supported.success) throw new RemoteRpcError('Method is unavailable on Workspace Host.');
     const host = this.hosts.get(hostId);
     if (!host || !(await this.workspaceHosts.isActive(hostId, host.credentialHash))) {
       throw new RemoteRpcError(`Workspace Host ${hostId} is not online or is no longer authorized.`);
@@ -303,7 +305,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
         reject(new Error(`RPC Request Timeout: ${method} (ID: ${id})`));
       }, 15000);
       this.pendingRequests.set(id, { resolve, reject, timeout, socketId: host.socketId });
-      this.server.to(host.socketId).emit('rpc_request', { id, method, params });
+      this.server.to(host.socketId).emit('rpc_request', { id, method: supported.data, params });
       console.log(`[RpcGateway] Workspace Host RPC sent: ${method} (ID: ${id}, session: ${sessionId}, host: ${hostId})`);
     });
   }

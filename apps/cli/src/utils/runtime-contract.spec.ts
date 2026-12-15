@@ -28,6 +28,7 @@ describe('portable runtime contract', () => {
   const recorded = { ...denied, transcriptRecorded: true } as const;
   expect(replayRuntime(runId, [...events, denied]).pendingTools).toEqual({});
   expect(replayRuntime(runId, [...events, recorded]).pendingTools).toEqual({ 'tool-1': 'failed' });
+  expect(replayRuntime(runId, [...events, {...recorded, reason:'policy'}]).pendingTools).toEqual({'tool-1':'failed'});
   expect(() => replayRuntime(runId, [...events, { ...recorded, toolName: 'wrong' }])).toThrow('Invalid recorded tool denial');
   expect(() => replayRuntime(runId, [...events, recorded, recorded])).toThrow('Invalid recorded tool denial');
  });

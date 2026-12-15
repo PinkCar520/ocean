@@ -170,3 +170,16 @@ A03 参考身份契约：`restored-src/src/main.tsx:1275–1305` 与 `utils/uuid
 A03 完整交付阻塞修复：参考 `restored-src/src/utils/sessionRestore.ts:409–474` 的交互 fork 新身份；本地 Ink/readline 共用 SessionStore.openInteractive，允许本地非 print fork，显式选择身份的 legacy 位置参数调用不再绕过 SessionStore。Gateway `ChatController` 会话绑定失败在流头前拒绝（兼容 Skill 和 Run 两条路径），分享新快照与接收者查找要求当前 Space 成员资格；保留已签发快照的既有读取契约及 owner 撤销能力，不自动改变既有公开分享。新增真实 CLI fork、PostgreSQL 撤销成员后禁止发布与聊天、两种 chat 模式以及分享服务回归。此为 Ocean Space 契约而非参考产品的服务端复制。候选待精确 SHA CI，尚未完成元数据与跨 Host 验收。
 
 A03 Workspace fork 对齐：参考 `restored-src/src/utils/sessionRestore.ts:432–474` 的新 fork 身份及不继承原 Worktree 所有权，Ocean 保留源会话的项目绑定（Workspace ID、路径、配置快照），复用新建会话的校验，在 fork 写入事务内检查当前用户、active Workspace、精确 revision、配置和路径；拒绝过期、归属不符或不一致绑定，不能静默退回无绑定会话或升级快照。Workspace 配置里的 worktree.enabled 是配置意图，不是原会话的执行所有权；不复制原 Run、权限、技能、pin、project、任务等。真实 PostgreSQL HTTP 用例覆盖绑定保留、列表可发现、历史、过期/归档拒绝及源记录不变；尚待精确 SHA CI。未扩大 A03 到完整 Worktree 生命周期。
+
+### 联合执行组织 · Phase C + D（2026-12-07）
+
+保留 32 个模块及既有关闭口径。Phase A/B 已在 main 合并，C/D 由同一分支与 PR 联合推进，#168 为主线，#176 为独立产品验收入口。CD 分组不替代模块编号，不增加阶段或重复架构。
+
+| 联合阶段 | 模块 | 交付边界 |
+|---|---|---|
+| CD01 Provider Architecture | C01–C03, D01 | 从实际模型、语音、向量消费者提取最小共享能力契约 |
+| CD02 Runtime Infrastructure | C04–C06, D02–D03 | 复用真实执行、持久化、事件与生命周期依赖 |
+| CD03 Product Assembly | C07, D04–D05 | 配置、产品 Profile 与真实 Host 装配 |
+| CD04 Platform Acceptance | D06 | Ocean Code / Ocean / OLO 实际共享平台、产品级行为和隔离 |
+
+先审现有实现，确认缺口后修改；不以未使用的供应商、框架或抽象作为交付目标。每组独立验收，所有模块按原关闭标准记录实际证据。参考 [GitHub REST references](https://docs.github.com/en/rest/git/refs#create-a-reference)、[Pull requests](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request)，仅在统一分支提交，不绕过必需检查。

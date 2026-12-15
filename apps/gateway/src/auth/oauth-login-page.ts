@@ -1,5 +1,14 @@
 // Lightweight authentication surface, aligned to packages/ui/src/components/AuthPage.tsx.
 // Keep this shell in sync with the other OAuth host; browser regression checks both.
+// Mirror apps/web/public/favicon.svg so the standalone Gateway page can serve its own icon.
+const faviconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50" viewBox="0 0 50 50">
+  <g fill="#EC5B14" transform="translate(1 12.225806452) scale(0.774193548)">
+    <path d="M0 20C6 7 16 0 27 0C36 0 43 4 48 12H29C22 12 17 15 14 20H0Z" />
+    <path d="M62 13C56 26 46 33 35 33C26 33 19 29 14 21H33C40 21 45 18 48 13H62Z" />
+  </g>
+</svg>`;
+const faviconHref = 'data:image/svg+xml,' + encodeURIComponent(faviconSvg);
+
 const css = `
 :root{color-scheme:light;--bg:#faf9f8;--surface:#fff;--text:#1b1b1a;--muted:#68635f;--border:#e9e7e5;--field:#f7f7f7;--field-border:#d9d7d5;--button:#1b1b1a;--button-text:#fff;--button-hover:#35302d;--brand:#e9561b;--focus:#a33800;--error:#b91c1c;--success:#047857}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1f1f1e;--surface:#292928;--text:#fafafa;--muted:#b3b3af;--border:#484847;--field:#343433;--field-border:#777773;--button:#fafafa;--button-text:#1b1b1a;--button-hover:#dededb;--focus:#ffb17d;--error:#fca5a5;--success:#6ee7b7}}
@@ -32,10 +41,15 @@ function isChinese(language: string | string[] | undefined): boolean {
   return /^zh(?:[-_;,]|$)/i.test(String(language || '').trim());
 }
 function shell(lang: 'en'|'zh', title: string, body: string, script = ''): string {
-  return `<!doctype html><html lang="${lang === 'zh' ? 'zh-CN' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Ocean Code</title><style>${css}</style></head><body><main><div class="brand" aria-label="Ocean"><span>Ocean<span class="dot">.</span></span></div>${body}<p class="footer">Ocean Code</p></main>${script}</body></html>`;
+  return `<!doctype html><html lang="${lang === 'zh' ? 'zh-CN' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Ocean Code</title><link rel="icon" type="image/svg+xml" sizes="any" href="${faviconHref}"><style>${css}</style></head><body><main><div class="brand" aria-label="Ocean"><span>Ocean<span class="dot">.</span></span></div>${body}<p class="footer">Ocean Code</p></main>${script}</body></html>`;
 }
 
 const formCss = `
+[hidden]{display:none!important}
+.account-name{display:block;overflow-wrap:anywhere}
+.account-detail{margin:4px 0 16px;text-align:left;overflow-wrap:anywhere}
+.account-switch{margin-top:12px;background:var(--field);color:var(--text);border:1px solid var(--field-border)}
+.account-switch:hover:not(:disabled){background:var(--surface)}
 /* AuthPage form parity: 26px panel, 48px fields, 44px alternative actions. */
 main{max-width:380px}
 .panel{padding:24px}
@@ -103,33 +117,116 @@ const webAuthLabels = {
   }
 };
 
-export function renderOAuthLogin(input: { redirectUri?: string; state?: string; port?: string; language?: string | string[] }): string {
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function renderOAuthLogin(input: {
+  transaction: string;
+  account?: { name: string; email: string | null };
+  language?: string | string[];
+}): string {
   const lang = isChinese(input.language) ? 'zh' : 'en';
   const labels = webAuthLabels[lang];
   const t = lang === 'zh' ? {
     title: '登录 Ocean', subtitle: '登录以授权 Ocean Code 访问你的账户。', email: labels.email_label, password: labels.password_label,
-    submit: labels.sign_in_button, loading: '正在登录…', failure: '登录失败，请检查凭据后重试。', network: '网络错误，请重试。'
+    submit: labels.sign_in_button, failure: '登录失败，请检查凭据后重试。', network: '网络错误，请重试。'
   } : {
     title: 'Sign in to Ocean', subtitle: 'Sign in to authorize Ocean Code to access your account.', email: labels.email_label, password: labels.password_label,
-    submit: labels.sign_in_button, loading: 'Signing in…', failure: 'Sign-in failed. Check your credentials and try again.', network: 'Network error. Please try again.'
+    submit: labels.sign_in_button, failure: 'Sign-in failed. Check your credentials and try again.', network: 'Network error. Please try again.'
   };
+  const accountText = lang === 'zh'
+    ? { title: '选择 Ocean 账号', continue: '使用此账号授权', switch: '使用其他账号', back: '返回账号选择' }
+    : { title: 'Choose an Ocean account', continue: 'Continue with this account', switch: 'Use another account', back: 'Back to account selection' };
   // Encode request values as JSON, never interpolate raw input into executable JS.
-  const data = JSON.stringify({ redirectUri: input.redirectUri || '', state: input.state || '', port: input.port || '', t }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const data = JSON.stringify({ transaction: input.transaction, t, accountText }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const unavailable = lang === 'zh' ? '暂未接入' : 'Not yet available';
-  const body = '<header class="intro"><h1>' + t.title + '</h1><p>' + t.subtitle + '</p></header>' +
-    '<section class="panel" data-auth-form><form id="loginForm">' +
+  const account = input.account;
+  const choice = account
+    ? '<section class="panel" id="accountChoice">' +
+      '<strong class="account-name">' + escapeHtml(account.name) + '</strong>' +
+      (account.email ? '<p class="account-detail">' + escapeHtml(account.email) + '</p>' : '') +
+      '<p id="accountError" class="error" role="alert" hidden></p>' +
+      '<button type="button" id="continueAccount">' + accountText.continue + '</button>' +
+      '<button type="button" class="account-switch" id="switchAccount">' + accountText.switch + '</button></section>'
+    : '';
+  const title = account ? accountText.title : t.title;
+  const body = '<header class="intro"><h1 id="heading">' + title + '</h1><p>' + t.subtitle + '</p></header>' + choice +
+    '<section class="panel" data-auth-form' + (account ? ' hidden' : '') + '><form id="loginForm">' +
     '<div class="field"><label for="email">' + labels.email_label + '</label><div class="input-wrap">' + icon('mail') + '<input type="email" id="email" name="email" required autocomplete="username" placeholder="' + labels.email_placeholder + '"></div></div>' +
     '<div class="field"><div class="password-row"><label for="password">' + labels.password_label + '</label><button class="forgot" type="button" aria-disabled="true" title="' + unavailable + '">' + labels.forgot_password + '</button></div><div class="input-wrap">' + icon('lock') + '<input type="password" id="password" name="password" required autocomplete="current-password" placeholder="' + labels.password_placeholder + '"></div></div>' +
     '<p id="error" class="error" role="alert" hidden></p><button type="submit" id="submitBtn"><span>' + t.submit + '</span>' + icon('arrow') + '</button></form>' +
     '<div class="alternatives"><div class="separator">' + labels.continue_with + '</div><div class="alt-list">' +
     '<button type="button" class="alt" aria-disabled="true" title="' + unavailable + '">' + icon('globe') + '<span>' + labels.sso_portal + '</span></button>' +
-    '<button type="button" class="alt" aria-disabled="true" title="' + unavailable + '">' + icon('fingerprint') + '<span>' + labels.bio_logic + '</span></button></div></div></section>';
-  const script = '<script>const config = ' + data + ';' + 
-    'const form=document.getElementById("loginForm"),btn=document.getElementById("submitBtn"),err=document.getElementById("error");' +
-    'form.addEventListener("submit",async(e)=>{e.preventDefault();btn.disabled=true;btn.querySelector("span").textContent=config.t.loading;err.hidden=true;let navigating=false;' +
-    'try{const res=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:document.getElementById("email").value,password:document.getElementById("password").value})});const data=await res.json();' +
-    'if(!data.access_token){err.textContent=config.t.failure;err.hidden=false;return;}' +
-    'const url="/api/auth/oauth/callback?token="+encodeURIComponent(data.access_token)+(config.redirectUri?"&redirect_uri="+encodeURIComponent(config.redirectUri):"")+(config.state?"&state="+encodeURIComponent(config.state):"")+(config.port?"&port="+encodeURIComponent(config.port):"");window.location.href=url;navigating=true;' +
-    '}catch{err.textContent=config.t.network;err.hidden=false;}finally{if(!navigating){btn.disabled=false;btn.querySelector("span").textContent=config.t.submit;}}});</script>';
-  return shell(lang, t.title, body, script).replace('</head>', '<style>'+formCss+'</style></head>');
+    '<button type="button" class="alt" aria-disabled="true" title="' + unavailable + '">' + icon('fingerprint') + '<span>' + labels.bio_logic + '</span></button></div></div>' +
+    (account ? '<button type="button" class="account-switch" id="backToAccount">' + accountText.back + '</button>' : '') +
+    '</section>';
+  const script = `<script>const config = ${data};const form = document.getElementById('loginForm');
+const passwordPanel = form.closest('section');
+const submit = document.getElementById('submitBtn');
+const choice = document.getElementById('accountChoice');
+const current = document.getElementById('continueAccount');
+let submitting = false;
+async function authorize(options, error) {
+  if (submitting) return;
+  submitting = true;
+  error.hidden = true;
+  submit.disabled = true;
+  if (current) current.disabled = true;
+  let navigating = false;
+  try {
+    const response = await fetch('/api/auth/oauth/authorize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transaction: config.transaction, ...options }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.callbackUrl) {
+      error.textContent = options.mode === 'current' || response.status === 409 ? result.message || config.t.failure : config.t.failure;
+      error.hidden = false;
+      return;
+    }
+    window.location.href = result.callbackUrl;
+    navigating = true;
+  } catch {
+    error.textContent = config.t.network;
+    error.hidden = false;
+  } finally {
+    if (!navigating) {
+      submitting = false;
+      submit.disabled = false;
+      if (current) current.disabled = false;
+    }
+  }
+}
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  authorize({
+    mode: 'password',
+    email: form.elements.email.value,
+    password: form.elements.password.value,
+  }, document.getElementById('error'));
+});
+if (choice) {
+  const heading = document.getElementById('heading');
+  const switchAccount = document.getElementById('switchAccount');
+  current.addEventListener('click', () => authorize({ mode: 'current' }, document.getElementById('accountError')));
+  switchAccount.addEventListener('click', () => {
+    if (submitting) return;
+    choice.hidden = true;
+    passwordPanel.hidden = false;
+    heading.textContent = config.t.title;
+    form.elements.email.focus();
+  });
+  document.getElementById('backToAccount').addEventListener('click', () => {
+    if (submitting) return;
+    form.reset();
+    passwordPanel.hidden = true;
+    choice.hidden = false;
+    heading.textContent = config.accountText.title;
+    switchAccount.focus();
+  });
+}
+</script>`;
+  return shell(lang, title, body, script).replace('</head>', '<style>' + formCss + '</style></head>');
 }

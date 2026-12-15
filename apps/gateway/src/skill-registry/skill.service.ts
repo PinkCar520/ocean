@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { bindPersistedEmbedding } from '@ocean/core';
 import { skillVersionSnapshot, restoreSkillVersionSnapshot } from './skill-version';
 import { SpaceService } from '../space/space.service';
 import { AuditService } from '../audit/audit.service';
@@ -269,21 +270,26 @@ export class SkillService {
    * 供技能导入/同步后调用，写入 pgvector(1536) 供 SkillResolver 语义检索。
    */
   async refreshSkillEmbedding(skillId: string, content?: string | null) {
-    if (!content) return;
+    if (process.env.OCEAN_SKILL_EMBEDDING_ENABLED !== 'true' || !content) return;
     try {
-      const baseUrl = process.env.OCEAN_INFERENCE_URL || 'http://localhost:8000';
-      const res = await fetch(`${baseUrl}/api/internal/embedding`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: content.slice(0, 4000) }),
-        signal: AbortSignal.timeout(15000),
+      const baseUrl = (process.env.OCEAN_INFERENCE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+      const port = bindPersistedEmbedding(async (text, signal) => {
+        const res = await fetch(`${baseUrl}/api/internal/embedding`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text }), signal, redirect: 'error',
+        });
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new Error('Embedding Job failed.');
+        }
+        const data = await res.json() as { embedding?: unknown };
+        return data?.embedding;
       });
-      if (!res.ok) return;
-      const data = (await res.json()) as { embedding?: number[] };
-      if (!Array.isArray(data.embedding) || data.embedding.length === 0) return;
+      const embedding = await port.embed(content.slice(0, 4000), AbortSignal.timeout(15000));
       // Unsupported(vector) 类型需 raw SQL 写入（pgvector 接受 JSON 数组格式）
       await this.prisma.$executeRaw`
-        UPDATE skills SET embedding = ${JSON.stringify(data.embedding)}::vector
+        UPDATE skills SET embedding = ${JSON.stringify(embedding)}::vector
         WHERE id = ${skillId}
       `;
     } catch {

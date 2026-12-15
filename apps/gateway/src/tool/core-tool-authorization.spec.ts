@@ -4,7 +4,7 @@ import { PermissionService } from '../skill/permission.service';
 describe('Gateway shared tool policy adapter', () => {
  it('preserves layered permission decisions and policy versions', async () => {
   const permissions = {
-   evaluateToolDecision: () => ({ action: 'deny' }),
+   resolveAutoDecision: async () => ({ action: 'deny' }),
    getPolicyVersion: () => 'gateway-policy-v1',
   } as unknown as PermissionService;
   const authorization = createGatewayToolAuthorization(permissions, '/workspace');

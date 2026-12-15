@@ -5,6 +5,8 @@ import { MODEL_GATEWAY, type ModelGateway } from '../ai/model-gateway';
 import { PermissionModule } from '../skill/permission.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { gatewayEnvFilePaths } from '../config/gateway-env-files';
+import { validateGatewayProductConfig } from '../config/gateway-product-profile';
 
 import { AiModule } from '../ai/ai.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -32,7 +34,8 @@ import { GatewayCoreLifecycle } from './core-lifecycle';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['../../.env', '.env'],
+      envFilePath: gatewayEnvFilePaths(),
+      validate: validateGatewayProductConfig,
     }),
     PrismaModule,
     RunModule,

@@ -10,7 +10,7 @@ export function createCheckpointTool() {
     async execute(input: { action: string; id?: string; path?: string }, context: ToolContext) {
       const store = new Checkpoints(context);
       const policy = new PermissionPolicy(context.cwd, undefined, {
-        sessionId: context.sessionId, mode: context.getPermissionMode ?? context.permissionMode,
+        sessionId: context.sessionId, mode: context.getPermissionMode ?? context.permissionMode, autoPolicies: context.getAutoPolicies ?? context.autoPolicies,
         settings: context.commandPermissionSettings, sources: context.permissionSources,
         additionalDirectories: context.commandAdditionalDirectories,
       });

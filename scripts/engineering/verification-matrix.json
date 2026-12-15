@@ -30,6 +30,24 @@
       ]
     },
     {
+      "name": "@ocean/sandbox",
+      "checks": [
+        [
+          "build"
+        ],
+        [
+          "typecheck"
+        ],
+        [
+          "test"
+        ]
+      ],
+      "external": [],
+      "gaps": [
+        "Native helper containment verified by cli-native CI, not workspace test script"
+      ]
+    },
+    {
       "name": "@ocean/tools-gitlab",
       "checks": [
         [
