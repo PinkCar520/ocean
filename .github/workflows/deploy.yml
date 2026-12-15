@@ -23,6 +23,12 @@ jobs:
   quality:
     uses: ./.github/workflows/ci.yml
     if: github.ref == 'refs/heads/main'
+    # Caller permissions cap every nested job: ci.yml's real-model-eval
+    # requests actions: read (artifact dedupe check in cli-agent-eval.yml),
+    # so the caller must grant it or the whole run fails at startup.
+    permissions:
+      contents: read
+      actions: read
 
   prep:
     if: github.ref == 'refs/heads/main'
