@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@ocean/core": "workspace:*",
-    "axios": "^1.14.0"
+    "axios": "^1.22.0"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
