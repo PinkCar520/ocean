@@ -301,6 +301,7 @@ describe('RunService', () => {
       runEvent:{findFirst:jest.fn().mockResolvedValue(null),create:jest.fn()}};
     const outbox = {enqueueRunRequested:jest.fn()};
     const permissions = {getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'manual'),
+      getAutoPolicies:jest.fn().mockReturnValue(undefined),
       evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',policyVersion:'v2'})};
     const service = new RunService({$transaction:async (callback:any)=>callback(tx)} as never,outbox as never,
       {} as never,{} as never,{} as never,permissions as never);
