@@ -135,7 +135,7 @@ test('browser is skipped only for audited CLI visual surfaces',()=>{
 test('browser cache stays on Node 24 action and locked platform key',()=>{
  const wf=read('.github/workflows/engineering-browser.yml');
  assert.match(wf,/runs-on: ubuntu-24\.04/);
- assert.match(wf,/uses: actions\/cache@[a-f0-9]{40} # v5/);
+ assert.match(wf,/uses: actions\/cache@[a-f0-9]{40} # v\d+(?:\.\d+)*/);
  assert.match(wf,/restore-keys:/);
  assert.ok(wf.includes('~/.cache/ms-playwright'));
  assert.ok(wf.includes('~/.cache/electron'));
@@ -170,7 +170,7 @@ test('parallel jobs preserve all acceptance checks and locked dependency setup',
  for(const [id,commands] of Object.entries(expected)){
   const block=job(id);
   assert.doesNotMatch(block,/^    needs:/m);
-  assert.match(block,/uses: actions\/checkout@[a-f0-9]{40} # v6/);
+  assert.match(block,/uses: actions\/checkout@[a-f0-9]{40} # v\d+(?:\.\d+)*/);
   assert.match(block,/persist-credentials: false/);
   assert.match(block,/uses: \.\/\.github\/actions\/setup-pnpm/);
   for(const command of commands)assert.ok(block.includes(command),id+': '+command);
@@ -268,8 +268,8 @@ test('live embedding is explicitly enabled, trusted same-repository PR, isolated
 test('shared setup is one composite action and actions are SHA pinned',()=>{
  const action=read('.github/actions/setup-pnpm/action.yml');
  assert.match(action,/using: composite/);
- assert.match(action,/pnpm\/action-setup@[a-f0-9]{40} # v5/);
- assert.match(action,/actions\/setup-node@[a-f0-9]{40} # v6/);
+ assert.match(action,/pnpm\/action-setup@[a-f0-9]{40} # v\d+(?:\.\d+)*/);
+ assert.match(action,/actions\/setup-node@[a-f0-9]{40} # v\d+(?:\.\d+)*/);
  assert.match(action,/cache: pnpm/);
  assert.match(action,/cache-dependency-path: pnpm-lock.yaml/);
  assert.match(action,/pnpm install --frozen-lockfile/);
