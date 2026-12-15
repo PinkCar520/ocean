@@ -345,13 +345,19 @@ jobs:
 
   engineering-analysis:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    uses: ./.github/workflows/engineering-analysis.yml
+    uses: ./.github/workflows/engineering-checks.yml
+    with:
+      check: analysis
   engineering-codemod:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    uses: ./.github/workflows/engineering-codemod.yml
+    uses: ./.github/workflows/engineering-checks.yml
+    with:
+      check: codemod
   workspace-verification:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    uses: ./.github/workflows/engineering-verification.yml
+    uses: ./.github/workflows/engineering-checks.yml
+    with:
+      check: workspace-verification
 
   engineering-browser:
     needs: product-scope
