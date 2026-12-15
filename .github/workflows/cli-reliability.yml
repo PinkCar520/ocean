@@ -2,7 +2,10 @@ name: Ocean CLI Reliability
 on:
   pull_request:
     paths:
-      - 'apps/cli/scripts/reliabilityCli.mjs'
+      - 'apps/cli/**'
+      - 'packages/core/**'
+      - 'pnpm-lock.yaml'
+      - '.github/actions/setup-pnpm/**'
       - '.github/workflows/cli-reliability.yml'
   schedule:
     - cron: '30 2 * * *'
@@ -20,17 +23,10 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v5
-        with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-pnpm
       - run: pnpm --filter '@ocean/cli...' build
       - name: Bounded concurrent multi-turn soak
         run: node apps/cli/scripts/reliabilityCli.mjs soak

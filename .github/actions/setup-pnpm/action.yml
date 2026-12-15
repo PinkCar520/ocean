@@ -1,0 +1,27 @@
+name: Set up pnpm and Node, install locked dependencies
+description: >-
+  Single definition of the pnpm/Node setup every Ocean job used to repeat:
+  pnpm via action-setup, Node 24 with the pnpm store cache keyed on the
+  lockfile, then a frozen-lockfile install. The caller must check out the
+  repository first (composite actions run after checkout so this file and
+  pnpm-lock.yaml are present).
+inputs:
+  install:
+    description: Run pnpm install --frozen-lockfile after setup
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      with:
+        run_install: false
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: '24'
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+    - name: Install locked dependencies
+      if: inputs.install == 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile
