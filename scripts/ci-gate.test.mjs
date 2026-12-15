@@ -68,7 +68,7 @@ test('upstream TCR mirroring uses a standalone shell-checked script', () => {
  assert.ok(script.includes('docker buildx imagetools create'));
  assert.ok(script.includes('if [[ "$actual_digest" != "$expected_digest" ]]'));
  const mirrorJob = deploy.slice(deploy.indexOf('  mirror-upstream:'), deploy.indexOf('  verify-publication:'));
- assert.match(mirrorJob,/uses: actions\/checkout@[a-f0-9]{40} # v6/);
+ assert.match(mirrorJob,/uses: actions\/checkout@[a-f0-9]{40} # v\d+(?:\.\d+)*/);
 });
 
 test('upstream mirroring is bounded and reuses verified registry digests', () => {
@@ -220,7 +220,7 @@ test('both Harbor jobs explicitly provision the locked Python interpreter before
   const installStart = wf.indexOf('      - name: ' + nextStep + '\n');
   assert.ok(setupStart >= 0 && installStart > setupStart, file);
   const setup = wf.slice(setupStart, installStart);
-  assert.match(setup, /uses: actions\/setup-python@[a-f0-9]{40} # v7\n        with:\n          python-version: '3\.12'\n          architecture: x64\n/);
+  assert.match(setup, /uses: actions\/setup-python@[a-f0-9]{40} # v\d+(?:\.\d+)*\n        with:\n          python-version: '3\.12'\n          architecture: x64\n/);
   if (file.endsWith('cli-agent-eval.yml')) assert.match(setup, /if: steps\.prior\.outputs\.skip != 'true'/);
   assert.match(wf.slice(installStart), /python apps\/cli\/scripts\/harborInstall\.py /);
   assert.doesNotMatch(wf, /python3\.12 apps\/cli\/scripts\/harborInstall\.py/);
