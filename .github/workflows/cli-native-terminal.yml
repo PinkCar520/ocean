@@ -27,21 +27,18 @@ jobs:
       - name: Build CLI executable and dependencies
         id: build-cli
         run: pnpm --filter '@ocean/cli...' build
-      - name: Install pinned host Sandbox Runtime
+      - name: Install ripgrep
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y bubblewrap socat ripgrep apparmor-profiles
+            sudo apt-get install -y ripgrep
           elif ! command -v rg >/dev/null; then
             brew install ripgrep
           fi
-          npm install --prefix "$RUNNER_TEMP/ocean-srt" --no-audit --no-fund @anthropic-ai/sandbox-runtime@0.0.83
-      - name: Verify Ubuntu user namespace compatibility
+      - name: Verify Ocean sandbox Landlock availability
         if: runner.os == 'Linux'
-        run: bash apps/cli/scripts/checkSandboxUserns.sh
+        run: bash apps/cli/scripts/checkSandboxLandlock.sh
       - name: Verify real OS Sandbox filesystem containment
-        env:
-          OCEAN_SANDBOX_RUNTIME: ${{ runner.temp }}/ocean-srt/node_modules/.bin/srt
         run: node apps/cli/scripts/sandboxContainment.mjs
       - name: Verify real native PTY and capture ANSI evidence
         if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
