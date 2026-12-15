@@ -86,11 +86,6 @@ test('TCR region selection uses a validated registry for every authenticated job
  assert.equal(deploy.split("registry: ${{ needs.prep.outputs.registry }}").length - 1, 5);
  assert.ok(deploy.includes('ccr.ccs.tencentyun.com|hkccr.ccs.tencentyun.com)'));
  assert.ok(deploy.includes('image_prefix=$registry/$TCR_NAMESPACE'));
- const bench = read('.github/workflows/tcr-benchmark.yml');
- assert.ok(bench.includes("if: github.ref == 'refs/heads/main'"));
- assert.match(bench, /\n    environment:\n      name: production\n      deployment: false\n/);
- assert.ok(bench.includes('network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'));
- assert.ok(bench.includes('timeout --kill-after=10s 600s docker push'));
 });
 
 test('production promotion is gated, signed and does not connect to the host', () => {
@@ -111,7 +106,6 @@ test('credential-only workflow jobs retain production environment without creati
  const expected = {
   'deploy.yml': ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream', 'verify-publication', 'promote-production'],
   'production-cd-acceptance.yml': ['acceptance'],
-  'tcr-benchmark.yml': ['benchmark'],
   'cli-agent-eval.yml': ['real-model'],
  };
  for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url)).filter(name => /\.ya?ml$/.test(name))) {
