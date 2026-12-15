@@ -48,6 +48,23 @@ describe('CLI permission policy', () => {
   });
 
 
+  it('defaults to auto and ignores project/local auto+bypass escalation', async () => {
+    const { workspace, home } = await createRoots();
+    expect(new PermissionPolicy(workspace, home).getSelectedMode()).toBe('auto');
+    await mkdir(path.join(home, '.ocean'));
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'manual' }));
+    await mkdir(path.join(workspace, '.claude'));
+    await writeFile(path.join(workspace, '.claude', 'settings.json'),
+      JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.local.json'),
+      JSON.stringify({ permissions: { defaultMode: 'auto', autoPolicies: { bypass: true } } }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.getSelectedMode()).toBe('manual');
+    expect(policy.getAutoPolicies().bypass).toBeUndefined();
+    expect(policy.evaluate('bash', { command: 'rm -rf build' })).toBe('ask');
+  });
+
   it('removes only the selected session rule and leaves persisted rules intact', async () => {
     const { workspace, home } = await createRoots();
     const policy = new PermissionPolicy(workspace, home, { sessionId: 'panel-session' });
@@ -154,7 +171,8 @@ describe('CLI permission policy', () => {
     const { workspace, home } = await createRoots();
     const reader = new PermissionPolicy(workspace, home);
     const writer = new PermissionPolicy(workspace, home);
-    expect(reader.evaluate('file_write', { path: 'notes.md' })).toBe('ask');
+    // Default mode is auto: scoped workspace edits are allowed without a rule.
+    expect(reader.evaluate('file_write', { path: 'notes.md' })).toBe('allow');
     await writer.applyHookUpdates([{
       type: 'addRules', destination: 'localSettings', behavior: 'allow', rules: [{ toolName: 'file_write' }],
     }]);
@@ -162,12 +180,12 @@ describe('CLI permission policy', () => {
     await writer.applyHookUpdates([{
       type: 'removeRules', destination: 'localSettings', behavior: 'allow', rules: [{ toolName: 'file_write' }],
     }]);
-    expect(reader.evaluate('file_write', { path: 'notes.md' })).toBe('ask');
+    expect(reader.evaluate('file_write', { path: 'notes.md' })).toBe('allow');
     await expect(writer.applyHookUpdates([
       { type: 'setAutoPolicy', destination: 'localSettings', policy: 'acceptEdits', enabled: true },
       { type: 'addDirectories', destination: 'session', directories: ['/tmp'] },
     ])).rejects.toThrow('Unsupported hook permission update');
-    expect(reader.getSelectedMode()).toBe('manual');
+    expect(reader.getSelectedMode()).toBe('auto');
   });
 
   it('removes equivalent rule spellings from only the selected settings source', async () => {
@@ -315,7 +333,7 @@ describe('CLI permission policy', () => {
     const policy = new PermissionPolicy(workspace, home);
 
     expect(policy.evaluate('file_read', { path: 'src/main.ts' })).toBe('allow');
-    expect(policy.evaluate('bash', { command: 'pwd' })).toBe('allow');
+    expect(policy.evaluate('bash', { command: 'rm -rf build' })).toBe('ask');
     expect(policy.evaluate('local_git', { action: 'status' })).toBe('allow');
     expect(policy.evaluate('file_write', { path: 'src/main.ts' })).toBe('ask');
     expect(policy.evaluate('bash', { command: 'git commit -m update' })).toBe('ask');
@@ -403,7 +421,8 @@ describe('CLI permission policy', () => {
     const { workspace, home } = await createRoots();
     const activePolicy = new PermissionPolicy(workspace, home);
     const commandPolicy = new PermissionPolicy(workspace, home);
-    expect(activePolicy.evaluate('file_write', { path: 'note.txt' })).toBe('ask');
+    // Default mode is auto, so the workspace edit is already allowed.
+    expect(activePolicy.evaluate('file_write', { path: 'note.txt' })).toBe('allow');
 
     await commandPolicy.setWorkspaceMode('auto');
 

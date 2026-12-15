@@ -100,7 +100,7 @@ export async function getOceanServerBootstrap(options: {
       knowledgeStats: knowledgeStatsPayload?.data && !Array.isArray(knowledgeStatsPayload.data)
         ? knowledgeStatsPayload.data
         : {},
-      permissionMode: 'manual',
+      permissionMode: 'auto',
     };
   } catch (error) {
     throw new Error('Ocean Gateway is unavailable during server rendering.', { cause: error });

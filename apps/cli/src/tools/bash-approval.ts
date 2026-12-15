@@ -74,8 +74,8 @@ export function bashHostAuthorizationEvidence(input: Record<string, unknown>, po
   // Core's BashPermissionPolicyPort still names the selected-mode getter getMode.
   const port = {
     evaluateDecision: (toolName: string, args?: Record<string, unknown>) => policy.evaluateDecision(toolName, args),
-    getMode: () => policy.getSelectedMode?.() ?? 'manual' as const,
-    getSelectedMode: () => policy.getSelectedMode?.() ?? 'manual' as const,
+    getMode: () => policy.getSelectedMode?.() ?? 'auto' as const,
+    getSelectedMode: () => policy.getSelectedMode?.() ?? 'auto' as const,
     getAutoPolicies: () => policy.getAutoPolicies?.(),
     isPlanning: () => policy.isPlanning?.() === true,
   };

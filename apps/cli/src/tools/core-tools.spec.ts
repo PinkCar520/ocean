@@ -105,7 +105,7 @@ describe('CLI file_read tool', () => {
     expect(next.settings.allow).toHaveLength(1);
     expect(next.additionalWorkingDirectories.get(external)).toEqual({ path: external, source: 'session' });
     expect(initial.additionalWorkingDirectories.size).toBe(0);
-    expect(policy.getSelectedMode()).toBe('manual');
+    expect(policy.getSelectedMode()).toBe('auto'); // default mode
     expect(policy.isPlanning()).toBe(false);
     const cleared = applyPermissionUpdates(next, [
       parseSessionPermissionUpdate({ type: 'removeDirectories', directories: [external], destination: 'session' }),

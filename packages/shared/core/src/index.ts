@@ -15,6 +15,7 @@ export {
   parsePermissionSettings,
   getManagedPermissionPaths,
   mergeManagedPermissionSettings,
+  stripWorkspaceEscalation,
   permissionHookVerdict,
   isReadOnlyTool,
   isPowerShellCommandGrantEligible,

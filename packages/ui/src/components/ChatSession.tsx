@@ -130,7 +130,7 @@ export function ChatSession({
   onSpaceTabChange,
   t,
   navigation,
-  initialPermissionMode = 'manual',
+  initialPermissionMode = 'auto',
 }: ChatSessionProps) {
   const reducedMotion = useReducedMotion();
 

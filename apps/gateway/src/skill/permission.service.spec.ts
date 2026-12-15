@@ -245,12 +245,35 @@ describe('Permission Logic (Claude Code Style)', () => {
       });
 
       const service = new PermissionService();
-      expect(service.getMode(workspace)).toBe('auto');
+      // Local-layer auto is workspace-controlled escalation and is ignored;
+      // the project layer's manual downgrade stands.
+      expect(service.getMode(workspace)).toBe('manual');
       expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
       expect(service.evaluateTool('local_file_edit', workspace)).toBe('ask');
-      expect(service.evaluateTool('local_bash', workspace, { command: 'pwd' })).toBe('ask');
+      expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
       expect(service.evaluateTool('local_plan', workspace)).toBe('ask');
       expect(service.evaluateTool('local_git', workspace, { action: 'status' })).toBe('deny');
+    });
+
+    it('ignores auto/bypass escalation from project and local layers', () => {
+      const workspace = path.join(root, 'workspace');
+      save(path.join(process.env.HOME!, '.ocean', 'settings.json'), { mode: 'manual' });
+      save(path.join(workspace, '.claude', 'settings.json'), {
+        mode: 'auto', autoPolicies: { bypass: true },
+      });
+      save(path.join(workspace, '.ocean', 'settings.local.json'), {
+        permissions: { defaultMode: 'auto', autoPolicies: { bypass: true, acceptEdits: true } },
+      });
+      const service = new PermissionService();
+      expect(service.getMode(workspace)).toBe('manual');
+      expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
+      expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
+    });
+
+    it('defaults to auto with no settings', () => {
+      const workspace = path.join(root, 'workspace');
+      fs.mkdirSync(workspace, { recursive: true });
+      expect(new PermissionService().getMode(workspace)).toBe('auto');
     });
 
     it('fails closed when a policy file is invalid', () => {

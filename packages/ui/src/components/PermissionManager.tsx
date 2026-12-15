@@ -34,7 +34,7 @@ interface PermissionSettings {
 }
 
 const DEFAULT_SETTINGS: PermissionSettings = {
-  mode: 'manual',
+  mode: 'auto',
   maxMcpOutputTokens: 25000,
   rules: [],
   allow: [],

@@ -1,4 +1,4 @@
-import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, type PermissionDecision } from '@ocean/core';
+import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, stripWorkspaceEscalation, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, type PermissionDecision } from '@ocean/core';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -15,10 +15,10 @@ import {
 
 /**
  * Default settings when no settings.json is found.
- * 与 CLI 一致使用 manual：只读操作自动批准，写入和未知工具需要确认。
+ * 与 CLI 一致默认 auto（2026-12-15 决定）；无 autoPolicies 时写入仍需确认。
  */
 const DEFAULT_SETTINGS: PermissionSettings = {
-  mode: 'manual',
+  mode: 'auto',
   maxMcpOutputTokens: 25_000,
 };
 
@@ -86,7 +86,7 @@ export class PermissionService {
         const projectSettings = this.tryLoadJson(filePath);
         if (projectSettings) {
           this.logger.debug(`Loaded project permission settings from ${filePath}`);
-          layers.push({ settings: projectSettings, sourceRoot: workspacePath });
+          layers.push({ settings: stripWorkspaceEscalation(projectSettings), sourceRoot: workspacePath });
         }
       }
     }
@@ -100,7 +100,7 @@ export class PermissionService {
         const localSettings = this.tryLoadJson(filePath);
         if (localSettings) {
           this.logger.debug(`Loaded workspace-local permission settings from ${filePath}`);
-          layers.push({ settings: localSettings, sourceRoot: workspacePath });
+          layers.push({ settings: stripWorkspaceEscalation(localSettings), sourceRoot: workspacePath });
         }
       }
     }
@@ -236,7 +236,7 @@ export class PermissionService {
    * Get current permission mode.
    */
   getMode(workspacePath?: string): PermissionMode {
-    return this.loadSettings(workspacePath).mode ?? 'manual';
+    return this.loadSettings(workspacePath).mode ?? 'auto';
   }
 
   /** Auto sub-policies configured alongside mode: 'auto', if any. */

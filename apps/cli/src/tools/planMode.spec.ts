@@ -155,7 +155,7 @@ it('keeps planning read-only across selection changes, reset and stale approval'
     expect(() => transition('exit', stale)).toThrow();
     policy.clearSessionUpdates();
     expect(policy.isPlanning()).toBe(true);
-    expect(policy.getSelectedMode()).toBe('manual');
+    expect(policy.getSelectedMode()).toBe('auto'); // default mode
     auto();
     expect(transition('exit')).toBe('auto');
     expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('allow');

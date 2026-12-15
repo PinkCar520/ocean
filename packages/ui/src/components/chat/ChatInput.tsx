@@ -130,7 +130,7 @@ export const ChatInput = React.memo(({
   isEmpty = false,
   onMainTabChange,
   onOpenProject,
-  initialPermissionMode = 'manual',
+  initialPermissionMode = 'auto',
   onPermissionModeChange,
   tokenUsage,
   workspacePath,

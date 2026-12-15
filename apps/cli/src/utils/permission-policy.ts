@@ -9,6 +9,7 @@ import {
   parsePermissionSettings,
   getManagedPermissionPaths,
   mergeManagedPermissionSettings,
+  stripWorkspaceEscalation,
   normalizeRules,
   uniquePermissionRuleIds,
   type PermissionAction,
@@ -29,7 +30,7 @@ import { permissionRuleValueFromString, permissionRuleValueToString, planningTra
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory, transitionSessionPlanMode } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
-const DEFAULT_SETTINGS: PermissionSettings = { mode: 'manual' };
+const DEFAULT_SETTINGS: PermissionSettings = { mode: 'auto' };
 
 /** Shared by every PermissionPolicy instance in one CLI process; keys are session ids. */
 export const defaultSessionPermissionGrants = new SessionPermissionGrants();
@@ -249,7 +250,7 @@ export class PermissionPolicy {
   }
 
   getSelectedMode(): PermissionMode {
-    return this.load().selectedMode ?? 'manual';
+    return this.load().selectedMode ?? 'auto';
   }
 
   /** Independent read-only planning restriction, orthogonal to Manual/Auto. */
@@ -307,7 +308,7 @@ export class PermissionPolicy {
       const source = (value as { source?: string } | undefined)?.source ?? 'settings';
       if (source !== 'settings' || !directories.some(d => d.path === directory)) directories.push({ path: directory, source });
     }
-    return { mode: p.settings.mode ?? 'manual', autoPolicies: { ...p.settings.autoPolicies }, planning: p.settings.planning === true, version: p.policyVersion, editable, rules, directories };
+    return { mode: p.settings.mode ?? 'auto', autoPolicies: { ...p.settings.autoPolicies }, planning: p.settings.planning === true, version: p.policyVersion, editable, rules, directories };
   }
 
   /** Only the trusted interactive host calls this method after explicit confirmation.
@@ -565,7 +566,8 @@ export class PermissionPolicy {
         break;
       }
       if (value) layers.push({
-        settings: value, sourceRoot: root, source, file,
+        settings: source === 'project' || source === 'local' ? stripWorkspaceEscalation(value) : value,
+        sourceRoot: root, source, file,
         destination: path.basename(path.dirname(file)) === '.ocean'
           ? source === 'user' ? 'userSettings' : source === 'project' ? 'projectSettings' : 'localSettings'
           : undefined,
@@ -611,7 +613,7 @@ export class PermissionPolicy {
         },
       };
     }
-    settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode ?? 'manual';
+    settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode ?? 'auto';
     // Host-supplied switches sit below session/managed switches, above files.
     const fileAutoPolicies = layers.filter(layer => layer.source !== 'session' && layer.source !== 'managed')
       .reduce<AutoPolicies>((merged, layer) => ({ ...merged, ...(layer.settings.autoPolicies ?? {}) }), {});

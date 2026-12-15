@@ -121,6 +121,30 @@ export function parsePermissionSettings(value: unknown): PermissionSettings | nu
     ...(planning !== undefined && { planning }) };
 }
 
+/** Workspace-controlled settings (project/local layers, e.g. a cloned repo)
+ * must not escalate privileges: like Claude Code, an auto mode or bypass
+ * switch from those layers is ignored; only user/managed/session/command
+ * sources may grant them. Downgrading (manual, acceptEdits, dontAsk) stays. */
+export function stripWorkspaceEscalation(settings: PermissionSettings): PermissionSettings {
+  const stripPolicies = (policies?: AutoPolicies): AutoPolicies | undefined => {
+    if (!policies?.bypass) return policies;
+    const { bypass: _bypass, ...rest } = policies;
+    return Object.keys(rest).length ? rest : undefined;
+  };
+  const autoPolicies = stripPolicies(settings.autoPolicies);
+  const nestedPolicies = stripPolicies(settings.permissions?.autoPolicies);
+  const { mode, permissions, autoPolicies: _top, ...rest } = settings;
+  const { defaultMode, autoPolicies: _nested, ...nestedRest } = permissions ?? {};
+  return {
+    ...rest,
+    ...(mode !== undefined && mode !== 'auto' ? { mode } : {}),
+    ...(autoPolicies !== undefined ? { autoPolicies } : {}),
+    ...(permissions ? { permissions: { ...nestedRest,
+      ...(defaultMode !== undefined && defaultMode !== 'auto' ? { defaultMode } : {}),
+      ...(nestedPolicies !== undefined ? { autoPolicies: nestedPolicies } : {}) } } : {}),
+  };
+}
+
 /** Managed-only restrictions are monotonic across Ocean administrator drop-ins.
  * Reference policySettings exclusively supplies rules when this flag is true.
  * Other managed fields retain the existing ordered override semantics.
@@ -196,7 +220,7 @@ export interface PermissionDecision {
 export function permissionPolicyVersion(settings: PermissionSettings, rules: NormalizedRule[] = []): string {
   if (settings?.version) return settings.version;
   const snapshot = JSON.stringify({
-    mode: settings?.mode ?? 'manual',
+    mode: settings?.mode ?? 'auto',
     autoPolicies: {
       acceptEdits: settings?.autoPolicies?.acceptEdits === true,
       dontAsk: settings?.autoPolicies?.dontAsk === true,
@@ -343,7 +367,7 @@ export function evaluatePermissionDecision(
     return decision('deny', `MCP server ${serverName} is disabled or denied.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  const mode = settings.mode ?? 'manual';
+  const mode = settings.mode ?? 'auto';
   const policyOptions = { autoPolicies: settings.autoPolicies, planning: settings.planning };
   const dontAsk = mode === 'auto' && settings.autoPolicies?.dontAsk === true;
   if (settings.planning) {
