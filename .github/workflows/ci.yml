@@ -95,6 +95,11 @@ jobs:
   # failure masked every later check. Three parallel jobs keep that
   # separation without paying a fresh dependency install per check:
   # core (types+unit), integration (E2E+faults), python (OLO+Harbor).
+  # PRs run the light tier only (quality-core plus governance/infra/
+  # engineering checks); integration, python, postgres, cli-native,
+  # browser and olo-ios are the heavy tier and run post-merge through
+  # deploy.yml's reusable call (and on push/dispatch), so PR latency
+  # stays low while main still gets the full gate before deployment.
   quality-core:
     name: TypeScript and unit tests
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -123,7 +128,7 @@ jobs:
 
   quality-integration:
     name: Gateway HTTP E2E and fault recovery
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -145,7 +150,7 @@ jobs:
 
   quality-python:
     name: OLO Python and Harbor evidence
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -193,7 +198,7 @@ jobs:
           node apps/cli/scripts/agentEvalEvidence.mjs "$RUNNER_TEMP/harbor-offline-report.json" "$RUNNER_TEMP/harbor-evidence.json"
 
   postgres:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request'
     name: Isolated PostgreSQL acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -292,7 +297,7 @@ jobs:
         run: bash scripts/verify-inference-image.sh
 
   cli-native:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/cli-native-terminal.yml
 
   engineering-analysis:
@@ -313,7 +318,7 @@ jobs:
 
   engineering-browser:
     needs: product-scope
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.product-scope.outputs.browser == 'true'
+    if: github.event_name != 'pull_request' && needs.product-scope.outputs.browser == 'true'
     uses: ./.github/workflows/engineering-browser.yml
 
   product-scope:
@@ -344,7 +349,7 @@ jobs:
 
   olo-ios:
     needs: product-scope
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.product-scope.outputs.ios == 'true'
+    if: github.event_name != 'pull_request' && needs.product-scope.outputs.ios == 'true'
     uses: ./.github/workflows/olo-ios.yml
 
   # Preserve the required check name; conditional jobs may skip only when scope says so.
@@ -361,6 +366,7 @@ jobs:
       - name: Require every quality dependency to succeed
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           QUALITY_CORE: ${{ needs.quality-core.result }}
           QUALITY_INTEGRATION: ${{ needs.quality-integration.result }}
           QUALITY_PYTHON: ${{ needs.quality-python.result }}
@@ -381,11 +387,21 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY_CORE QUALITY_INTEGRATION QUALITY_PYTHON POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
+          for check in QUALITY_CORE GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then
               failed=1
+            fi
+          done
+          # Heavy tier: skipped on pull requests, must succeed post-merge.
+          for check in QUALITY_INTEGRATION QUALITY_PYTHON POSTGRES CLI_NATIVE; do
+            result="${!check:-missing}"
+            printf '%s: %s\n' "$check" "$result"
+            if [[ "$EVENT_NAME" == pull_request ]]; then
+              [[ "$result" == skipped || "$result" == success ]] || failed=1
+            else
+              [[ "$result" == success ]] || failed=1
             fi
           done
           for check in BROWSER WEBSITE IOS; do
@@ -393,9 +409,14 @@ jobs:
             required="${!required_key:-missing}"
             result="${!check:-missing}"
             printf '%s required=%s result=%s\n' "$check" "$required" "$result"
-            case "$required:$result" in
-              true:success|false:skipped) ;;
-              *) failed=1 ;;
-            esac
+            if [[ "$EVENT_NAME" == pull_request && "$check" != WEBSITE ]]; then
+              # Browser/iOS are heavy tier: skipped on PRs regardless of scope.
+              [[ "$result" == skipped || "$result" == success ]] || failed=1
+            else
+              case "$required:$result" in
+                true:success|false:skipped) ;;
+                *) failed=1 ;;
+              esac
+            fi
           done
           exit "$failed"
