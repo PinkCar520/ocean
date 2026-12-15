@@ -826,6 +826,10 @@ def run():
             query('DENIED_REFERENCE_CASE @private/secret.txt ')
             wait(lambda s: 'Reference requires Read permission' in s and 'Type your query' in s, 'denied reference rejected')
             assert len(requests) == 1, 'denied reference must not reach model'
+            # Default mode is Auto (workspace writes auto-allowed); the
+            # approval/denial segments below verify the Manual prompt flow.
+            query('/mode manual')
+            wait(lambda s: 'Permission mode: Manual' in s and 'Type your query' in s, 'manual mode for approval segments')
             query('ALLOW_CASE')
             wait(lambda s: 'Do you want to proceed?' in s and re.search(r'❯\s+1\. Yes', s), 'allow prompt')
             assert not (workspace / 'allowed.txt').exists()

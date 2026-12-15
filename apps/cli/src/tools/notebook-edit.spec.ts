@@ -26,7 +26,7 @@ describe('NotebookEdit', () => {
   it('requires a session read and preserves notebook structure through replace, insert and delete', async () => {
     const { dir, file } = await workspace();
     let sessionId = 'one';
-    const tools = await toAgentToolSet({ cwd: dir, userId: 'tester', sessionId, getSessionId: () => sessionId });
+    const tools = await toAgentToolSet({ cwd: dir, userId: 'tester', sessionId, getSessionId: () => sessionId, permissionMode: 'manual' });
     expect(tools.notebook_edit).toBeUndefined();
     expect(tools.notebook_read).toBeUndefined();
     expect(tools.NotebookRead).toBeDefined();

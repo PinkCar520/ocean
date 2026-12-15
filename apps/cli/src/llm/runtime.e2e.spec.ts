@@ -22,7 +22,7 @@ describe('real SDK Agent execution E2E', () => {
     try {
       const store = new SessionStore(join(root, 'sessions'));
       const session = await store.create(root);
-      const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: session.id }, undefined, [], store);
+      const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: session.id, permissionMode: 'manual' }, undefined, [], store);
       const approvals: string[] = [];
       const model = new MockLanguageModelV3({ doStream: [
         stream([{ type: 'tool-call', toolCallId: 'write-1', toolName: 'Write', input: JSON.stringify({ path: 'result.ts', content: 'export const answer = 42;' }) }], 'tool-calls'),
@@ -136,7 +136,7 @@ it('cancels after approval wins without executing the pending filesystem side ef
   const root = await mkdtemp(join(tmpdir(), 'ocean-e2e-cancel-'));
   try {
     const controller = new AbortController();
-    const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: 's' });
+    const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: 's', permissionMode: 'manual' });
     const model = new MockLanguageModelV3({ doStream: [stream([{ type: 'tool-call', toolCallId: 'cancel-write', toolName: 'Write', input: '{"path":"must-not-exist","content":"unsafe"}' }], 'tool-calls'), stream(text('late result'))] as any });
     await expect(runChatLoop([{ role: 'user', content: 'write' }], { model, tools, systemPrompt: '', signal: controller.signal, approvalHandler: async () => { controller.abort(new Error('user cancelled')); return 'approved'; } })).rejects.toThrow();
     await expect(readFile(join(root, 'must-not-exist'))).rejects.toThrow();
