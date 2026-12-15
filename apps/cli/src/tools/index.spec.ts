@@ -17,7 +17,7 @@ describe('CLI Agent tool adapter', () => {
   });
 
   it('uses the AI SDK inputSchema contract and preserves write approval metadata', async () => {
-    const tools = await toAgentToolSet({ cwd: process.cwd(), userId: 'tester', sessionId: 'test-session' });
+    const tools = await toAgentToolSet({ cwd: process.cwd(), userId: 'tester', sessionId: 'test-session', permissionMode: 'manual' });
 
     expect(tools.file_read.inputSchema).toBeDefined();
     expect('parameters' in tools.file_read).toBe(false);

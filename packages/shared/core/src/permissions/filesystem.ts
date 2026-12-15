@@ -599,7 +599,10 @@ export function generateSuggestions(
   if (operation !== 'read' && !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
   const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)]);
   const dirs = [...new Set(context.pathsToCheck.map(candidate => context.targetIsDirectory ? candidate : path.dirname(candidate)))];
-  const shouldSuggestAcceptEdits = context.mode === 'manual' || context.planning === true;
+  // Suggest acceptEdits whenever it is not already on: Manual/planning, and
+  // Auto without the switch (the default) still asks for edits, so the
+  // suggestion is what lets an approved edit proceed without re-asking.
+  const shouldSuggestAcceptEdits = context.autoPolicies?.acceptEdits !== true;
   if (operation === 'read' && outside) {
     return dirs.map(createReadRuleSuggestion).filter((suggestion): suggestion is FilesystemPermissionSuggestion => suggestion !== undefined);
   }
