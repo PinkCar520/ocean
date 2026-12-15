@@ -92,14 +92,14 @@ jobs:
 
   # The former single `quality` job stacked typecheck, build, unit, OLO
   # Python, Harbor, smoke, HTTP E2E and faults serially, so an early
-  # failure masked every later check. These jobs run in parallel; the
-  # only intra-job ordering kept is where a step consumes an earlier
-  # step's output (CLI dist for unit tests and the reliability smoke).
-  quality-types:
-    name: TypeScript checks
+  # failure masked every later check. Three parallel jobs keep that
+  # separation without paying a fresh dependency install per check:
+  # core (types+unit), integration (E2E+faults), python (OLO+Harbor).
+  quality-core:
+    name: TypeScript and unit tests
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -112,12 +112,20 @@ jobs:
         run: pnpm --filter gateway exec prisma generate
       - name: TypeScript checks
         run: pnpm run ci:typecheck
+      - name: Build CLI, Gateway and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' --filter 'gateway...' build
+      - name: Core, CLI and Gateway unit tests
+        env:
+          OCEAN_CLI_TEST_TARGET: dist
+        run: pnpm run ci:unit
+      - name: CLI performance and concurrent session smoke
+        run: node apps/cli/scripts/reliabilityCli.mjs smoke
 
-  quality-unit:
-    name: Core, CLI and Gateway unit tests
+  quality-integration:
+    name: Gateway HTTP E2E and fault recovery
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -130,18 +138,16 @@ jobs:
         run: pnpm --filter gateway exec prisma generate
       - name: Build CLI, Gateway and workspace dependencies
         run: pnpm --filter '@ocean/cli...' --filter 'gateway...' build
-      - name: Core, CLI and Gateway unit tests
-        env:
-          OCEAN_CLI_TEST_TARGET: dist
-        run: pnpm run ci:unit
-      - name: CLI performance and concurrent session smoke
-        run: node apps/cli/scripts/reliabilityCli.mjs smoke
+      - name: Gateway HTTP E2E
+        run: pnpm run ci:e2e
+      - name: Permission and fault recovery regressions
+        run: pnpm run ci:faults
 
-  quality-olo:
-    name: OLO API Python regressions
+  quality-python:
+    name: OLO Python and Harbor evidence
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -163,20 +169,6 @@ jobs:
           "$RUNNER_TEMP/olo-api-venv/bin/python" -m pip install './products/olo[dev]'
           cd products/olo
           "$RUNNER_TEMP/olo-api-venv/bin/python" -m pytest services/api/tests/test_voice_*.py services/api/tests/test_gateway_agent_host.py
-
-  quality-harbor:
-    name: Harbor offline evidence
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      CI: true
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-pnpm
       - name: Set up Harbor Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -199,46 +191,6 @@ jobs:
           "$work/venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$work/poc"
           cp "$work/poc/harbor-offline-report.json" "$RUNNER_TEMP/harbor-offline-report.json"
           node apps/cli/scripts/agentEvalEvidence.mjs "$RUNNER_TEMP/harbor-offline-report.json" "$RUNNER_TEMP/harbor-evidence.json"
-
-  quality-e2e:
-    name: Gateway HTTP E2E
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      CI: true
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-pnpm
-      - name: Generate Prisma client
-        run: pnpm --filter gateway exec prisma generate
-      - name: Build Gateway and workspace dependencies
-        run: pnpm --filter 'gateway...' build
-      - name: Gateway HTTP E2E
-        run: pnpm run ci:e2e
-
-  quality-faults:
-    name: Permission and fault recovery regressions
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      CI: true
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-pnpm
-      - name: Generate Prisma client
-        run: pnpm --filter gateway exec prisma generate
-      - name: Build CLI executable and workspace dependencies
-        run: pnpm --filter '@ocean/cli...' build
-      - name: Permission and fault recovery regressions
-        run: pnpm run ci:faults
 
   postgres:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -401,7 +353,7 @@ jobs:
     # Draft PRs skip the whole gate (including this aggregate);
     # ready_for_review re-triggers the full run before merge is possible.
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    needs: [quality-types, quality-unit, quality-olo, quality-harbor, quality-e2e, quality-faults, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native]
+    needs: [quality-core, quality-integration, quality-python, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -409,12 +361,9 @@ jobs:
       - name: Require every quality dependency to succeed
         shell: bash
         env:
-          QUALITY_TYPES: ${{ needs.quality-types.result }}
-          QUALITY_UNIT: ${{ needs.quality-unit.result }}
-          QUALITY_OLO: ${{ needs.quality-olo.result }}
-          QUALITY_HARBOR: ${{ needs.quality-harbor.result }}
-          QUALITY_E2E: ${{ needs.quality-e2e.result }}
-          QUALITY_FAULTS: ${{ needs.quality-faults.result }}
+          QUALITY_CORE: ${{ needs.quality-core.result }}
+          QUALITY_INTEGRATION: ${{ needs.quality-integration.result }}
+          QUALITY_PYTHON: ${{ needs.quality-python.result }}
           CLI_NATIVE: ${{ needs.cli-native.result }}
           POSTGRES: ${{ needs.postgres.result }}
           GOVERNANCE: ${{ needs.engineering-governance.result }}
@@ -432,7 +381,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY_TYPES QUALITY_UNIT QUALITY_OLO QUALITY_HARBOR QUALITY_E2E QUALITY_FAULTS POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
+          for check in QUALITY_CORE QUALITY_INTEGRATION QUALITY_PYTHON POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then
