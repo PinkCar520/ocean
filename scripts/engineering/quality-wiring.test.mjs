@@ -119,7 +119,7 @@ test('browser is skipped only for audited CLI visual surfaces',()=>{
  }
  assert.equal(affectedProducts([]).browser,true);
  const ci=read('.github/workflows/ci.yml');
- assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: \(github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.draft == false\) && needs\.product-scope\.outputs\.browser == 'true'/);
+ assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: github\.event_name != 'pull_request' && needs\.product-scope\.outputs\.browser == 'true'/);
  assert.match(ci,/browser: \$\{\{ steps\.scope\.outputs\.browser \}\}/);
 });
 
@@ -186,7 +186,7 @@ test('browser matrix isolates behavior from visual acceptance without dropping a
  assert.match(wf,/if: \$\{\{ always\(\) && matrix.mode == 'behavior' \}\}\n        with:\n          name: engineering-browser-behavior\n          path: \|\n            \$\{\{ runner.temp \}\}\/engineering-browser\n            \$\{\{ runner.temp \}\}\/engineering-browser-gateway\n          if-no-files-found: error\n          retention-days: 14/);
  assert.match(wf,/if: \$\{\{ always\(\) && matrix.mode == 'visual' \}\}\n        with:\n          name: engineering-browser-visual\n          path: \$\{\{ runner.temp \}\}\/engineering-browser-production\n          if-no-files-found: error\n          retention-days: 14/);
  assert.doesNotMatch(wf,/continue-on-error|passWithNoTests/);
- assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: \(github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.draft == false\) && needs\.product-scope\.outputs\.browser == 'true'\n    uses: \.\/\.github\/workflows\/engineering-browser.yml/);
+ assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: github\.event_name != 'pull_request' && needs\.product-scope\.outputs\.browser == 'true'\n    uses: \.\/\.github\/workflows\/engineering-browser.yml/);
  const gate=ci.split('\n  required-quality:\n')[1];
  assert.match(gate,/BROWSER: \$\{\{ needs.engineering-browser.result \}\}/);
  assert.match(gate,/true:success\|false:skipped/);
@@ -205,7 +205,7 @@ test('required quality gate exercises compiled CLI through existing process inte
 test('required quality gate reuses native CLI product and release candidate checks',()=>{
  const ci=read('.github/workflows/ci.yml');
  const native=read('.github/workflows/cli-native-terminal.yml');
- assert.match(ci,/cli-native:\n    if: github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.draft == false\n    uses: \.\/\.github\/workflows\/cli-native-terminal.yml/);
+ assert.match(ci,/cli-native:\n    if: github\.event_name != 'pull_request'\n    uses: \.\/\.github\/workflows\/cli-native-terminal.yml/);
  assert.match(native,/workflow_call:/);
  assert.doesNotMatch(native,/^  pull_request:/m);
  assert.match(native,/matrix:\n        os: \[ubuntu-24\.04, macos-15\]/);
@@ -268,9 +268,14 @@ test('shared setup is one composite action and actions are SHA pinned',()=>{
 test('draft PRs skip the gate and ready_for_review re-triggers it',()=>{
  const ci=read('.github/workflows/ci.yml');
  assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/);
- for(const job of ['quality-core','quality-integration','quality-python','postgres','product-scope']){
+ for(const job of ['quality-core','product-scope']){
   const block=ci.split('\n  '+job+':\n')[1].split(/\n  [\w-]+:/)[0];
   assert.ok(block.includes("github.event.pull_request.draft == false"),job);
+ }
+ // Heavy tier runs post-merge only; PRs get the light tier.
+ for(const job of ['quality-integration','quality-python','postgres','cli-native']){
+  const block=ci.split('\n  '+job+':\n')[1].split(/\n  [\w-]+:/)[0];
+  assert.match(block,/^    if: github\.event_name != 'pull_request'$/m,job);
  }
  const gate=ci.split('\n  required-quality:\n')[1];
  assert.match(gate,/always\(\) && \(github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.draft == false\)/);
