@@ -5,7 +5,6 @@ import { expect, it, vi } from 'vitest';
 import { normalizeRules } from '@ocean/core/permission-policy';
 import { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox, shellQuote, wrapWithSandbox } from './sandboxAdapter.js';
 import { PermissionPolicy } from '../permission-policy.js';
-import { createSandboxManager, type BaseSandboxManagerPort } from './sandboxManager.js';
 import { resolveSandboxFilesystemPath } from './sandboxConfig.js';
 import { createBashTool } from '../../tools/core-tools.js';
 import { createPowerShellTool } from '../../tools/powershell.js';
@@ -66,10 +65,10 @@ it('does not let a lower settings layer disable an enabled sandbox', async () =>
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('fails closed at actual Bash and PowerShell executors when SRT is unavailable', async () => {
+it('fails closed at actual Bash and PowerShell executors when the sandbox helper is unavailable', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-execution-')));
   try {
-    vi.stubEnv('OCEAN_SANDBOX_RUNTIME', '');
+    vi.stubEnv('OCEAN_SANDBOX_HELPER', '/nonexistent/ocean-sandbox-helper');
     const marker = path.join(root, 'marker.txt');
     const config = convertToSandboxRuntimeConfig(root, root, path.join(root, '..', 'home-fixture'), [], [], []);
     const context = { cwd: root, userId: 'tester', sessionId: 'sandbox', getSandboxPolicy: () => ({ enabled: true, config }) };
@@ -139,49 +138,10 @@ it('distinguishes ordinary filesystem paths from reference permission rule paths
 });
 
 
-it('ports initialization memoization and runtime lifecycle without unsandboxed fallback', async () => {
-  const config = convertToSandboxRuntimeConfig('/workspace', '/workspace', '/home/test', [], [], []);
-  const runtime: BaseSandboxManagerPort = {
-    initialize: vi.fn().mockResolvedValue(undefined),
-    isSupportedPlatform: vi.fn().mockReturnValue(true),
-    checkDependencies: vi.fn().mockReturnValue({ errors: [], warnings: [] }),
-    isSandboxingEnabled: vi.fn().mockReturnValue(true),
-    updateConfig: vi.fn(),
-    wrapWithSandbox: vi.fn().mockResolvedValue('sandboxed command'),
-    cleanupAfterCommand: vi.fn(),
-    getSandboxViolationStore: vi.fn().mockReturnValue({}),
-    annotateStderrWithSandboxFailures: vi.fn().mockReturnValue('annotated'),
-    reset: vi.fn().mockResolvedValue(undefined),
-  };
-  const manager = createSandboxManager(runtime, config);
-  await expect(manager.wrapWithSandbox('command')).rejects.toThrow('initialize');
-  await Promise.all([manager.initialize(), manager.initialize()]);
-  expect(runtime.initialize).toHaveBeenCalledTimes(1);
-  const ask = vi.mocked(runtime.initialize).mock.calls[0][1];
-  expect(await ask?.({ host: 'unlisted.example.com' })).toBe(false);
-  expect(await manager.wrapWithSandbox('command')).toBe('sandboxed command');
-  expect(runtime.wrapWithSandbox).toHaveBeenCalledWith('command', undefined, undefined, undefined);
-  await expect(manager.wrapWithSandbox('command', undefined, { filesystem: config.filesystem })).rejects.toThrow('overrides');
-  vi.mocked(runtime.wrapWithSandbox).mockResolvedValueOnce('command');
-  await expect(manager.wrapWithSandbox('command')).rejects.toThrow('did not wrap');
-  manager.refreshConfig();
-  expect(runtime.updateConfig).toHaveBeenCalledWith(config);
-  expect(manager.annotateStderrWithSandboxFailures('command', 'error')).toBe('annotated');
-  manager.cleanupAfterCommand();
-  await manager.reset();
-  expect(runtime.cleanupAfterCommand).toHaveBeenCalledTimes(1);
-  expect(runtime.reset).toHaveBeenCalledTimes(1);
-  await expect(manager.wrapWithSandbox('command')).rejects.toThrow('initialize');
-  vi.mocked(runtime.checkDependencies).mockReturnValueOnce({ errors: ['missing dependency'], warnings: [] });
-  await expect(manager.initialize()).rejects.toThrow('missing dependency');
-  await manager.initialize();
-  expect(runtime.initialize).toHaveBeenCalledTimes(2);
-});
-
 import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from './shouldUseSandbox.js';
 import { getEnabledSandboxPlatforms } from './sandboxConfig.js';
 
-it('ports platform recognition and never falls back when sandbox is enabled', () => {
+it('recognizes platforms and never falls back when sandbox is enabled', () => {
   expect(getSandboxPlatform('darwin')).toEqual({ platform: 'macos' });
   expect(getSandboxPlatform('win32')).toEqual({ platform: 'windows' });
   expect(getSandboxPlatform('linux', () => 'Linux Microsoft WSL2')).toEqual({ platform: 'wsl', wslVersion: 2 });
@@ -263,7 +223,7 @@ it('rejects changed sandbox policy before starting an otherwise unsandboxed shel
 
 import { containsExcludedCommand } from './excludedCommands.js';
 
-it('matches reference exact, prefix, wildcard, compound and wrapper exclusion candidates', () => {
+it('matches exact, prefix, wildcard, compound and wrapper exclusion candidates', () => {
   expect(containsExcludedCommand('docker ps', ['docker:*'])).toBe(true);
   expect(containsExcludedCommand('docker ps', ['docker'])).toBe(false);
   expect(containsExcludedCommand('docker ps', ['docker *'])).toBe(true);
@@ -290,3 +250,4 @@ it('reads exclusion settings and refuses the exception without running outside t
     await expect(access(path.join(workspace, 'marker.txt'))).rejects.toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+

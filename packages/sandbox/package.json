@@ -1,0 +1,33 @@
+{
+  "name": "@ocean/sandbox",
+  "version": "1.0.0",
+  "description": "Ocean OS-level command sandbox: Landlock/seccomp helper on Linux, Seatbelt on macOS, domain-allowlist proxy",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc && node scripts/buildHelper.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run src/backend.spec.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "typescript": "^5.4.0",
+    "vitest": "^3.2.6"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.spec.*",
+    "native"
+  ],
+  "engines": {
+    "node": ">=22"
+  }
+}

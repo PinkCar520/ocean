@@ -3,6 +3,7 @@ packages:
   - "packages/ink"
   - "packages/ui"
   - "packages/contracts"
+  - "packages/sandbox"
   - "packages/shared/*"
   - "packages/tools/*"
   - "agents/agp"

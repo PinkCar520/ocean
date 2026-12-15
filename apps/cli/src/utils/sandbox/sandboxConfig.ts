@@ -1,5 +1,6 @@
 import * as path from 'node:path';
-import type { SandboxPlatform } from './shouldUseSandbox.js';
+import type { SandboxConfig, SandboxPlatform } from '@ocean/sandbox';
+export type { SandboxConfig };
 import type { PermissionSettings, NormalizedRule } from '@ocean/core/permission-policy';
 import { normalizeRules } from '@ocean/core/permission-policy';
 
@@ -42,7 +43,7 @@ function boolean(value: unknown, field: string): boolean {
   return value;
 }
 
-/** Reference sandbox.filesystem settings use ordinary path semantics,
+/** Sandbox filesystem settings use ordinary path semantics,
  * unlike settings-relative Read(/path) rules. Support literal paths and
  * a terminal recursive suffix; reject unsupported glob/negation semantics. */
 export function resolveSandboxFilesystemPath(pattern: string, sourceRoot: string, home: string): string {
@@ -58,7 +59,7 @@ export function resolveSandboxFilesystemPath(pattern: string, sourceRoot: string
 
 /** Conservative common subset of runtime domain patterns: exact DNS hosts
  * and strict subdomain wildcard. No URLs, ports, IP literals, broad * or
- * malformed labels in this adapter until the pinned runtime is verified. */
+ * malformed labels in this adapter. */
 function domain(value: string): string {
   const normalized = value.toLowerCase();
   const host = normalized.startsWith('*.') ? normalized.slice(2) : normalized;
@@ -75,7 +76,7 @@ function ruleDomain(rule: NormalizedRule): string | undefined {
   return match ? domain(match[1]) : undefined;
 }
 
-/** Migrate reference source-aware config projection. Until Workspace Trust
+/** Source-aware config projection. Until Workspace Trust
  * exists, only user/managed settings can authorize network destinations;
  * project/local/session/command settings may tighten but never expand.
  * An administrator's managed-only flag is monotonic across managed files.
@@ -118,7 +119,7 @@ export function projectSandboxSettings(
     const resolve = (value: string) => resolveSandboxFilesystemPath(value, layer.sourceRoot, home);
     output.denyRead.push(...strings(filesystem.denyRead, 'denyRead').map(resolve));
     output.denyWrite.push(...strings(filesystem.denyWrite, 'denyWrite').map(resolve));
-    // SRT allowRead is an exception to denyRead. Do not allow such an
+    // allowRead would be an exception to denyRead. Do not allow such an
     // override until rule precedence and alias containment are certified.
     const readExceptions = strings(filesystem.allowRead, 'allowRead');
     if (readExceptions.length && (!managedReadOnly || layer.source === 'managed'))
@@ -138,12 +139,8 @@ export function projectSandboxSettings(
   };
 }
 
-export interface SandboxRuntimeConfig {
-  network: { allowedDomains: string[]; deniedDomains: string[]; allowLocalBinding: false };
-  filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: string[]; denyWrite: string[] };
-  enableWeakerNestedSandbox: false;
-  enableWeakerNetworkIsolation: false;
-}
+/** @deprecated Renamed to SandboxConfig (from @ocean/sandbox) when the srt dependency was removed. */
+export type SandboxRuntimeConfig = SandboxConfig;
 /** Intersect all explicit platform lists, so no layer can widen a restriction. */
 export function getEnabledSandboxPlatforms(layers: readonly SandboxSettingsLayer[]): SandboxPlatform[] | undefined {
   const valid: SandboxPlatform[] = ['macos', 'windows', 'wsl', 'linux', 'unknown'];
@@ -159,7 +156,7 @@ export function getEnabledSandboxPlatforms(layers: readonly SandboxSettingsLayer
   return result;
 }
 
-/** Reference excludes are advisory. Ocean records them only to refuse a
+/** Excludes are advisory. Ocean records them only to refuse a
  * requested sandbox exception until exact one-shot approval is bound. */
 export function getSandboxExcludedCommands(layers: readonly SandboxSettingsLayer[]): string[] {
   const patterns = unique(layers.flatMap(layer => strings(layer.settings.sandbox?.excludedCommands, 'excludedCommands')));
@@ -172,11 +169,11 @@ export interface SandboxPolicy {
   enabled: boolean;
   excludedCommands?: readonly string[];
   enabledPlatforms?: readonly SandboxPlatform[];
-  config?: SandboxRuntimeConfig;
+  config?: SandboxConfig;
 }
 const READ = ['Read', 'file_read', 'local_file_read', 'NotebookRead'];
 const WRITE = ['Edit', 'Write', 'file_edit', 'file_write', 'local_file_edit', 'file_patch', 'NotebookEdit'];
-/** Reference rule paths have different semantics from sandbox settings.
+/** Permission rule paths have different semantics from sandbox settings.
  * Accept only rooted literal paths or a recursive suffix. Fail closed for
  * unsupported patterns rather than silently weakening OS-level restrictions. */
 export function resolvePathPatternForSandbox(pattern: string, rule: NormalizedRule): string {
@@ -191,10 +188,10 @@ export function resolvePathPatternForSandbox(pattern: string, rule: NormalizedRu
   throw new Error('Sandbox requires a rooted permission pattern: ' + pattern);
 }
 
-export function convertToSandboxRuntimeConfig(
+export function convertToSandboxConfig(
   workspace: string, cwd: string, home: string, roots: readonly string[], rules: readonly NormalizedRule[],
   protectedSettings: readonly string[], layers: readonly SandboxSettingsLayer[] = [], managedRulesOnly = false,
-): SandboxRuntimeConfig {
+): SandboxConfig {
   const denyRead = ['.ssh', '.aws', '.azure', '.gnupg', '.ocean', '.claude'].map(name => path.join(home, name));
   const denyWrite = [...protectedSettings];
   // The execution cwd is not itself a source of authority. Only the Host's
@@ -228,8 +225,10 @@ export function convertToSandboxRuntimeConfig(
   const projection = projectSandboxSettings(layers, workspace, home, writable, managedRulesOnly);
   return {
     network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
-    filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowRead: [], allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
-    enableWeakerNestedSandbox: false, enableWeakerNetworkIsolation: false,
+    filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
   };
 }
 
+
+/** @deprecated Renamed to convertToSandboxConfig when the srt dependency was removed. */
+export const convertToSandboxRuntimeConfig = convertToSandboxConfig;
