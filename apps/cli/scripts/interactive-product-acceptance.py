@@ -858,6 +858,10 @@ def run():
             wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after interrupted denial')
             assert len(requests) == 4, 'creating a session must not contact the provider'
             if not BROWSER:
+                # /new reset the session to the default Auto mode; the
+                # DeepSeek segment verifies the Manual approval prompt.
+                query('/mode manual')
+                wait(lambda s: 'Permission mode: Manual' in s and 'Type your query' in s, 'manual mode for DeepSeek approval')
                 query('/model deepseek-flash')
                 wait(lambda s: 'Selected model: deepseek-flash' in s and 'Type your query' in s, 'native DeepSeek selected')
                 before = len(requests)
