@@ -36,6 +36,12 @@ test('uses the actual merge base and keeps the Browser gate for Core changes', t
  assert.throws(()=>determineVerifiedScope('pull_request',merge,'',git), /Missing/);
  cmd('switch','--detach','-q',actualBase);
  assert.throws(()=>determineVerifiedScope('pull_request',merge,head,git), /checkout/);
+ // Push without a usable `before` fails closed and runs every product.
  assert.deepEqual(determineVerifiedScope('push',undefined,undefined,()=>{throw Error('unexpected git')}),
-  {website:false,ios:false,browser:true});
+  {website:true,ios:true,browser:true});
+ // Push with before..sha diffs the merged range instead.
+ cmd('switch','-qc','push-range',actualBase);
+ const pushHead=commit('products/olo/push.ts','push iOS');
+ assert.deepEqual(determineVerifiedScope('push',pushHead,undefined,git,actualBase),
+  {website:false,ios:true,browser:true});
 });
