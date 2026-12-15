@@ -3,8 +3,11 @@ name: Ocean Quality Gate
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # No push trigger for main: deploy.yml already calls this workflow as a
+  # reusable workflow on every main push, so a standalone main run would
+  # execute the identical job set a second time for the same commit.
   push:
-    branches: [main, develop, 'feat/core-v2-final-integration']
+    branches: [develop]
   workflow_dispatch:
   workflow_call:
 
@@ -17,10 +20,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Start the approved paid diagnostic independently of deterministic CI.
-  # The required quality gate remains mandatory and unchanged.
+  # Paid diagnostic, independent of deterministic CI and not part of the
+  # required quality gate. Opt in per repository variable so it never runs
+  # (or spends quota) unless explicitly enabled:
+  #   OCEAN_MODEL_EVAL_ENABLED=true
   real-model-eval:
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_MODEL_EVAL_ENABLED == 'true' }}
     permissions:
       contents: read
       actions: read
@@ -31,7 +36,7 @@ jobs:
   real-speech-eval:
     name: Real ElevenLabs speech provider acceptance
     # External authorization remains blocked; explicitly enable before another paid run.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_SPEECH_EVAL_ENABLED == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_SPEECH_EVAL_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
@@ -72,7 +77,7 @@ jobs:
 
   real-embedding-eval:
     name: Real DashScope embedding and PostgreSQL acceptance
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_EMBEDDING_EVAL_ENABLED == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_EMBEDDING_EVAL_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   real-model:
-    # Independent early Eval; retain the exact trusted PR/manual identity gate.
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-platform-integration')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
+    # Independent early Eval. Trusted identity gate: manual dispatch from
+    # main, or a same-repository non-draft PR targeting main (the caller in
+    # ci.yml additionally requires vars.OCEAN_MODEL_EVAL_ENABLED == 'true').
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
