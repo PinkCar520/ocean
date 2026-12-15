@@ -182,6 +182,8 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - name: Build CLI executable and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' build
       - name: Harbor offline positive and negative evidence
         timeout-minutes: 12
         run: |
@@ -212,6 +214,8 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
+      - name: Build Gateway and workspace dependencies
+        run: pnpm --filter 'gateway...' build
       - name: Gateway HTTP E2E
         run: pnpm run ci:e2e
 
