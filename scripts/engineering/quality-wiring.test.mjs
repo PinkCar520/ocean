@@ -41,10 +41,10 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.ok(gate);
  assert.ok(gate.includes('name: '+name));
  assert.match(gate,/if: \$\{\{ always\(\) &&/);
- assert.match(gate,/needs: \[quality-types, quality-unit, quality-olo, quality-harbor, quality-e2e, quality-faults, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native\]/);
+ assert.match(gate,/needs: \[quality-core, quality-integration, quality-python, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native\]/);
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
- const pairs={QUALITY_TYPES:'quality-types',QUALITY_UNIT:'quality-unit',QUALITY_OLO:'quality-olo',QUALITY_HARBOR:'quality-harbor',QUALITY_E2E:'quality-e2e',QUALITY_FAULTS:'quality-faults',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios',CLI_NATIVE:'cli-native'};
+ const pairs={QUALITY_CORE:'quality-core',QUALITY_INTEGRATION:'quality-integration',QUALITY_PYTHON:'quality-python',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios',CLI_NATIVE:'cli-native'};
  const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs|if):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality' && job!=='real-model-eval' && job!=='real-speech-eval' && job!=='real-embedding-eval');
  assert.deepEqual(actualJobs.sort(),Object.values(pairs).sort());
  for(const [key,job] of Object.entries(pairs)){
@@ -151,12 +151,9 @@ test('parallel jobs preserve all acceptance checks and locked dependency setup',
  const ci=read('.github/workflows/ci.yml');
  const job=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
  const expected={
-  'quality-types':['prisma generate','pnpm run ci:typecheck'],
-  'quality-unit':['prisma generate','pnpm run ci:unit','reliabilityCli.mjs smoke'],
-  'quality-olo':['test_voice_*.py'],
-  'quality-harbor':['harborOfflineSuite.py'],
-  'quality-e2e':['prisma generate','pnpm run ci:e2e'],
-  'quality-faults':['prisma generate','pnpm run ci:faults'],
+  'quality-core':['prisma generate','pnpm run ci:typecheck','pnpm run ci:unit','reliabilityCli.mjs smoke'],
+  'quality-integration':['prisma generate','pnpm run ci:e2e','pnpm run ci:faults'],
+  'quality-python':['test_voice_*.py','harborOfflineSuite.py'],
   postgres:['prisma generate','bash apps/gateway/scripts/verify-postgres.sh --ci'],
   'engineering-governance':['pnpm run audit:governance','pnpm run audit:test','pnpm run audit:source','pnpm run audit:ui'],
   infrastructure:['sudo apt-get install -y nginx','python3 deploy/ingress/verify_transport.py','sh -n deploy/ingress/certbot-deploy-hook.sh','python3 deploy/ingress/verify_tls.py','node --test scripts/ci-gate.test.mjs','python3 -m py_compile deploy/acceptance_disposable.py',"python3 -m unittest discover -s deploy -p 'test_*.py' -v","find apps scripts -type f -name '*.sh'","bash scripts/verify-compose-parity.sh","bash scripts/verify-inference-image.sh"]
@@ -198,7 +195,7 @@ test('browser matrix isolates behavior from visual acceptance without dropping a
 
 test('required quality gate exercises compiled CLI through existing process integration tests',()=>{
  const ci=read('.github/workflows/ci.yml');
- const quality=ci.split('\n  quality-unit:\n')[1].split('\n  quality-olo:')[0];
+ const quality=ci.split('\n  quality-core:\n')[1].split('\n  quality-integration:')[0];
  assert.ok(quality.includes("pnpm --filter '@ocean/cli...' --filter 'gateway...' build"));
  assert.match(quality,/OCEAN_CLI_TEST_TARGET: dist\n\s+run: pnpm run ci:unit/);
  assert.ok(quality.indexOf("pnpm --filter '@ocean/cli...' --filter 'gateway...' build")<quality.indexOf('pnpm run ci:unit'));
@@ -271,7 +268,7 @@ test('shared setup is one composite action and actions are SHA pinned',()=>{
 test('draft PRs skip the gate and ready_for_review re-triggers it',()=>{
  const ci=read('.github/workflows/ci.yml');
  assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/);
- for(const job of ['quality-types','quality-unit','quality-olo','quality-harbor','quality-e2e','quality-faults','postgres','product-scope']){
+ for(const job of ['quality-core','quality-integration','quality-python','postgres','product-scope']){
   const block=ci.split('\n  '+job+':\n')[1].split(/\n  [\w-]+:/)[0];
   assert.ok(block.includes("github.event.pull_request.draft == false"),job);
  }
