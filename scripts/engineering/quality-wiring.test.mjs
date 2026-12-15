@@ -215,12 +215,12 @@ test('required quality gate reuses native CLI product and release candidate chec
 });
 
 
-test('paid Eval starts independently of deterministic quality only for the approved ready PR',()=>{
+test('paid Eval starts independently of deterministic quality only when explicitly enabled for a same-repository ready PR',()=>{
  const ci=read('.github/workflows/ci.yml');
  const block=ci.split('\n  real-model-eval:\n')[1].split(/\n  [\w-]+:/)[0];
  assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/);
  assert.doesNotMatch(block,/^    needs:/m);
- assert.equal(block.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.equal(block.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_MODEL_EVAL_ENABLED == 'true' }}");
  assert.match(block,/uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
  assert.equal(block.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1], "      OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}\n");
  assert.doesNotMatch(block,/secrets: inherit|secrets\.(?!OCEAN_EVAL_API_KEY\b)/);
@@ -231,11 +231,11 @@ test('paid Eval starts independently of deterministic quality only for the appro
  assert.ok(wf.includes('steps.prior.outputs.skip'));
 });
 
-test('paid speech acceptance uses only the trusted current PR and isolated credential step',()=>{
+test('paid speech acceptance uses only a trusted same-repository PR and isolated credential step',()=>{
  const ci=read('.github/workflows/ci.yml');
  const block=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
  const speech=block('real-speech-eval');
- assert.equal(speech.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1].replace(" }}"," && vars.OCEAN_SPEECH_EVAL_ENABLED == 'true' }}"));
+ assert.equal(speech.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1].replace("vars.OCEAN_MODEL_EVAL_ENABLED","vars.OCEAN_SPEECH_EVAL_ENABLED"));
  assert.doesNotMatch(speech,/^    needs:|continue-on-error|secrets: inherit/m);
  assert.match(speech,/persist-credentials: false/);
  assert.ok(speech.includes('test/speech.live.e2e-spec.ts'));
@@ -244,11 +244,11 @@ test('paid speech acceptance uses only the trusted current PR and isolated crede
  assert.doesNotMatch(ci.split('\n  required-quality:\n')[1],/needs\.real-speech-eval/);
 });
 
-test('live embedding is explicitly enabled, fixed trusted PR, isolated credential and separate gate',()=>{
+test('live embedding is explicitly enabled, trusted same-repository PR, isolated credential and separate gate',()=>{
  const ci=read('.github/workflows/ci.yml');
  const block=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
  const embedding=block('real-embedding-eval');
- assert.equal(embedding.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1].replace(" }}"," && vars.OCEAN_EMBEDDING_EVAL_ENABLED == 'true' }}"));
+ assert.equal(embedding.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1].replace("vars.OCEAN_MODEL_EVAL_ENABLED","vars.OCEAN_EMBEDDING_EVAL_ENABLED"));
  assert.match(embedding,/persist-credentials: false/);
  assert.deepEqual([...embedding.matchAll(/secrets\.([A-Z_]+)/g)].map(m=>m[1]),['OCEAN_EMBEDDING_EVAL_API_KEY']);
  assert.ok(embedding.indexOf('docker build -t ocean-inference-ci')<embedding.indexOf('secrets.OCEAN_EMBEDDING_EVAL_API_KEY'));
