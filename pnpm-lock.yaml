@@ -312,6 +312,9 @@ importers:
       '@ocean/core':
         specifier: workspace:*
         version: link:../../packages/shared/core
+      '@ocean/sandbox':
+        specifier: workspace:*
+        version: link:../../packages/sandbox
       '@ocean/tools-zentao':
         specifier: workspace:*
         version: link:../../packages/tools/zentao
@@ -1047,6 +1050,18 @@ importers:
       xo:
         specifier: ^5.0.1
         version: 5.0.1(@types/eslint@9.6.1)(@typescript-eslint/parser@8.75.0(eslint@10.16.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)(typescript@6.0.3))(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)(typescript@5.9.3))(supports-color@11.0.0)(webpack@5.106.2(esbuild@0.28.0)(lightningcss@1.32.0)(postcss@8.5.28)(uglify-js@3.19.3))
+
+  packages/sandbox:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.0
+        version: 22.20.0
+      typescript:
+        specifier: ^5.4.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.6
+        version: 3.2.6(@types/debug@4.1.13)(@types/node@22.20.0)(jiti@2.7.0)(lightningcss@1.32.0)(supports-color@8.1.1)(terser@5.51.2)(yaml@2.9.0)
 
   packages/shared/core:
     dependencies:
