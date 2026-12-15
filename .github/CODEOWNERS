@@ -1,0 +1,11 @@
+# Workflow and CI gate changes need the repository owner's review:
+# they control what runs with repository credentials and what the
+# Required quality gate actually verifies.
+.github/workflows/ @PinkCar520
+.github/actions/ @PinkCar520
+.github/dependabot.yml @PinkCar520
+.github/CODEOWNERS @PinkCar520
+scripts/ci-gate.test.mjs @PinkCar520
+scripts/engineering/quality-wiring.test.mjs @PinkCar520
+scripts/engineering/product-scope.mjs @PinkCar520
+scripts/engineering/pr-product-scope.mjs @PinkCar520
