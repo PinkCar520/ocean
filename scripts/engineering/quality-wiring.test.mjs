@@ -19,10 +19,10 @@ test('shared quality workflow invokes all engineering checks as reusable jobs',(
  assert.match(deploy,/quality:\s*\n\s+uses: \.\/\.github\/workflows\/ci.yml/);
 });
 test('scheduled maintenance is read-only and reuses analysis workflow',()=>{
- const wf=read('.github/workflows/engineering-maintenance.yml');
+ const wf=read('.github/workflows/engineering-checks.yml');
  assert.match(wf,/schedule:/);
  assert.match(wf,/contents: read/);
- assert.match(wf,/uses: \.\/\.github\/workflows\/engineering-analysis.yml/);
+ assert.match(wf,/analysis:[\s\S]*?architecture-gate\.mjs/);
  assert.doesNotMatch(wf,/contents: write|git push|gh pr create/);
 });
 test('browser evidence uses runner context only after job allocation',()=>{
@@ -199,9 +199,9 @@ test('browser matrix isolates behavior from visual acceptance without dropping a
 test('required quality gate exercises compiled CLI through existing process integration tests',()=>{
  const ci=read('.github/workflows/ci.yml');
  const quality=ci.split('\n  quality-unit:\n')[1].split('\n  quality-olo:')[0];
- assert.ok(quality.includes("pnpm --filter '@ocean/cli...' build"));
+ assert.ok(quality.includes("pnpm --filter '@ocean/cli...' --filter 'gateway...' build"));
  assert.match(quality,/OCEAN_CLI_TEST_TARGET: dist\n\s+run: pnpm run ci:unit/);
- assert.ok(quality.indexOf("pnpm --filter '@ocean/cli...' build")<quality.indexOf('pnpm run ci:unit'));
+ assert.ok(quality.indexOf("pnpm --filter '@ocean/cli...' --filter 'gateway...' build")<quality.indexOf('pnpm run ci:unit'));
 });
 
 
