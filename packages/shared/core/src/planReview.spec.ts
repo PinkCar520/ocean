@@ -123,4 +123,5 @@ it('uses the same live question authorization in inline and durable hosts', () =
   expect(canAskUserQuestion({ ...input, action:'deny' })).toBe(false);
   expect(canAskUserQuestion({ ...input, activeSession:false })).toBe(false);
   expect(canAskUserQuestion({ ...input, policyVersion:'v2' })).toBe(false);
+  expect(canAskUserQuestion({ ...input, mode:'unknown-value' as never })).toBe(false);
 });
