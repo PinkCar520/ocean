@@ -7,12 +7,16 @@ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
 test('shared quality workflow invokes all engineering checks as reusable jobs',()=>{
  const ci=read('.github/workflows/ci.yml');
  assert.match(ci,/workflow_call:/);
- for(const n of ['analysis','codemod','verification','browser']){
-  assert.ok(ci.includes('uses: ./.github/workflows/engineering-'+n+'.yml'));
-  const wf=read('.github/workflows/engineering-'+n+'.yml');
-  assert.match(wf,/on:\s*\n\s+workflow_call:/);
-  assert.doesNotMatch(wf,/continue-on-error|passWithNoTests|\|\| true/);
+ for(const n of ['analysis','codemod','workspace-verification']){
+  assert.ok(ci.includes('uses: ./.github/workflows/engineering-checks.yml\n    with:\n      check: '+n),n);
  }
+ const checks=read('.github/workflows/engineering-checks.yml');
+ assert.match(checks,/on:\s*\n\s+workflow_call:/);
+ assert.doesNotMatch(checks,/continue-on-error|passWithNoTests|\|\| true/);
+ assert.ok(ci.includes('uses: ./.github/workflows/engineering-browser.yml'));
+ const browser=read('.github/workflows/engineering-browser.yml');
+ assert.match(browser,/on:\s*\n\s+workflow_call:/);
+ assert.doesNotMatch(browser,/continue-on-error|passWithNoTests|\|\| true/);
  assert.ok(ci.includes('pnpm run audit:governance'));
  assert.ok(ci.includes('pnpm run audit:source'));
  const deploy=read('.github/workflows/deploy.yml');
@@ -51,9 +55,14 @@ test('existing Ruleset check aggregates every quality dependency and fails close
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
  }
  const script=gate.split('        run: |\n')[1].split('\n').map(line=>line.replace(/^ {10}/,'')).join('\n');
- const green={...Object.fromEntries(Object.keys(pairs).map(key=>[key,'success'])),BROWSER_REQUIRED:'true',WEBSITE_REQUIRED:'true',IOS_REQUIRED:'true'};
+ const green={EVENT_NAME:'push',...Object.fromEntries(Object.keys(pairs).map(key=>[key,'success'])),BROWSER_REQUIRED:'true',WEBSITE_REQUIRED:'true',IOS_REQUIRED:'true'};
  const run=env=>spawnSync('bash',['-c',script],{env:{PATH:process.env.PATH,...env},encoding:'utf8'});
  assert.equal(run(green).status,0);
+ // PR light tier: heavy checks may skip, light checks may not.
+ const prGreen={...green,EVENT_NAME:'pull_request',QUALITY_INTEGRATION:'skipped',QUALITY_PYTHON:'skipped',POSTGRES:'skipped',CLI_NATIVE:'skipped',BROWSER:'skipped',IOS:'skipped'};
+ assert.equal(run(prGreen).status,0);
+ assert.equal(run({...prGreen,QUALITY_CORE:'skipped'}).status,1);
+ assert.equal(run({...prGreen,QUALITY_INTEGRATION:'failure'}).status,1);
  for(const key of Object.keys(pairs)){
   for(const result of ['failure','cancelled','skipped','']){
    assert.equal(run({...green,[key]:result}).status,1,key+' '+result);
@@ -211,7 +220,7 @@ test('required quality gate reuses native CLI product and release candidate chec
  assert.match(native,/matrix:\n        os: \[ubuntu-24\.04, macos-15\]/);
  for(const script of ['packageCli.mjs','verifyPortableCli.mjs','verifyCliLifecycle.py']) assert.ok(native.includes(script));
  assert.match(ci,/CLI_NATIVE: \$\{\{ needs.cli-native.result \}\}/);
- assert.match(ci,/WORKSPACE SCOPE CLI_NATIVE; do/);
+ assert.match(ci,/QUALITY_INTEGRATION QUALITY_PYTHON POSTGRES CLI_NATIVE; do/);
 });
 
 
