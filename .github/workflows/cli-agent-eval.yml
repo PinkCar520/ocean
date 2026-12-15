@@ -47,29 +47,20 @@ jobs:
               exit 0
             fi
           done
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: steps.prior.outputs.skip != 'true'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v5
+      - uses: ./.github/actions/setup-pnpm
         if: steps.prior.outputs.skip != 'true'
-        with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        if: steps.prior.outputs.skip != 'true'
-        with:
-          node-version: '24'
-          cache: pnpm
-      - if: steps.prior.outputs.skip != 'true'
-        run: pnpm install --frozen-lockfile
       - if: steps.prior.outputs.skip != 'true'
         run: pnpm --filter '@ocean/cli...' build
       - if: steps.prior.outputs.skip != 'true'
-        run: docker pull node:24-bookworm-slim
+        run: docker pull node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
       - name: Set up Harbor Python
         if: steps.prior.outputs.skip != 'true'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
           architecture: x64
@@ -88,9 +79,10 @@ jobs:
         run: |
           export PYTHONPATH="$PWD/apps/cli/scripts"
           exec "$RUNNER_TEMP/ocean-real-harbor-venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$RUNNER_TEMP/ocean-real-harbor" --real "$RUNNER_TEMP/agent-eval.json"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: ${{ always() && (steps.eval.outcome == 'success' || steps.eval.outcome == 'failure' || steps.eval.outcome == 'cancelled') }}
         with:
           name: agent-eval-${{ github.sha }}-${{ steps.eval.outcome }}
           path: ${{ runner.temp }}/agent-eval.json
           if-no-files-found: ${{ steps.eval.outcome == 'cancelled' && 'warn' || 'error' }}
+          retention-days: 90

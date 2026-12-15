@@ -44,20 +44,11 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v5
-        with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-pnpm
       - name: Prepare independent synthetic speech fixture without credentials
         run: |
           set -euo pipefail
@@ -85,20 +76,11 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v5
-        with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-pnpm
       - name: Build actual Inference service and generate Prisma client
         run: |
           docker build -t ocean-inference-ci services/inference
@@ -108,37 +90,68 @@ jobs:
           OCEAN_EMBEDDING_EVAL_API_KEY: ${{ secrets.OCEAN_EMBEDDING_EVAL_API_KEY }}
         run: bash apps/gateway/scripts/verify-postgres.sh --embedding-live
 
-  quality:
-    name: Types, unit, HTTP and recovery checks
+  # The former single `quality` job stacked typecheck, build, unit, OLO
+  # Python, Harbor, smoke, HTTP E2E and faults serially, so an early
+  # failure masked every later check. These jobs run in parallel; the
+  # only intra-job ordering kept is where a step consumes an earlier
+  # step's output (CLI dist for unit tests and the reliability smoke).
+  quality-types:
+    name: TypeScript checks
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - name: Generate Prisma client
+        run: pnpm --filter gateway exec prisma generate
+      - name: TypeScript checks
+        run: pnpm run ci:typecheck
+
+  quality-unit:
+    name: Core, CLI and Gateway unit tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install locked dependencies once
-        run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
-      - name: TypeScript checks
-        run: pnpm run ci:typecheck
       - name: Build CLI executable and workspace dependencies
         run: pnpm --filter '@ocean/cli...' build
       - name: Core, CLI and Gateway unit tests
         env:
           OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
+      - name: CLI performance and concurrent session smoke
+        run: node apps/cli/scripts/reliabilityCli.mjs smoke
+
+  quality-olo:
+    name: OLO API Python regressions
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Set up OLO API Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
           architecture: x64
@@ -150,8 +163,22 @@ jobs:
           "$RUNNER_TEMP/olo-api-venv/bin/python" -m pip install './products/olo[dev]'
           cd products/olo
           "$RUNNER_TEMP/olo-api-venv/bin/python" -m pytest services/api/tests/test_voice_*.py services/api/tests/test_gateway_agent_host.py
+
+  quality-harbor:
+    name: Harbor offline evidence
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Set up Harbor Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
           architecture: x64
@@ -161,7 +188,7 @@ jobs:
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/ocean-harbor.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
-          docker pull node:24-bookworm-slim
+          docker pull node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
           python apps/cli/scripts/harborInstall.py "$work/venv"
           export PYTHONPATH="$PWD/apps/cli/scripts"
           "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p 'harbor*Test.py'
@@ -169,14 +196,47 @@ jobs:
           "$work/venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$work/poc"
           cp "$work/poc/harbor-offline-report.json" "$RUNNER_TEMP/harbor-offline-report.json"
           node apps/cli/scripts/agentEvalEvidence.mjs "$RUNNER_TEMP/harbor-offline-report.json" "$RUNNER_TEMP/harbor-evidence.json"
-      - name: CLI performance and concurrent session smoke
-        run: node apps/cli/scripts/reliabilityCli.mjs smoke
+
+  quality-e2e:
+    name: Gateway HTTP E2E
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - name: Generate Prisma client
+        run: pnpm --filter gateway exec prisma generate
       - name: Gateway HTTP E2E
         run: pnpm run ci:e2e
+
+  quality-faults:
+    name: Permission and fault recovery regressions
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - name: Generate Prisma client
+        run: pnpm --filter gateway exec prisma generate
+      - name: Build CLI executable and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' build
       - name: Permission and fault recovery regressions
         run: pnpm run ci:faults
 
   postgres:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Isolated PostgreSQL acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -184,21 +244,14 @@ jobs:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install locked dependencies once
-        run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
       - name: Set up OLO live acceptance Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
           architecture: x64
@@ -213,6 +266,7 @@ jobs:
           bash apps/gateway/scripts/verify-postgres.sh --ci
 
   engineering-governance:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Engineering governance and source intelligence
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -220,17 +274,10 @@ jobs:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install locked dependencies once
-        run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Validate engineering ledger and governance
         run: |
           node --test scripts/engineering/governance.test.mjs scripts/engineering/quality-wiring.test.mjs scripts/engineering/pr-product-scope.test.mjs scripts/engineering/elevenlabs.test.mjs
@@ -252,6 +299,7 @@ jobs:
           node -e 'for (const p of process.argv.slice(1)) { const data = JSON.parse(require("node:fs").readFileSync(p,"utf8")); if (!data || typeof data !== "object") throw Error("Invalid evidence: " + p); }' "$RUNNER_TEMP/source-intelligence.json" "$RUNNER_TEMP/ui-primitive-audit.json"
 
   infrastructure:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Infrastructure and deployment checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -259,17 +307,10 @@ jobs:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install locked dependencies once
-        run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Install Nginx for disposable ingress verification
         run: |
           sudo apt-get update
@@ -294,22 +335,27 @@ jobs:
         run: bash scripts/verify-inference-image.sh
 
   cli-native:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/cli-native-terminal.yml
 
   engineering-analysis:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/engineering-analysis.yml
   engineering-codemod:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/engineering-codemod.yml
   workspace-verification:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/engineering-verification.yml
 
   engineering-browser:
     needs: product-scope
-    if: needs.product-scope.outputs.browser == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.product-scope.outputs.browser == 'true'
     uses: ./.github/workflows/engineering-browser.yml
 
   product-scope:
-    name: Detect affected PR products
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: Detect affected products
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -317,31 +363,34 @@ jobs:
       website: ${{ steps.scope.outputs.website }}
       ios: ${{ steps.scope.outputs.ios }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
-      - name: Detect affected products from the checked-out merge
+      - name: Detect affected products from the event diff
         id: scope
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: node scripts/engineering/pr-product-scope.mjs
 
   website:
     needs: product-scope
-    if: needs.product-scope.outputs.website == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.product-scope.outputs.website == 'true'
     uses: ./.github/workflows/website.yml
 
   olo-ios:
     needs: product-scope
-    if: needs.product-scope.outputs.ios == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.product-scope.outputs.ios == 'true'
     uses: ./.github/workflows/olo-ios.yml
 
   # Preserve the required check name; conditional jobs may skip only when scope says so.
   required-quality:
     name: Required types, unit, HTTP and recovery checks
-    if: ${{ always() }}
-    needs: [quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native]
+    # Draft PRs skip the whole gate (including this aggregate);
+    # ready_for_review re-triggers the full run before merge is possible.
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    needs: [quality-types, quality-unit, quality-olo, quality-harbor, quality-e2e, quality-faults, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -349,7 +398,12 @@ jobs:
       - name: Require every quality dependency to succeed
         shell: bash
         env:
-          QUALITY: ${{ needs.quality.result }}
+          QUALITY_TYPES: ${{ needs.quality-types.result }}
+          QUALITY_UNIT: ${{ needs.quality-unit.result }}
+          QUALITY_OLO: ${{ needs.quality-olo.result }}
+          QUALITY_HARBOR: ${{ needs.quality-harbor.result }}
+          QUALITY_E2E: ${{ needs.quality-e2e.result }}
+          QUALITY_FAULTS: ${{ needs.quality-faults.result }}
           CLI_NATIVE: ${{ needs.cli-native.result }}
           POSTGRES: ${{ needs.postgres.result }}
           GOVERNANCE: ${{ needs.engineering-governance.result }}
@@ -367,7 +421,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
+          for check in QUALITY_TYPES QUALITY_UNIT QUALITY_OLO QUALITY_HARBOR QUALITY_E2E QUALITY_FAULTS POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then

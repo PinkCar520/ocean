@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           [[ "$TCR_NAMESPACE" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]]
       - name: Log in to Hong Kong TCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: hkccr.ccs.tencentyun.com
           username: ${{ secrets.TCR_USERNAME }}
