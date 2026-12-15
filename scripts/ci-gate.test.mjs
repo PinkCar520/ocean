@@ -13,6 +13,10 @@ test('all image publishing jobs require the same reusable quality gate', () => {
  const ci = read('.github/workflows/ci.yml');
  assert.match(ci, /\n  push:\n    branches: \[develop\]\n  workflow_dispatch:/);
  assert.match(deploy, /quality:\s*\n\s+uses: \.\/\.github\/workflows\/ci.yml/);
+ // Caller permissions cap nested jobs: real-model-eval requests
+ // actions: read, so deploy's quality job must grant it or the run
+ // fails at startup before any job executes.
+ assert.match(deploy, /quality:[\s\S]*?\n    permissions:\n      contents: read\n      actions: read\n/);
  for (const name of ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream']) {
   const job = deploy.split(`  ${name}:`)[1].split(/\n  [\w-]+:/)[0];
   assert.match(job, /needs: \[prep, quality\]/);
