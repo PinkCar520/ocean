@@ -141,7 +141,7 @@
       "name": "Continuous Maintenance",
       "status": "PARTIAL",
       "evidence": [
-        ".github/workflows/engineering-maintenance.yml",
+        ".github/workflows/engineering-checks.yml",
         "scripts/engineering/governance.mjs"
       ],
       "remaining": [
