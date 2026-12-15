@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   analysis:
-    if: github.event_name != 'workflow_call' || inputs.check == 'analysis'
+    if: inputs.check == 'analysis' || inputs.check == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -38,7 +38,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   codemod:
-    if: github.event_name == 'workflow_call' && inputs.check == 'codemod'
+    if: inputs.check == 'codemod'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -50,7 +50,7 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - run: node --test scripts/engineering/codemod.test.mjs
   workspace-verification:
-    if: github.event_name == 'workflow_call' && inputs.check == 'workspace-verification'
+    if: inputs.check == 'workspace-verification'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -72,7 +72,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   governance:
-    if: github.event_name != 'workflow_call'
+    if: inputs.check == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
