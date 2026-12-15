@@ -132,7 +132,7 @@ test('credential-only workflow jobs retain production environment without creati
 test('PostgreSQL CI owns all explicitly database-gated suites while standalone keeps the full checks', () => {
  const ci = read('.github/workflows/ci.yml');
  const script = read('apps/gateway/scripts/verify-postgres.sh');
- const core = ci.split('\n  quality-types:\n')[1].split('\n  postgres:')[0];
+ const core = ci.split('\n  quality-core:\n')[1].split('\n  postgres:')[0];
  for (const command of ['ci:typecheck','ci:unit','ci:e2e','ci:faults']) assert.ok(core.includes('pnpm run '+command));
  const block = script.split("if [ \"${1:-}\" = '--ci' ]; then\n")[1];
  assert.ok(block);
