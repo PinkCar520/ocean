@@ -25,7 +25,7 @@ it.each(['manual', 'auto'] as const)('replays the same review decisions through 
     expect(await cli.tools.EnterPlanMode.execute({}, {toolCallId:'enter'})).toMatchObject({ data:{mode} });
     const decision = { action:'ask' as const, reason:'review', source:'mode' as const, policyVersion:'v1' };
     const context = { metadata:{sessionId:'s',chatUserMessageId:'m'}, unrestricted:true, isSubagent:false };
-    const entry = resolveHostedPlanEntry({runId:'r', context, mode, decision, expectedVersion:'v1',
+    const entry = resolveHostedPlanEntry({runId:'r', context, policy:{mode}, decision, expectedVersion:'v1',
       response:{status:'answered', answers:{[PLAN_ENTRY_QUESTION]:PLAN_ENTRY_APPROVE}}});
     if (!entry.ok || entry.decision !== 'enter') throw Error('Durable entry rejected');
     let plan = entry.plan;
@@ -45,7 +45,7 @@ it.each(['manual', 'auto'] as const)('replays the same review decisions through 
         status:'answered' as const, answers: action === 'revise'
           ? {decision:action,digest,feedback:'Add tests'} : {decision:action,digest},
       };
-      const durable = resolveHostedPlanReview({runId:'r', reviewId:action, review:{text,digest}, mode, decision, response,
+      const durable = resolveHostedPlanReview({runId:'r', reviewId:action, review:{text,digest}, policy:{mode}, decision, response,
         context:{...context,metadata:{...context.metadata,reviewBeforeExecution:true,hostedPlan:restored}}});
       expect(durable).toEqual({ok:true,decision:action});
       const call = {...enter,toolName:'ExitPlanMode',invocationId:action};

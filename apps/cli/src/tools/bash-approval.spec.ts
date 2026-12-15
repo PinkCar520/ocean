@@ -358,7 +358,7 @@ it('exercises migrated BP03 validators with explicit host evidence',async()=>{
   expect(checkBashPermissionMode({command:'mkdir output'},{mode:'manual'}).behavior).toBe('passthrough');
   expect(checkBashReadOnlyConstraints({command:'pwd'},false,{cwd:'/workspace',originalCwd:'/workspace',bareGitRepository:false,sandboxEnabled:false}).behavior).toBe('allow');
   const result=await checkBashPathConstraints({command:'cat protected.txt'},'/workspace',{
-    workspace:'/workspace',mode:'manual',
+    workspace:'/workspace',mode:'manual' as const,
     validatePath:async()=>({allowed:false,resolvedPath:'/workspace/protected.txt',decisionReason:{type:'rule'}}),
   });
   expect(result.behavior).toBe('deny');
@@ -367,7 +367,7 @@ it('exercises migrated BP03 validators with explicit host evidence',async()=>{
 it('exercises full reference permission engine with explicit host-owned rule and path evidence',async()=>{
   const rules=new Map([['git push:*',{source:'projectSettings',ruleBehavior:'deny' as const,ruleValue:{toolName:'Bash',ruleContent:'git push:*'}}]]);
   const context={
-    workspace:'/workspace',mode:'manual',
+    workspace:'/workspace',mode:'manual' as const,
     readOnlyHost:{cwd:'/workspace',originalCwd:'/workspace',bareGitRepository:false,sandboxEnabled:false},
     validatePath:async(value:string)=>({allowed:true,resolvedPath:value}),
     getRules:(behavior:'allow'|'ask'|'deny')=>behavior==='deny'?rules:new Map(),
@@ -393,7 +393,7 @@ it('uses complete engine suggestions without widening native permission scope or
 
 it('distinguishes proven find predicates from actual file access operands in the migrated path checker',async()=>{
  const visited:string[]=[];
- const context={workspace:'/workspace',mode:'manual',validatePath:async(value:string)=>{
+ const context={workspace:'/workspace',mode:'manual' as const,validatePath:async(value:string)=>{
    visited.push(value);
    return {allowed:!value.includes('protected'),resolvedPath:value,decisionReason:value.includes('protected')?{type:'rule' as const}:undefined};
  }};

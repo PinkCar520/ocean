@@ -435,7 +435,6 @@ describe('CLI permission policy', () => {
     const sessionPolicy = new PermissionPolicy(workspace, home, { sessionId: 'retired-mode' });
     expect(() => sessionPolicy.applySessionUpdates([{ type: 'setMode', mode: 'plan', destination: 'session' }])).toThrow();
 
-    await rm(path.join(workspace, '.ocean', 'settings.json'));
     const external = path.join(tempRoot, 'external.json');
     await writeFile(external, JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
     await symlink(external, path.join(workspace, '.ocean', 'settings.json'));
