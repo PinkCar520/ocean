@@ -128,8 +128,8 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
-      - name: Build CLI executable and workspace dependencies
-        run: pnpm --filter '@ocean/cli...' build
+      - name: Build CLI, Gateway and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' --filter 'gateway...' build
       - name: Core, CLI and Gateway unit tests
         env:
           OCEAN_CLI_TEST_TARGET: dist
