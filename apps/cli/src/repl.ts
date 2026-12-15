@@ -19,6 +19,7 @@ import { createModelRouter } from './llm/model-router.js';
 import { preferencePath } from './llm/modelSelection.js';
 import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
+import { createCliClassifier } from './llm/auto-classifier.js';
 import { formatToolList } from './tools/tool-list.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
 import { manualCompactSession } from './llm/manualCompact.js';
@@ -684,6 +685,8 @@ async function runSingleQuery(
           return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
         } : undefined,
         tools,
+        undefined,
+        { classify: createCliClassifier(modelRouter, () => approvalPolicy.getClassifierModel()), userRequest: () => query },
       );
       let stopFeedback: string | undefined;
       const execute = sessionStore && sessionId
@@ -934,6 +937,8 @@ async function runReadlineRepl(options: ReplOptions) {
             return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
           } : undefined,
           tools,
+          undefined,
+          { classify: createCliClassifier(modelRouter, () => approvalPolicy.getClassifierModel()), userRequest: () => trimmed },
         );
         let stopFeedback: string | undefined;
         await runOceanCoreLocal({

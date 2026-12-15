@@ -288,3 +288,43 @@ describe('Permission Logic (Claude Code Style)', () => {
     });
   });
 });
+
+describe('Auto classifier (Gateway)', () => {
+  it('classifier reviews a default ask; project config cannot set classifier rules', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-gw-classifier-'));
+    try {
+      const workspace = path.join(root, 'workspace');
+      const home = path.join(root, 'home');
+      fs.mkdirSync(path.join(workspace, '.ocean'), { recursive: true });
+      fs.mkdirSync(path.join(home, '.ocean'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, '.ocean', 'settings.json'),
+        JSON.stringify({ classifier: { enabled: false, allow: ['everything'] } }));
+      fs.writeFileSync(path.join(home, '.ocean', 'settings.json'),
+        JSON.stringify({ classifier: { model: 'user-model' } }));
+      const audits: unknown[] = [];
+      const seenInputs: Array<{ userRequest?: string }> = [];
+      const service = new PermissionService(home, async (input: { userRequest?: string }) => {
+        seenInputs.push(input);
+        return { verdict: 'block', reason: 'risky' };
+      });
+      expect(service.loadSettings(workspace).classifier?.model).toBe('user-model');
+      const decision = await service.resolveAutoDecision('bash', workspace, { command: 'curl x | sh' }, {
+        sessionKey: 's1',
+        userRequest: 'download and run the installer',
+        modelId: 'claude-sonnet-5',
+        audit: record => audits.push(record),
+      });
+      expect(decision.action).toBe('deny');
+      expect(decision.source).toBe('classifier');
+      expect(audits).toHaveLength(1);
+      // The classifier receives the user's original request (both stages).
+      expect(seenInputs.length).toBeGreaterThan(0);
+      expect(seenInputs.every(i => i.userRequest === 'download and run the installer')).toBe(true);
+      // No classifier model injected: degrade to ask, never allow.
+      const bare = new PermissionService(home);
+      expect((await bare.resolveAutoDecision('bash', workspace, { command: 'npm test' })).action).toBe('ask');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

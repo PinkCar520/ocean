@@ -22,6 +22,13 @@ import {
   applyPermissionSettingsUpdate,
 } from '@ocean/core/permission-policy';
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
+import {
+  AutoClassifierSession,
+  resolveAutoDecision as resolveCoreAutoDecision,
+  type ClassifierAuditRecord,
+  type ClassifyFn,
+} from '@ocean/core/auto-classifier';
+import { recordDiagnosticEvent } from '../observability/debugLog.js';
 import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
@@ -72,6 +79,7 @@ interface ResolvedPolicy {
 export class PermissionPolicy {
   private static revision = 0;
   private cached?: ResolvedPolicy;
+  private readonly classifierSession = new AutoClassifierSession();
 
   constructor(
     private readonly workspacePath: string,
@@ -85,6 +93,11 @@ export class PermissionPolicy {
       sources?: ReadonlySet<'user' | 'project' | 'local'>;
       additionalDirectories?: readonly string[];
       sessionId?: string | (() => string | undefined);
+      /** Auto classifier model call, injected by the host; absent = disabled. */
+      classify?: ClassifyFn;
+      classifierModel?: string;
+      userRequest?: () => string | undefined;
+      onClassifierAudit?: (record: ClassifierAuditRecord) => void;
     } = {},
   ) {}
 
@@ -120,6 +133,46 @@ export class PermissionPolicy {
       if (restriction) return restriction;
     }
     return { ...result, managedRulesOnly: policy.settings.allowManagedPermissionRulesOnly === true };
+  }
+
+  /**
+   * Async Auto layer: a default ask in Auto mode is reviewed by the injected
+   * classifier model; every other decision (Manual, explicit rules, planning,
+   * bypass/dontAsk, no model) returns the rule decision unchanged.
+   */
+  async resolveAutoDecision(
+    toolName: string,
+    args?: Record<string, unknown>,
+    mcpServer?: string,
+    decision?: PermissionDecision,
+    overrides?: { classify?: ClassifyFn; model?: string; userRequest?: string },
+  ): Promise<PermissionDecision> {
+    const policy = this.load(true);
+    const base = decision ?? this.evaluateDecision(toolName, args, mcpServer);
+    if (policy.invalid) return base;
+    return resolveCoreAutoDecision({
+      decision: base,
+      settings: policy.settings,
+      input: {
+        toolName,
+        toolInput: args ?? {},
+        workspacePath: this.workspacePath,
+        userRequest: overrides?.userRequest ?? this.options.userRequest?.(),
+        ruleSummary: policy.rules
+          .map(rule => `${rule.action} ${rule.pattern}`)
+          .slice(0, 64)
+          .join('\n') || undefined,
+      },
+      classify: overrides?.classify ?? this.options.classify,
+      session: this.classifierSession,
+      model: overrides?.model ?? this.options.classifierModel ?? policy.settings.classifier?.model,
+      audit: record => {
+        try {
+          recordDiagnosticEvent('auto_classifier', { ...record });
+        } catch { /* diagnostics cannot change authorization */ }
+        this.options.onClassifierAudit?.(record);
+      },
+    });
   }
 
   /** Read/Write restrictions on the actual backing resource also constrain
@@ -256,6 +309,11 @@ export class PermissionPolicy {
   /** Independent read-only planning restriction, orthogonal to Manual/Auto. */
   isPlanning(): boolean {
     return this.load().settings.planning === true;
+  }
+
+  /** Configured classifier model id (user/managed layers only), if any. */
+  getClassifierModel(): string | undefined {
+    return this.load().settings.classifier?.model;
   }
 
   /** Auto-mode policy switches (acceptEdits/dontAsk/bypass). */
@@ -620,6 +678,11 @@ export class PermissionPolicy {
     settings.autoPolicies = { ...fileAutoPolicies, ...(optionAutoPolicies ?? {}),
       ...(!managed.allowManagedPermissionRulesOnly ? session.settings.autoPolicies ?? {} : {}),
       ...(managed.autoPolicies ?? {}) };
+    // Classifier rules are security-sensitive: only user/managed layers may
+    // set them (project/local already stripped; session/command excluded too).
+    const classifierLayers = layers.filter(layer => layer.source === 'user' || layer.source === 'managed');
+    settings.classifier = managed.classifier
+      ?? [...classifierLayers].reverse().find(layer => layer.settings.classifier)?.settings.classifier;
     const selectedMode = settings.mode;
     if (session.planning) settings.planning = true;
     settings.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;

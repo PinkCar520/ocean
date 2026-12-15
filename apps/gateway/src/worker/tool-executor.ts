@@ -166,7 +166,7 @@ export class ToolExecutor {
       //    业务错误直接终态，不把 Run 置 running 后再失败
       const runCheck = await this.prisma.agentRun.findUnique({
         where: { id: runId },
-        select: { id: true, userId: true, priority: true, spaceId: true, status: true, metadata: true, parentRunId: true },
+        select: { id: true, userId: true, priority: true, spaceId: true, status: true, metadata: true, parentRunId: true, input: true },
       });
       if (!runCheck) {
         return {
@@ -231,9 +231,49 @@ export class ToolExecutor {
       if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
-      const hostDecision = server === undefined
+      const ruleDecision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
+      // Auto classifier reviews only a default ask; audit every verdict.
+      // userRequest is the ROOT run's stored user input (AgentRun.input is
+      // already persisted at creation; a child run's input is the parent
+      // model's task text and must not pose as user authorization). Core
+      // truncates it for the prompt; no reasoning/tool output is passed.
+      let rootInput = runCheck.input;
+      let ancestorId = runCheck.parentRunId;
+      for (let depth = 0; ancestorId && depth < 4; depth += 1) {
+        const ancestor = await this.prisma.agentRun.findUnique({
+          where: { id: ancestorId },
+          select: { input: true, parentRunId: true, userId: true },
+        });
+        if (!ancestor || ancestor.userId !== userId) { rootInput = ''; break; }
+        rootInput = ancestor.input;
+        ancestorId = ancestor.parentRunId;
+      }
+      const hostDecision = await this.permissions.resolveAutoDecision(
+        permissionName, undefined, toolCall.input, {
+          decision: ruleDecision,
+          mcpServer: server,
+          userRequest: rootInput || undefined,
+          modelId: typeof (runCheck.metadata as { modelId?: unknown } | null)?.modelId === 'string'
+            ? (runCheck.metadata as { modelId: string }).modelId
+            : undefined,
+          sessionKey: typeof (runCheck.metadata as { sessionId?: unknown } | null)?.sessionId === 'string'
+            ? (runCheck.metadata as { sessionId: string }).sessionId
+            : runId,
+          audit: record => {
+            void this.audit.record({
+              actorUserId: userId,
+              action: 'permission.auto_classifier',
+              spaceId: runCheck.spaceId,
+              runId,
+              toolName: toolCall.name,
+              inputJson: { ...record },
+              authorization: record.outcome,
+            }).catch(() => { /* audit failure must not change authorization */ });
+          },
+        },
+      );
       const decision = restrictRunDecision(hostDecision, interaction?.interactionMode);
       recordPermissionDecision('worker', { runId, jobId: job.id, invocationId: toolCall.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;

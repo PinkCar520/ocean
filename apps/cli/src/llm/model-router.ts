@@ -12,6 +12,7 @@ import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection
 
 interface ModelRouter {
   getModel(modelId?: string, purpose?: 'agent' | 'summary'): LanguageModel;
+  getProviderModel(provider: string, modelId: string): LanguageModel;
   getCompactionOptions(modelId?: string): { contextWindow?: number; budget?: number; outputReserve?: number; toolReserve?: number; hardBudget?: number; summaryModel?: LanguageModel };
   refreshModelCapabilities(modelId?: string): Promise<void>;
   resolveModel(modelId?: string): ModelConfig;
@@ -100,8 +101,23 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
   }
 
   function getModel(modelId?: string, purpose: 'agent' | 'summary' = 'agent') {
-    const resolved = resolveModel(modelId ?? selection.model ?? undefined);
-    
+    return buildModel(resolveModel(modelId ?? selection.model ?? undefined), purpose);
+  }
+
+  /** Model on an explicit provider (classifier defaults are per-provider and
+   * may not be in the configured catalog; credentials stay the provider's). */
+  function getProviderModel(provider: string, modelId: string) {
+    const prov = { deepseek: [config.deepseekBaseUrl || 'https://api.deepseek.com/v1', config.deepseekApiKey || ''],
+      anthropic: ['', config.anthropicApiKey || ''], gemini: ['', config.geminiApiKey || ''],
+      dashscope: [config.dashscopeBaseUrl || 'https://dashscope.aliyuncs.com/compatible-mode/v1', config.dashscopeApiKey || ''],
+      openai: [config.openaiBaseUrl || 'https://api.openai.com/v1', config.openaiApiKey || ''],
+      local: [config.localBaseUrl || 'http://localhost:11434/v1', config.localApiKey || 'ollama'] }[provider];
+    if (!prov || (provider !== 'local' && !prov[1])) throw new Error(`Classifier provider "${provider}" is not configured`);
+    return buildModel({ id: modelId, provider: provider as ModelConfig['provider'], baseURL: prov[0], apiKey: prov[1] }, 'summary');
+  }
+
+  function buildModel(resolved: ModelConfig, purpose: 'agent' | 'summary') {
+
     if (resolved.provider === 'anthropic') {
       return createAnthropic({ apiKey: resolved.apiKey, fetch: (input, init) => diagnosticProviderFetch('anthropic', purpose, input, init) })(resolved.id);
     }
@@ -210,6 +226,7 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
 
   return {
     getModel,
+    getProviderModel,
     getCompactionOptions,
     refreshModelCapabilities,
     resolveModel,

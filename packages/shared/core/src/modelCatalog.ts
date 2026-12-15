@@ -104,3 +104,25 @@ export function resolveModelContextCapabilities(
     entry.endpoint.test(model.baseURL) && entry.models.includes(model.id));
   return match ? { ...match.capabilities } : undefined;
 }
+
+/**
+ * Auto-classifier default model per provider: a mid-tier fast model of the
+ * SAME provider as the main model (judgment quality over lowest cost, per
+ * the public classifier design). This table is the single place to update
+ * when a provider ships a new mid-tier generation; hosts must not hard-code
+ * classifier model names elsewhere. `local` intentionally has no default
+ * (small local models are not trusted for safety review): without an
+ * explicit classifier.model / OCEAN_CLASSIFIER_MODEL the classifier is
+ * unavailable and Auto falls back to asking.
+ */
+export const CLASSIFIER_DEFAULT_MODELS: Readonly<Partial<Record<ModelProviderId, string>>> = {
+  anthropic: 'claude-sonnet-5',
+  dashscope: 'qwen-plus',
+  openai: 'gpt-4o',
+  deepseek: 'deepseek-flash',
+  gemini: 'gemini-2.5-flash',
+};
+
+export function resolveClassifierDefaultModel(provider: string): string | undefined {
+  return isModelProvider(provider) ? CLASSIFIER_DEFAULT_MODELS[provider] : undefined;
+}

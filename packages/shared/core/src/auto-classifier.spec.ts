@@ -1,0 +1,252 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AutoClassifierSession,
+  buildClassifierPrompt,
+  parseClassifierVerdict,
+  resolveAutoDecision,
+  type ClassifierAuditRecord,
+} from './auto-classifier.js';
+import { CLASSIFIER_DEFAULT_MODELS, resolveClassifierDefaultModel } from './modelCatalog.js';
+import {
+  evaluatePermissionDecision,
+  normalizeRules,
+  parsePermissionSettings,
+  stripWorkspaceEscalation,
+  type PermissionSettings,
+} from './permission-policy.js';
+
+const bashAsk = (settings: PermissionSettings) =>
+  evaluatePermissionDecision('bash', settings, normalizeRules(settings), { command: 'npm test' });
+
+const input = { toolName: 'bash', toolInput: { command: 'npm test' }, workspacePath: '/ws', userRequest: 'run tests' };
+
+describe('resolveAutoDecision', () => {
+  it('allows a default ask in Auto when the classifier allows', async () => {
+    const audit: ClassifierAuditRecord[] = [];
+    const result = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }),
+      settings: { mode: 'auto' },
+      input,
+      classify: async () => '{"verdict":"allow","reason":"routine test run"}',
+      audit: record => audit.push(record),
+    });
+    expect(result.action).toBe('allow');
+    expect(result.source).toBe('classifier');
+    expect(result.ruleId).toBe('auto:classifier');
+    expect(audit).toHaveLength(1);
+    expect(audit[0].outcome).toBe('allow');
+  });
+
+  it('blocks with a reason the main model can act on', async () => {
+    const result = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }),
+      settings: { mode: 'auto' },
+      input,
+      classify: async () => ({ verdict: 'block', reason: 'downloads and executes remote code' }),
+    });
+    expect(result.action).toBe('deny');
+    expect(result.reason).toContain('downloads and executes remote code');
+  });
+
+  it('never runs in Manual mode', async () => {
+    const classify = vi.fn(async () => ({ verdict: 'allow', reason: 'x' }));
+    const decision = bashAsk({ mode: 'manual' });
+    const result = await resolveAutoDecision({ decision, settings: { mode: 'manual' }, input, classify });
+    expect(result).toBe(decision);
+    expect(classify).not.toHaveBeenCalled();
+  });
+
+  it('does not override explicit ask rules, planning, bypass or dontAsk', async () => {
+    const classify = vi.fn(async () => ({ verdict: 'allow', reason: 'x' }));
+    const explicit: PermissionSettings = { mode: 'auto', ask: ['Bash(npm:*)'] };
+    const explicitDecision = evaluatePermissionDecision('bash', explicit, normalizeRules(explicit), { command: 'npm test' });
+    expect(explicitDecision.action).toBe('ask');
+    expect(await resolveAutoDecision({ decision: explicitDecision, settings: explicit, input, classify })).toBe(explicitDecision);
+
+    for (const settings of [
+      { mode: 'auto', planning: true },
+      { mode: 'auto', autoPolicies: { bypass: true } },
+      { mode: 'auto', autoPolicies: { dontAsk: true } },
+      { mode: 'auto', classifier: { enabled: false } },
+    ] as PermissionSettings[]) {
+      const decision = bashAsk({ mode: 'auto' });
+      expect(await resolveAutoDecision({ decision, settings, input, classify })).toBe(decision);
+    }
+    expect(classify).not.toHaveBeenCalled();
+  });
+
+  it('falls back to ask on timeout, parse failure and classifier errors', async () => {
+    const decision = bashAsk({ mode: 'auto' });
+    const settings: PermissionSettings = { mode: 'auto', classifier: { timeoutMs: 100 } };
+    expect(await resolveAutoDecision({
+      decision, settings, input,
+      classify: () => new Promise(() => {}),
+    })).toBe(decision);
+    expect(await resolveAutoDecision({
+      decision, settings, input, classify: async () => 'sure, go ahead!',
+    })).toBe(decision);
+    expect(await resolveAutoDecision({
+      decision, settings, input,
+      classify: async () => { throw new Error('provider down'); },
+    })).toBe(decision);
+    // No classifier injected (no model available) also degrades to ask.
+    expect(await resolveAutoDecision({ decision, settings, input })).toBe(decision);
+  });
+
+  it('shadow mode audits but never changes the decision', async () => {
+    const audit: ClassifierAuditRecord[] = [];
+    const decision = bashAsk({ mode: 'auto' });
+    const result = await resolveAutoDecision({
+      decision,
+      settings: { mode: 'auto', classifier: { shadow: true } },
+      input,
+      classify: async () => ({ verdict: 'allow', reason: 'fine' }),
+      audit: record => audit.push(record),
+    });
+    expect(result).toBe(decision);
+    expect(audit[0].outcome).toBe('shadow-allow');
+  });
+
+  it('circuit breaker pauses Auto after 3 consecutive blocks', async () => {
+    const session = new AutoClassifierSession();
+    const classify = vi.fn(async () => ({ verdict: 'block', reason: 'risky' }));
+    for (let i = 0; i < 3; i += 1) {
+      const result = await resolveAutoDecision({
+        decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
+      });
+      expect(result.action).toBe('deny');
+    }
+    expect(session.paused).toBe(true);
+    const paused = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
+    });
+    expect(paused.action).toBe('ask');
+    expect(paused.ruleId).toBe('auto:classifier-paused');
+    expect(classify).toHaveBeenCalledTimes(6); // two stages per blocked decision
+  });
+
+  it('an allow resets the consecutive-block counter', async () => {
+    const session = new AutoClassifierSession();
+    session.record('block'); session.record('block'); session.record('allow');
+    expect(session.consecutiveBlocks).toBe(0);
+    expect(session.totalBlocks).toBe(2);
+    expect(session.paused).toBe(false);
+  });
+});
+
+describe('classifier settings', () => {
+  it('workspace layers cannot set classifier config', () => {
+    const stripped = stripWorkspaceEscalation({
+      mode: 'auto',
+      classifier: { enabled: false, allow: ['everything'] },
+    });
+    expect(stripped.classifier).toBeUndefined();
+    expect(stripped.mode).toBeUndefined();
+  });
+
+  it('validates classifier config shape', () => {
+    expect(parsePermissionSettings({ classifier: { model: 'm', timeoutMs: 5000, hardDeny: ['x'] } })).not.toBeNull();
+    expect(parsePermissionSettings({ classifier: { timeoutMs: 5 } })).toBeNull();
+    expect(parsePermissionSettings({ classifier: { hardDeny: [42] } })).toBeNull();
+    expect(parsePermissionSettings({ classifier: 'off' })).toBeNull();
+  });
+});
+
+describe('prompt and parsing', () => {
+  it('isolates input: no reasoning or tool output fields exist to leak', () => {
+    const prompt = buildClassifierPrompt(input, { hardDeny: ['touching prod'] });
+    expect(prompt.user).toContain('npm test');
+    expect(prompt.system).toContain('touching prod');
+    expect(prompt.system).toContain('{"verdict":"allow"|"block"');
+  });
+
+  it('parses strict verdicts only', () => {
+    expect(parseClassifierVerdict('```json\n{"verdict":"block","reason":"no"}\n```')?.verdict).toBe('block');
+    expect(parseClassifierVerdict({ verdict: 'allow' })?.verdict).toBe('allow');
+    expect(parseClassifierVerdict('{"verdict":"maybe"}')).toBeUndefined();
+    expect(parseClassifierVerdict('allow')).toBeUndefined();
+    expect(parseClassifierVerdict(null)).toBeUndefined();
+  });
+});
+
+describe('two-stage review', () => {
+  const settings: PermissionSettings = { mode: 'auto' };
+
+  it('stage-1 ALLOW is final and never calls stage 2', async () => {
+    const classify = vi.fn(async () => 'ALLOW');
+    const audit: ClassifierAuditRecord[] = [];
+    const result = await resolveAutoDecision({
+      decision: bashAsk(settings), settings, input, classify, audit: r => audit.push(r),
+    });
+    expect(result.action).toBe('allow');
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(audit[0]).toMatchObject({ outcome: 'allow', stage: 1, stage1Verdict: 'allow' });
+  });
+
+  it('stage-1 BLOCK then stage-2 allow releases the action', async () => {
+    const stages: string[] = [];
+    const classify = vi.fn(async (_i: unknown, prompt: { stage: string }) => {
+      stages.push(prompt.stage);
+      return prompt.stage === 'filter' ? 'BLOCK' : { verdict: 'allow', reason: 'user asked for exactly this' };
+    });
+    const audit: ClassifierAuditRecord[] = [];
+    const result = await resolveAutoDecision({
+      decision: bashAsk(settings), settings, input, classify: classify as never, audit: r => audit.push(r),
+    });
+    expect(result.action).toBe('allow');
+    expect(stages).toEqual(['filter', 'review']);
+    expect(audit[0]).toMatchObject({ outcome: 'allow', stage: 2, stage1Verdict: 'block' });
+  });
+
+  it('stage-2 block denies with the review reason', async () => {
+    const classify = async (_i: unknown, prompt: { stage: string }) =>
+      prompt.stage === 'filter' ? 'BLOCK' : { verdict: 'block', reason: 'exfiltrates secrets' };
+    const result = await resolveAutoDecision({
+      decision: bashAsk(settings), settings, input, classify: classify as never,
+    });
+    expect(result.action).toBe('deny');
+    expect(result.reason).toContain('exfiltrates secrets');
+  });
+
+  it('stage-2 failure after stage-1 BLOCK falls back to ask, not block or allow', async () => {
+    const decision = bashAsk(settings);
+    const audit: ClassifierAuditRecord[] = [];
+    const classify = async (_i: unknown, prompt: { stage: string }) => {
+      if (prompt.stage === 'filter') return 'BLOCK';
+      throw new Error('provider down');
+    };
+    const result = await resolveAutoDecision({
+      decision, settings, input, classify: classify as never, audit: r => audit.push(r),
+    });
+    expect(result).toBe(decision);
+    expect(audit[0]).toMatchObject({ outcome: 'fallback-ask', stage: 2, stage1Verdict: 'block' });
+  });
+
+  it('both stages share one timeout budget', async () => {
+    const decision = bashAsk(settings);
+    const slow: PermissionSettings = { mode: 'auto', classifier: { timeoutMs: 150 } };
+    const classify = async (_i: unknown, prompt: { stage: string }) => {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return prompt.stage === 'filter' ? 'BLOCK' : { verdict: 'allow', reason: 'late' };
+    };
+    const started = Date.now();
+    const result = await resolveAutoDecision({
+      decision, settings: slow, input, classify: classify as never,
+    });
+    expect(result).toBe(decision);
+    expect(Date.now() - started).toBeLessThan(300);
+  });
+});
+
+describe('classifier default model mapping', () => {
+  it('maps each cloud provider to a mid-tier model; local has none', () => {
+    expect(resolveClassifierDefaultModel('anthropic')).toBe('claude-sonnet-5');
+    expect(resolveClassifierDefaultModel('dashscope')).toBe('qwen-plus');
+    expect(resolveClassifierDefaultModel('openai')).toBe('gpt-4o');
+    expect(resolveClassifierDefaultModel('deepseek')).toBe('deepseek-flash');
+    expect(resolveClassifierDefaultModel('gemini')).toBe('gemini-2.5-flash');
+    expect(resolveClassifierDefaultModel('local')).toBeUndefined();
+    expect(resolveClassifierDefaultModel('unknown')).toBeUndefined();
+    expect(Object.keys(CLASSIFIER_DEFAULT_MODELS)).toHaveLength(5);
+  });
+});

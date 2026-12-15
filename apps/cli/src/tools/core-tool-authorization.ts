@@ -3,6 +3,7 @@ import { debugCaptureToken, recordPermissionDenial, type PermissionDenialStage }
 import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import type { DenialEvent } from '../utils/permissions/recentDenials.js';
+import type { ClassifyFn } from '@ocean/core/auto-classifier';
 
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
@@ -37,6 +38,7 @@ export function createCliToolAuthorization(
   approve?: ToolAuthorization['approve'],
   tools: Readonly<Record<string, CliToolGate>> = {},
   onDenied?: (event: DenialEvent) => void,
+  classifier?: { classify?: ClassifyFn; userRequest?: () => string | undefined },
 ): ToolAuthorization {
   return {
     evaluate: async context => {
@@ -53,6 +55,19 @@ export function createCliToolAuthorization(
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }
         return 'deny' as const;
       };
+      // Auto classifier reviews only a plain default ask; tool-specific
+      // guards (beforeApproval/additional/requiresApproval) still win below.
+      const classifyAsk = async (): Promise<'allow' | 'ask' | 'deny'> => {
+        if (!classifier?.classify) return 'ask';
+        const resolved = await policy.resolveAutoDecision(context.toolName, input, tool?.permissionServer, undefined, {
+          classify: classifier.classify,
+          userRequest: classifier.userRequest?.(),
+        }).catch(() => undefined);
+        if (!resolved || resolved.action === 'ask') return 'ask';
+        return resolved.action === 'deny'
+          ? denied(resolved.reason, 'policy')
+          : 'allow';
+      };
       const planFileDecision=tool?.planFilePermission?.(input);
       if(planFileDecision!==undefined){
         const decision=policy.evaluateDecision(context.toolName,input,tool?.permissionServer);
@@ -66,7 +81,9 @@ export function createCliToolAuthorization(
       const additional = await tool?.additionalPermission?.(input);
       if (additional === 'deny') return denied('Denied by tool-specific permission checks','additional_permission');
       if (additional === 'ask') return 'ask';
-      if (context.toolName === 'bash' && typeof policy.evaluateDecision === 'function') return policyDecision;
+      if (context.toolName === 'bash' && typeof policy.evaluateDecision === 'function') {
+        return policyDecision === 'ask' ? classifyAsk() : policyDecision;
+      }
       if (tool?.internalResourcePermission) {
         const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
         if (decision.action === 'deny') return denied(decision.reason,'internal_resource');
@@ -81,6 +98,7 @@ export function createCliToolAuthorization(
       } catch {
         requiresApproval = true;
       }
+      if (policyDecision === 'ask' && !requiresApproval) return classifyAsk();
       return policyDecision === 'ask' || requiresApproval ? 'ask' : 'allow';
     },
     canReuseCommandGrant: async context => {

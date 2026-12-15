@@ -25,6 +25,7 @@ export {
 } from './permission-policy.js';
 export type {
   AutoPolicies,
+  AutoClassifierConfig,
   NormalizedRule,
   PermissionAction,
   PermissionMode,
@@ -32,6 +33,25 @@ export type {
   PermissionSettings,
   PermissionDecision,
 } from './permission-policy.js';
+export {
+  resolveAutoDecision,
+  buildClassifierPrompt,
+  parseClassifierVerdict,
+  parseClassifierFilterVerdict,
+  AutoClassifierSession,
+  CLASSIFIER_DEFAULT_TIMEOUT_MS,
+  CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT,
+  CLASSIFIER_TOTAL_BLOCK_LIMIT,
+} from './auto-classifier.js';
+export type {
+  ClassifierInput,
+  ClassifierVerdict,
+  ClassifyFn,
+  ClassifierAuditRecord,
+  ClassifierStage,
+  ClassifierPrompt,
+  ResolveAutoDecisionOptions,
+} from './auto-classifier.js';
 export { SessionPermissionGrants, canonicalPermissionInput } from './session-permission-grants.js';
 
 export interface BugDetail {
@@ -252,7 +272,7 @@ export { recordApprovalCancellation } from './observability/agentTrace.js';
 
 export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings } from './observability/agentTrace.js';
 
-export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError, resolveModelContextCapabilities } from './modelCatalog.js';
+export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError, resolveModelContextCapabilities, CLASSIFIER_DEFAULT_MODELS, resolveClassifierDefaultModel } from './modelCatalog.js';
 export type { ModelProviderId, ConfiguredModel, ModelContextCapabilities } from './modelCatalog.js';
 
 export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch, bindPersistedEmbedding, bindPersistedEmbeddingBatch } from './embeddingContract.js';

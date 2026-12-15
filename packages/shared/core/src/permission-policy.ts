@@ -20,6 +20,23 @@ export interface AutoPolicies {
 }
 export type PermissionAction = 'allow' | 'deny' | 'ask';
 
+/**
+ * Auto-mode classifier configuration. Security-sensitive: only user/managed
+ * layers may set it; workspace (project/local) layers are stripped by
+ * stripWorkspaceEscalation so a cloned repo cannot weaken its own review.
+ */
+export interface AutoClassifierConfig {
+  enabled?: boolean;
+  /** Model id understood by the host provider layer; unset = host default. */
+  model?: string;
+  timeoutMs?: number;
+  /** Shadow mode: classify and audit only, never change the ask decision. */
+  shadow?: boolean;
+  hardDeny?: string[];
+  softDeny?: string[];
+  allow?: string[];
+}
+
 export interface PermissionRule {
   action: PermissionAction;
   pattern: string;
@@ -30,6 +47,7 @@ export interface PermissionRule {
 export interface PermissionSettings {
   mode?: PermissionMode;
   autoPolicies?: AutoPolicies;
+  classifier?: AutoClassifierConfig;
   /** Independent read-only planning restriction, set by the host. */
   planning?: boolean;
   /** Optional administrator-supplied policy version; otherwise derived from content. */
@@ -90,10 +108,23 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && (autoPolicies.acceptEdits === undefined || typeof autoPolicies.acceptEdits === 'boolean')
     && (autoPolicies.dontAsk === undefined || typeof autoPolicies.dontAsk === 'boolean')
     && (autoPolicies.bypass === undefined || typeof autoPolicies.bypass === 'boolean'));
+  const classifier = settings.classifier;
+  const validClassifierList = (items: unknown) => items === undefined
+    || (Array.isArray(items) && items.length <= 64 && items.every((item: unknown) =>
+      typeof item === 'string' && item.trim().length > 0 && item.length <= 500));
+  const validClassifier = classifier === undefined || (!!classifier && typeof classifier === 'object'
+    && !Array.isArray(classifier)
+    && (classifier.enabled === undefined || typeof classifier.enabled === 'boolean')
+    && (classifier.shadow === undefined || typeof classifier.shadow === 'boolean')
+    && (classifier.model === undefined || (typeof classifier.model === 'string' && classifier.model.length <= 200))
+    && (classifier.timeoutMs === undefined || (Number.isInteger(classifier.timeoutMs)
+      && classifier.timeoutMs >= 100 && classifier.timeoutMs <= 60_000))
+    && validClassifierList(classifier.hardDeny) && validClassifierList(classifier.softDeny)
+    && validClassifierList(classifier.allow));
   const sandbox = settings.sandbox;
   const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
     && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean'));
-  return validPermissions && validSandbox && validAutoPolicies
+  return validPermissions && validSandbox && validAutoPolicies && validClassifier
     && (settings.planning === undefined || typeof settings.planning === 'boolean')
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
     && (settings.mode === undefined || validModes.includes(settings.mode))
@@ -133,7 +164,7 @@ export function stripWorkspaceEscalation(settings: PermissionSettings): Permissi
   };
   const autoPolicies = stripPolicies(settings.autoPolicies);
   const nestedPolicies = stripPolicies(settings.permissions?.autoPolicies);
-  const { mode, permissions, autoPolicies: _top, ...rest } = settings;
+  const { mode, permissions, autoPolicies: _top, classifier: _classifier, ...rest } = settings;
   const { defaultMode, autoPolicies: _nested, ...nestedRest } = permissions ?? {};
   return {
     ...rest,
@@ -213,7 +244,7 @@ export interface PermissionDecision {
   ruleId?: string;
   managedRulesOnly?: boolean;
   policyVersion: string;
-  source: 'invalid' | 'deny-rule' | 'plan' | 'mcp-server' | 'session' | 'rule' | 'mode' | 'read-only' | 'default';
+  source: 'invalid' | 'deny-rule' | 'plan' | 'mcp-server' | 'session' | 'rule' | 'mode' | 'read-only' | 'default' | 'classifier';
 }
 
 /** Stable policy fingerprint so approvals/audit can pin the exact rules used. */
@@ -227,6 +258,14 @@ export function permissionPolicyVersion(settings: PermissionSettings, rules: Nor
       bypass: settings?.autoPolicies?.bypass === true,
     },
     planning: settings?.planning === true,
+    classifier: settings?.classifier ? {
+      enabled: settings.classifier.enabled !== false,
+      model: settings.classifier.model ?? null,
+      shadow: settings.classifier.shadow === true,
+      hardDeny: settings.classifier.hardDeny ?? [],
+      softDeny: settings.classifier.softDeny ?? [],
+      allow: settings.classifier.allow ?? [],
+    } : null,
     mcp: settings?.mcp ?? null,
     rules: rules.map((rule) => [rule.action, rule.pattern, rule.skill ?? null, rule.comment ?? null]),
   });

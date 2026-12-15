@@ -22,6 +22,7 @@ import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
 import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
+import { createCliClassifier } from '../llm/auto-classifier.js';
 import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
 import { executePlanCommand } from './commands/planCommand.js';
 import { bindPlanFileTools } from '../tools/planFileTools.js';
@@ -484,6 +485,7 @@ export function InkApp(props: InkAppProps) {
         },
         runTools,
         event => recentDenials.record(event),
+        { classify: createCliClassifier(props.modelRouter, () => permissionPolicy.getClassifierModel()), userRequest: () => typeof prompt === 'string' ? prompt : prompt.filter(part => part.type === 'text').map(part => part.text).join('\n') },
       );
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({

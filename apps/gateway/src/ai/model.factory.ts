@@ -21,12 +21,8 @@ interface ResolvedChatModel {
   config: ChatModelConfig;
 }
 
-function resolveChatModel(
-  config: ConfigService,
-  modelId?: string,
-): ResolvedChatModel {
-  const defaultProvider = config.get<string>('DEFAULT_AI_PROVIDER') || DEFAULT_CHAT_PROVIDER;
-  const configs: Record<string, ChatModelConfig> & Record<ChatProviderId, ChatModelConfig> = {
+function chatModelConfigs(config: ConfigService): Record<string, ChatModelConfig> & Record<ChatProviderId, ChatModelConfig> {
+  return {
     deepseek: {
       apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.deepseek),
       baseURL: config.get('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com/v1',
@@ -58,6 +54,14 @@ function resolveChatModel(
       model: config.get('LOCAL_MODEL'),
     },
   };
+}
+
+function resolveChatModel(
+  config: ConfigService,
+  modelId?: string,
+): ResolvedChatModel {
+  const defaultProvider = config.get<string>('DEFAULT_AI_PROVIDER') || DEFAULT_CHAT_PROVIDER;
+  const configs = chatModelConfigs(config);
 
   // Gateway accepts only administrator-configured model IDs or provider
   // aliases. Never silently route an unknown request to another provider.
@@ -91,8 +95,32 @@ export function createChatProviderOptions(
  * Worker 的 ModelGateway（Run 链路）共同复用，避免两套 provider 配置漂移。
  */
 export function createChatModel(config: ConfigService, modelId?: string, observation?: LanguageModelMiddleware): any {
-  const { provider: activeProviderKey, modelId: selectedModelId, config: conf } =
-    resolveChatModel(config, modelId);
+  return buildChatModel(resolveChatModel(config, modelId), observation);
+}
+
+/** Provider that would serve `modelId` (catalog lookup), else the default. */
+export function resolveChatProvider(config: ConfigService, modelId?: string): string {
+  const configs = chatModelConfigs(config);
+  const catalog = buildModelCatalog(configs);
+  const configured = modelId ? catalog.find(model => model.id === modelId) : undefined;
+  return configured?.provider ?? config.get<string>('DEFAULT_AI_PROVIDER') ?? DEFAULT_CHAT_PROVIDER;
+}
+
+/**
+ * Model on an explicit provider, for classifier defaults that may not be in
+ * the administrator-configured catalog. The provider itself must be
+ * configured (API key, or a local model); otherwise this throws and the
+ * classifier falls back to asking. Never routes to a different provider.
+ */
+export function createChatModelForProvider(config: ConfigService, provider: string, modelId: string): any {
+  const conf = chatModelConfigs(config)[provider];
+  if (!conf || (provider === 'local' ? !conf.model : !conf.apiKey))
+    throw new Error(`Classifier provider "${provider}" is not configured`);
+  return buildChatModel({ provider, modelId, config: conf });
+}
+
+function buildChatModel(resolved: ResolvedChatModel, observation?: LanguageModelMiddleware): any {
+  const { provider: activeProviderKey, modelId: selectedModelId, config: conf } = resolved;
   if (!selectedModelId) {
     throw new Error(`No model configured for provider "${activeProviderKey}"`);
   }

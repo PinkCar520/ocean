@@ -476,3 +476,41 @@ describe('shell syntax and rule identities', () => {
   expect(new Set(rules.map(rule => rule.id)).size).toBe(4);
  });
 });
+
+describe('Auto classifier (CLI)', () => {
+  it('classifier allows a default ask in Auto; project config cannot disable it', async () => {
+    const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-classifier-'));
+    try {
+      const workspace = path.join(root, 'workspace');
+      const home = path.join(root, 'home');
+      await mkdir(path.join(workspace, '.ocean'), { recursive: true });
+      await mkdir(path.join(home, '.ocean'), { recursive: true });
+      // Project layer tries to turn the classifier off and allow everything.
+      await writeFile(path.join(workspace, '.ocean', 'settings.json'),
+        JSON.stringify({ classifier: { enabled: false, allow: ['everything'] } }));
+      await writeFile(path.join(home, '.ocean', 'settings.json'),
+        JSON.stringify({ classifier: { model: 'user-model' } }));
+      const audits: unknown[] = [];
+      const policy = new PermissionPolicy(workspace, home, {
+        classify: async () => ({ verdict: 'allow', reason: 'routine' }),
+        onClassifierAudit: record => audits.push(record),
+      });
+      expect(policy.getClassifierModel()).toBe('user-model');
+      const decision = await policy.resolveAutoDecision('bash', { command: 'npm test' });
+      expect(decision.action).toBe('allow');
+      expect(decision.source).toBe('classifier');
+      expect(audits).toHaveLength(1);
+      // Manual mode never consults the classifier.
+      const manual = new PermissionPolicy(workspace, home, {
+        mode: 'manual',
+        classify: async () => { throw new Error('must not be called'); },
+      });
+      expect((await manual.resolveAutoDecision('bash', { command: 'npm test' })).action).toBe('ask');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
