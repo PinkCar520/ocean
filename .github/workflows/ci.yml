@@ -191,6 +191,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/ocean-harbor.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
           docker pull node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+          docker tag node@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 node:24-bookworm-slim
           python apps/cli/scripts/harborInstall.py "$work/venv"
           export PYTHONPATH="$PWD/apps/cli/scripts"
           "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p 'harbor*Test.py'
