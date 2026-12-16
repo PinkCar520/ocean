@@ -77,9 +77,9 @@ export function commandCatalog(dynamic: readonly CommandDescriptor[] = []): Comm
  * searchable metadata; dispatch and availability always use the live catalog. */
 type CommandSearchItem = {
   commandName: string;
-  partKey?: string[];
+  partKey: string[] | undefined;
   descriptionKey: string[];
-  aliasKey?: string[];
+  aliasKey: string[] | undefined;
 };
 let fuseCache: {signature:string;fuse:Fuse<CommandSearchItem>} | undefined;
 function getCommandFuse(catalog: readonly CommandDescriptor[]): Fuse<CommandSearchItem> {
