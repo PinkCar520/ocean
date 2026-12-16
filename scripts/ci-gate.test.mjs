@@ -8,7 +8,15 @@ import { fileURLToPath } from 'node:url';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 test('all image publishing jobs require the same reusable quality gate', () => {
  const deploy = read('.github/workflows/deploy.yml');
+ // ci.yml must not also trigger on main push: deploy.yml already calls it
+ // as a reusable workflow there, so a standalone run would duplicate CI.
+ const ci = read('.github/workflows/ci.yml');
+ assert.match(ci, /\n  push:\n    branches: \[develop\]\n  workflow_dispatch:/);
  assert.match(deploy, /quality:\s*\n\s+uses: \.\/\.github\/workflows\/ci.yml/);
+ // Caller permissions cap nested jobs: real-model-eval requests
+ // actions: read, so deploy's quality job must grant it or the run
+ // fails at startup before any job executes.
+ assert.match(deploy, /quality:[\s\S]*?\n    permissions:\n      contents: read\n      actions: read\n/);
  for (const name of ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream']) {
   const job = deploy.split(`  ${name}:`)[1].split(/\n  [\w-]+:/)[0];
   assert.match(job, /needs: \[prep, quality\]/);
@@ -18,7 +26,7 @@ test('all image publishing jobs require the same reusable quality gate', () => {
 test('quality checks include types, unit tests, HTTP and fault regressions without bypass', () => {
  const ci = read('.github/workflows/ci.yml');
  for (const command of ['ci:typecheck', 'ci:unit', 'ci:e2e', 'ci:faults']) assert.ok(ci.includes(`pnpm run ${command}`));
- assert.match(ci, /--frozen-lockfile/);
+ assert.match(read('.github/actions/setup-pnpm/action.yml'), /pnpm install --frozen-lockfile/);
  assert.doesNotMatch(ci, /continue-on-error|passWithNoTests|\|\| true/);
 });
 
@@ -60,7 +68,7 @@ test('upstream TCR mirroring uses a standalone shell-checked script', () => {
  assert.ok(script.includes('docker buildx imagetools create'));
  assert.ok(script.includes('if [[ "$actual_digest" != "$expected_digest" ]]'));
  const mirrorJob = deploy.slice(deploy.indexOf('  mirror-upstream:'), deploy.indexOf('  verify-publication:'));
- assert.ok(mirrorJob.includes('uses: actions/checkout@v6'));
+ assert.match(mirrorJob,/uses: actions\/checkout@[a-f0-9]{40} # v\d+(?:\.\d+)*/);
 });
 
 test('upstream mirroring is bounded and reuses verified registry digests', () => {
@@ -78,11 +86,6 @@ test('TCR region selection uses a validated registry for every authenticated job
  assert.equal(deploy.split("registry: ${{ needs.prep.outputs.registry }}").length - 1, 5);
  assert.ok(deploy.includes('ccr.ccs.tencentyun.com|hkccr.ccs.tencentyun.com)'));
  assert.ok(deploy.includes('image_prefix=$registry/$TCR_NAMESPACE'));
- const bench = read('.github/workflows/tcr-benchmark.yml');
- assert.ok(bench.includes("if: github.ref == 'refs/heads/main'"));
- assert.match(bench, /\n    environment:\n      name: production\n      deployment: false\n/);
- assert.ok(bench.includes('network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'));
- assert.ok(bench.includes('timeout --kill-after=10s 600s docker push'));
 });
 
 test('production promotion is gated, signed and does not connect to the host', () => {
@@ -103,7 +106,6 @@ test('credential-only workflow jobs retain production environment without creati
  const expected = {
   'deploy.yml': ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream', 'verify-publication', 'promote-production'],
   'production-cd-acceptance.yml': ['acceptance'],
-  'tcr-benchmark.yml': ['benchmark'],
   'cli-agent-eval.yml': ['real-model'],
  };
  for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url)).filter(name => /\.ya?ml$/.test(name))) {
@@ -130,7 +132,7 @@ test('credential-only workflow jobs retain production environment without creati
 test('PostgreSQL CI owns all explicitly database-gated suites while standalone keeps the full checks', () => {
  const ci = read('.github/workflows/ci.yml');
  const script = read('apps/gateway/scripts/verify-postgres.sh');
- const core = ci.split('\n  quality:\n')[1].split('\n  postgres:')[0];
+ const core = ci.split('\n  quality-core:\n')[1].split('\n  postgres:')[0];
  for (const command of ['ci:typecheck','ci:unit','ci:e2e','ci:faults']) assert.ok(core.includes('pnpm run '+command));
  const block = script.split("if [ \"${1:-}\" = '--ci' ]; then\n")[1];
  assert.ok(block);
@@ -158,12 +160,12 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
 test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
  const wf = read('.github/workflows/cli-agent-eval.yml');
  assert.match(wf, /on:\n  workflow_dispatch:\n  workflow_call:\n    secrets:\n      OCEAN_EVAL_API_KEY:\n        required: true\npermissions:\n  contents: read\n  actions: read/);
- assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-platform-integration')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
  const ci = read('.github/workflows/ci.yml');
  const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
  // Early Eval is independent of the mandatory deterministic quality aggregate.
  assert.doesNotMatch(caller, /^    needs:/m);
- assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_MODEL_EVAL_ENABLED == 'true' }}");
  assert.match(caller, /uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
  assert.doesNotMatch(caller, /continue-on-error|secrets: inherit/);
  const secretMap = caller.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1];
@@ -218,7 +220,7 @@ test('both Harbor jobs explicitly provision the locked Python interpreter before
   const installStart = wf.indexOf('      - name: ' + nextStep + '\n');
   assert.ok(setupStart >= 0 && installStart > setupStart, file);
   const setup = wf.slice(setupStart, installStart);
-  assert.match(setup, /uses: actions\/setup-python@v7\n        with:\n          python-version: '3\.12'\n          architecture: x64\n/);
+  assert.match(setup, /uses: actions\/setup-python@[a-f0-9]{40} # v\d+(?:\.\d+)*\n        with:\n          python-version: '3\.12'\n          architecture: x64\n/);
   if (file.endsWith('cli-agent-eval.yml')) assert.match(setup, /if: steps\.prior\.outputs\.skip != 'true'/);
   assert.match(wf.slice(installStart), /python apps\/cli\/scripts\/harborInstall\.py /);
   assert.doesNotMatch(wf, /python3\.12 apps\/cli\/scripts\/harborInstall\.py/);

@@ -14,24 +14,29 @@ jobs:
     env:
       CI: true
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
       - name: Restore version-locked browser binaries
-        uses: actions/cache@v5
+        id: browser-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/ms-playwright
             ~/.cache/electron
           key: ocean-browser-ubuntu24-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ocean-browser-ubuntu24-${{ runner.arch }}-
+      # System libraries are not cacheable; only pay the apt install on a
+      # cache miss. On a hit (exact or restore-keys) just sync the browser
+      # binary to the locked Playwright version.
       - name: Install Playwright system dependencies and Chromium
+        if: steps.browser-cache.outputs.cache-matched-key == ''
         run: pnpm exec playwright install --with-deps chromium
+      - name: Sync Chromium to locked Playwright version
+        if: steps.browser-cache.outputs.cache-matched-key != ''
+        run: pnpm exec playwright install chromium
       - name: Verify shared primitives in Web and Electron
         if: matrix.mode == 'behavior'
         run: xvfb-run -a pnpm run audit:ui:browser
@@ -48,7 +53,7 @@ jobs:
         env:
           OCEAN_BROWSER_VISUAL_TEST: '1'
           ENGINEERING_BROWSER_OUTPUT: ${{ runner.temp }}/engineering-browser-production
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && matrix.mode == 'behavior' }}
         with:
           name: engineering-browser-behavior
@@ -56,9 +61,11 @@ jobs:
             ${{ runner.temp }}/engineering-browser
             ${{ runner.temp }}/engineering-browser-gateway
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && matrix.mode == 'visual' }}
         with:
           name: engineering-browser-visual
           path: ${{ runner.temp }}/engineering-browser-production
           if-no-files-found: error
+          retention-days: 14

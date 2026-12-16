@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   real-model:
-    # Independent early Eval; retain the exact trusted PR/manual identity gate.
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-platform-integration')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
+    # Independent early Eval. Trusted identity gate: manual dispatch from
+    # main, or a same-repository non-draft PR targeting main (the caller in
+    # ci.yml additionally requires vars.OCEAN_MODEL_EVAL_ENABLED == 'true').
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -45,29 +47,22 @@ jobs:
               exit 0
             fi
           done
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.prior.outputs.skip != 'true'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v5
+      - uses: ./.github/actions/setup-pnpm
         if: steps.prior.outputs.skip != 'true'
-        with:
-          run_install: false
-      - uses: actions/setup-node@v6
-        if: steps.prior.outputs.skip != 'true'
-        with:
-          node-version: '24'
-          cache: pnpm
-      - if: steps.prior.outputs.skip != 'true'
-        run: pnpm install --frozen-lockfile
       - if: steps.prior.outputs.skip != 'true'
         run: pnpm --filter '@ocean/cli...' build
       - if: steps.prior.outputs.skip != 'true'
-        run: docker pull node:24-bookworm-slim
+        run: |
+          docker pull node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+          docker tag node@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 node:24-bookworm-slim
       - name: Set up Harbor Python
         if: steps.prior.outputs.skip != 'true'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
           architecture: x64
@@ -86,9 +81,10 @@ jobs:
         run: |
           export PYTHONPATH="$PWD/apps/cli/scripts"
           exec "$RUNNER_TEMP/ocean-real-harbor-venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$RUNNER_TEMP/ocean-real-harbor" --real "$RUNNER_TEMP/agent-eval.json"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && (steps.eval.outcome == 'success' || steps.eval.outcome == 'failure' || steps.eval.outcome == 'cancelled') }}
         with:
           name: agent-eval-${{ github.sha }}-${{ steps.eval.outcome }}
           path: ${{ runner.temp }}/agent-eval.json
           if-no-files-found: ${{ steps.eval.outcome == 'cancelled' && 'warn' || 'error' }}
+          retention-days: 90

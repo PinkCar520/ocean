@@ -1,0 +1,10 @@
+# actionlint 1.7.9 does not know two things this repository uses on
+# purpose: `environment.deployment: false` (credential-only jobs must not
+# create deployment records) and the xcode-27 runner label.
+self-hosted-runner:
+  labels:
+    - xcode-27
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      - 'unexpected key "deployment" for "environment" section'

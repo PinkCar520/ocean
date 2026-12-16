@@ -1,0 +1,95 @@
+name: Ocean Engineering Checks
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: Which engineering check to run (analysis, codemod, workspace-verification)
+        required: true
+        type: string
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analysis:
+    if: inputs.check == 'analysis' || inputs.check == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - run: pnpm run audit:tools:test
+      - run: pnpm run audit:health "$RUNNER_TEMP/engineering"
+      - name: Enforce architecture boundaries
+        run: |
+          node scripts/engineering/architecture-gate.mjs "$RUNNER_TEMP/engineering/graph" scripts/engineering/architecture-baseline.json | tee "$RUNNER_TEMP/engineering/architecture-gate.json"
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: engineering-analysis
+          path: ${{ runner.temp }}/engineering
+          if-no-files-found: error
+          retention-days: 14
+  codemod:
+    if: inputs.check == 'codemod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - run: node --test scripts/engineering/codemod.test.mjs
+  workspace-verification:
+    if: inputs.check == 'workspace-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - run: pnpm --filter gateway exec prisma generate
+      - run: node --test scripts/engineering/verification.test.mjs
+      - run: node scripts/engineering/verification.mjs "$RUNNER_TEMP/workspace-verification"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: workspace-verification
+          path: ${{ runner.temp }}/workspace-verification
+          if-no-files-found: error
+          retention-days: 14
+  governance:
+    if: inputs.check == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: node --test scripts/engineering/governance.test.mjs
+      - name: Validate ledger and documentation
+        shell: bash
+        run: node scripts/engineering/governance.mjs | tee "$RUNNER_TEMP/governance.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: engineering-governance
+          path: ${{ runner.temp }}/governance.json
+          if-no-files-found: error
+          retention-days: 14
