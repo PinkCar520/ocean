@@ -7,7 +7,7 @@ updates:
     cooldown:
       default-days: 7
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     groups:
       actions:
@@ -18,7 +18,7 @@ updates:
     cooldown:
       default-days: 7
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     groups:
       npm-minor-patch:
@@ -30,5 +30,5 @@ updates:
     cooldown:
       default-days: 7
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 3
