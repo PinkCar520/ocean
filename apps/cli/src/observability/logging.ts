@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logOTelEvent } from './events.js';
 import { debugCaptureToken } from './debugLog.js';
+import { estimateCost, priceTierAt, parseModelRoutingConfig, priceCalendarFromConfig } from '@ocean/core';
 
 // Reference services/api/logging.ts: gateway fingerprints and detection.
 type KnownGateway =
@@ -102,11 +103,30 @@ export function observeFirstToken(): void {
   const state = attemptContext.getStore();
   if (state && state.firstTokenMs === undefined) state.firstTokenMs = Math.round(performance.now() - state.started);
 }
-export function observeApiResponse(value: { usage?: { inputTokens?: number; outputTokens?: number; inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number } }; finishReason?: string; textLength?: number; thinkingLength?: number; toolCount?: number }): void {
+export function observeApiResponse(value: { modelId?: string; usage?: { inputTokens?: number; outputTokens?: number; inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number } }; finishReason?: string; textLength?: number; thinkingLength?: number; toolCount?: number }): void {
   const state = attemptContext.getStore();
   if (!state) return;
   for (const [key, count] of Object.entries({ input_tokens: value.usage?.inputTokens, output_tokens: value.usage?.outputTokens, cache_read_tokens: value.usage?.inputTokenDetails?.cacheReadTokens, cache_creation_tokens: value.usage?.inputTokenDetails?.cacheWriteTokens, text_length: value.textLength, thinking_length: value.thinkingLength, tool_count: value.toolCount })) {
     if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) state.response[key] = String(count);
+  }
+  // Estimated cost at the tier in effect for this response; unknown
+  // model or missing cache split records nothing rather than guessing.
+  const { inputTokens, outputTokens } = value.usage ?? {};
+  const cacheRead = value.usage?.inputTokenDetails?.cacheReadTokens;
+  if (value.modelId && Number.isSafeInteger(inputTokens) && Number.isSafeInteger(outputTokens)
+    && Number.isSafeInteger(cacheRead) && (cacheRead as number) <= (inputTokens as number)) {
+    try {
+      const tier = priceTierAt(new Date(), priceCalendarFromConfig(parseModelRoutingConfig(process.env.OCEAN_MODEL_ROUTING)));
+      const cost = estimateCost(value.modelId, {
+        cachedInputTokens: cacheRead,
+        inputTokens: (inputTokens as number) - (cacheRead as number),
+        outputTokens: outputTokens as number,
+      }, tier);
+      if (cost !== undefined) {
+        state.response.estimated_cost_micro_usd = String(Math.round(cost * 1_000_000));
+        state.response.price_tier = tier;
+      }
+    } catch { /* telemetry must never break execution */ }
   }
   if (value.finishReason) state.response.finish_reason = value.finishReason;
 }

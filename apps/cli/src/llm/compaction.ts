@@ -350,7 +350,7 @@ export async function compactContext(messages: ModelMessage[], options: {
         });
         // Only observe the actual provider response. Summary validation, PTL
         // recovery and quality retry remain owned by the existing compact loop.
-        observeApiResponse({ usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text?.length });
+        observeApiResponse({ modelId: ((options.summaryModel ?? options.model) as { modelId?: string })?.modelId, usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text?.length });
         if (isContentCaptureEnabled()) captureProviderContent('response.text', response.text);
         return response;
       }, 'summary'), value => value.totalUsage); }

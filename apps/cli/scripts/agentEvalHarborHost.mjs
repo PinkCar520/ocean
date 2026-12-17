@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { cases } from './agentEvalTask.mjs';
 import { offlineModel } from './agentEvalOffline.mjs';
 import { createEvalProvider } from './agentEvalProvider.mjs';
+import { assertOffPeak } from './offPeakGuard.mjs';
 
 const [socket, taskId, mode, ...extra] = process.argv.slice(2);
 let server;
@@ -19,6 +20,7 @@ try {
   const task = cases.find(c => c.id === taskId);
   assert.ok(task && ['--offline','--offline-negative','real'].includes(mode));
   const real = mode === 'real';
+  if (real) await assertOffPeak('agentEvalHarborHost');
   const model = real ? process.env.OCEAN_EVAL_MODEL : offlineModel;
   const key = real ? process.env.OCEAN_EVAL_API_KEY : undefined;
   const base = real ? new URL(process.env.OCEAN_EVAL_BASE_URL) : undefined;

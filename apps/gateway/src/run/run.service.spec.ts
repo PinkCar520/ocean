@@ -247,15 +247,16 @@ describe('RunService', () => {
   });
 
   it('separates branch context from cumulative measured model and summary usage', async () => {
+    const offPeak = new Date('2026-12-17T04:30:00Z'); // Thu 12:30 Beijing
     prisma.$queryRaw.mockResolvedValueOnce([
-      { modelId: 'deepseek-flash', userMessageId: 'other-branch', summary: false, usage: { inputTokens: 30, outputTokens: 4 } },
-      { modelId: 'deepseek-flash', userMessageId: 'current', summary: false, usage: { inputTokens: 20, outputTokens: 3, cacheReadTokens: 12 } },
-      { modelId: 'deepseek-flash', userMessageId: 'current', summary: true, usage: { inputTokens: 10, outputTokens: 2 } },
-      { modelId: 'deepseek-flash', userMessageId: 'previous', summary: false, usage: null },
+      { modelId: 'deepseek-flash', userMessageId: 'other-branch', summary: false, at: offPeak, usage: { inputTokens: 30, outputTokens: 4 } },
+      { modelId: 'deepseek-flash', userMessageId: 'current', summary: false, at: offPeak, usage: { inputTokens: 20, outputTokens: 3, cacheReadTokens: 12 } },
+      { modelId: 'deepseek-flash', userMessageId: 'current', summary: true, at: offPeak, usage: { inputTokens: 10, outputTokens: 2 } },
+      { modelId: 'deepseek-flash', userMessageId: 'previous', summary: false, at: offPeak, usage: null },
     ]);
     expect(await service.getSessionTokenUsage('session', 'owner', 'deepseek-flash', ['current', 'previous'])).toEqual({
       context: { promptTokens: 20, estimatedTokens: 23, contextWindow: 1_000_000 },
-      totals: { inputTokens: 60, outputTokens: 9, cacheReadTokens: 12, cacheTrackedInputTokens: 20, unknownCalls: 1, measuredCalls: 3 },
+      totals: { inputTokens: 60, outputTokens: 9, cacheReadTokens: 12, cacheTrackedInputTokens: 20, unknownCalls: 1, measuredCalls: 3, estimatedCostUsd: 0.000003036, unknownCostCalls: 3 },
     });
   });
 

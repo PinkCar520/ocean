@@ -183,6 +183,8 @@
       "uncached_input": "Uncached input",
       "cache_read": "Cache read",
       "output_tokens": "Output",
+      "estimated_cost": "Est. cost",
+      "cost_partial": "partial",
       "breakdown_unavailable": "Context breakdown unavailable",
       "show_context_usage": "View context usage",
       "show_session_usage": "View total session usage",
