@@ -12,7 +12,7 @@ describe('AuditService (Phase 7 7b audit log)', () => {
         logs.filter((l) => {
           const spaceOk = args.where.spaceId.in.includes(l.spaceId);
           const actorOk = l.actorUserId === args.where.actorUserId;
-          return spaceOk && actorOk;
+          return spaceOk && actorOk && (!args.where.action || l.action === args.where.action);
         }),
       ),
     },
@@ -86,5 +86,21 @@ describe('AuditService (Phase 7 7b audit log)', () => {
     expect(prisma.auditLog.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ take: 1 }),
     );
+  });
+});
+
+describe('AuditService action filter (classifier observability, #206)', () => {
+  it('filters by action within own spaces', async () => {
+    const rows = [
+      { id: 'c1', actorUserId: 'u1', spaceId: 'work', action: 'permission.auto_classifier' },
+      { id: 't1', actorUserId: 'u1', spaceId: 'work', action: 'tool.execute' },
+    ];
+    const prisma = {
+      auditLog: { findMany: jest.fn(async (args: any) => rows.filter(r => r.actorUserId === args.where.actorUserId && args.where.spaceId.in.includes(r.spaceId) && (!args.where.action || r.action === args.where.action))) },
+      membership: { findMany: jest.fn(async () => [{ spaceId: 'work' }]) },
+    } as any;
+    const svc = new AuditService(prisma, undefined);
+    const out = await svc.list('u1', { action: 'permission.auto_classifier' });
+    expect(out.map((r: any) => r.id)).toEqual(['c1']);
   });
 });

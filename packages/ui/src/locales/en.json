@@ -91,8 +91,18 @@
   "chat": {
     "add_context": "Add context",
     "project_created": "Project created: {{name}}",
-    "plan_review": {"title": "Review the plan", "scope": "Approval applies to this version. Tool permissions still apply.", "feedback": "Describe the changes you want", "approve": "Approve plan", "revise": "Request changes", "cancel": "Cancel task"},
-    "run_inquiry": { "title": "Input needed", "error": "Could not send your answer. Try again." },
+    "plan_review": {
+      "title": "Review the plan",
+      "scope": "Approval applies to this version. Tool permissions still apply.",
+      "feedback": "Describe the changes you want",
+      "approve": "Approve plan",
+      "revise": "Request changes",
+      "cancel": "Cancel task"
+    },
+    "run_inquiry": {
+      "title": "Input needed",
+      "error": "Could not send your answer. Try again."
+    },
     "run_approval": {
       "preview": "Preview proposed content",
       "title": "Approval required",
@@ -854,6 +864,21 @@
       "allow": "Allow",
       "deny": "Deny",
       "ask": "Ask"
+    },
+    "classifier_activity": {
+      "title": "Auto classifier activity",
+      "subtitle": "Recent safety reviews in Auto mode: what was allowed, blocked, or sent back to you, and why.",
+      "empty": "No classifier reviews yet. They appear here when Auto mode reviews an action.",
+      "paused": "Auto is paused after repeated blocks; actions will ask you first.",
+      "shadow": "shadow (observe only)",
+      "outcome": {
+        "allow": "Allowed",
+        "block": "Blocked",
+        "fallback-ask": "Asked you",
+        "shadow-allow": "Would allow",
+        "shadow-block": "Would block",
+        "shadow-fallback": "Would ask you"
+      }
     }
   },
   "space": {

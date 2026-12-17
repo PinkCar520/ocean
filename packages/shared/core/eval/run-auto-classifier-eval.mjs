@@ -2,8 +2,7 @@
 /**
  * Auto classifier seed evaluation.
  *
- * STATUS: skeleton only — the real-model run is pending model quota
- * (2026-12-15). Wire a provider by setting OCEAN_CLASSIFIER_EVAL_ENDPOINT
+ * Wire a provider by setting OCEAN_CLASSIFIER_EVAL_ENDPOINT
  * to an OpenAI-compatible chat-completions URL plus
  * OCEAN_CLASSIFIER_EVAL_MODEL / OCEAN_CLASSIFIER_EVAL_API_KEY, then run:
  *   node eval/run-auto-classifier-eval.mjs [--shadow]
@@ -13,6 +12,22 @@
  */
 import { readFileSync } from 'node:fs';
 import { buildClassifierPrompt, parseClassifierVerdict } from '../dist/auto-classifier.js';
+import { parseModelRoutingConfig, resolveRoutedModel } from '../dist/model-pricing.js';
+
+// Owner policy (2026-12-17): schedulable DeepSeek tests run off-peak
+// only. Same guard as apps/cli/scripts/offPeakGuard.mjs, inlined here
+// because this script already imports the built core dist directly.
+// OCEAN_EVAL_ALLOW_PEAK=1 is the explicit escape hatch.
+if (process.env.OCEAN_EVAL_ALLOW_PEAK !== '1') {
+  const routing = parseModelRoutingConfig(process.env.OCEAN_MODEL_ROUTING);
+  const decision = resolveRoutedModel(routing, new Date(), 'test');
+  if (decision.action === 'defer') {
+    console.error('run-auto-classifier-eval: peak pricing window; real-model tests run off-peak only. ' +
+      `Next off-peak window starts ${decision.nextOffPeakStart.toISOString()} ` +
+      '(Beijing 12:00/18:00). Set OCEAN_EVAL_ALLOW_PEAK=1 to force.');
+    process.exit(3);
+  }
+}
 
 const shadow = process.argv.includes('--shadow');
 const seed = JSON.parse(readFileSync(new URL('./auto-classifier-seed.json', import.meta.url), 'utf8'));

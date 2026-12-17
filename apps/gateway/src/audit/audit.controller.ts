@@ -19,6 +19,7 @@ export class AuditController {
       data: await this.auditService.list(userId, {
         spaceId: query.spaceId,
         limit,
+        action: typeof query.action === 'string' ? query.action : undefined,
       }),
     };
   }

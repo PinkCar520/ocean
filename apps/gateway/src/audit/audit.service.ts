@@ -44,7 +44,7 @@ export class AuditService {
    * 查询审计。spaceId 缺省 → 调用者可访问的全部空间；actorUserId 仅限本人。
    * 跨 Space / 他人操作日志一律不可见。
    */
-  async list(userId: string, opts: { spaceId?: string; limit?: number } = {}) {
+  async list(userId: string, opts: { spaceId?: string; limit?: number; action?: string } = {}) {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     let spaces: string[];
     if (opts.spaceId) {
@@ -63,6 +63,7 @@ export class AuditService {
       where: {
         spaceId: { in: spaces },
         actorUserId: userId,
+        ...(opts.action ? { action: opts.action } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: limit,
