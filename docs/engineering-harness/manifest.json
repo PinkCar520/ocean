@@ -130,10 +130,13 @@
         "AGENTS.md",
         "scripts/engineering/governance.mjs",
         "scripts/engineering/governance.test.mjs",
-        "docs/engineering-harness/manifest.json"
+        "docs/engineering-harness/manifest.json",
+        "docs/engineering-harness/independent-review.md",
+        ".github/ISSUE_TEMPLATE/task.md",
+        ".github/pull_request_template.md"
       ],
       "remaining": [
-        "Independent acceptance and recovery exercise from a fresh Agent session"
+        "Independent acceptance itself (procedure documented 2026-12-17; not yet executed to global acceptance) and recovery exercise from a fresh Agent session"
       ]
     },
     {
