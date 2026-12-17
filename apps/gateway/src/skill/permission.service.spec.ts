@@ -248,7 +248,8 @@ describe('Permission Logic (Claude Code Style)', () => {
       // Local-layer auto is workspace-controlled escalation and is ignored;
       // the project layer's manual downgrade stands.
       expect(service.getMode(workspace)).toBe('manual');
-      expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
+      // Per-key merge like CLI: user bypass and local acceptEdits both stand.
+      expect(service.getAutoPolicies(workspace)).toEqual({ bypass: true, acceptEdits: true });
       expect(service.evaluateTool('local_file_edit', workspace)).toBe('ask');
       expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
       expect(service.evaluateTool('local_plan', workspace)).toBe('ask');
@@ -268,6 +269,27 @@ describe('Permission Logic (Claude Code Style)', () => {
       expect(service.getMode(workspace)).toBe('manual');
       expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
       expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
+    });
+
+    it('merges autoPolicies per key; managed bypass:false retracts user bypass', () => {
+      const workspace = path.join(root, 'workspace');
+      save(path.join(process.env.HOME!, '.ocean', 'settings.json'), {
+        mode: 'auto', autoPolicies: { bypass: true, dontAsk: true },
+      });
+      const managedPath = path.join(root, 'managed.json');
+      const original = process.env.OCEAN_MANAGED_SETTINGS_PATH;
+      process.env.OCEAN_MANAGED_SETTINGS_PATH = managedPath;
+      try {
+        save(managedPath, { autoPolicies: { acceptEdits: true } });
+        expect(new PermissionService().getAutoPolicies(workspace))
+          .toEqual({ bypass: true, dontAsk: true, acceptEdits: true });
+        save(managedPath, { autoPolicies: { bypass: false } });
+        expect(new PermissionService().getAutoPolicies(workspace))
+          .toEqual({ bypass: false, dontAsk: true });
+      } finally {
+        if (original === undefined) delete process.env.OCEAN_MANAGED_SETTINGS_PATH;
+        else process.env.OCEAN_MANAGED_SETTINGS_PATH = original;
+      }
     });
 
     it('defaults to auto with no settings', () => {
