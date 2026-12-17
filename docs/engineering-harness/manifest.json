@@ -136,7 +136,8 @@
         ".github/pull_request_template.md"
       ],
       "remaining": [
-        "Independent acceptance itself (procedure documented 2026-12-17; not yet executed to global acceptance) and recovery exercise from a fresh Agent session"
+        "First independent acceptance executed 2026-12-17 (scoped: PR #201 450b126 / #202 063a3f7, done-when items verified, record in issue #106 comment 7793393547); global acceptance still PENDING, independent review must become routine for boundary-crossing tasks",
+        "R05 recovery exercise run 2026-12-17: partially passed (state recoverable from GitHub, gaps: issue body stale snapshot, recent work not written back, oral decisions unrecorded)"
       ]
     },
     {
@@ -148,7 +149,7 @@
         "scripts/engineering/governance.mjs"
       ],
       "remaining": [
-        "Scheduled execution evidence; broader documentation consistency and managed remediation"
+        "Scheduled execution evidence (checked 2026-12-17: still not retrievable, connector has no Actions tool; 3 schedule workflows configured); broader documentation consistency and managed remediation"
       ]
     },
     {
