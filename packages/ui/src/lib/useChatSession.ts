@@ -17,6 +17,7 @@ interface UseChatSessionProps {
   permissionMode?: string;
   isSearchMode: boolean;
   isKnowledgeMode: boolean;
+  autoEscalation?: boolean;
   onStreamFinished: (id: string) => Promise<void>;
   /** Phase 6 6b：当前 Space（新建会话的 Run 归属） */
   spaceId?: string;
@@ -31,6 +32,7 @@ export function useChatSession({
   permissionMode,
   isSearchMode,
   isKnowledgeMode,
+  autoEscalation = true,
   onStreamFinished,
   spaceId, transport: hostTransport = browserChatTransport
 }: UseChatSessionProps) {
@@ -178,12 +180,13 @@ export function useChatSession({
         reasoningEffort,
         search: isSearchMode,
         knowledge: isKnowledgeMode,
+        autoEscalation,
         sessionId: sessionId,
         spaceId,
         parentId,
       }
     });
-  }, [sendMessage, token, selectedModelId, reasoningEffort, permissionMode, isSearchMode, isKnowledgeMode, sessionId, spaceId, currentLeafId]);
+  }, [sendMessage, token, selectedModelId, reasoningEffort, permissionMode, isSearchMode, isKnowledgeMode, autoEscalation, sessionId, spaceId, currentLeafId]);
 
   // 切换分支
   const switchBranch = useCallback((nodeId: string) => {
