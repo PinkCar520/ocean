@@ -27,7 +27,7 @@ const graphs = [
   ['ui','packages/ui/src','packages/ui/tsconfig.json'],
   ['contracts','packages/contracts/src','packages/contracts/tsconfig.json'],
   ['core','packages/shared/core/src','packages/shared/core/tsconfig.json'],
-  ['sandbox','packages/shared/sandbox/src','packages/shared/sandbox/tsconfig.json'],
+  ['sandbox','packages/sandbox/src','packages/sandbox/tsconfig.json'],
   ...['gitlab','jenkins','zentao'].map(n => ['tools-'+n,'packages/tools/'+n+'/src','packages/tools/'+n+'/tsconfig.json']),
   ...['gitlab','im','jenkins','zentao'].map(n => ['mcp-'+n,'agents/mcp/mcp-'+n+'/src','agents/mcp/mcp-'+n+'/tsconfig.json'])
 ];
