@@ -119,6 +119,14 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
       allowManagedPermissionRulesOnly: true, mode: 'manual',
     });
     expect(mergeManagedPermissionSettings([override, {}]).allowManagedPermissionRulesOnly).toBe(false);
+    expect(mergeManagedPermissionSettings([
+      { autoPolicies: { bypass: true, dontAsk: true } },
+      { autoPolicies: { acceptEdits: true } },
+    ]).autoPolicies).toEqual({ bypass: true, dontAsk: true, acceptEdits: true });
+    expect(mergeManagedPermissionSettings([
+      { autoPolicies: { bypass: true } },
+      { autoPolicies: { bypass: false } },
+    ]).autoPolicies).toEqual({ bypass: false });
     expect(mergeManagedPermissionSettings([]).allowManagedPermissionRulesOnly).toBe(false);
   });
 
