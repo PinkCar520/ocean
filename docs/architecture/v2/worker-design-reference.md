@@ -31,7 +31,7 @@
 4. **无订阅恢复**：SSE/WS 不支持 `lastEventId`/sequence 断线续读。
 5. **无幂等工具执行与失败分类**：`toolCallSchema.idempotencyKey` 已存在但未被执行层使用。
 6. **无 checkpoint / resume / retry**。
-7. **SecureSandbox 是占位实现**（`packages/shared/sandbox`，TODO 空壳），没有真实 egress 过滤。
+7. **SecureSandbox 是占位实现**（`packages/shared/sandbox`，TODO 空壳，2026-12-17 已删除；真实沙箱为 `packages/sandbox` @ocean/sandbox），没有真实 egress 过滤。
 
 ## 3. 参照系一：Claude Desktop / Cowork 进程模型
 

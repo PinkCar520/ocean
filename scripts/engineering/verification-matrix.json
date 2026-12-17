@@ -18,18 +18,6 @@
       "gaps": []
     },
     {
-      "name": "@ocean/secure-sandbox",
-      "checks": [
-        [
-          "build"
-        ]
-      ],
-      "external": [],
-      "gaps": [
-        "No dedicated workspace test script"
-      ]
-    },
-    {
       "name": "@ocean/sandbox",
       "checks": [
         [
