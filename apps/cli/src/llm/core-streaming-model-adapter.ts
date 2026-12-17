@@ -108,7 +108,7 @@ export function createAiSdkStreamingModelPort(options: {
         finishReason = await result.finishReason;
         captureModelResponse(visibleText(), calls);
         capturedResponse = true;
-        observeApiResponse({ usage: reportedUsage, finishReason, toolCount: calls.length });
+        observeApiResponse({ modelId: (options.model as { modelId?: string })?.modelId, usage: reportedUsage, finishReason, toolCount: calls.length });
         assertModelResponseComplete(finishReason, calls.length);
         if ([...blocks.values()].some(block => !block.ended)) throw new Error('Model response incomplete: unfinished content block');
       } catch (error) {
@@ -124,7 +124,7 @@ export function createAiSdkStreamingModelPort(options: {
       recordAgentUsage(reportedUsage);
       if (!policy?.skillToolScopes.some(scope => scope !== null))
         options.onUsage?.(reportedUsage, requestMessages);
-      observeApiResponse({ usage: reportedUsage, finishReason, textLength: text.length, thinkingLength: reasoning.length, toolCount: calls.length });
+      observeApiResponse({ modelId: (options.model as { modelId?: string })?.modelId, usage: reportedUsage, finishReason, textLength: text.length, thinkingLength: reasoning.length, toolCount: calls.length });
       emit({ type: 'request-end', ...(typeof reportedUsage?.outputTokens === 'number' && { outputTokens: reportedUsage.outputTokens }) });
       const continuation = {
         ...providerMessageIdentity(responseId),

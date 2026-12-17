@@ -275,6 +275,9 @@ export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recor
 export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError, resolveModelContextCapabilities, CLASSIFIER_DEFAULT_MODELS, resolveClassifierDefaultModel } from './modelCatalog.js';
 export type { ModelProviderId, ConfiguredModel, ModelContextCapabilities } from './modelCatalog.js';
 
+export { priceTierAt, nextOffPeakStart, BUILTIN_PRICE_CALENDAR, priceCalendarFromConfig, MODEL_PRICING, estimateCost, DEFAULT_MODEL_ROUTING, parseModelRoutingConfig, resolveRoutedModel, applyPeakRouting, type PriceCalendar, type PriceTier, type ModelRoutingConfig } from './model-pricing.js';
+export type { ModelPrice, TieredModelPrice, TokenUsage, RoutedModel, RoutingDecision } from './model-pricing.js';
+
 export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch, bindPersistedEmbedding, bindPersistedEmbeddingBatch } from './embeddingContract.js';
 export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embeddingContract.js';
 export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './speechContract.js';

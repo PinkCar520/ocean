@@ -4,7 +4,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createDeepSeek } from '@ai-sdk/deepseek';
 import { wrapLanguageModel } from 'ai';
 import { diagnosticProviderFetch } from '../observability/debugLog.js';
-import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, resolveModelContextCapabilities, deriveModelContextBudget, type ModelContextCapabilities } from '@ocean/core';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, resolveModelContextCapabilities, deriveModelContextBudget, parseModelRoutingConfig, applyPeakRouting, type ModelProviderId, type ModelContextCapabilities } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
 import { knownModelBlockingLimit } from './autoCompact.js';
@@ -38,10 +38,24 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
   // explicit --model overrides remain supported against the configured provider.
   const allModels = catalog.filter((model, index) => catalog.findIndex(entry => entry.id === model.id) === index);
 
+  const routing = parseModelRoutingConfig(config.modelRouting);
+
   function resolveModel(modelId?: string): ModelConfig {
-    const { id: selectedId, provider: selectedProviderStr } = resolveConfiguredModel(catalog, defaultProvider, modelId, {
+    let { id: selectedId, provider: selectedProviderStr } = resolveConfiguredModel(catalog, defaultProvider, modelId, {
       allowUnlistedModel: true, fallbackToFirst: true,
     });
+
+    // Peak/off-peak routing via the shared Core rule; explicit
+    // --model/selection wins and is never rerouted.
+    if (modelId === undefined) {
+      const providerKeys: Record<ModelProviderId, string | undefined> = { openai: config.openaiApiKey,
+        deepseek: config.deepseekApiKey, anthropic: config.anthropicApiKey,
+        gemini: config.geminiApiKey, dashscope: config.dashscopeApiKey, local: config.localApiKey };
+      const configured = new Set((Object.keys(providerKeys) as ModelProviderId[])
+        .filter(provider => providerKeys[provider]));
+      ({ id: selectedId, provider: selectedProviderStr } = applyPeakRouting(
+        { id: selectedId, provider: selectedProviderStr }, routing, new Date(), configured));
+    }
 
     const providerMap: Record<string, { baseURL: string; apiKey: string }> = {
       deepseek: {

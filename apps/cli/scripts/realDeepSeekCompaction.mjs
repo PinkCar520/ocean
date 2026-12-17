@@ -9,12 +9,14 @@ import { join, basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
+import { assertOffPeak } from './offPeakGuard.mjs';
 
 const args = process.argv.slice(2);
 if (args.length !== 2 || args[0] !== '--run' || !process.env.DEEPSEEK_API_KEY) {
   console.error('Usage: DEEPSEEK_API_KEY=<exported credential> node apps/cli/scripts/realDeepSeekCompaction.mjs --run PACKAGED_CLI_DIRECTORY');
   process.exit(2);
 }
+await assertOffPeak('realDeepSeekCompaction');
 const run = promisify(execFile);
 let root;
 try {

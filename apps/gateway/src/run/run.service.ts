@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { AskUserQuestionTool, canAskUserQuestion, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, selectHostedPlanReviewMode, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { AskUserQuestionTool, canAskUserQuestion, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, selectHostedPlanReviewMode, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime, estimateCost, priceTierAt, parseModelRoutingConfig, priceCalendarFromConfig, BUILTIN_PRICE_CALENDAR } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { settleCoreInquiry, cancelCoreInquiry, isJournaledInquiry } from './core-inquiry';
 import {
@@ -879,7 +879,7 @@ export class RunService {
 
   async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
     const records = await this.prisma.$queryRaw<Array<{
-      modelId: string | null; userMessageId: string | null; summary: boolean; usage: Prisma.JsonValue; breakdown?: Prisma.JsonValue;
+      modelId: string | null; userMessageId: string | null; summary: boolean; usage: Prisma.JsonValue; breakdown?: Prisma.JsonValue; at: Date;
     }>>`
       WITH runs AS (
         SELECT id, metadata, "createdAt" FROM agent_runs
@@ -899,10 +899,12 @@ export class RunService {
         FROM runs r JOIN run_steps s ON s."runId" = r.id
         WHERE s.kind = 'model_call' AND s.checkpoint->'toolContextCompaction' ? 'usage'
       )
-      SELECT "modelId", "userMessageId", summary, usage, breakdown FROM calls ORDER BY at DESC, id DESC
+      SELECT "modelId", "userMessageId", summary, usage, breakdown, at FROM calls ORDER BY at DESC, id DESC
     `;
     const branch = new Set(branchUserIds);
-    const totals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0 };
+    const totals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0, estimatedCostUsd: 0, unknownCostCalls: 0 };
+    let calendar = BUILTIN_PRICE_CALENDAR;
+    try { calendar = priceCalendarFromConfig(parseModelRoutingConfig(process.env.OCEAN_MODEL_ROUTING)); } catch { /* malformed routing config: built-in calendar */ }
     let context: { promptTokens: number; estimatedTokens: number; contextWindow: number | null; breakdown?: { systemTokens: number; toolTokens: number; messageTokens: number } } | null = null;
     let foundCurrentCall = false;
     const valid = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -917,6 +919,20 @@ export class RunService {
       }
       if (valid(inputTokens) && valid(outputTokens)) totals.measuredCalls++;
       else totals.unknownCalls++;
+      // Per-call tier (call timestamp, not query time) so runs crossing a
+      // peak boundary price correctly. inputTokens includes cache reads;
+      // estimateCost wants the uncached portion. Unknown model or missing
+      // cache split counts as unknown cost, never guessed.
+      const cost = record.modelId && valid(inputTokens) && valid(outputTokens)
+        && valid(cacheReadTokens) && cacheReadTokens <= inputTokens
+        ? estimateCost(record.modelId, {
+            cachedInputTokens: cacheReadTokens,
+            inputTokens: inputTokens - cacheReadTokens,
+            outputTokens,
+          }, priceTierAt(new Date(record.at), calendar))
+        : undefined;
+      if (cost === undefined) totals.unknownCostCalls++;
+      else totals.estimatedCostUsd += cost;
       if (!foundCurrentCall && !record.summary && modelId && record.modelId === modelId &&
           record.userMessageId && branch.has(record.userMessageId)) {
         foundCurrentCall = true;

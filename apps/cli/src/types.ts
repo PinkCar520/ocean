@@ -145,6 +145,8 @@ export interface CliConfig {
   localApiKey?: string;
   localBaseUrl?: string;
   localModel?: string;
+  /** OCEAN_MODEL_ROUTING JSON: peak/off-peak routing (see @ocean/core model-pricing). */
+  modelRouting?: string;
 
   // Gateway settings
   gatewayUrl?: string;

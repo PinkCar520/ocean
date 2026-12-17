@@ -179,6 +179,8 @@
       "uncached_input": "未缓存输入",
       "cache_read": "缓存读取",
       "output_tokens": "输出",
+      "estimated_cost": "预估成本",
+      "cost_partial": "部分未知",
       "breakdown_unavailable": "暂无上下文分项",
       "show_context_usage": "查看上下文占用",
       "show_session_usage": "查看会话累计用量",

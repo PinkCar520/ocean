@@ -6,7 +6,7 @@ import {
 } from '@ai-sdk/deepseek';
 import { createOpenAI } from '@ai-sdk/openai';
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
-import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel } from '@ocean/core';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, parseModelRoutingConfig, applyPeakRouting, MODEL_PROVIDER_IDS, type ModelProviderId } from '@ocean/core';
 import { CHAT_PROVIDER_API_KEY_ENV, DEFAULT_CHAT_PROVIDER, type ChatProviderId } from '../config/chat-provider.env';
 
 interface ChatModelConfig {
@@ -65,7 +65,14 @@ function resolveChatModel(
 
   // Gateway accepts only administrator-configured model IDs or provider
   // aliases. Never silently route an unknown request to another provider.
-  const selected = resolveConfiguredModel(buildModelCatalog(configs), defaultProvider, modelId, { providerAliases: true });
+  const resolved = resolveConfiguredModel(buildModelCatalog(configs), defaultProvider, modelId, { providerAliases: true });
+  // Peak/off-peak routing via the shared Core rule (same as CLI):
+  // explicit model selection is never rerouted.
+  const configured = new Set(MODEL_PROVIDER_IDS.filter((provider): provider is ModelProviderId =>
+    provider === 'local' ? Boolean(configs[provider].model) : Boolean(configs[provider].apiKey)));
+  const selected = modelId === undefined
+    ? applyPeakRouting(resolved, parseModelRoutingConfig(config.get('OCEAN_MODEL_ROUTING')), new Date(), configured)
+    : resolved;
   return {
     provider: selected.provider,
     modelId: selected.id,

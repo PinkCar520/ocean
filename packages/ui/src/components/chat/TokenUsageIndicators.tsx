@@ -19,6 +19,8 @@ export interface SessionTokenUsage {
     cacheTrackedInputTokens: number;
     unknownCalls: number;
     measuredCalls: number;
+    estimatedCostUsd?: number;
+    unknownCostCalls?: number;
   };
 }
 
@@ -56,6 +58,12 @@ export function TokenUsageIndicators({ usage, t }: {
   const total = totals ? totals.inputTokens + totals.outputTokens : 0;
   const hasCache = hasUsage && totals.cacheTrackedInputTokens === totals.inputTokens;
   const rate = hasCache && totals.inputTokens > 0 ? percent(totals.cacheReadTokens / totals.inputTokens) : '—';
+  // Small session costs need more digits; unknown-cost calls are flagged,
+  // never silently folded into the estimate.
+  const cost = hasUsage && typeof totals.estimatedCostUsd === 'number'
+    ? `$${totals.estimatedCostUsd < 0.01 ? totals.estimatedCostUsd.toFixed(6) : totals.estimatedCostUsd.toFixed(4)}`
+      + ((totals.unknownCostCalls ?? 0) > 0 ? ` (${t('chat.meta.cost_partial')})` : '')
+    : '—';
   const details = context?.breakdown && [
     ['system_tokens', context.breakdown.systemTokens],
     ['tool_tokens', context.breakdown.toolTokens],
@@ -68,6 +76,7 @@ export function TokenUsageIndicators({ usage, t }: {
         ['uncached_input', hasCache ? format(totals.inputTokens - totals.cacheReadTokens) : '—'],
         ['cache_read', hasCache ? format(totals.cacheReadTokens) : '—'],
         ['output_tokens', hasUsage ? format(totals.outputTokens) : '—'],
+        ['estimated_cost', cost],
       ];
 
   return (

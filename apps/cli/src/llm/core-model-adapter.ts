@@ -36,7 +36,7 @@ export function createAiSdkModelPort(options: {
       });
         captureModelResponse(response.text, response.toolCalls);
         signal?.throwIfAborted();
-        observeApiResponse({ usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text.length, thinkingLength: response.reasoningText?.length, toolCount: response.toolCalls.length });
+        observeApiResponse({ modelId: (options.model as { modelId?: string })?.modelId, usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text.length, thinkingLength: response.reasoningText?.length, toolCount: response.toolCalls.length });
         assertModelResponseComplete(response.finishReason, response.toolCalls.length);
         return response;
       }, canRetryInitialRequest(messages), signal, { messageCount: requestMessages.length, streaming: false });
