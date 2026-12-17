@@ -9,7 +9,7 @@ import {
 } from '../lib/classifier-activity';
 
 /**
- * Auto classifier observability (#206 phase 1): recent verdicts from the
+ * Auto classifier observability: recent verdicts from the
  * Gateway audit log so a blocked user can see why, shadow decisions are
  * visible as observe-only, and a tripped circuit breaker is explicit.
  * Shared by Web and Desktop via packages/ui.
