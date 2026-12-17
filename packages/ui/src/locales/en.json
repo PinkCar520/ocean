@@ -264,7 +264,17 @@
     "voice_unsupported": "Your browser does not support the native speech recognition API. Please use Chrome or Edge for voice dictation.",
     "voice_chat_soon": "Real-time voice chat is coming soon!",
     "permissions": "Permissions",
-    "approval_center": "Approvals & Permissions"
+    "approval_center": "Approvals & Permissions",
+    "escalation": {
+      "scene": {
+        "chat": "Chat",
+        "work": "Working"
+      },
+      "escalated_with": "Escalated to a task via",
+      "pullback": "Back to chat only",
+      "prompt": "Run as a task",
+      "auto": "Auto-escalate"
+    }
   },
   "dashboard": {
     "title": "Engineering Insights",

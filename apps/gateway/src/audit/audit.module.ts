@@ -8,7 +8,12 @@ import { AuditService } from './audit.service';
  */
 @Global()
 @Module({
-  providers: [AuditService],
-  exports: [AuditService],
+  providers: [
+    AuditService,
+    // String token so consumers can inject without a runtime import
+    // of the Prisma-backed service class.
+    { provide: 'AUDIT_SERVICE', useExisting: AuditService },
+  ],
+  exports: [AuditService, 'AUDIT_SERVICE'],
 })
 export class AuditModule {}

@@ -5,7 +5,7 @@ export interface ChatTransport {
   fetch: typeof authFetch;
 }
 export const browserChatTransport: ChatTransport = { api, fetch: authFetch };
-export type ChatMode = 'search' | 'knowledge';
+export type ChatMode = 'search' | 'knowledge' | 'auto-escalation';
 export interface ChatHost {
   transport: ChatTransport;
   readMode(mode: ChatMode): boolean;
@@ -17,8 +17,11 @@ export function createBrowserChatHost(getWindow: () => Window | undefined = () =
   return {
     transport,
     readMode(mode) {
-      try { return getWindow()?.sessionStorage.getItem('ocean_' + mode + '_mode') === '1'; }
-      catch { return false; }
+      try {
+        const value = getWindow()?.sessionStorage.getItem('ocean_' + mode + '_mode');
+        // Auto-escalation defaults on; only an explicit off disables it.
+        return mode === 'auto-escalation' ? value !== '0' : value === '1';
+      } catch { return mode === 'auto-escalation'; }
     },
     writeMode(mode, enabled) {
       try { getWindow()?.sessionStorage.setItem('ocean_' + mode + '_mode', enabled ? '1' : '0'); }

@@ -1,6 +1,7 @@
 import { isRunInquiryTool, parseStoredRunInquiry } from '../run/run-inquiry';
 import type { ReasoningEffort } from '@ocean/contracts';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import type { AuditService } from '../audit/audit.service';
 import { ConfigService } from '@nestjs/config';
 import type { UIMessageChunk } from 'ai';
 import { RunService } from '../run/run.service';
@@ -57,6 +58,7 @@ export class ChatService {
   constructor(
     _configService: ConfigService,
     private runService: RunService,
+    @Optional() @Inject('AUDIT_SERVICE') private audit?: AuditService,
   ) {}
 
   getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[]) {
@@ -107,6 +109,7 @@ export class ChatService {
     messages: any[],
     ctx: {
       interactionMode?: 'manual' | 'auto';
+      autoEscalation?: boolean;
       planOnly?: boolean;
       reviewBeforeExecution?: boolean;
       userId: string;
@@ -143,7 +146,8 @@ export class ChatService {
       input,
       priority: 'interactive',
       metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }),
-        ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+        ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }),
+        ...(ctx.autoEscalation !== undefined && { autoEscalation: ctx.autoEscalation }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;
@@ -153,6 +157,10 @@ export class ChatService {
     const toolCalls = new Map<string, { name: string; input: unknown }>();
     let approvalPending = false;
     let inquiryPending = false;
+    // Unified entry: the main model escalates chat to a work task by
+    // calling a tool. First non-inquiry tool request is the escalation
+    // moment: record it for shadow observation and tell the UI.
+    let escalated = false;
     onChunk({ type: 'start' });
 
     const endText = () => {
@@ -192,6 +200,19 @@ export class ChatService {
           });
         } else if (event.type === 'tool.requested') {
           toolCalls.set(event.toolCall.id, event.toolCall);
+          if (!escalated && ctx.autoEscalation !== false && !isRunInquiryTool(event.toolCall.name)) {
+            escalated = true;
+            onChunk({ type: 'data-conversation-escalation', transient: true, data: {
+              kind: 'escalate', from: 'chat', to: 'work', trigger: 'model',
+              sessionId: sessionId ?? null, runId, toolName: event.toolCall.name,
+            } });
+            if (this.audit) {
+              void this.audit.recordEscalation(userId, spaceId, {
+                kind: 'escalate', from: 'chat', to: 'work', trigger: 'model',
+                sessionId: sessionId ?? null, runId, toolName: event.toolCall.name,
+              }).catch(() => undefined);
+            }
+          }
           if (nonInteractive) onChunk({ type: 'data-ocean-tool', data: {
             type: 'tool_call', name: event.toolCall.name, input: event.toolCall.input,
           } });

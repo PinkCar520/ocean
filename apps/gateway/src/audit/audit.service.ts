@@ -7,6 +7,18 @@ import { Injectable, Inject, Optional, ForbiddenException } from '@nestjs/common
 import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 
+export const ESCALATION_ACTION = 'conversation.escalation';
+
+export interface EscalationRecordInput {
+  kind: 'escalate' | 'pullback' | 'prompt';
+  from: 'chat' | 'work';
+  to: 'chat' | 'work';
+  trigger: 'model' | 'user';
+  sessionId?: string | null;
+  runId?: string | null;
+  toolName?: string | null;
+}
+
 export interface AuditRecordInput {
   actorUserId: string;
   action: string;
@@ -37,6 +49,28 @@ export class AuditService {
         authorization: data.authorization ?? null,
       },
       select: { id: true },
+    });
+  }
+
+  /**
+   * Record a conversation escalation / user correction for shadow
+   * observation. Metadata only; never stores message text.
+   */
+  async recordEscalation(userId: string, spaceId: string, event: EscalationRecordInput) {
+    if (this.spaceService) {
+      await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    }
+    return this.record({
+      actorUserId: userId,
+      action: ESCALATION_ACTION,
+      spaceId,
+      runId: event.runId ?? null,
+      toolName: event.toolName ?? null,
+      inputJson: {
+        kind: event.kind, from: event.from, to: event.to,
+        trigger: event.trigger, sessionId: event.sessionId ?? null,
+      },
+      authorization: event.trigger === 'user' ? 'user-correction' : 'model-escalation',
     });
   }
 

@@ -104,3 +104,41 @@ describe('AuditService action filter (classifier observability, #206)', () => {
     expect(out.map((r: any) => r.id)).toEqual(['c1']);
   });
 });
+
+describe('AuditService escalation records (unified entry phase one)', () => {
+  it('records model escalation and user correction as metadata only', async () => {
+    const rows: any[] = [];
+    const prisma = {
+      auditLog: {
+        create: jest.fn(async (args: any) => { rows.push(args.data); return { id: 'e1' }; }),
+        findMany: jest.fn(async () => rows),
+      },
+      membership: { findMany: jest.fn(async () => [{ spaceId: 'work' }]) },
+    } as any;
+    const space = { requireAccessibleSpace: jest.fn(async () => ({ id: 'work' })) } as any;
+    const svc = new AuditService(prisma, space);
+    await svc.recordEscalation('u1', 'work', {
+      kind: 'escalate', from: 'chat', to: 'work', trigger: 'model',
+      sessionId: 's1', runId: 'r1', toolName: 'web_search',
+    });
+    await svc.recordEscalation('u1', 'work', {
+      kind: 'pullback', from: 'work', to: 'chat', trigger: 'user', sessionId: 's1', runId: 'r1',
+    });
+    expect(rows[0].action).toBe('conversation.escalation');
+    expect(rows[0].inputJson).toEqual({
+      kind: 'escalate', from: 'chat', to: 'work', trigger: 'model', sessionId: 's1',
+    });
+    expect(rows[1].authorization).toBe('user-correction');
+    expect(JSON.stringify(rows)).not.toContain('userMessage');
+  });
+
+  it('rejects recording into an inaccessible space', async () => {
+    const prisma = { auditLog: { create: jest.fn() }, membership: { findMany: jest.fn() } } as any;
+    const space = { requireAccessibleSpace: jest.fn(async () => { throw new Error('403'); }) } as any;
+    const svc = new AuditService(prisma, space);
+    await expect(svc.recordEscalation('u1', 'secret', {
+      kind: 'prompt', from: 'chat', to: 'work', trigger: 'user',
+    })).rejects.toThrow('403');
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+});

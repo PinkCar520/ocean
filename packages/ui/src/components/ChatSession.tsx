@@ -34,6 +34,10 @@ import { UI_LAYER } from './ui/layers';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
+import { EscalationBarView } from './EscalationBar';
+import {
+  currentScene, latestEscalation, ESCALATION_CORRECTION_PATH,
+} from '../lib/conversation-escalation';
 import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
 import { useMessageSpeech } from '../lib/useMessageSpeech';
@@ -153,6 +157,14 @@ export function ChatSession({
 
   // ── Session Configuration State ──
   const { isSearchMode, setIsSearchMode, isKnowledgeMode, setIsKnowledgeMode } = useSessionModes(host);
+  // Unified entry master switch, default on, persisted per host.
+  const [autoEscalation, setAutoEscalation] = useState(() => host.readMode('auto-escalation'));
+  const [pulledBackRunId, setPulledBackRunId] = useState<string | null>(null);
+  useEffect(() => { setPulledBackRunId(null); }, [sessionId]);
+  const toggleAutoEscalation = useCallback((enabled: boolean) => {
+    setAutoEscalation(enabled);
+    host.writeMode('auto-escalation', enabled);
+  }, [host]);
   const [draftWorkspacePath, setDraftWorkspacePath] = useState<string | undefined>();
   const [draftWorkspaceSnapshot, setDraftWorkspaceSnapshot] = useState<WorkspaceSnapshot>();
   const selectedWorkspacePath = sessionId ? workspacePath ?? undefined : draftWorkspacePath;
@@ -196,7 +208,7 @@ export function ChatSession({
     sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
-    isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
+    isSearchMode, isKnowledgeMode, autoEscalation, onStreamFinished, spaceId
   });
 
   const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
@@ -612,6 +624,31 @@ export function ChatSession({
         )}
 
         <RunInteractionPanel interaction={runInteraction} t={t} />
+
+        <EscalationBarView
+          scene={currentScene(latestEscalation(data), autoEscalation, pulledBackRunId)}
+          autoEscalation={autoEscalation}
+          escalation={latestEscalation(data)}
+          t={t}
+          onToggle={toggleAutoEscalation}
+          onPullback={() => {
+            const escalation = latestEscalation(data);
+            setPulledBackRunId(escalation?.runId ?? 'current');
+            toggleAutoEscalation(false);
+            if (isLoading) handleStop();
+            void host.transport.api.post(ESCALATION_CORRECTION_PATH, {
+              kind: 'pullback', from: 'work', to: 'chat',
+              spaceId: spaceId ?? 'work', sessionId, runId: escalation?.runId ?? null,
+            }).catch(() => undefined);
+          }}
+          onPrompt={() => {
+            toggleAutoEscalation(true);
+            void host.transport.api.post(ESCALATION_CORRECTION_PATH, {
+              kind: 'prompt', from: 'chat', to: 'work',
+              spaceId: spaceId ?? 'work', sessionId,
+            }).catch(() => undefined);
+          }}
+        />
 
         <ChatInput
           client={host.transport.api}

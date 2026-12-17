@@ -32,6 +32,9 @@ export const chatRequestSchema = z
     modelId: z.string().min(1).optional(),
     reasoningEffort: reasoningEffortSchema.optional(),
     interactionMode: z.enum(['manual', 'auto']).optional(),
+    // Unified entry: main model may escalate chat to a work task.
+    // Absent/true = allowed (default on); false = chat only, no tools.
+    autoEscalation: z.boolean().optional(),
     planOnly: z.boolean().optional(),
     reviewBeforeExecution: z.boolean().optional(),
     model: z.string().min(1).optional(),

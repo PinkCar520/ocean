@@ -285,6 +285,8 @@ export class ChatController {
     const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
     const ctx: SkillContext = {
       ...(body.interactionMode && { interactionMode: body.interactionMode }),
+      // Unified entry master switch: absent means auto-escalation on.
+      autoEscalation: body.autoEscalation !== false,
       ...(intent !== 'execute' && !review && { planOnly: true }),
       ...(review && { reviewBeforeExecution: true }),
       userId: req.user?.workId || 'Anonymous',
@@ -361,7 +363,9 @@ export class ChatController {
             body.maxTurns,
             body.systemPrompt,
             body.appendSystemPrompt,
-            body.toolNames,
+            // Switch off and no explicit tool scope: chat only, the
+            // model cannot escalate into a tool task this turn.
+            body.autoEscalation === false && body.toolNames === undefined ? [] : body.toolNames,
             body.nonInteractive === true && body.sdkApproval === true,
           );
           if (sessionId && dbUserId && selectedSessionSkill) {

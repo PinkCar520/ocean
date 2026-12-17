@@ -150,6 +150,7 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
       { type: 'start' },
       { type: 'text-start', id: 'run-output' },
       { type: 'text-delta', id: 'run-output', delta: 'Found file' },
+      { type: 'data-conversation-escalation', transient: true, data: { kind: 'escalate', from: 'chat', to: 'work', trigger: 'model', sessionId: 'session', runId, toolName: toolCall.name } },
       { type: 'text-end', id: 'run-output' },
       { type: 'data-run-approval', transient: true, data: { id: 'approval', runId, toolName: toolCall.name, args: toolCall.input } },
       { type: 'data-run-approval', transient: true, data: null },
@@ -295,5 +296,43 @@ describe('Run speech text projection', () => {
     const service = new ChatService(configOf(undefined), runs as never);
     const source = await service.openRunSpeechText('r1', 'u1');
     await expect(source(new AbortController().signal)[Symbol.asyncIterator]().next()).rejects.toThrow('Run speech source failed');
+  });
+});
+
+describe('ChatService unified-entry escalation', () => {
+  const toolEvent = (sequence: number, name: string) => ({
+    sequence, type: 'tool.requested', toolCall: { id: `tc${sequence}`, name, input: {} },
+  });
+  const done = { sequence: 9, type: 'run.status_changed', status: 'succeeded' };
+
+  it('records first tool call as model escalation once and notifies UI', async () => {
+    const run = runServiceMock() as any;
+    const audit = { recordEscalation: jest.fn(async () => ({ id: 'e1' })) };
+    const service = new ChatService(configOf('true'), run, audit as never);
+    const chunks: any[] = [];
+    const pending = service.runChatStream([{ role: 'user', content: 'research this' }],
+      { userId: 'u1', autoEscalation: true }, 'model-x', 'session', c => chunks.push(c));
+    run._eventsByRun.get('run_1').push(toolEvent(1, 'web_search'), toolEvent(2, 'web_fetch'), done);
+    await pending;
+    const escalations = chunks.filter(c => c.type === 'data-conversation-escalation');
+    expect(escalations).toHaveLength(1);
+    expect(escalations[0].data).toMatchObject({ kind: 'escalate', trigger: 'model', toolName: 'web_search' });
+    expect(audit.recordEscalation).toHaveBeenCalledTimes(1);
+    expect(audit.recordEscalation).toHaveBeenCalledWith('u1', 'work',
+      expect.objectContaining({ kind: 'escalate', sessionId: 'session', runId: 'run_1' }));
+  });
+
+  it('does not escalate while the master switch is off', async () => {
+    const run = runServiceMock() as any;
+    const audit = { recordEscalation: jest.fn(async () => ({ id: 'e1' })) };
+    const service = new ChatService(configOf('true'), run, audit as never);
+    const chunks: any[] = [];
+    const pending = service.runChatStream([{ role: 'user', content: 'just chat' }],
+      { userId: 'u1', autoEscalation: false }, 'model-x', 'session', c => chunks.push(c));
+    run._eventsByRun.get('run_1').push(done);
+    await pending;
+    expect(chunks.some(c => c.type === 'data-conversation-escalation')).toBe(false);
+    expect(audit.recordEscalation).not.toHaveBeenCalled();
+    expect(run.create.mock.calls[0][1].metadata).toMatchObject({ autoEscalation: false });
   });
 });
