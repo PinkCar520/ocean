@@ -44,14 +44,36 @@ export function brokenMarkdownLinks(file,content,tracked){
  }
  return failures;
 }
+// Capability ledger must be refreshed at least monthly; beyond this the
+// recorded statuses are treated as stale evidence, not current fact.
+export const CAPABILITY_LEDGER_MAX_AGE_DAYS=30;
+export function validateReadmePnpmVersion(readme,packageManager){
+ const expected=/^pnpm@(\d+\.\d+\.\d+)$/.exec(packageManager??'')?.[1];
+ if(!expected)throw Error('Invalid packageManager, expected pnpm@<version>: '+packageManager);
+ const refs=[...readme.matchAll(/pnpm\s+`(\d+\.\d+\.\d+)`/g)].map(m=>m[1]);
+ if(!refs.length)throw Error('README does not state the pinned pnpm version; add: pnpm `'+expected+'`');
+ const stale=refs.filter(v=>v!==expected);
+ if(stale.length)throw Error('README pnpm version drift: found '+[...new Set(stale)].join(', ')+', packageManager pins '+expected+'; fix README.md to pnpm `'+expected+'`');
+ return expected;
+}
+export function validateCapabilityLedgerFreshness(manifest,now=new Date()){
+ const updated=Date.parse(manifest?.updatedAt??'');
+ if(Number.isNaN(updated))throw Error('Capability ledger updatedAt is missing or invalid: '+manifest?.updatedAt);
+ const ageDays=Math.floor((now.getTime()-updated)/86400000);
+ if(ageDays<0)throw Error('Capability ledger updatedAt is in the future: '+manifest.updatedAt);
+ if(ageDays>CAPABILITY_LEDGER_MAX_AGE_DAYS)throw Error('Capability ledger is stale: updatedAt '+manifest.updatedAt+' is '+ageDays+' days old (limit '+CAPABILITY_LEDGER_MAX_AGE_DAYS+'); re-verify migration/capabilities/manifest.json against current source and refresh updatedAt');
+ return {updatedAt:manifest.updatedAt,ageDays};
+}
 function main(){
  const tracked=new Set(execFileSync('git',['ls-files','-z'],{cwd:root,encoding:'utf8',maxBuffer:64*1024*1024}).split('\0').filter(Boolean));
  const ledger=JSON.parse(readFileSync(path.join(root,'docs/engineering-harness/manifest.json'),'utf8'));
  const modules=validateLedger(ledger,tracked);
  const uiTrial=validateUiTrial(ledger.uiTrial,tracked);
  const missing=ledger.modules.flatMap(m=>m.evidence.filter(p=>!existsSync(path.join(root,p))));
+ const pnpmVersion=validateReadmePnpmVersion(readFileSync(path.join(root,'README.md'),'utf8'),JSON.parse(readFileSync(path.join(root,'package.json'),'utf8')).packageManager);
+ const capabilityLedger=validateCapabilityLedgerFreshness(JSON.parse(readFileSync(path.join(root,'migration/capabilities/manifest.json'),'utf8')));
  const broken=[...tracked].filter(p=>p==='AGENTS.md'||p.startsWith('docs/engineering-harness/')&&p.endsWith('.md')).flatMap(p=>brokenMarkdownLinks(p,readFileSync(path.join(root,p),'utf8'),tracked));
- process.stdout.write(JSON.stringify({revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),modules,uiTrial,missing,broken,acceptance:ledger.acceptance.status},null,2)+'\n');
+ process.stdout.write(JSON.stringify({revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),modules,uiTrial,missing,broken,pnpmVersion,capabilityLedger,acceptance:ledger.acceptance.status},null,2)+'\n');
  if(missing.length||broken.length)process.exitCode=1;
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main();

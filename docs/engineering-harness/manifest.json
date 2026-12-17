@@ -158,8 +158,9 @@
         ".github/workflows/deploy.yml"
       ],
       "remaining": [
-        "Integrated CI at exact SHA, required branch checks, independent acceptance and UI trial"
-      ]
+        "Independent acceptance and UI trial; heavy-tier failures surface post-merge by PR-light/main-heavy design"
+      ],
+      "notes": "Required branch checks are enforced on main (direct push rejected, behind-main merge blocked; verified in PR #178-#197 merges, 2026-12-15/16). Status remains PARTIAL pending independent acceptance."
     }
   ],
   "acceptance": {
