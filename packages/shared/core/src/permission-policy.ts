@@ -181,8 +181,13 @@ export function stripWorkspaceEscalation(settings: PermissionSettings): Permissi
  * Other managed fields retain the existing ordered override semantics.
  */
 export function mergeManagedPermissionSettings(layers: readonly PermissionSettings[]): PermissionSettings {
+  const autoPolicies = layers.reduce<AutoPolicies | undefined>(
+    (merged, layer) => layer.autoPolicies ? { ...merged, ...layer.autoPolicies } : merged,
+    undefined,
+  );
   return {
     ...Object.assign({}, ...layers),
+    ...(autoPolicies !== undefined ? { autoPolicies } : {}),
     allowManagedPermissionRulesOnly: layers.some(layer => layer.allowManagedPermissionRulesOnly === true),
   };
 }

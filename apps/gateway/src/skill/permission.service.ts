@@ -383,9 +383,11 @@ export class PermissionService {
       allow: [...(source.allow || []), ...(target.allow || [])],
       deny: [...(source.deny || []), ...(target.deny || [])],
       ask: [...(source.ask || []), ...(target.ask || [])],
-      // Like mode, the highest-priority source defining autoPolicies wins wholly;
-      // merging keys across sources would let a lower layer keep bypass enabled.
-      autoPolicies: source.autoPolicies ?? target.autoPolicies,
+      // Per-key merge like CLI: each switch is a scalar, highest layer that
+      // sets it wins; managed retracts bypass by writing bypass: false.
+      autoPolicies: target.autoPolicies || source.autoPolicies
+        ? { ...target.autoPolicies, ...source.autoPolicies }
+        : undefined,
       // Deep merge MCP server settings
       mcp: {
         servers: {
