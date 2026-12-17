@@ -14,6 +14,9 @@ The single development ledger is `docs/engineering-harness/manifest.json`. Statu
 
 Use `pnpm audit:source`, `pnpm audit:health`, `pnpm audit:architecture`, `pnpm audit:codemod`, `pnpm audit:verify`, and `pnpm audit:governance` with their documented arguments. Never delete a source merely because a scanner calls it unused. Confirm public exports, dynamic/framework entry points, cross-host consumers and tests. Preview AST transforms; review diffs; run relevant verification.
 
+## Knowledge index
+Architecture decisions: `docs/architecture/adr/` (ADR-010 Agent-first, ADR-011 Manual/Auto/Plan); platform design: `docs/architecture/v2/`. Capability ledger: `migration/capabilities/manifest.json` (refresh `updatedAt` when statuses change; governance enforces freshness). Engineering Harness docs: `docs/engineering-harness/`. Other files under `docs/` may be historical; verify against current source before relying on them.
+
 ## Recovery
 On handoff or context reset, identify the exact branch, commit and PR. Read the ledger, actual diffs, failing check logs, and remaining gaps. Continue the next authorized, active acceptance condition; do not repeat already evidenced work or replace implementation with a report. Do not commit generated analysis artifacts. No direct changes to main.
 

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validateLedger,validateUiTrial,brokenMarkdownLinks} from './governance.mjs';
+import {validateLedger,validateUiTrial,brokenMarkdownLinks,validateReadmePnpmVersion,validateCapabilityLedgerFreshness,CAPABILITY_LEDGER_MAX_AGE_DAYS} from './governance.mjs';
 const ledger={schemaVersion:1,modules:Array.from({length:8},(_,i)=>({id:'EH-0'+(i+1),name:'Module '+i,status:'PARTIAL',evidence:['a.ts'],remaining:['independent review']})),acceptance:{status:'PENDING',evidence:[]}};
 test('ledger requires complete ordered modules and tracked evidence',()=>{
  assert.equal(validateLedger(ledger,new Set(['a.ts'])).length,8);
@@ -23,4 +23,21 @@ test('UI trial ledger covers each module and cannot invent independent verificat
  trial.modules[0].status='VERIFIED';
  trial.modules[0].evidence=['a.ts'];trial.modules[0].remaining=[];
  assert.throws(()=>validateUiTrial(trial,new Set(['a.ts'])),/Missing independent UI acceptance/);
+});
+test('README pnpm version must match packageManager pin',()=>{
+ assert.equal(validateReadmePnpmVersion('- pnpm `12.28.0`','pnpm@12.28.0'),'12.28.0');
+ assert.throws(()=>validateReadmePnpmVersion('- pnpm `11.7.0`','pnpm@12.28.0'),/drift.*fix README/);
+ assert.throws(()=>validateReadmePnpmVersion('no version here','pnpm@12.28.0'),/does not state/);
+});
+test('capability ledger staleness is enforced with injectable date',()=>{
+ const now=new Date('2026-12-17T00:00:00Z');
+ assert.deepEqual(validateCapabilityLedgerFreshness({updatedAt:'2026-12-17'},now),{updatedAt:'2026-12-17',ageDays:0});
+ assert.throws(()=>validateCapabilityLedgerFreshness({updatedAt:'2026-11-01'},now),/stale/);
+ assert.equal(CAPABILITY_LEDGER_MAX_AGE_DAYS,30);
+ assert.throws(()=>validateCapabilityLedgerFreshness({updatedAt:'2027-01-01'},now),/future/);
+ assert.throws(()=>validateCapabilityLedgerFreshness({},now),/missing or invalid/);
+});
+test('ledger evidence must be tracked files (existence gate)',()=>{
+ const changed=structuredClone(ledger);changed.modules[7].evidence=['.github/workflows/gone.yml'];
+ assert.throws(()=>validateLedger(changed,new Set(['a.ts'])),/Untracked evidence: EH-08/);
 });

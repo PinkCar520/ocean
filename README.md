@@ -44,7 +44,7 @@ docker-compose.yml     本地核心服务编排
 ### 环境要求
 
 - Node.js `>=20`
-- pnpm `11.7.0`（仓库通过 `packageManager` 固定版本）
+- pnpm `12.28.0`（仓库通过 `packageManager` 固定版本）
 - Docker Compose（运行完整本地服务栈时需要）
 
 ### Docker Compose 启动
