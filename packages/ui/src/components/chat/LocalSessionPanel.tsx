@@ -7,6 +7,11 @@ import {
   type LocalWorktreeEntry,
 } from '../../lib/local-session';
 import { DiffCard } from './DiffCard';
+import {
+  clampChatPercent, DEFAULT_PANEL_LAYOUT, loadPanelLayout, movePane,
+  savePanelLayout, SIDE_PANE_IDS, togglePane,
+  type PanelLayout, type SidePaneId,
+} from '../../lib/panel-layout';
 
 type Translate = (key: string, options?: any) => string;
 
@@ -31,6 +36,33 @@ export function LocalSessionPanel({
   bridge, workspacePaths, sessionId, spaceId, permissionMode, client, t,
 }: LocalSessionPanelProps) {
   const [open, setOpen] = useState(false);
+  const [layout, setLayout] = useState<PanelLayout>(DEFAULT_PANEL_LAYOUT);
+  const [dragPane, setDragPane] = useState<SidePaneId | null>(null);
+  const splitRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => { setLayout(loadPanelLayout()); }, []);
+  const updateLayout = useCallback((next: PanelLayout) => {
+    setLayout(next);
+    savePanelLayout(next);
+  }, []);
+
+  const onDividerPointerDown = useCallback((event: React.PointerEvent) => {
+    const container = splitRef.current;
+    if (!container) return;
+    event.preventDefault();
+    const rect = container.getBoundingClientRect();
+    const onMove = (move: PointerEvent) => {
+      const percent = clampChatPercent(((move.clientX - rect.left) / rect.width) * 100);
+      setLayout((previous) => ({ ...previous, chatPercent: percent }));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setLayout((previous) => { savePanelLayout(previous); return previous; });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
   const [prompt, setPrompt] = useState('');
   const [workspace, setWorkspace] = useState<string>('');
   const [worktree, setWorktree] = useState(false);
@@ -165,6 +197,19 @@ export function LocalSessionPanel({
             {t('chat.local.close')}
           </button>
         </div>
+        <div className="mt-2 flex flex-wrap gap-1" role="group"
+          aria-label={t('chat.local.panes.label')}>
+          {SIDE_PANE_IDS.map((pane) => (
+            <button key={pane} type="button"
+              aria-pressed={layout.visible.includes(pane)}
+              onClick={() => updateLayout(togglePane(layout, pane))}
+              className={layout.visible.includes(pane)
+                ? 'rounded-md border bg-muted px-2 py-0.5 text-xs'
+                : 'rounded-md border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted'}>
+              {t(`chat.local.panes.${pane}`)}
+            </button>
+          ))}
+        </div>
 
         {workspacePaths.length > 0 && (
           <select value={workspace} onChange={(event) => setWorkspace(event.target.value)}
@@ -203,50 +248,112 @@ export function LocalSessionPanel({
           <div className="mt-2 text-xs text-status-warning">{worktreeError}</div>
         )}
 
-        {state.tools.length > 0 && (
-          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-            {state.tools.map((tool) => (
-              <li key={tool.toolCallId}>
-                <span className="font-mono">{tool.name}</span>
-                {tool.ok === undefined ? ` · ${t('chat.local.tool_running')}`
-                  : tool.ok ? ` · ${t('chat.local.tool_ok')}` : ` · ${t('chat.local.tool_failed')}`}
-                {tool.card && <DiffCard card={tool.card} t={t} />}
-              </li>
+        <div ref={splitRef} className="mt-2 flex items-stretch">
+          <div className="min-w-0 pr-2" style={{ width: `${layout.chatPercent}%` }}>
+            {state.approvals.map((ask) => (
+              <div key={ask.approvalId} className="mt-2 rounded-md border p-2 text-xs">
+                <div>{t('chat.local.approval')} <span className="font-mono">{ask.toolName}</span></div>
+                <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-muted-foreground">
+                  {JSON.stringify(ask.input, null, 2)?.slice(0, 2000)}
+                </pre>
+                <div className="mt-2 flex gap-2">
+                  <button type="button" onClick={() => answer(ask.approvalId, ask.toolName, true)}
+                    className="rounded-md border px-2.5 py-1 hover:bg-muted">
+                    {t('chat.local.approve')}
+                  </button>
+                  <button type="button" onClick={() => answer(ask.approvalId, ask.toolName, false)}
+                    className="rounded-md border px-2.5 py-1 hover:bg-muted">
+                    {t('chat.local.deny')}
+                  </button>
+                </div>
+              </div>
             ))}
-          </ul>
-        )}
-        {state.classifierOutcomes.map((item, index) => (
-          <div key={index} className="mt-1 text-xs text-muted-foreground">
-            {t('chat.local.classifier')} <span className="font-mono">{item.toolName}</span>
-            {' · '}{item.outcome}
+            {state.text && (
+              <div className="mt-2 whitespace-pre-wrap text-sm">{state.text}</div>
+            )}
+            {state.status === 'error' && (
+              <div className="mt-2 text-xs text-status-warning">
+                {state.error ?? t('chat.local.failed')}
+              </div>
+            )}
           </div>
-        ))}
-        {state.approvals.map((ask) => (
-          <div key={ask.approvalId} className="mt-2 rounded-md border p-2 text-xs">
-            <div>{t('chat.local.approval')} <span className="font-mono">{ask.toolName}</span></div>
-            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-muted-foreground">
-              {JSON.stringify(ask.input, null, 2)?.slice(0, 2000)}
-            </pre>
-            <div className="mt-2 flex gap-2">
-              <button type="button" onClick={() => answer(ask.approvalId, ask.toolName, true)}
-                className="rounded-md border px-2.5 py-1 hover:bg-muted">
-                {t('chat.local.approve')}
-              </button>
-              <button type="button" onClick={() => answer(ask.approvalId, ask.toolName, false)}
-                className="rounded-md border px-2.5 py-1 hover:bg-muted">
-                {t('chat.local.deny')}
-              </button>
-            </div>
+          <div role="separator" aria-orientation="vertical"
+            aria-label={t('chat.local.panes.resize')}
+            onPointerDown={onDividerPointerDown}
+            className="w-1.5 shrink-0 cursor-col-resize rounded bg-muted hover:bg-border" />
+          <div className="min-w-0 flex-1 space-y-2 pl-2">
+            {layout.order.filter((pane) => layout.visible.includes(pane)).map((pane) => (
+              <section key={pane} draggable
+                onDragStart={() => setDragPane(pane)}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={() => {
+                  if (dragPane) updateLayout(movePane(layout, dragPane, pane));
+                  setDragPane(null);
+                }}
+                className="rounded-md border p-2">
+                <div className="cursor-grab text-xs font-medium">
+                  {t(`chat.local.panes.${pane}`)}
+                </div>
+                {pane === 'diff' && (
+                  state.tools.some((tool) => tool.card)
+                    ? state.tools.filter((tool) => tool.card).map((tool) => (
+                      <DiffCard key={tool.toolCallId} card={tool.card!} t={t} />
+                    ))
+                    : <div className="mt-1 text-xs text-muted-foreground">{t('chat.local.panes.empty_diff')}</div>
+                )}
+                {pane === 'terminal' && (
+                  state.tools.length > 0 ? (
+                    <ul className="mt-1 space-y-0.5 font-mono text-xs text-muted-foreground">
+                      {state.tools.map((tool) => (
+                        <li key={tool.toolCallId}>
+                          {tool.name} · {tool.ok === undefined ? t('chat.local.tool_running')
+                            : tool.ok ? t('chat.local.tool_ok') : t('chat.local.tool_failed')}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <div className="mt-1 text-xs text-muted-foreground">{t('chat.local.panes.empty_terminal')}</div>
+                )}
+                {pane === 'file' && (
+                  <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                    {workspace && <li className="font-mono">{workspace}</li>}
+                    {state.tools.filter((tool) => tool.path).map((tool) => (
+                      <li key={tool.toolCallId} className="font-mono">{tool.path}</li>
+                    ))}
+                    {!workspace && !state.tools.some((tool) => tool.path) && (
+                      <li>{t('chat.local.panes.empty_file')}</li>
+                    )}
+                  </ul>
+                )}
+                {pane === 'plan' && (
+                  <div className="mt-1 space-y-1 text-xs text-muted-foreground">
+                    <div>{t('chat.local.panes.plan_status')}: {t(`chat.local.panes.status.${state.status}`)}</div>
+                    {state.permissionMode && (
+                      <div>{t('chat.local.panes.plan_permission')}: {state.permissionMode}</div>
+                    )}
+                    {state.worktree && (
+                      <div className="font-mono">{state.worktree.branch}</div>
+                    )}
+                    <ol className="list-decimal space-y-0.5 pl-4">
+                      {state.tools.map((tool) => (
+                        <li key={tool.toolCallId}>
+                          <span className="font-mono">{tool.name}</span>
+                          {tool.ok === undefined ? ` · ${t('chat.local.tool_running')}`
+                            : tool.ok ? ` · ${t('chat.local.tool_ok')}` : ` · ${t('chat.local.tool_failed')}`}
+                        </li>
+                      ))}
+                    </ol>
+                    {state.classifierOutcomes.map((item, index) => (
+                      <div key={index}>
+                        {t('chat.local.classifier')} <span className="font-mono">{item.toolName}</span>
+                        {' · '}{item.outcome}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ))}
           </div>
-        ))}
-        {state.text && (
-          <div className="mt-2 whitespace-pre-wrap text-sm">{state.text}</div>
-        )}
-        {state.status === 'error' && (
-          <div className="mt-2 text-xs text-status-warning">
-            {state.error ?? t('chat.local.failed')}
-          </div>
-        )}
+        </div>
 
         <div className="mt-2 flex gap-2">
           <input value={prompt} onChange={(event) => setPrompt(event.target.value)}
