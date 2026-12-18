@@ -18,6 +18,14 @@ import {
   workspaceBindingAuditData,
 } from './workspace-binding.service';
 
+/** A synced local CLI session whose sync was turned off: invisible. */
+export function isHiddenCliSyncSession(session: {
+  cliSessionId?: string | null;
+  cliSyncEnabled?: boolean;
+}): boolean {
+  return Boolean(session.cliSessionId) && session.cliSyncEnabled !== true;
+}
+
 export interface CreateMessageDto {
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -41,10 +49,22 @@ export class SessionService {
   async getSessions(
     userId: string,
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
+    options: { includeUnsyncedCli?: boolean } = {},
   ) {
     await this.spaceService.assertAccess(userId, spaceId);
     const sessions = await this.prisma.session.findMany({
-      where: { userId, status: 'active', spaceId },
+      // 2.7: CLI sessions stay out of the unified list by default; only
+      // a session whose per-session sync is explicitly on appears, and
+      // turning sync off removes it. The CLI's own explicit Gateway
+      // listing (continue/fork lookup) opts in via includeUnsyncedCli.
+      where: {
+        userId,
+        status: 'active',
+        spaceId,
+        ...(options.includeUnsyncedCli
+          ? {}
+          : { NOT: { channel: 'cli', cliSyncEnabled: false } }),
+      },
       select: {
         id: true,
         title: true,
@@ -60,6 +80,9 @@ export class SessionService {
         bindingBranch: true,
         bindingBranchVerified: true,
         boundAt: true,
+        cliSessionId: true,
+        cliSyncEnabled: true,
+        cliSyncedAt: true,
         ...WORKSPACE_BINDING_INCLUDE,
         updatedAt: true,
         createdAt: true,
@@ -82,6 +105,10 @@ export class SessionService {
       workspaceId: s.workspaceId,
       bindingRepositoryId: s.bindingRepositoryId,
       binding: summarizeWorkspaceBinding(s),
+      // Source + sync state for list annotation; null for non-CLI-sync rows.
+      cliSync: s.cliSessionId
+        ? { enabled: s.cliSyncEnabled, syncedAt: s.cliSyncedAt }
+        : null,
       messageCount: s._count.messages,
       updatedAt: s.updatedAt,
       createdAt: s.createdAt,
@@ -185,7 +212,9 @@ export class SessionService {
       where: { id, userId, ...(spaceId ? { spaceId } : {}) },
       include: WORKSPACE_BINDING_INCLUDE,
     });
-    if (!session) throw new NotFoundException(`Session ${id} not found`);
+    if (!session || isHiddenCliSyncSession(session)) {
+      throw new NotFoundException(`Session ${id} not found`);
+    }
     await this.spaceService.assertAccess(userId, session.spaceId);
     const { workspace, bindingRepository, ...rest } = session;
     // 刷新恢复：binding 归一化（含 stale）+ scene 由最近 escalation
@@ -238,7 +267,9 @@ export class SessionService {
           userId,
           spaceId: source.spaceId,
           title: source.title,
-          channel: 'cli',
+          // Fork inherits the source channel; the copy is a plain Gateway
+          // session (no cliSessionId), never a synced CLI session.
+          channel: source.channel,
           workspaceId: source.workspaceId,
           bindingRepositoryId: source.bindingRepositoryId,
           bindingEnvironment: source.bindingEnvironment,
@@ -410,9 +441,16 @@ export class SessionService {
   private async assertOwnership(sessionId: string, userId: string) {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
-      select: { userId: true, spaceId: true },
+      select: {
+        userId: true,
+        spaceId: true,
+        cliSessionId: true,
+        cliSyncEnabled: true,
+      },
     });
-    if (!session) throw new NotFoundException(`Session ${sessionId} not found`);
+    if (!session || isHiddenCliSyncSession(session)) {
+      throw new NotFoundException(`Session ${sessionId} not found`);
+    }
     if (session.userId !== userId) {
       throw new ForbiddenException(
         `Session ${sessionId} does not belong to current user`,

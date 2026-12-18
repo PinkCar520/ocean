@@ -280,6 +280,14 @@ export class ChatController {
     if (sessionId) {
       if (!dbUserId) throw new UnauthorizedException();
       const session = await this.sessionService.getSessionById(sessionId, dbUserId);
+      // 2.7: a synced CLI session is a read-only mirror of the local
+      // transcript; continuing it here would be overwritten by the next
+      // sync. Fork it to continue in the unified entry instead.
+      if (session.cliSessionId && session.cliSyncEnabled) {
+        throw new BadRequestException(
+          'Synced CLI sessions are read-only; fork the session to continue it here',
+        );
+      }
       resolvedSpaceId = session.spaceId;
       sessionBinding = session.binding ?? null;
       if (finalSkillIds && finalSkillIds.length > 0) {

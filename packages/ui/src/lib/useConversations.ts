@@ -23,6 +23,8 @@ export interface ConversationSummary {
   createdAt: string;
   pinned?: boolean;
   projectId?: string | null;
+  /** Synced local CLI session state; null/absent for other sources. */
+  cliSync?: { enabled: boolean; syncedAt?: string | null } | null;
 }
 
 interface UseConversationsArgs {

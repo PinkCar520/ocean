@@ -457,6 +457,15 @@ model Session {
   bindingBranchVerified Boolean @default(false) // local 由 host 上报；cloud 绑定时按默认分支计算
   boundAt DateTime?
 
+  // CLI 会话同步（2.7）：本地 CLI 会话默认不上报、对外不可见；用户对单个
+  // 会话显式开启同步后才以 channel='cli' + cliSessionId 落到这里并进入
+  // 统一列表。关同步置 cliSyncEnabled=false 并删除已同步消息副本，行
+  // 保留为不可见墓碑（列表/详情/消息一律过滤），再次开启全量重传。
+  // cliSessionId 为空的是 Gateway 内执行的 CLI 会话，不受同步可见性约束。
+  cliSessionId String?
+  cliSyncEnabled Boolean @default(false)
+  cliSyncedAt DateTime?
+
   favorited Boolean @default(false)
   pinned    Boolean @default(false)
   projectId String?
@@ -472,6 +481,7 @@ model Session {
   updatedAt DateTime  @updatedAt
 
   @@index([spaceId])
+  @@unique([userId, cliSessionId])
   @@index([workspaceId])
   @@index([bindingRepositoryId])
   @@index([projectId])

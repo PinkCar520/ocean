@@ -440,3 +440,54 @@ describe('SessionService conversation metadata', () => {
     expect(prisma.session.update).not.toHaveBeenCalled();
   });
 });
+
+describe('SessionService CLI sync visibility (2.7)', () => {
+  it('excludes sync-off CLI sessions from the unified list and annotates synced rows', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findMany.mockResolvedValue([
+      {
+        id: 'gw-1', title: 'CLI work', channel: 'cli', status: 'active',
+        activeSkillId: null, pinned: false, projectId: null, spaceId: 'work',
+        workspaceId: null, bindingRepositoryId: null, bindingEnvironment: null,
+        bindingBranch: null, bindingBranchVerified: false, boundAt: null,
+        workspace: null, bindingRepository: null,
+        cliSessionId: 'cli-1', cliSyncEnabled: true,
+        cliSyncedAt: new Date('2026-12-19T00:00:00Z'),
+        updatedAt: new Date(), createdAt: new Date(),
+        _count: { messages: 3 },
+      },
+    ]);
+    const rows = await service.getSessions('user-1', 'work');
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          NOT: { channel: 'cli', cliSyncEnabled: false },
+        }),
+      }),
+    );
+    expect(rows[0]).toMatchObject({
+      channel: 'cli',
+      cliSync: { enabled: true },
+      messageCount: 3,
+    });
+  });
+
+  it('treats a sync-off CLI session as not found by id and for messages', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue({
+      id: 'gw-1', userId: 'user-1', spaceId: 'work',
+      cliSessionId: 'cli-1', cliSyncEnabled: false,
+      workspace: null, bindingRepository: null,
+    });
+    await expect(service.getSessionById('gw-1', 'user-1')).rejects.toThrow(
+      'not found',
+    );
+    prisma.session.findUnique.mockResolvedValue({
+      userId: 'user-1', spaceId: 'work',
+      cliSessionId: 'cli-1', cliSyncEnabled: false,
+    });
+    await expect(service.getMessages('gw-1', 'user-1')).rejects.toThrow(
+      'not found',
+    );
+  });
+});

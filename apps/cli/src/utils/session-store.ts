@@ -114,6 +114,19 @@ export interface StoredSession {
   /** Provider-reported context size for the saved transcript. */
   usage?: TokenUsageSnapshot;
   worktree?: { path: string; branch: string; runId?: string; createdBy?: 'EnterWorktree'; originalHead?: string };
+  /**
+   * CLI session sync opt-in (2.7). Absent means off: the session is never
+   * reported to the Gateway and stays invisible in the unified list.
+   * Only an explicit per-session enable (`/sync on` or
+   * `ocean sessions sync on <id>`) sets enabled=true; disabling removes
+   * Gateway visibility and deletes the synced copy there.
+   */
+  sync?: {
+    enabled: boolean;
+    spaceId?: string;
+    gatewaySessionId?: string;
+    lastSyncedAt?: string;
+  };
   gitBranch?: string;
   tag?: string;
 }
@@ -410,6 +423,7 @@ export class SessionStore {
       createdAt: now,
       updatedAt: now,
       messages: original.messages,
+      // Sync opt-in is per session identity: a fork starts unsynced.
       compaction: original.compaction,
       usage: original.usage,
       gitBranch: original.gitBranch,
@@ -697,6 +711,17 @@ export class SessionStore {
     await this.write(session);
   }
 
+  async saveSyncState(id: string, workspace: string, sync: StoredSession['sync']): Promise<StoredSession> {
+    const session = await this.load(id, workspace);
+    if (session.subagent) throw new Error('Child sessions cannot be synced.');
+    session.sync = sync;
+    // An untouched draft stays in memory; its sync choice rides along and
+    // persists with the first saved turn.
+    if (session.messages.length === 0 && this.drafts.has(id)) return session;
+    await this.write(session);
+    return session;
+  }
+
   async saveWorktree(id: string, workspace: string, worktree: StoredSession['worktree']): Promise<void> {
     const session = await this.load(id, workspace);
     session.worktree = worktree;
@@ -807,6 +832,13 @@ export class SessionStore {
     if (session.planGeneration !== undefined && (typeof session.planGeneration !== 'string' ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(session.planGeneration)))
       throw new Error('Invalid plan file generation.');
+    if (session.sync !== undefined && (!session.sync || typeof session.sync !== 'object'
+      || typeof session.sync.enabled !== 'boolean'
+      || (session.sync.spaceId !== undefined && (typeof session.sync.spaceId !== 'string' || !session.sync.spaceId || session.sync.spaceId.length > 128))
+      || (session.sync.gatewaySessionId !== undefined && typeof session.sync.gatewaySessionId !== 'string')
+      || (session.sync.lastSyncedAt !== undefined && typeof session.sync.lastSyncedAt !== 'string'))) {
+      throw new Error('Invalid session sync state.');
+    }
     if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
       throw new Error('Invalid session task plan.');
     }

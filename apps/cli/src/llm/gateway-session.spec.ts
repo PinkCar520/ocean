@@ -25,7 +25,7 @@ describe('gatewayPrintSession workspace binding', () => {
   });
 
   it('reuses the latest CLI session matched by workspaceId', async () => {
-    mockFetch(() => ({
+    const fetchMock = mockFetch(() => ({
       data: [
         { id: 's-other', channel: 'cli', workspaceId: 'ws-2' },
         { id: 's-web', channel: 'web', workspaceId: 'ws-1' },
@@ -35,6 +35,9 @@ describe('gatewayPrintSession workspace binding', () => {
     await expect(
       gatewayPrintSession({ ...base, continueSession: true, workspaceId: 'ws-1' }),
     ).resolves.toBe('s-match');
+    // Unsynced CLI sessions are hidden from the unified list; the CLI
+    // lookup explicitly opts in.
+    expect(String(fetchMock.mock.calls[0][0])).toContain('includeCli=1');
   });
 
   it('matches unbound CLI sessions only when no workspace is requested', async () => {

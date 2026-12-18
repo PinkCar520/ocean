@@ -16,12 +16,14 @@ import {
 } from '@nestjs/common';
 import { SessionService } from './session.service';
 import { WorkspaceBindingService } from './workspace-binding.service';
+import { CliSyncService } from './cli-sync.service';
 
 @Controller('api/sessions')
 export class SessionController {
   constructor(
     private readonly sessionService: SessionService,
     private readonly workspaceBindingService: WorkspaceBindingService,
+    private readonly cliSyncService: CliSyncService,
   ) {}
 
   /**
@@ -30,9 +32,15 @@ export class SessionController {
    * 前端侧边栏列表使用
    */
   @Get()
-  async getSessions(@Req() req: any, @Query('spaceId') spaceId?: string) {
+  async getSessions(
+    @Req() req: any,
+    @Query('spaceId') spaceId?: string,
+    @Query('includeCli') includeCli?: string,
+  ) {
     const userId = req.user?.dbId;
-    const sessions = await this.sessionService.getSessions(userId, spaceId);
+    const sessions = await this.sessionService.getSessions(userId, spaceId, {
+      includeUnsyncedCli: includeCli === '1',
+    });
     return { success: true, data: sessions };
   }
 
@@ -54,6 +62,43 @@ export class SessionController {
       body.bindingBranch ?? body.branch,
     );
     return { success: true, data: session };
+  }
+
+  /**
+   * PUT /api/sessions/cli-sync
+   * CLI 会话同步上报（2.7）：仅当用户对该本地会话显式开启同步时 CLI
+   * 才调用；白名单快照（消息文本 + 工具名/成败），凭据形状文本在
+   * 入库前脱敏。开启后会话进入统一列表（只读）。
+   */
+  @Put('cli-sync')
+  async syncCliSession(@Body() body: unknown, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const data = await this.cliSyncService.syncSession(
+      userId,
+      CliSyncService.parseSnapshot(body),
+    );
+    return { success: true, data };
+  }
+
+  /**
+   * DELETE /api/sessions/cli-sync/:cliSessionId
+   * 关闭同步（幂等）：移除统一列表可见性并删除已同步消息副本；
+   * 本地记录不受影响，再次开启全量重传。
+   */
+  @Delete('cli-sync/:cliSessionId')
+  @HttpCode(HttpStatus.OK)
+  async disableCliSync(
+    @Param('cliSessionId') cliSessionId: string,
+    @Req() req: any,
+  ) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const data = await this.cliSyncService.disableSync(
+      userId,
+      CliSyncService.parseCliSessionId(cliSessionId),
+    );
+    return { success: true, data };
   }
 
   @Post(':id/fork')
