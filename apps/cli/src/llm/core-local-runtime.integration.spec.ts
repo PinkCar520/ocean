@@ -14,7 +14,7 @@ const prompts = vi.hoisted(() => [] as string[]);
 vi.mock('./core-model-adapter.js', () => ({
   createAiSdkModelPort: (options: { systemPrompt: string }) => { prompts.push(options.systemPrompt); return { next }; },
 }));
-import { runOceanCoreLocal } from './core-local-runtime.js';
+import { runOceanCoreEphemeral, runOceanCoreLocal } from './core-local-runtime.js';
 import { createSkillActivationTool } from '../tools/skill-tool.js';
 import { buildCatalogXml } from '../skills/loader.js';
 import { parseSkillPaths, matchesSkillPaths } from '@ocean/core';
@@ -720,4 +720,37 @@ it('reports a policy-denied model proposal as an exact durable no-effect receipt
   vi.spyOn(fresh,'loadPersisted').mockResolvedValue(tampered);
   expect(await recovery.verifyTranscript(session.id,history)).toBe(false);
   expect(await recovery.verifyToolJournal(session.id,result.snapshot.runId,history,false)).toBe(false);
+});
+
+it('settles policy and approval denials as tool results in ephemeral runs instead of crashing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-ephemeral-denial-')); roots.push(root);
+  const denied = vi.fn(async () => ({ data: 'must not execute' }));
+  const refused = vi.fn(async () => ({ data: 'must not execute either' }));
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [
+    { id: 'policy-denied', name: 'denied_tool', input: { target: 'restricted' } },
+  ] }).mockImplementationOnce(async messages => {
+    expect(JSON.stringify(messages)).toContain(POLICY_TOOL_DENIAL_MESSAGE);
+    return { kind: 'tools', calls: [{ id: 'approval-refused', name: 'ask_tool', input: {} }] };
+  }).mockImplementationOnce(async messages => {
+    expect(JSON.stringify(messages)).toContain('Permission denied by host.');
+    return { kind: 'complete', text: 'continued after denials' };
+  });
+  const result = await runOceanCoreEphemeral({
+    sessionId: 'ephemeral-denial', workspace: root, prompt: 'Try the restricted thing',
+    model: {} as any, systemPrompt: 'fixture', reportPolicyDenials: true,
+    tools: {
+      denied_tool: { inputSchema: z.object({ target: z.string() }), execute: denied },
+      ask_tool: { inputSchema: z.object({}), execute: refused },
+    },
+    authorization: {
+      evaluate: async context => context.toolName === 'denied_tool' ? 'deny' as const : 'ask' as const,
+      approve: async () => false,
+    },
+    completion: { verify: async () => ['host validated'] },
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(result.text).toContain('continued after denials');
+  expect(denied).not.toHaveBeenCalled();
+  expect(refused).not.toHaveBeenCalled();
+  expect(next).toHaveBeenCalledTimes(3);
 });

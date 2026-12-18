@@ -119,6 +119,9 @@ export class ToolRuntime {
       }
       const update = verdict && typeof verdict === 'object' && verdict.kind === 'permission_update_allow' ? verdict : undefined;
       if (verdict !== true && !update) {
+        // Hosts that settle denials as tool results get the same graceful
+        // path for an approval refusal as for a policy refusal.
+        if (this.reportPolicyDenials) throw new ExplicitToolDenial();
         await this.rejected(runId, invocationId, descriptor.name, 'approval');
         throw new Error('Tool invocation approval required');
       }
