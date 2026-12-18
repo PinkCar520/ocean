@@ -2,12 +2,12 @@ import { mkdtemp,mkdir,rm,writeFile,symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { it,expect } from 'vitest';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import { createInteractivePlanModeTools } from './planMode.js';
 import { PlanFile } from '../utils/permissions/planFile.js';
 import { bindPlanFileTools } from './planFileTools.js';
-import { createFileReadTool,createFileWriteTool,createFileEditTool } from './core-tools.js';
+import { createFileReadTool,createFileWriteTool,createFileEditTool } from '@ocean/local-tools/tools/core-tools.js';
 import { acquireProcessLock } from '../utils/file-system.js';
 import { permissionOptions } from '../ui/permissions/ApprovalPrompt.js';
 

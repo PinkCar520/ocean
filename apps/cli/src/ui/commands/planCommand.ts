@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { PlanFile } from '../../utils/permissions/planFile.js';
-import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 type Editor = (file: string) => Promise<void>;
 

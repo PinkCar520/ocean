@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import { LocalTool, LocalToolResponse } from '../base.js';
 import { SecurityEngine } from '../../utils/security.js';
 import { Checkpoints } from '../../utils/checkpoints.js';
-import type { ToolContext } from '../../types.js';
+import type { ToolContext } from '../../host.js';
 
 interface FileEditParams {
   path: string;

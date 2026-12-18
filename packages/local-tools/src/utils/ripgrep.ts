@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { recordDiagnosticEvent } from '../observability/debugLog.js'
+import { recordDiagnosticEvent } from '../host.js'
 
 type RipgrepConfig = { mode: 'builtin'; command: string; args: string[]; argv0?: string }
 function memoize<A extends unknown[], R>(fn: (...args: A) => R, key?: (...args: A) => unknown): (...args: A) => R {

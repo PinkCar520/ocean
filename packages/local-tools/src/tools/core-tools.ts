@@ -1,4 +1,4 @@
-import { debugCaptureToken, recordShellSettlement } from '../observability/debugLog.js';
+import { debugCaptureToken, recordShellSettlement } from '../host.js';
 import { hardenedBashCommand } from './bash-approval.js';
 import { beginGitObservation } from './gitOperationTracking.js';
 import { getBashTimeouts } from '../utils/timeouts.js';
@@ -6,7 +6,7 @@ import { Checkpoints } from '../utils/checkpoints.js';
 // Core tool implementations
 
 import { z } from 'zod';
-import type { ToolContext, ToolResult } from '../types.js';
+import type { ToolContext, ToolResult } from '../host.js';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { exec } from 'node:child_process';

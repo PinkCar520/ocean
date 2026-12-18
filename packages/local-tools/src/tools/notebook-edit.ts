@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { ToolContext, ToolResult } from '../types.js';
+import type { ToolContext, ToolResult } from '../host.js';
 import { Checkpoints } from '../utils/checkpoints.js';
 import { notebookDigest, NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { SecurityEngine } from '../utils/security.js';

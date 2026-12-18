@@ -1,27 +1,28 @@
-import { executeTool } from './base.js';
-import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
+import '../observability/registerLocalToolDiagnostics.js';
+import { executeTool } from '@ocean/local-tools/tools/base.js';
+import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from '@ocean/local-tools/tools/bash-approval.js';
 import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, referenceFiniteReadOperands, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
-import { SecurityEngine } from '../utils/security.js';
+import { SecurityEngine } from '@ocean/local-tools/utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
 import { lstat, realpath } from 'node:fs/promises';
-import { executeManagedDirectorySearch, type ManagedDirectorySearch } from './bashSearchTraversal.js';
-import { GitTool, buildGitArgs, type GitParams } from './local/git.js';
+import { executeManagedDirectorySearch, type ManagedDirectorySearch } from '@ocean/local-tools/tools/bashSearchTraversal.js';
+import { GitTool, buildGitArgs, type GitParams } from '@ocean/local-tools/tools/local/git.js';
 import * as path from 'node:path';
-import { createCheckpointTool } from './checkpoint.js';
+import { createCheckpointTool } from '@ocean/local-tools/tools/checkpoint.js';
 import { jsonSchema } from 'ai';
 import { z } from 'zod';
 import { McpClientManager, type McpServerEntry } from '../mcp/client.js';
-import { createBashTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from './core-tools.js';
-import { createFileReadTool, createNotebookReadTool } from './FileReadTool/FileReadTool.js';
-import { createGrepTool } from './GrepTool/GrepTool.js';
-import { createGlobTool } from './GlobTool/GlobTool.js';
+import { createBashTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from '@ocean/local-tools/tools/core-tools.js';
+import { createFileReadTool, createNotebookReadTool } from '@ocean/local-tools/tools/FileReadTool/FileReadTool.js';
+import { createGrepTool } from '@ocean/local-tools/tools/GrepTool/GrepTool.js';
+import { createGlobTool } from '@ocean/local-tools/tools/GlobTool/GlobTool.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
-import { createGitAgentTool, gitPullCommand } from './local/git-agent.js';
-import { createWorktreeTools, worktreeCreationParams, worktreeRemovalParams } from './local/worktree.js';
+import { createGitAgentTool, gitPullCommand } from '@ocean/local-tools/tools/local/git-agent.js';
+import { createWorktreeTools, worktreeCreationParams, worktreeRemovalParams } from '@ocean/local-tools/tools/local/worktree.js';
 
 /** Apply explicit Bash restrictions to the structured Git command too.
  * A Bash Allow never authorizes a structured Git mutation. */
@@ -43,12 +44,12 @@ function structuredGitRestriction(input: GitParams | { action: 'pull' }, policy:
   return (decision.source === 'rule' || decision.source === 'deny-rule') && decision.action !== 'allow' ? decision.action : undefined;
 }
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
-import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
-import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
-import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
-import { createReadFileStateScope } from '../utils/fileStateScope.js';
-import { createNotebookEditTool } from './notebook-edit.js';
+import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from '@ocean/local-tools/tools/powershell.js';
+import { PermissionPolicy, defaultSessionPermissionGrants } from '@ocean/local-tools/utils/permission-policy.js';
+import { shouldUseSandbox } from '@ocean/local-tools/utils/sandbox/shouldUseSandbox.js';
+import { NotebookSnapshots } from '@ocean/local-tools/utils/notebook-snapshots.js';
+import { createReadFileStateScope } from '@ocean/local-tools/utils/fileStateScope.js';
+import { createNotebookEditTool } from '@ocean/local-tools/tools/notebook-edit.js';
 import { createLspTool } from './lsp.js';
 import { createMemoryTool } from './memory.js';
 import { createWebTools } from './web.js';

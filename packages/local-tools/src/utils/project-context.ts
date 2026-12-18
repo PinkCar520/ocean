@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { atomicWriteFile } from './file-system.js';
+import { atomicWriteFile } from '@ocean/core/file-system';
 import { checkEditableInternalPath, checkReadableInternalPath, type InternalPathResource } from '@ocean/core';
 
 const MAX_FILE_BYTES = 64 * 1024;

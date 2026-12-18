@@ -36,6 +36,24 @@
       ]
     },
     {
+      "name": "@ocean/local-tools",
+      "checks": [
+        [
+          "build"
+        ],
+        [
+          "typecheck"
+        ],
+        [
+          "test"
+        ]
+      ],
+      "external": [],
+      "gaps": [
+        "Tool behavior coverage lives in the CLI tools test suite, which exercises this package through the CLI host"
+      ]
+    },
+    {
       "name": "@ocean/tools-gitlab",
       "checks": [
         [

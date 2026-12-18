@@ -28,9 +28,9 @@ import {
   type ClassifierAuditRecord,
   type ClassifyFn,
 } from '@ocean/core/auto-classifier';
-import { recordDiagnosticEvent } from '../observability/debugLog.js';
+import { recordDiagnosticEvent } from '../host.js';
 import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from '@ocean/core';
-import { atomicWriteFile, withProcessFileLock } from './file-system.js';
+import { atomicWriteFile, withProcessFileLock } from '@ocean/core/file-system';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { permissionRuleValueFromString, permissionRuleValueToString, planningTransitionBlock } from '@ocean/core';

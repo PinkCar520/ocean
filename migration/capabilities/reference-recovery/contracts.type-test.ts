@@ -1,6 +1,6 @@
 import type { DeepImmutable, Permutations } from '../../../apps/cli/src/types/utils.js';
 import type { QuerySource } from '../../../apps/cli/src/constants/querySource.js';
-import type { NotebookCell, NotebookContent, NotebookCellSource } from '../../../apps/cli/src/types/notebook.js';
+import type { NotebookCell, NotebookContent, NotebookCellSource } from '../../../packages/local-tools/src/types/notebook.js';
 
 declare const state: DeepImmutable<{
   nested: { values: string[] };

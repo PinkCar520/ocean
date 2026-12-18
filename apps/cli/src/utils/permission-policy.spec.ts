@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PermissionPolicy } from './permission-policy.js';
-import { readProjectMemory, updateProjectMemory } from './project-context.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
+import { readProjectMemory, updateProjectMemory } from '@ocean/local-tools/utils/project-context.js';
 import { SessionPermissionGrants, skillCommandRulesMatch, checkEditableInternalPath, checkReadableInternalPath } from '@ocean/core';
 
 describe('CLI permission policy', () => {

@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyApprovalGate } from '../llm/chat.js';
 import { toAgentToolSet } from './index.js';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 describe('NotebookEdit', () => {
   let root = '';

@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { cliColors } from '../design/tokens.js';
 import type { ApprovalRequest } from '../../approval/types.js';
-import { gitPullCommand } from '../../tools/local/git-agent.js';
+import { gitPullCommand } from '@ocean/local-tools/tools/local/git-agent.js';
 import { sanitizeTerminalText as safe, toolTitle } from '../conversation/ToolCallDisplay.js';
 
 /** Reference PermissionDialog: a top-only permission-colored rule,

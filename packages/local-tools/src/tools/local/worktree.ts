@@ -6,9 +6,23 @@ import * as path from 'node:path';
 import { z } from 'zod';
 import { GitTool, type GitParams } from './git.js';
 import { gitReadArgs } from './gitReadArgs.js';
-import type { PlanStorage } from '../task-plan.js';
-import type { ToolContext } from '../../types.js';
-import { withProcessFileLock } from '../../utils/file-system.js';
+import type { ToolContext } from '../../host.js';
+
+/** Session worktree binding persisted by the host; shape mirrors the host session store. */
+export interface WorktreeBinding {
+  path: string;
+  branch: string;
+  runId?: string;
+  createdBy?: 'EnterWorktree';
+  originalHead?: string;
+}
+
+/** Host session storage surface the worktree tools need; hosts adapt their own store. */
+export interface WorktreeStorage {
+  load(id: string, workspace: string): Promise<{ worktree?: WorktreeBinding }>;
+  saveWorktree?(id: string, workspace: string, worktree: WorktreeBinding | undefined): Promise<void>;
+}
+import { withProcessFileLock } from '@ocean/core/file-system';
 
 // Reference: EnterWorktreeTool and ExitWorktreeTool. Keep the existing
 // Ocean managed-directory grammar until all host consumers support nested slugs.
@@ -18,7 +32,7 @@ const exitSchema = z.object({ action: z.enum(['keep', 'remove']) }).strict();
 const execGit = promisify(execFile);
 
 // Only a session-created, canonically named worktree may be removed.
-export function worktreeRemovalParams(binding: NonNullable<Awaited<ReturnType<PlanStorage['load']>>['worktree']>, workspace: string): GitParams | undefined {
+export function worktreeRemovalParams(binding: WorktreeBinding, workspace: string): GitParams | undefined {
   if (binding.createdBy !== 'EnterWorktree' || !binding.originalHead) return undefined;
   const name = path.basename(binding.path);
   if (!nameSchema.safeParse(name).success || binding.path !== path.join(workspace, '.ocean', 'worktrees', name) || binding.branch !== 'refs/heads/worktree-' + name) return undefined;
@@ -48,7 +62,7 @@ async function withLifecycleLock<T>(workspace: string, action: (root: string) =>
   return withProcessFileLock(path.join(dir, '.lifecycle'), () => action(root), { timeoutMs: 500 });
 }
 
-export function createWorktreeTools(workspace: string, storage: PlanStorage) {
+export function createWorktreeTools(workspace: string, storage: WorktreeStorage) {
   const save = storage.saveWorktree;
   if (!save) throw new Error('Worktree tools require persistent session storage');
   const enter = {

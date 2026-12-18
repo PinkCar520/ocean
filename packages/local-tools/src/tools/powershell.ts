@@ -1,10 +1,10 @@
-import { debugCaptureToken, recordShellSettlement } from '../observability/debugLog.js';
+import { debugCaptureToken, recordShellSettlement } from '../host.js';
 import { execFile } from 'node:child_process';
 import { observeShellProgress } from './shellProgress.js';
 import { beginGitObservation } from './gitOperationTracking.js';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import type { ToolContext, ToolResult } from '../types.js';
+import type { ToolContext, ToolResult } from '../host.js';
 import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { shellQuote, wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';

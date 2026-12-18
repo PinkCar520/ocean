@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { detectGitOperation, classifyGitOperation } from './gitOperationTracking.js';
+import { detectGitOperation, classifyGitOperation } from '@ocean/local-tools/tools/gitOperationTracking.js';
 
 it('detects reference Git and PR receipts without exposing arbitrary output fields', () => {
   expect(detectGitOperation('git commit -m "fix issue"', '[main abc1234] fix issue', 'bash')).toEqual({ operation: 'commit', commitSha: 'abc1234', evidence: 'command_output' });

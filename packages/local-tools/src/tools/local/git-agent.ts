@@ -9,7 +9,7 @@ import { gitReadArgs } from './gitReadArgs.js';
 import { createBashTool } from '../core-tools.js';
 
 export const gitPullCommand = 'git pull --ff-only --no-rebase --no-autostash --no-prune --no-recurse-submodules';
-import type { ToolContext } from '../../types.js';
+import type { ToolContext } from '../../host.js';
 
 const READ_ONLY_ACTIONS = new Set([
   'status',

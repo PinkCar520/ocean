@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parsePDFPageRange } from './pdfUtils.js';
-import { readPDFPagesForHost } from './pdf.js';
+import { parsePDFPageRange } from '@ocean/local-tools/utils/pdfUtils.js';
+import { readPDFPagesForHost } from '@ocean/local-tools/utils/pdf.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';

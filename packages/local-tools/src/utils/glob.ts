@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, sep, relative, resolve } from 'nod
 import * as fs from 'node:fs/promises'
 import { ripGrep } from './ripgrep.js'
 import { nativeSearchExclusions } from './authorizedSearch.js'
-import type { ToolContext } from '../types.js'
+import type { ToolContext } from '../host.js'
 import { SecurityEngine } from './security.js'
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getImageCreator, getImageProcessor } from '../tools/FileReadTool/imageProcessor.js';
-import { resizeImageForHost, createImageMetadataText } from './imageResizer.js';
+import { getImageCreator, getImageProcessor } from '@ocean/local-tools/tools/FileReadTool/imageProcessor.js';
+import { resizeImageForHost, createImageMetadataText } from '@ocean/local-tools/utils/imageResizer.js';
 
 describe('reference image resizing', () => {
   it('resizes wide images and retains original coordinate metadata', async () => {

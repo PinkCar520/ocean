@@ -21,7 +21,7 @@ export abstract class LocalTool<P = any, R = any> {
   abstract execute(params: P): Promise<LocalToolResponse<R>>;
 }
 
-import type { ToolContext } from '../types.js';
+import type { ToolContext } from '../host.js';
 
 export interface ToolExecutionContext extends ToolContext {
   workspaceRoot: string;

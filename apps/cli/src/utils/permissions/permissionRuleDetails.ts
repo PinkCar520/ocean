@@ -1,4 +1,4 @@
-import type { PanelRule } from '../permission-policy.js';
+import type { PanelRule } from '@ocean/local-tools/utils/permission-policy.js';
 import { permissionRuleValueFromString } from '@ocean/core';
 
 /** Display-only interpretation of Ocean's existing persisted Tool(specifier) grammar. */

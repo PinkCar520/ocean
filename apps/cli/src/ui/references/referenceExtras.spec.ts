@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, rankExtraReferences, unifiedReferenceSuggestions, projectMcpResourceContents } from './referenceExtras.js';
 import { attachReferences, allowedReferenceTool, referenceSummaries } from './contextReferences.js';
-import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 it('uses agent metadata from the live catalog without reading it as a file or granting execution', async () => {
   const agents = [{name:'reviewer',description:'Review changes'}];

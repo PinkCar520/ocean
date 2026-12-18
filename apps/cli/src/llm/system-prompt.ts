@@ -1,8 +1,8 @@
 import { taskAnalysisInstructions } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { buildCatalogXml } from '../skills/loader.js';
-import { loadProjectContext } from '../utils/project-context.js';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { loadProjectContext } from '@ocean/local-tools/utils/project-context.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 /**
  * Ocean's effective prompt is composed from independent, testable sections.

@@ -1,4 +1,4 @@
-import { LocalTool, LocalToolResponse } from '../base.js';
+import { LocalTool, LocalToolResponse } from '@ocean/local-tools/tools/base.js';
 import { TaskManager, Task } from '../../utils/task-manager.js';
 
 interface PlanParams {

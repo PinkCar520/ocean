@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cacheKeys, cloneFileStateCache, createFileStateCacheWithSizeLimit, mergeFileStateCaches } from './fileStateCache.js';
+import { cacheKeys, cloneFileStateCache, createFileStateCacheWithSizeLimit, mergeFileStateCaches } from '@ocean/local-tools/utils/fileStateCache.js';
 import { join } from 'node:path';
 const state = (content: string, timestamp = 1) => ({ content, timestamp, offset: undefined, limit: undefined });
 describe('reference FileStateCache', () => {

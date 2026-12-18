@@ -1,5 +1,5 @@
 import { splitLiteralBash } from '@ocean/core';
-import { recordGitOperation, debugCaptureToken } from '../observability/debugLog.js';
+import { recordGitOperation, debugCaptureToken } from '../host.js';
 
 // Adapted from reference tools/shared/gitOperationTracking.ts.
 // These are observed command receipts, not independent proof of remote state.

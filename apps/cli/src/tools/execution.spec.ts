@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { z } from 'zod';
-import { executeTool } from './base.js';
+import { executeTool } from '@ocean/local-tools/tools/base.js';
 
 const context = { cwd: process.cwd(), userId: 'u', sessionId: 's', toolCallId: 'call' };
 it('validates before execution and supplies canonical context', async () => {

@@ -1,6 +1,6 @@
 import { asSchema } from 'ai';
 import { InvalidToolInput, type RuntimeHost, type ToolDescriptor, type ToolInvocation } from '@ocean/core';
-import type { ToolContext } from '../types.js';
+import type { ToolContext } from '../host.js';
 
 /** Adapt existing CLI AI SDK tool definitions without moving local effects to Gateway. */
 export function createCliToolHost(tools: Record<string, any>, manualInvocation?: (invocation: ToolInvocation) => boolean,

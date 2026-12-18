@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Checkpoints } from '../utils/checkpoints.js';
 import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
-import type { ToolContext } from '../types.js';
+import type { ToolContext } from '../host.js';
 export function createCheckpointTool() {
   return {
     description: 'List tracked file checkpoints, inspect before/current content, or safely roll back a checkpoint. Shell and remote effects are not tracked.',

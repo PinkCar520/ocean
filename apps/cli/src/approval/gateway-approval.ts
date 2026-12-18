@@ -1,4 +1,4 @@
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import chalk from 'chalk';
 import { skillApprovalPolicyVersion, skillPermissionContextDigest, type SkillActivationApproval } from '@ocean/core';
 import type { ApprovalDecision } from './types.js';

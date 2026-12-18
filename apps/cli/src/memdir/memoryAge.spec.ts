@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { memoryAge, memoryAgeDays, memoryFreshnessText, memoryFreshnessNote } from './memoryAge.js';
+import { memoryAge, memoryAgeDays, memoryFreshnessText, memoryFreshnessNote } from '@ocean/local-tools/memdir/memoryAge.js';
 describe('reference memory freshness', () => {
   it('uses elapsed days, clamps future timestamps and warns only after yesterday', () => {
     vi.useFakeTimers();

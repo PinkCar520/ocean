@@ -4,7 +4,7 @@ import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { SimpleSpanProcessor, InMemorySpanExporter } from '@opentelemetry/sdk-trace-base';
 import { McpClientManager, normalizeMcpConfig } from './client.js';
 import { toAgentToolSet } from '../tools/index.js';
-import { createCliToolHost } from '../tools/core-tool-adapter.js';
+import { createCliToolHost } from '@ocean/local-tools/tools/core-tool-adapter.js';
 
 describe('CLI MCP manager', () => {
   it('accepts both MCP config layouts and defaults servers to untrusted', () => {

@@ -5,7 +5,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import ignore from 'ignore'
-import type { ToolContext } from '../types.js'
+import type { ToolContext } from '../host.js'
 import { SecurityEngine } from './security.js'
 import { ripGrep } from './ripgrep.js'
 

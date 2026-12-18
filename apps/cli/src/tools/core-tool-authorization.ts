@@ -1,7 +1,7 @@
-import { bashPermissionDecision } from './bash-approval.js';
+import { bashPermissionDecision } from '@ocean/local-tools/tools/bash-approval.js';
 import { debugCaptureToken, recordPermissionDenial, type PermissionDenialStage } from '../observability/debugLog.js';
 import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
-import type { PermissionPolicy } from '../utils/permission-policy.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import type { DenialEvent } from '../utils/permissions/recentDenials.js';
 import type { ClassifyFn } from '@ocean/core/auto-classifier';
 

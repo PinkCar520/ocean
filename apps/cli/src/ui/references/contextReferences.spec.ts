@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { activeReference, attachReferences, completeReference, completeReferenceAt, parseReferences, rankReferences, allowedReferenceTool, parseReferenceRange, referencePromptForHistory, attachMcpPrompt } from './contextReferences.js';
-import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 it('parses multiple quoted references, ignores email and ranks relative paths', () => {
   expect(parseReferences('mail a@b.com read @src/a.ts @"space dir/a.txt" @src/ @src/a.ts')).toEqual(['src/a.ts','space dir/a.txt','src/']);

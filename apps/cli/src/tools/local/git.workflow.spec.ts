@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
-import { GitTool } from './git.js';
+import { GitTool } from '@ocean/local-tools/tools/local/git.js';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 async function repository() {
   const root = await mkdtemp(join(tmpdir(), 'ocean-git-'));
@@ -27,8 +27,8 @@ describe('safe Git workflow', () => {
 });
 
 import { createHash } from 'node:crypto';
-import { Checkpoints } from '../../utils/checkpoints.js';
-import { createGitAgentTool } from './git-agent.js';
+import { Checkpoints } from '@ocean/local-tools/utils/checkpoints.js';
+import { createGitAgentTool } from '@ocean/local-tools/tools/local/git-agent.js';
 import { SessionStore } from '../../utils/session-store.js';
 import { toAgentToolSet } from '../index.js';
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -114,7 +114,7 @@ it('pulls only after a fresh upstream and HEAD check and fast-forwards without s
     git(upstream, 'add', '-A');
     git(upstream, 'commit', '--allow-empty', '-m', 'fast forward');
     await writeFile(join(consumer, 'user.ts'), 'preserve my edit');
-    const { createGitAgentTool } = await import('./git-agent.js');
+    const { createGitAgentTool } = await import('@ocean/local-tools/tools/local/git-agent.js');
     const tool = createGitAgentTool(consumer);
     const context = { cwd: consumer } as Parameters<typeof tool.execute>[1];
     const input = { action: 'pull', branch, expectedHead: sha, expectedUpstream: tracking };

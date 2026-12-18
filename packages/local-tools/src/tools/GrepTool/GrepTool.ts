@@ -5,7 +5,7 @@
 import { z } from 'zod/v4'
 import * as fs from 'node:fs/promises'
 import * as nodePath from 'node:path'
-import type { ToolContext, ToolResult } from '../../types.js'
+import type { ToolContext, ToolResult } from '../../host.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { semanticBoolean } from '../../utils/semanticBoolean.js'
 import { semanticNumber } from '../../utils/semanticNumber.js'

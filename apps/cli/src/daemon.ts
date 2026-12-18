@@ -1,8 +1,9 @@
+import './observability/registerLocalToolDiagnostics.js';
 import { createGitRpc } from './tools/git-rpc.js';
-import { Checkpoints } from './utils/checkpoints.js';
-import { PermissionPolicy } from './utils/permission-policy.js';
-import { createBashTool } from './tools/core-tools.js';
-import { executeTool } from './tools/base.js';
+import { Checkpoints } from '@ocean/local-tools/utils/checkpoints.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
+import { createBashTool } from '@ocean/local-tools/tools/core-tools.js';
+import { executeTool } from '@ocean/local-tools/tools/base.js';
 import { io } from 'socket.io-client';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -12,11 +13,11 @@ import chalk from 'chalk';
 import type { RPCMessage } from '@ocean/core';
 import { resolveApiKey, getAutoUserId } from './utils/auth.js';
 import { CONFIG, LOG } from './utils/config.js';
-import { security } from './utils/security.js';
+import { security } from '@ocean/local-tools/utils/security.js';
 
-import { FileEditTool } from './tools/local/file-edit.js';
+import { FileEditTool } from '@ocean/local-tools/tools/local/file-edit.js';
 import { PlanTool } from './tools/local/plan.js';
-import { createPowerShellTool, checkPowerShellSubcommandPolicy } from './tools/powershell.js';
+import { createPowerShellTool, checkPowerShellSubcommandPolicy } from '@ocean/local-tools/tools/powershell.js';
 import { TaskManager } from './utils/task-manager.js';
 import { createNotebookRpc } from './tools/notebook-rpc.js';
 

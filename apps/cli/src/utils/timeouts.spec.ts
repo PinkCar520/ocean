@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getBashTimeouts } from './timeouts.js';
-import { createBashTool } from '../tools/core-tools.js';
+import { getBashTimeouts } from '@ocean/local-tools/utils/timeouts.js';
+import { createBashTool } from '@ocean/local-tools/tools/core-tools.js';
 
 describe('Bash timeout configuration', () => {
   it('defaults to two minutes with a ten-minute maximum', () => {

@@ -7,7 +7,7 @@ import {
   IMAGE_MAX_WIDTH,
   IMAGE_TARGET_RAW_SIZE,
 } from '../constants/apiLimits.js'
-import { recordDiagnosticEvent } from '../observability/debugLog.js'
+import { recordDiagnosticEvent } from '../host.js'
 import { imageMediaType } from './image-formats.js'
 import {
   getImageProcessor,

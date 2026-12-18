@@ -3,7 +3,7 @@
 // Native ripgrep engine and upstream redistribution rights remain unverified.
 import { z } from 'zod/v4'
 import { relative, resolve } from 'node:path'
-import type { ToolContext, ToolResult } from '../../types.js'
+import type { ToolContext, ToolResult } from '../../host.js'
 import { glob } from '../../utils/glob.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { DESCRIPTION, GLOB_TOOL_NAME } from './prompt.js'

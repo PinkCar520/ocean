@@ -1,7 +1,7 @@
 import { lstat, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createFileStateCacheWithSizeLimit, READ_FILE_STATE_CACHE_SIZE, type FileStateCache } from './fileStateCache.js';
-import type { ToolContext, DeepImmutable } from '../types.js';
+import type { ToolContext, DeepImmutable } from '../host.js';
 
 type Scope = DeepImmutable<Pick<ToolContext, 'userId' | 'sessionId' | 'cwd'>>;
 export type ReadFileStateFor = (context: Scope) => FileStateCache;

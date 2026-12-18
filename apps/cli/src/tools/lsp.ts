@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { lspInputSchema } from '@ocean/contracts';
 import type { ToolDefinition } from '../types.js';
-import { SecurityEngine } from '../utils/security.js';
+import { SecurityEngine } from '@ocean/local-tools/utils/security.js';
 
 const operations = {
   definition: 'textDocument/definition',

@@ -10,7 +10,7 @@ beforeEach(async () => {
   vi.stubEnv('USERPROFILE', checkpointHome);
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(checkpointHome, { recursive: true, force: true }); });
-import { Checkpoints } from './checkpoints.js';
+import { Checkpoints } from '@ocean/local-tools/utils/checkpoints.js';
 describe('file checkpoints', () => {
   it('rolls back create/modify/delete and protects subsequent user edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ocean-cp-'));
@@ -33,7 +33,7 @@ describe('file checkpoints', () => {
 });
 
 import { execFileSync } from 'node:child_process';
-import { createFileWriteTool } from '../tools/core-tools.js';
+import { createFileWriteTool } from '@ocean/local-tools/tools/core-tools.js';
 import { mkdir } from 'node:fs/promises';
 it('persists tool identity and rolls back a controlled write in a separate process', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-cp-process-'));
@@ -44,7 +44,7 @@ it('persists tool identity and rolls back a controlled write in a separate proce
     const id = (result.data as any).checkpointId;
     const cp = new Checkpoints({ cwd: root, userId: 'u', sessionId: 's' });
     expect(await cp.get(id)).toMatchObject({ runId: 'r', toolCallId: 't', status: 'applied' });
-    const script = `import {Checkpoints} from './src/utils/checkpoints.ts'; const cp=new Checkpoints({cwd:process.argv[1],userId:'u',sessionId:'s'}); await cp.rollback(process.argv[2]); console.log((await cp.get(process.argv[2])).status);`;
+    const script = `import {Checkpoints} from '@ocean/local-tools/utils/checkpoints.js'; const cp=new Checkpoints({cwd:process.argv[1],userId:'u',sessionId:'s'}); await cp.rollback(process.argv[2]); console.log((await cp.get(process.argv[2])).status);`;
     expect(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root, id], { encoding: 'utf8' }).trim()).toBe('rolled_back');
     expect(await readFile(join(root, 'source.ts'), 'utf8')).toBe('export const value = 1;');
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -84,7 +84,7 @@ it('recovers after a rollback process exits between two file restores', async ()
     await writeFile(join(root, 'a'), 'old-a');
     await writeFile(join(root, 'b'), 'old-b');
     const id = await cp.change([{ path: 'a', content: 'new-a' }, { path: 'b', content: 'new-b' }]);
-    const script = `import {Checkpoints} from './src/utils/checkpoints.ts'; const cp=new Checkpoints({cwd:process.argv[1],userId:'u',sessionId:'s'}); const original=cp.write.bind(cp); cp.write=async (...args)=>{await original(...args); process.exit(77)}; await cp.rollback(process.argv[2]);`;
+    const script = `import {Checkpoints} from '@ocean/local-tools/utils/checkpoints.js'; const cp=new Checkpoints({cwd:process.argv[1],userId:'u',sessionId:'s'}); const original=cp.write.bind(cp); cp.write=async (...args)=>{await original(...args); process.exit(77)}; await cp.rollback(process.argv[2]);`;
     try { execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root, id]); throw new Error('Expected interrupted process'); }
     catch (error) { expect((error as any).status).toBe(77); }
     expect((await cp.get(id)).status).toBe('rolling_back');
@@ -129,7 +129,7 @@ it('rejects a competing process while a workspace mutation holds the lock', asyn
     await mkdir(store, { recursive: true, mode: 0o700 });
     await writeFile(join(root, 'a'), 'user');
     await withProcessFileLock(join(store, '.workspace.lock'), async () => {
-      const script = `import {Checkpoints} from './src/utils/checkpoints.ts'; try {await new Checkpoints({cwd:process.argv[1],userId:'other',sessionId:'other'}).change([{path:'a',content:'overwritten'}]);process.exitCode=2;} catch(e){console.log(e.message);}`;
+      const script = `import {Checkpoints} from '@ocean/local-tools/utils/checkpoints.js'; try {await new Checkpoints({cwd:process.argv[1],userId:'other',sessionId:'other'}).change([{path:'a',content:'overwritten'}]);process.exitCode=2;} catch(e){console.log(e.message);}`;
       expect(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root], { encoding: 'utf8' })).toContain('conflict');
     });
     expect(await readFile(join(root, 'a'), 'utf8')).toBe('user');

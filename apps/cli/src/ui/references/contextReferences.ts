@@ -1,6 +1,6 @@
 import type { ModelMessage } from 'ai';
-import { imageMediaType } from '../../utils/image-formats.js';
-import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import { imageMediaType } from '@ocean/local-tools/utils/image-formats.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import type { CliToolGate } from '../../tools/core-tool-authorization.js';
 import { randomUUID } from 'node:crypto';
 import { extractReferenceToken, replaceCompletionToken } from '../composer/typeaheadTokens.js';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeShellFailure } from './core-tools.js';
+import { describeShellFailure } from '@ocean/local-tools/tools/core-tools.js';
 
 describe('shell failure diagnostics', () => {
   it('preserves exit code and stderr without echoing the full command', () => {

@@ -28,7 +28,7 @@ vi.mock('./mcp/client.js', () => ({
   },
 }));
 vi.mock('./tools/index.js', () => ({ toAgentToolSet: async () => ({}), createAgentMcpHost: () => async () => ({ tools: {}, close: async () => {} }) }));
-vi.mock('./utils/permission-policy.js', () => ({
+vi.mock('@ocean/local-tools/utils/permission-policy.js', () => ({
   PermissionPolicy: class {
     evaluate() { return 'allow'; }
     getPolicyVersion() { return 'v1'; }

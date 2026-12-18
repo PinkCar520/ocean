@@ -2,9 +2,9 @@
 // Raw model or file text must not introduce terminal control sequences.
 import * as React from 'react';
 import { Box, Text } from 'ink';
-import { formatFileSize } from '../../utils/format.js';
+import { formatFileSize } from '@ocean/local-tools/utils/format.js';
 import { cliColors } from '../../ui/design/tokens.js';
-import type { Input } from './FileReadTool.js';
+import type { Input } from '@ocean/local-tools/tools/FileReadTool/FileReadTool.js';
 
 type Output =
   | { type: 'text'; file: { numLines: number; truncated: boolean } }

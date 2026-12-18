@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { normalizeRules } from '@ocean/core/permission-policy';
-import { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox, shellQuote, wrapWithSandbox } from './sandboxAdapter.js';
-import { PermissionPolicy } from '../permission-policy.js';
-import { resolveSandboxFilesystemPath } from './sandboxConfig.js';
-import { createBashTool } from '../../tools/core-tools.js';
-import { createPowerShellTool } from '../../tools/powershell.js';
+import { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox, shellQuote, wrapWithSandbox } from '@ocean/local-tools/utils/sandbox/sandboxAdapter.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
+import { resolveSandboxFilesystemPath } from '@ocean/local-tools/utils/sandbox/sandboxConfig.js';
+import { createBashTool } from '@ocean/local-tools/tools/core-tools.js';
+import { createPowerShellTool } from '@ocean/local-tools/tools/powershell.js';
 
 it('projects rooted deny/ask paths and protects Host settings', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-policy-')));
@@ -138,8 +138,8 @@ it('distinguishes ordinary filesystem paths from reference permission rule paths
 });
 
 
-import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from './shouldUseSandbox.js';
-import { getEnabledSandboxPlatforms } from './sandboxConfig.js';
+import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from '@ocean/local-tools/utils/sandbox/shouldUseSandbox.js';
+import { getEnabledSandboxPlatforms } from '@ocean/local-tools/utils/sandbox/sandboxConfig.js';
 
 it('recognizes platforms and never falls back when sandbox is enabled', () => {
   expect(getSandboxPlatform('darwin')).toEqual({ platform: 'macos' });
@@ -179,7 +179,7 @@ it('refuses real shell execution when enabled platform policy excludes the host'
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-import { detectWorktreeMainRepoPath } from './worktreeSandbox.js';
+import { detectWorktreeMainRepoPath } from '@ocean/local-tools/utils/sandbox/worktreeSandbox.js';
 import { execFileSync } from 'node:child_process';
 
 it('identifies a real Git linked worktree and protects its common metadata without granting the main repo', async () => {
@@ -221,7 +221,7 @@ it('rejects changed sandbox policy before starting an otherwise unsandboxed shel
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-import { containsExcludedCommand } from './excludedCommands.js';
+import { containsExcludedCommand } from '@ocean/local-tools/utils/sandbox/excludedCommands.js';
 
 it('matches exact, prefix, wildcard, compound and wrapper exclusion candidates', () => {
   expect(containsExcludedCommand('docker ps', ['docker:*'])).toBe(true);

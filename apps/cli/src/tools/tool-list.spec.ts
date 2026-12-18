@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatToolList, summarizeTools } from './tool-list.js';
+import { formatToolList, summarizeTools } from '@ocean/local-tools/tools/tool-list.js';
 
 describe('summarizeTools', () => {
   it('sorts by name and keeps the first description line', () => {

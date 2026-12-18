@@ -4,6 +4,7 @@ packages:
   - "packages/ui"
   - "packages/contracts"
   - "packages/sandbox"
+  - "packages/local-tools"
   - "packages/shared/*"
   - "packages/tools/*"
   - "agents/agp"

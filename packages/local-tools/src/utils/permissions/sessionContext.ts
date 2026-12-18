@@ -1,6 +1,6 @@
 import { realpathSync, statSync, lstatSync, mkdirSync, openSync, closeSync, fstatSync, readSync, writeFileSync, fsyncSync, renameSync, unlinkSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { storageRoot, privateDirectory, privateFile, internalDigest } from './internalStorage.js';
+import { storageRoot, privateDirectory, privateFile, internalDigest } from '@ocean/core';
 import * as path from 'node:path';
 import { transitionPlanningRestriction, applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWindowsPathPattern, type SessionPermissionContext } from '@ocean/core';
 
