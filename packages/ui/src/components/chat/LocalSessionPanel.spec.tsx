@@ -20,7 +20,7 @@ describe('LocalSessionPanel', () => {
         sessionId="s1"
         spaceId="work"
         permissionMode="auto"
-        client={{ post: async () => ({}) }}
+        client={{ post: async <T,>() => ({}) as T }}
         t={t}
       />,
     );
