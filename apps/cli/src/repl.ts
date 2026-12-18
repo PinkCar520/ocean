@@ -16,6 +16,7 @@ import { LifecycleHooks, createSessionLifecycle } from './utils/lifecycle-hooks.
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
+import { cliConfigFromEnv } from './llm/cli-config.js';
 import { preferencePath } from './llm/modelSelection.js';
 import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
@@ -507,24 +508,7 @@ async function runSingleQuery(
 
   // Load config
   const cliConfig: CliConfig = {
-    defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
-    deepseekApiKey: process.env.DEEPSEEK_API_KEY,
-    deepseekBaseUrl: process.env.DEEPSEEK_BASE_URL,
-    deepseekModel: process.env.DEEPSEEK_MODEL,
-    anthropicApiKey: process.env.ANTHROPIC_API_KEY,
-    anthropicModel: process.env.ANTHROPIC_MODEL,
-    geminiApiKey: process.env.GEMINI_API_KEY,
-    geminiModel: process.env.GEMINI_MODEL,
-    dashscopeApiKey: process.env.DASHSCOPE_API_KEY,
-    dashscopeBaseUrl: process.env.DASHSCOPE_BASE_URL,
-    dashscopeModel: process.env.DASHSCOPE_MODEL,
-    openaiApiKey: process.env.OPENAI_API_KEY,
-    openaiBaseUrl: process.env.OPENAI_BASE_URL,
-    openaiModel: process.env.OPENAI_MODEL,
-    modelRouting: process.env.OCEAN_MODEL_ROUTING,
-    localApiKey: process.env.LOCAL_API_KEY,
-    localBaseUrl: process.env.LOCAL_BASE_URL,
-    localModel: process.env.LOCAL_MODEL,
+    ...cliConfigFromEnv(),
     userId: options.userId,
     workspacePath: options.workspace,
   };
@@ -783,24 +767,7 @@ async function runSingleQuery(
 async function runReadlineRepl(options: ReplOptions) {
   // Load config
   const cliConfig: CliConfig = {
-    defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
-    deepseekApiKey: process.env.DEEPSEEK_API_KEY,
-    deepseekBaseUrl: process.env.DEEPSEEK_BASE_URL,
-    deepseekModel: process.env.DEEPSEEK_MODEL,
-    anthropicApiKey: process.env.ANTHROPIC_API_KEY,
-    anthropicModel: process.env.ANTHROPIC_MODEL,
-    geminiApiKey: process.env.GEMINI_API_KEY,
-    geminiModel: process.env.GEMINI_MODEL,
-    dashscopeApiKey: process.env.DASHSCOPE_API_KEY,
-    dashscopeBaseUrl: process.env.DASHSCOPE_BASE_URL,
-    dashscopeModel: process.env.DASHSCOPE_MODEL,
-    openaiApiKey: process.env.OPENAI_API_KEY,
-    openaiBaseUrl: process.env.OPENAI_BASE_URL,
-    openaiModel: process.env.OPENAI_MODEL,
-    modelRouting: process.env.OCEAN_MODEL_ROUTING,
-    localApiKey: process.env.LOCAL_API_KEY,
-    localBaseUrl: process.env.LOCAL_BASE_URL,
-    localModel: process.env.LOCAL_MODEL,
+    ...cliConfigFromEnv(),
     userId: options.userId,
     workspacePath: options.workspace,
   };

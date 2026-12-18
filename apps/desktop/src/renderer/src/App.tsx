@@ -41,11 +41,35 @@ type WorkspaceHostInfo = Pick<WorkspaceConfiguration, 'hostId' | 'platform'>;
 
 type WorkspaceHostHealth = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable';
 
+type LocalChatEvent =
+  | { type: 'started'; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak'; classifier: { wired: true; triggered: false } }
+  | { type: 'text'; delta: string }
+  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
+  | { type: 'error'; message: string };
+
+interface LocalRuntimeStatus {
+  model?: { id: string; provider: string };
+  priceTier: 'peak' | 'offPeak';
+  classifier: { wired: true; triggered: false };
+  error?: string;
+}
+
 function getWorkspaceHostBridge() {
   return (window as Window & {
     api?: {
       getWorkspaceHostInfo?: () => Promise<{ info?: WorkspaceHostInfo; health: WorkspaceHostHealth } | null>;
       setWorkspaceHostSession?: (token: string | null) => Promise<void>;
+      localChat?: (request: {
+        requestId: string;
+        prompt: string;
+        history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        sessionId?: string;
+      }) => Promise<void>;
+      cancelLocalChat?: (requestId: string) => Promise<void>;
+      getLocalRuntimeStatus?: () => Promise<LocalRuntimeStatus>;
+      onLocalChatEvent?: (
+        listener: (payload: { requestId: string; event: LocalChatEvent }) => void
+      ) => () => void;
     };
   }).api;
 }

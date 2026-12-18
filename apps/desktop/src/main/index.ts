@@ -1,7 +1,7 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
-import { WorkspaceHost } from './workspace-host'
+import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
 import * as fs from 'fs'
 import * as os from 'os'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -69,6 +69,36 @@ function createWindow(): void {
     else if (typeof token === 'string' && token && token.length <= 8192) workspaceHost.login(token)
   })
   ipcMain.handle('workspace-host-info', (event) => trusted(event) ? workspaceHost.status() : null)
+  ipcMain.handle('workspace-host-local-chat', async (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted local chat request.')
+    const chat = request as Partial<LocalChatRequest> | null
+    if (!chat || typeof chat.requestId !== 'string' || !chat.requestId || chat.requestId.length > 128 ||
+        typeof chat.prompt !== 'string' || !chat.prompt.trim() || chat.prompt.length > 200_000 ||
+        (chat.sessionId !== undefined && (typeof chat.sessionId !== 'string' || chat.sessionId.length > 128)) ||
+        (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||
+          chat.history.some((message) => !message ||
+            (message.role !== 'user' && message.role !== 'assistant') ||
+            typeof message.content !== 'string' || message.content.length > 200_000)))) {
+      throw new Error('Invalid local chat request.')
+    }
+    const requestId = chat.requestId
+    await workspaceHost.localChat(
+      { requestId, prompt: chat.prompt, history: chat.history, sessionId: chat.sessionId },
+      (chatEvent) => {
+        if (!mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('workspace-host-local-chat-event', { requestId, event: chatEvent })
+        }
+      }
+    )
+  })
+  ipcMain.handle('workspace-host-local-chat-cancel', (event, requestId: unknown) => {
+    if (!trusted(event)) return
+    if (typeof requestId === 'string' && requestId.length <= 128) workspaceHost.cancelLocalChat(requestId)
+  })
+  ipcMain.handle('workspace-host-local-status', (event) => {
+    if (!trusted(event)) throw new Error('Untrusted local runtime status request.')
+    return workspaceHost.localStatus()
+  })
 
   mainWindow.webContents.on('render-process-gone', () => void workspaceHost.stop())
   mainWindow.webContents.on('did-start-navigation', (details) => {
@@ -78,6 +108,9 @@ function createWindow(): void {
     void workspaceHost.stop()
     ipcMain.removeHandler('workspace-host-session')
     ipcMain.removeHandler('workspace-host-info')
+    ipcMain.removeHandler('workspace-host-local-chat')
+    ipcMain.removeHandler('workspace-host-local-chat-cancel')
+    ipcMain.removeHandler('workspace-host-local-status')
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {

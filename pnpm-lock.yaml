@@ -442,6 +442,9 @@ importers:
       '@ocean/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@ocean/core':
+        specifier: workspace:*
+        version: link:../../packages/shared/core
       '@ocean/local-tools':
         specifier: workspace:*
         version: link:../../packages/local-tools
@@ -460,6 +463,9 @@ importers:
       react-router-dom:
         specifier: ^7.18.7
         version: 7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      tiktoken:
+        specifier: ^1.0.22
+        version: 1.0.22
     devDependencies:
       '@electron-toolkit/eslint-config-prettier':
         specifier: ^3.0.0

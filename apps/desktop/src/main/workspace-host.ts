@@ -3,10 +3,34 @@ import { readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { workspaceHostIdentity } from './workspace-host-identity'
+import type { PriceTier } from '@ocean/core'
 
 type Platform = 'darwin' | 'win32' | 'linux'
 type HostInfo = { hostId: string; platform: Platform }
 type Health = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable'
+
+/** Local chat runs on the Core runtime inside the workspace host process.
+ * Provider credentials stay in that process; only these events cross to
+ * the renderer. */
+export type LocalChatEvent =
+  | { type: 'started'; model: { id: string; provider: string }; priceTier: PriceTier; classifier: { wired: true; triggered: false } }
+  | { type: 'text'; delta: string }
+  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: PriceTier }
+  | { type: 'error'; message: string }
+
+export interface LocalChatRequest {
+  requestId: string
+  prompt: string
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>
+  sessionId?: string
+}
+
+export interface LocalRuntimeStatus {
+  model?: { id: string; provider: string }
+  priceTier: PriceTier
+  classifier: { wired: true; triggered: false }
+  error?: string
+}
 class GatewayUnavailable extends Error {}
 
 const credentialPattern = /^ocean_wh_[0-9a-f]{64}$/
@@ -14,10 +38,16 @@ const credentialPattern = /^ocean_wh_[0-9a-f]{64}$/
 export class WorkspaceHost {
   private session?: AbortController
   private child?: UtilityProcess
+  private childReady = false
   private setup = Promise.resolve()
   private childExit = Promise.resolve()
   private info?: HostInfo
   private health: Health = 'signed-out'
+  private pendingChats = new Map<string, (event: LocalChatEvent) => void>()
+  private pendingStatus = new Map<string, {
+    resolve: (status: LocalRuntimeStatus) => void
+    reject: (error: Error) => void
+  }>()
 
   constructor(
     private readonly gateway: string,
@@ -29,7 +59,60 @@ export class WorkspaceHost {
     return { info: this.info, health: this.health }
   }
 
+  /**
+   * Stream one local conversation turn from the host process. Resolves
+   * after the terminal completed/error event; rejects only when the
+   * request cannot start (host not running, duplicate id).
+   */
+  localChat(request: LocalChatRequest, onEvent: (event: LocalChatEvent) => void): Promise<void> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before starting a local chat.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry the local chat in a moment.')
+    if (this.pendingChats.has(request.requestId)) {
+      throw new Error('A local chat request with this id is already in progress.')
+    }
+    return new Promise<void>((resolve) => {
+      this.pendingChats.set(request.requestId, (event) => {
+        onEvent(event)
+        if (event.type === 'completed' || event.type === 'error') {
+          this.pendingChats.delete(request.requestId)
+          resolve()
+        }
+      })
+      child.postMessage({ type: 'local-chat', ...request })
+    })
+  }
+
+  cancelLocalChat(requestId: string) {
+    this.child?.postMessage({ type: 'local-chat-cancel', requestId })
+  }
+
+  localStatus(): Promise<LocalRuntimeStatus> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before querying the local runtime.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<LocalRuntimeStatus>((resolve, reject) => {
+      this.pendingStatus.set(requestId, { resolve, reject })
+      child.postMessage({ type: 'local-status', requestId })
+    })
+  }
+
+  /** Fail every in-flight local request when the host process goes away,
+   * so no renderer turn is left hanging. */
+  private failPendingLocal(message: string) {
+    for (const [requestId, deliver] of [...this.pendingChats]) {
+      this.pendingChats.delete(requestId)
+      deliver({ type: 'error', message })
+    }
+    for (const [requestId, pending] of [...this.pendingStatus]) {
+      this.pendingStatus.delete(requestId)
+      pending.reject(new Error(message))
+    }
+  }
+
   stop() {
+    this.failPendingLocal('Workspace Host stopped before the local chat completed.')
     this.session?.abort()
     this.session = undefined
     this.info = undefined
@@ -135,11 +218,28 @@ export class WorkspaceHost {
       stdio: 'ignore'
     })
     this.child = child
+    this.childReady = false
     child.once('spawn', () => {
+      if (this.child === child) this.childReady = true
       if (!signal.aborted) child.postMessage({ gateway: this.gateway, hostId, credential })
     })
-    child.on('message', (health: unknown) => {
+    child.on('message', (message: unknown) => {
       if (signal.aborted) return
+      if (message && typeof message === 'object') {
+        const local = message as { type?: unknown; requestId?: unknown; event?: LocalChatEvent; status?: LocalRuntimeStatus; error?: unknown }
+        if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
+          this.pendingChats.get(local.requestId)?.(local.event)
+        } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingStatus.get(local.requestId)
+          if (pending) {
+            this.pendingStatus.delete(local.requestId)
+            if (local.status) pending.resolve(local.status)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local runtime unavailable.'))
+          }
+        }
+        return
+      }
+      const health = message
       if (health === 'online' || health === 'reconnecting' || health === 'unauthorized') {
         this.health = health
       }
@@ -151,7 +251,11 @@ export class WorkspaceHost {
       child.kill()
     })
     this.childExit = new Promise<void>((resolve) => child.once('exit', () => {
-      if (this.child === child) this.child = undefined
+      if (this.child === child) {
+        this.child = undefined
+        this.childReady = false
+        this.failPendingLocal('Workspace Host exited before the local chat completed.')
+      }
       resolve()
       if (signal.aborted || this.health === 'unauthorized') return
       this.health = 'reconnecting'
