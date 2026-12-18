@@ -70,7 +70,7 @@ export function LocalSessionPanel({
   const run = useCallback(async () => {
     const text = prompt.trim();
     if (!text || state.status === 'running') return;
-    const requestId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const requestId = `local-${crypto.randomUUID()}`;
     requestRef.current = requestId;
     eventsRef.current = [];
     answersRef.current = [];
@@ -82,7 +82,7 @@ export function LocalSessionPanel({
         requestId, prompt: text,
         history: historyRef.current.slice(0, -1),
         sessionId: sessionId ?? (localSessionRef.current ??=
-          `panel-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`),
+          `panel-${crypto.randomUUID()}`),
         workspace: workspace || undefined,
         permissionMode,
         worktree: worktree && workspace ? true : undefined,
