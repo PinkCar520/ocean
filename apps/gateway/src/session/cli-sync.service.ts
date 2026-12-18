@@ -3,7 +3,7 @@ import {
   Injectable,
   Inject,
 } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import {
   cliSessionIdSchema,
   cliSyncSnapshotSchema,
@@ -124,7 +124,7 @@ export class CliSyncService {
                   state: activity.ok ? 'result' : 'error',
                 },
               })),
-            ],
+            ] as Prisma.InputJsonValue,
             createdAt: new Date(now.getTime() + index),
           };
           parentId = id;
