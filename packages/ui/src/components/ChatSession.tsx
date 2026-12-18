@@ -37,7 +37,13 @@ import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { EscalationBarView } from './EscalationBar';
 import {
   currentScene, latestEscalation, ESCALATION_CORRECTION_PATH,
+  type ConversationScene,
 } from '../lib/conversation-escalation';
+import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
+import {
+  countBranchNotFound, parseSessionBindingInit, sessionPath,
+  type SessionBinding,
+} from '../lib/workspace-binding';
 import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
 import { useMessageSpeech } from '../lib/useMessageSpeech';
@@ -161,6 +167,30 @@ export function ChatSession({
   const [autoEscalation, setAutoEscalation] = useState(() => host.readMode('auto-escalation'));
   const [pulledBackRunId, setPulledBackRunId] = useState<string | null>(null);
   useEffect(() => { setPulledBackRunId(null); }, [sessionId]);
+  // Refresh recovery: the session read carries the workspace binding and
+  // the server-derived scene; stream events keep updating the scene after.
+  const [serverScene, setServerScene] = useState<ConversationScene | null>(null);
+  const [bindingInit, setBindingInit] = useState<{
+    sessionId: string; binding: SessionBinding;
+  } | null>(null);
+  useEffect(() => {
+    setServerScene(null);
+    setBindingInit(null);
+    if (!sessionId) return;
+    let active = true;
+    void host.transport.api.get<unknown>(sessionPath(sessionId))
+      .then((payload) => {
+        if (!active) return;
+        const init = parseSessionBindingInit(payload);
+        setBindingInit({ sessionId, binding: init.binding });
+        setServerScene(init.scene);
+      })
+      .catch(() => {
+        // Binding stays unknown-but-enabled; a bind attempt surfaces errors.
+        if (active) setBindingInit({ sessionId, binding: null });
+      });
+    return () => { active = false; };
+  }, [sessionId, host]);
   const toggleAutoEscalation = useCallback((enabled: boolean) => {
     setAutoEscalation(enabled);
     host.writeMode('auto-escalation', enabled);
@@ -626,7 +656,23 @@ export function ChatSession({
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
         <EscalationBarView
-          scene={currentScene(latestEscalation(data), autoEscalation, pulledBackRunId)}
+          scene={latestEscalation(data)
+            ? currentScene(latestEscalation(data), autoEscalation, pulledBackRunId)
+            : autoEscalation ? (serverScene ?? 'chat') : 'chat'}
+          bindingChip={(
+            <WorkspaceBindingChip
+              key={sessionId ?? 'new'}
+              sessionId={sessionId}
+              client={host.transport.api}
+              t={t}
+              initialBinding={bindingInit?.sessionId === sessionId ? bindingInit.binding : null}
+              initialBindingLoaded={!sessionId || bindingInit?.sessionId === sessionId}
+              branchNotFoundCount={countBranchNotFound(data)}
+              onSceneChange={(scene) => {
+                if (scene === 'chat' || scene === 'work') setServerScene(scene);
+              }}
+            />
+          )}
           autoEscalation={autoEscalation}
           escalation={latestEscalation(data)}
           t={t}

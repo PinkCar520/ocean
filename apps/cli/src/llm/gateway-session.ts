@@ -1,5 +1,3 @@
-import { remoteWorkspaceSnapshot } from '../commands/remote.js';
-
 interface GatewaySessionOptions {
   gatewayUrl: string;
   apiKey: string;
@@ -39,11 +37,11 @@ export async function gatewayPrintSession(options: GatewaySessionOptions): Promi
   let sourceId = options.resume;
   if (options.continueSession) {
     const sessions = await readGatewaySessions(options) as {
-      id?: string; channel?: string; workspaceSnapshot?: { workspaceId?: string };
+      id?: string; channel?: string; workspaceId?: string | null;
     }[];
     const latest = sessions.find((session) => session?.channel === 'cli'
       && typeof session.id === 'string' && session.id
-      && (session.workspaceSnapshot?.workspaceId ?? undefined) === options.workspaceId);
+      && (session.workspaceId ?? undefined) === options.workspaceId);
     sourceId = latest?.id;
   }
 
@@ -60,11 +58,10 @@ export async function gatewayPrintSession(options: GatewaySessionOptions): Promi
     return body.data.id;
   }
 
-  const workspaceSnapshot = options.workspaceId ? await remoteWorkspaceSnapshot(options.workspaceId) : undefined;
   const response = await fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ channel: 'cli', ...(workspaceSnapshot && { workspaceSnapshot }) }),
+    body: JSON.stringify({ channel: 'cli', ...(options.workspaceId && { workspaceId: options.workspaceId }) }),
     signal: options.signal,
   });
   if (!response.ok) throw new Error(`Gateway session creation failed: HTTP ${response.status}`);

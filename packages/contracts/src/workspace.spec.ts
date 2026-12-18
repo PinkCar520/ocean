@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  workspaceBindingBranchSchema,
+  workspaceBindingRequestSchema,
+  workspaceBindingSchema,
   workspaceConfigurationSchema,
   workspaceHostMethodSchema,
   workspaceRecordSchema,
@@ -166,4 +169,139 @@ it('rejects retired notebook RPC methods rather than routing them through aliase
   for (const method of ['notebook_read', 'notebook_edit', 'local_notebook_read', 'local_notebook_edit']) {
     expect(workspaceHostMethodSchema.safeParse(method).success).toBe(false);
   }
+});
+
+describe('workspace binding contract (2.1)', () => {
+  const boundAt = '2026-12-18T07:00:00.000Z';
+
+  it('accepts a cloud binding with repository id, label and branch', () => {
+    const binding = {
+      environment: 'cloud',
+      repositoryId: 'repo-1',
+      label: 'ocean',
+      branch: 'feat/workspace-binding-2-1',
+      boundAt,
+      branchVerified: true,
+    };
+    expect(workspaceBindingSchema.parse(binding)).toEqual(binding);
+  });
+
+  it('accepts a local binding marked branchVerified false', () => {
+    const binding = {
+      environment: 'local',
+      workspaceId: 'ws-1',
+      label: 'Ocean Workspace',
+      branch: 'main',
+      boundAt,
+      branchVerified: false,
+    };
+    expect(workspaceBindingSchema.parse(binding)).toEqual(binding);
+  });
+
+  it('accepts a stale binding without target id or label', () => {
+    const stale = {
+      environment: 'cloud',
+      branch: 'main',
+      boundAt,
+      stale: true,
+    };
+    expect(workspaceBindingSchema.parse(stale)).toEqual(stale);
+  });
+
+  it('rejects a non-stale binding without its target id', () => {
+    expect(
+      workspaceBindingSchema.safeParse({
+        environment: 'cloud',
+        label: 'ocean',
+        branch: 'main',
+        boundAt,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects a stale binding that still carries a target id', () => {
+    expect(
+      workspaceBindingSchema.safeParse({
+        environment: 'local',
+        workspaceId: 'ws-1',
+        branch: 'main',
+        boundAt,
+        stale: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects environment/target mismatches and unknown keys (strict)', () => {
+    expect(
+      workspaceBindingSchema.safeParse({
+        environment: 'cloud',
+        workspaceId: 'ws-1',
+        label: 'ocean',
+        branch: 'main',
+        boundAt,
+      }).success,
+    ).toBe(false);
+    expect(
+      workspaceBindingRequestSchema.safeParse({
+        environment: 'local',
+        repositoryId: 'repo-1',
+      }).success,
+    ).toBe(false);
+    expect(
+      workspaceBindingRequestSchema.safeParse({
+        environment: 'cloud',
+        repositoryId: 'repo-1',
+        path: '/etc',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts binding requests with and without an explicit branch', () => {
+    expect(
+      workspaceBindingRequestSchema.parse({
+        environment: 'cloud',
+        repositoryId: 'repo-1',
+      }),
+    ).toEqual({ environment: 'cloud', repositoryId: 'repo-1' });
+    expect(
+      workspaceBindingRequestSchema.parse({
+        environment: 'local',
+        workspaceId: 'ws-1',
+        branch: 'release/1.2',
+      }),
+    ).toEqual({
+      environment: 'local',
+      workspaceId: 'ws-1',
+      branch: 'release/1.2',
+    });
+  });
+
+  it('validates branch names: charset, length, .. and leading / or -', () => {
+    for (const branch of [
+      'main',
+      'feat/a-b_c.d',
+      'release/1.2.3',
+      'a'.repeat(255),
+    ]) {
+      expect(workspaceBindingBranchSchema.safeParse(branch).success).toBe(
+        true,
+      );
+    }
+    for (const branch of [
+      '',
+      'a'.repeat(256),
+      'feat..x',
+      '../main',
+      '/main',
+      '-main',
+      'feat branch',
+      'feat:main',
+      'feat~1',
+      '--upload-pack=touch',
+    ]) {
+      expect(workspaceBindingBranchSchema.safeParse(branch).success).toBe(
+        false,
+      );
+    }
+  });
 });

@@ -163,3 +163,111 @@ export const workspaceSnapshotSchema = workspaceConfigurationBaseSchema
   .superRefine(validateWorkspaceConfiguration);
 
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshotSchema>;
+
+/**
+ * 2.1 workspace 绑定：会话绑定的代码上下文。
+ * local → Workspace（workspaceId），cloud → CodeRepository（repositoryId）。
+ * 目标被删（FK SetNull）后绑定残留为 stale：无目标 id、无 label，
+ * 工具加载按未绑定处理，用户解绑/换仓清除。
+ */
+export const workspaceBindingBranchSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9._/-]{1,255}$/, 'Invalid branch name')
+  .refine((branch) => !branch.includes('..'), 'Branch must not contain ..')
+  .refine(
+    (branch) => !branch.startsWith('/') && !branch.startsWith('-'),
+    'Branch must not start with / or -',
+  );
+
+export type WorkspaceBindingBranch = z.infer<
+  typeof workspaceBindingBranchSchema
+>;
+
+const workspaceBindingBaseShape = {
+  branch: workspaceBindingBranchSchema,
+  boundAt: z.string().datetime({ offset: true }),
+  // 展示名（仓库名 / Workspace 名）；stale 时缺省。
+  label: z.string().min(1).max(256).optional(),
+  // local 分支未经 host 核实（2.4 前）；cloud 仅默认分支为 true。
+  branchVerified: z.boolean().optional(),
+  stale: z.boolean().optional(),
+};
+
+function validateWorkspaceBindingTarget(
+  binding: { stale?: boolean; label?: string },
+  targetId: string | undefined,
+  context: z.RefinementCtx,
+): void {
+  if (binding.stale === true) {
+    if (targetId !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A stale binding must not carry a target id',
+      });
+    }
+    return;
+  }
+  if (targetId === undefined) {
+    context.addIssue({
+      code: 'custom',
+      message: 'A binding must carry its target id unless stale',
+    });
+  }
+  if (binding.label === undefined) {
+    context.addIssue({
+      code: 'custom',
+      message: 'A binding must carry a label unless stale',
+    });
+  }
+}
+
+export const workspaceBindingSchema = z.discriminatedUnion('environment', [
+  z
+    .object({
+      environment: z.literal('local'),
+      workspaceId: z.string().min(1).max(200).optional(),
+      ...workspaceBindingBaseShape,
+    })
+    .strict()
+    .superRefine((binding, context) =>
+      validateWorkspaceBindingTarget(binding, binding.workspaceId, context),
+    ),
+  z
+    .object({
+      environment: z.literal('cloud'),
+      repositoryId: z.string().min(1).max(200).optional(),
+      ...workspaceBindingBaseShape,
+    })
+    .strict()
+    .superRefine((binding, context) =>
+      validateWorkspaceBindingTarget(binding, binding.repositoryId, context),
+    ),
+]);
+
+export type WorkspaceBinding = z.infer<typeof workspaceBindingSchema>;
+export type WorkspaceBindingEnvironment = WorkspaceBinding['environment'];
+
+/** PUT /api/sessions/:id/workspace-binding 请求体（整体替换，幂等）。 */
+export const workspaceBindingRequestSchema = z.discriminatedUnion(
+  'environment',
+  [
+    z
+      .object({
+        environment: z.literal('local'),
+        workspaceId: z.string().min(1).max(200),
+        branch: workspaceBindingBranchSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        environment: z.literal('cloud'),
+        repositoryId: z.string().min(1).max(200),
+        branch: workspaceBindingBranchSchema.optional(),
+      })
+      .strict(),
+  ],
+);
+
+export type WorkspaceBindingRequest = z.infer<
+  typeof workspaceBindingRequestSchema
+>;

@@ -1,45 +1,13 @@
 import { SessionService } from './session.service';
 
-const workspaceSnapshot = {
-  name: 'Project Workspace',
-  schemaVersion: 1,
-  workspaceId: '00000000-0000-4000-8000-000000000001',
-  workspaceRevision: 1,
-  hostId: '00000000-0000-4000-8000-000000000002',
-  platform: 'darwin',
-  roots: [
-    {
-      id: '00000000-0000-4000-8000-000000000003',
-      label: 'Project',
-      path: '/Users/user/project',
-      role: 'primary',
-      access: 'read_write',
-    },
-  ],
-  cwd: {
-    rootId: '00000000-0000-4000-8000-000000000003',
-    relativePath: '.',
-  },
-  worktree: { enabled: false },
-};
-
-const persistedWorkspace = {
-  id: workspaceSnapshot.workspaceId,
-  userId: 'user-1',
-  name: workspaceSnapshot.name,
-  hostId: workspaceSnapshot.hostId,
-  platform: workspaceSnapshot.platform,
-  roots: workspaceSnapshot.roots,
-  cwd: workspaceSnapshot.cwd,
-  worktree: workspaceSnapshot.worktree,
-  revision: 1,
-  status: 'active',
-};
-
 function createService() {
   const prisma = {
     message: {
-      findFirst: jest.fn((): Promise<{ id: string } | null> => Promise.resolve({ id: 'previous-message' })),
+      findMany: jest.fn().mockResolvedValue([]),
+      createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findFirst: jest.fn((): Promise<{ id: string } | null> =>
+        Promise.resolve({ id: 'previous-message' }),
+      ),
       create: jest.fn((args: { data: Record<string, unknown> }) => {
         void args;
         return Promise.resolve({ id: 'new-message' });
@@ -49,7 +17,10 @@ function createService() {
       findFirst: jest.fn().mockResolvedValue({ id: 'project-1' }),
     },
     session: {
-      findUnique: jest.fn().mockResolvedValue({ userId: 'user-1', spaceId: 'work' }),
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ userId: 'user-1', spaceId: 'work' }),
       update: jest.fn().mockResolvedValue({}),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn((args: { data: Record<string, unknown> }) =>
@@ -57,10 +28,14 @@ function createService() {
       ),
     },
     workspace: {
-      findFirst: jest.fn(
-        (): Promise<typeof persistedWorkspace | null> =>
-          Promise.resolve(persistedWorkspace),
-      ),
+      findFirst: jest.fn().mockResolvedValue({
+        id: 'ws-1',
+        name: 'Project Workspace',
+      }),
+    },
+    auditLog: {
+      create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
   };
   const spaceService = {
@@ -68,9 +43,13 @@ function createService() {
     requireAccessibleSpace: jest.fn().mockResolvedValue(undefined),
   };
   return {
-    service: new SessionService(Object.assign(prisma, {
-      $transaction: async (apply: (tx: typeof prisma) => Promise<unknown>) => apply(prisma),
-    }) as never, spaceService as never),
+    service: new SessionService(
+      Object.assign(prisma, {
+        $transaction: async (apply: (tx: typeof prisma) => Promise<unknown>) =>
+          apply(prisma),
+      }) as never,
+      spaceService as never,
+    ),
     prisma,
   };
 }
@@ -119,113 +98,59 @@ describe('SessionService.addMessage', () => {
   });
 });
 
-describe('SessionService.createSession workspace binding', () => {
-  it('stores the selected folder on a Work session', async () => {
+describe('SessionService.createSession workspace binding (2.1)', () => {
+  it('stores a local binding when created with a workspaceId', async () => {
     const { service, prisma } = createService();
 
-    await service.createSession(
+    const created = await service.createSession(
       'user-1',
       'desktop',
       'New Chat',
       undefined,
       'work',
-      '/Users/user/project',
+      'ws-1',
     );
 
+    expect(prisma.workspace.findFirst).toHaveBeenCalledWith({
+      where: { id: 'ws-1', userId: 'user-1', status: 'active' },
+      select: { id: true, name: true },
+    });
     expect(prisma.session.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         userId: 'user-1',
         spaceId: 'work',
-        workspacePath: '/Users/user/project',
+        workspaceId: 'ws-1',
+        bindingRepositoryId: null,
+        bindingEnvironment: 'local',
+        bindingBranch: 'main',
+        boundAt: expect.any(Date),
       }),
     });
-  });
-
-  it('returns the bound folder in the session summary', async () => {
-    const { service, prisma } = createService();
-    prisma.session.findMany.mockResolvedValue([
-      {
-        id: 'session-1',
-        title: 'Review repository',
-        channel: 'desktop',
-        status: 'active',
-        activeSkillId: null,
-        spaceId: 'work',
-        workspacePath: '/Users/user/project',
-        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-        createdAt: new Date('2026-01-01T00:00:00.000Z'),
-        _count: { messages: 1 },
-      },
-    ]);
-
-    const sessions = await service.getSessions('user-1', 'work');
-
-    expect(sessions[0]).toEqual(
+    expect(created.binding).toEqual(
       expect.objectContaining({
-        id: 'session-1',
-        workspacePath: '/Users/user/project',
+        environment: 'local',
+        workspaceId: 'ws-1',
+        label: 'Project Workspace',
+        branch: 'main',
+        branchVerified: false,
       }),
     );
   });
 
-  it('validates and stores a structured workspace snapshot', async () => {
+  it('creates an unbound session without a workspaceId', async () => {
     const { service, prisma } = createService();
 
-    await service.createSession(
-      'user-1',
-      'desktop',
-      'New Chat',
-      undefined,
-      'work',
-      undefined,
-      workspaceSnapshot,
-    );
+    const created = await service.createSession('user-1', 'web', 'New Chat');
 
     expect(prisma.session.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        workspacePath: '/Users/user/project',
-        workspaceId: workspaceSnapshot.workspaceId,
-        workspaceSnapshot,
+        workspaceId: null,
+        bindingEnvironment: null,
+        bindingBranch: null,
+        boundAt: null,
       }),
     });
-  });
-
-  it('rejects a workspace snapshot that does not match the legacy path', async () => {
-    const { service, prisma } = createService();
-
-    await expect(
-      service.createSession(
-        'user-1',
-        'desktop',
-        'New Chat',
-        undefined,
-        'work',
-        '/Users/user/other',
-        workspaceSnapshot,
-      ),
-    ).rejects.toThrow('Workspace path must match the snapshot primary root');
-    expect(prisma.session.create).not.toHaveBeenCalled();
-  });
-
-  it('rejects a snapshot if the persisted Workspace revision changed', async () => {
-    const { service, prisma } = createService();
-    prisma.workspace.findFirst.mockResolvedValue({
-      ...persistedWorkspace,
-      revision: 2,
-    });
-
-    await expect(
-      service.createSession(
-        'user-1',
-        'desktop',
-        'New Chat',
-        undefined,
-        'work',
-        undefined,
-        workspaceSnapshot,
-      ),
-    ).rejects.toThrow('Workspace changed since it was selected');
-    expect(prisma.session.create).not.toHaveBeenCalled();
+    expect(created.binding).toBeNull();
   });
 
   it('does not attach another user’s Workspace', async () => {
@@ -239,14 +164,13 @@ describe('SessionService.createSession workspace binding', () => {
         'New Chat',
         undefined,
         'work',
-        undefined,
-        workspaceSnapshot,
+        'ws-other',
       ),
-    ).rejects.toThrow('Workspace 00000000-0000-4000-8000-000000000001 not found');
+    ).rejects.toThrow('Workspace ws-other not found');
     expect(prisma.session.create).not.toHaveBeenCalled();
   });
 
-  it('does not allow a local folder to be attached to a Life session', async () => {
+  it('does not allow a local workspace to be attached to a Life session', async () => {
     const { service, prisma } = createService();
 
     await expect(
@@ -256,28 +180,240 @@ describe('SessionService.createSession workspace binding', () => {
         'New Chat',
         undefined,
         'life',
-        '/Users/user/private',
+        'ws-1',
       ),
     ).rejects.toThrow(
-      'A local workspace folder can only be attached to a Work session',
+      'A local workspace can only be attached to a Work session',
     );
     expect(prisma.session.create).not.toHaveBeenCalled();
   });
 
-  it('rejects invalid workspace paths', async () => {
+  it('returns the binding summary in the session list', async () => {
     const { service, prisma } = createService();
+    prisma.session.findMany.mockResolvedValue([
+      {
+        id: 'session-1',
+        title: 'Review repository',
+        channel: 'desktop',
+        status: 'active',
+        activeSkillId: null,
+        pinned: false,
+        projectId: null,
+        spaceId: 'work',
+        workspaceId: null,
+        bindingRepositoryId: 'repo-1',
+        bindingEnvironment: 'cloud',
+        bindingBranch: 'feat/x',
+        boundAt: new Date('2026-12-18T07:00:00.000Z'),
+        workspace: null,
+        bindingRepository: {
+          id: 'repo-1',
+          name: 'ocean',
+          defaultBranch: 'main',
+        },
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        _count: { messages: 1 },
+      },
+      {
+        id: 'session-2',
+        title: 'Plain chat',
+        channel: 'web',
+        status: 'active',
+        activeSkillId: null,
+        pinned: false,
+        projectId: null,
+        spaceId: 'work',
+        workspaceId: null,
+        bindingRepositoryId: null,
+        bindingEnvironment: null,
+        bindingBranch: null,
+        boundAt: null,
+        workspace: null,
+        bindingRepository: null,
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        _count: { messages: 0 },
+      },
+    ]);
 
+    const sessions = await service.getSessions('user-1', 'work');
+
+    expect(sessions[0]).toEqual(
+      expect.objectContaining({
+        id: 'session-1',
+        binding: { environment: 'cloud', label: 'ocean', branch: 'feat/x' },
+      }),
+    );
+    expect(sessions[0]).not.toHaveProperty('scene');
+    expect(sessions[1]?.binding).toBeNull();
+  });
+});
+
+describe('SessionService.getSessionById binding + scene (2.1 刷新恢复)', () => {
+  const boundSession = {
+    id: 'session-1',
+    userId: 'user-1',
+    spaceId: 'work',
+    title: 'Bound',
+    channel: 'web',
+    status: 'active',
+    workspaceId: null,
+    bindingRepositoryId: 'repo-1',
+    bindingEnvironment: 'cloud',
+    bindingBranch: 'main',
+    boundAt: new Date('2026-12-18T07:00:00.000Z'),
+    workspace: null,
+    bindingRepository: { id: 'repo-1', name: 'ocean', defaultBranch: 'main' },
+  };
+
+  it('GET returns binding and scene derived from the latest escalation', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue(boundSession);
+    prisma.auditLog.findFirst.mockResolvedValue({
+      inputJson: { kind: 'escalate' },
+    });
+
+    const session = await service.getSessionById('session-1', 'user-1');
+
+    expect(session.binding).toEqual(
+      expect.objectContaining({
+        environment: 'cloud',
+        repositoryId: 'repo-1',
+        label: 'ocean',
+        branch: 'main',
+      }),
+    );
+    expect(session.scene).toBe('work');
+    expect(prisma.auditLog.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { sessionId: 'session-1', action: 'conversation.escalation' },
+      }),
+    );
+  });
+
+  it('scene falls back to chat after pullback, and with no record', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue(boundSession);
+
+    prisma.auditLog.findFirst.mockResolvedValue({
+      inputJson: { kind: 'pullback' },
+    });
     await expect(
-      service.createSession(
-        'user-1',
-        'desktop',
-        'New Chat',
-        undefined,
-        'work',
-        '   ',
-      ),
-    ).rejects.toThrow('Invalid workspace path');
-    expect(prisma.session.create).not.toHaveBeenCalled();
+      service.getSessionById('session-1', 'user-1'),
+    ).resolves.toEqual(expect.objectContaining({ scene: 'chat' }));
+
+    prisma.auditLog.findFirst.mockResolvedValue(null);
+    await expect(
+      service.getSessionById('session-1', 'user-1'),
+    ).resolves.toEqual(expect.objectContaining({ scene: 'chat' }));
+  });
+
+  it('仓库删除后 GET 返回 stale', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue({
+      ...boundSession,
+      bindingRepositoryId: null, // FK SetNull
+      bindingRepository: null,
+    });
+
+    const session = await service.getSessionById('session-1', 'user-1');
+
+    expect(session.binding).toEqual({
+      environment: 'cloud',
+      branch: 'main',
+      boundAt: '2026-12-18T07:00:00.000Z',
+      stale: true,
+    });
+  });
+});
+
+describe('SessionService.forkSession binding inheritance (2.1)', () => {
+  it('fork 继承绑定四字段并审计 bind via fork', async () => {
+    const { service, prisma } = createService();
+    const boundAt = new Date('2026-12-18T07:00:00.000Z');
+    prisma.session.findFirst.mockResolvedValue({
+      id: 'session-1',
+      userId: 'user-1',
+      spaceId: 'work',
+      title: 'Bound',
+      channel: 'web',
+      status: 'active',
+      workspaceId: null,
+      bindingRepositoryId: 'repo-1',
+      bindingEnvironment: 'cloud',
+      bindingBranch: 'feat/x',
+      boundAt,
+      workspace: null,
+      bindingRepository: {
+        id: 'repo-1',
+        name: 'ocean',
+        defaultBranch: 'main',
+      },
+    });
+    prisma.session.create.mockImplementation(
+      (args: { data: Record<string, unknown> }) =>
+        Promise.resolve({ id: 'fork-1', ...args.data }),
+    );
+
+    const fork = await service.forkSession('session-1', 'user-1');
+
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        workspaceId: null,
+        bindingRepositoryId: 'repo-1',
+        bindingEnvironment: 'cloud',
+        bindingBranch: 'feat/x',
+        boundAt,
+      }),
+    });
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'conversation.workspace_binding',
+        spaceId: 'work',
+        sessionId: 'fork-1',
+        inputJson: {
+          kind: 'bind',
+          environment: 'cloud',
+          repositoryId: 'repo-1',
+          branch: 'feat/x',
+          sessionId: 'fork-1',
+          via: 'fork',
+        },
+      }),
+    });
+    expect(fork.binding).toEqual(
+      expect.objectContaining({ environment: 'cloud', label: 'ocean' }),
+    );
+  });
+
+  it('fork 未绑定会话不写 binding 审计', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue({
+      id: 'session-1',
+      userId: 'user-1',
+      spaceId: 'work',
+      title: 'Plain',
+      channel: 'web',
+      status: 'active',
+      workspaceId: null,
+      bindingRepositoryId: null,
+      bindingEnvironment: null,
+      bindingBranch: null,
+      boundAt: null,
+      workspace: null,
+      bindingRepository: null,
+    });
+    prisma.session.create.mockImplementation(
+      (args: { data: Record<string, unknown> }) =>
+        Promise.resolve({ id: 'fork-1', ...args.data }),
+    );
+
+    const fork = await service.forkSession('session-1', 'user-1');
+
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(fork.binding).toBeNull();
   });
 });
 

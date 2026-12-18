@@ -9,8 +9,10 @@ import type { ConversationScene, EscalationEvent } from '../lib/conversation-esc
  * the correction actions. Pulling back or prompting to run as a task is
  * recorded server-side for shadow observation.
  */
-export function EscalationBarView({ scene, autoEscalation, escalation, t, onToggle, onPullback, onPrompt }: {
+export function EscalationBarView({ scene, autoEscalation, escalation, t, onToggle, onPullback, onPrompt, bindingChip }: {
   scene: ConversationScene;
+  /** Workspace binding chip, rendered beside the scene chip. */
+  bindingChip?: React.ReactNode;
   autoEscalation: boolean;
   escalation: EscalationEvent | null;
   t: (key: string) => string;
@@ -28,6 +30,7 @@ export function EscalationBarView({ scene, autoEscalation, escalation, t, onTogg
         <Icon className="size-3.5" />
         {t(`chat.escalation.scene.${scene}`)}
       </span>
+      {bindingChip}
       {scene === 'work' && escalation?.toolName && (
         <span className="text-xs text-muted-foreground">
           {t('chat.escalation.escalated_with')} <span className="font-mono">{escalation.toolName}</span>

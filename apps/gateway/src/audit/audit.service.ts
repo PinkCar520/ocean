@@ -23,6 +23,7 @@ export interface AuditRecordInput {
   actorUserId: string;
   action: string;
   spaceId: string;
+  sessionId?: string | null;
   runId?: string | null;
   toolName?: string | null;
   inputJson?: unknown;
@@ -42,6 +43,7 @@ export class AuditService {
         actorUserId: data.actorUserId,
         action: data.action,
         spaceId: data.spaceId,
+        sessionId: data.sessionId ?? null,
         runId: data.runId ?? null,
         toolName: data.toolName ?? null,
         inputJson:
@@ -64,6 +66,7 @@ export class AuditService {
       actorUserId: userId,
       action: ESCALATION_ACTION,
       spaceId,
+      sessionId: event.sessionId ?? null,
       runId: event.runId ?? null,
       toolName: event.toolName ?? null,
       inputJson: {

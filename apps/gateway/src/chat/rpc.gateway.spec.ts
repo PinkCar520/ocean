@@ -76,7 +76,7 @@ describe('RpcGateway authentication and response binding', () => {
     expect(gateway.getOnlineHosts()).toEqual(['host-a']);
   });
 
-  it('dispatches only to an active Host bound to the exact Session snapshot', async () => {
+  it('dispatches only to an active Host bound to the snapshot derived from the Session Workspace', async () => {
     const hostId = '00000000-0000-4000-8000-000000000002';
     const snapshot = {
       schemaVersion: 1,
@@ -104,7 +104,13 @@ describe('RpcGateway authentication and response binding', () => {
       credentialHash: hostCredentialHash,
     });
     workspaceHosts.isActive.mockResolvedValue(true);
-    prisma.session.findFirst.mockResolvedValue({ workspaceSnapshot: snapshot });
+    const workspaceRecord = {
+      id: snapshot.workspaceId, userId: 'db-a', name: snapshot.name, hostId: snapshot.hostId,
+      platform: snapshot.platform, roots: snapshot.roots, cwd: snapshot.cwd,
+      worktree: snapshot.worktree, revision: snapshot.workspaceRevision, status: 'active',
+    };
+    const boundSession = { userId: 'db-a', workspaceId: snapshot.workspaceId, workspace: workspaceRecord };
+    prisma.session.findFirst.mockResolvedValue(boundSession);
     const host = {
       ...socket('host-a-socket', { clientType: 'cli' }),
       handshake: {
@@ -131,7 +137,16 @@ describe('RpcGateway authentication and response binding', () => {
     const request = emit.mock.calls[0][1];
     expect(prisma.session.findFirst).toHaveBeenCalledWith({
       where: { id: 'session-a', user: { workId: 'alice' } },
-      select: { workspaceSnapshot: true },
+      select: {
+        userId: true,
+        workspaceId: true,
+        workspace: {
+          select: {
+            id: true, userId: true, name: true, hostId: true, platform: true,
+            roots: true, cwd: true, worktree: true, revision: true, status: true,
+          },
+        },
+      },
     });
     expect(request).toMatchObject({
       method: 'file_read',
@@ -140,7 +155,10 @@ describe('RpcGateway authentication and response binding', () => {
     gateway.handleRpcResponse(host as never, { id: request.id, result: 'contents' } as never);
     await expect(pending).resolves.toBe('contents');
 
-    prisma.session.findFirst.mockResolvedValue({ workspaceSnapshot: { ...snapshot, hostId: '00000000-0000-4000-8000-000000000005' } });
+    prisma.session.findFirst.mockResolvedValue({
+      ...boundSession,
+      workspace: { ...workspaceRecord, hostId: '00000000-0000-4000-8000-000000000005' },
+    });
     await expect(gateway.sendToHost(hostId, 'file_read', {
       path: 'src/index.ts',
       sessionId: 'session-a',

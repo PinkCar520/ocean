@@ -33,7 +33,13 @@ integration('device RPC against PostgreSQL', () => {
     await admin.query(`CREATE SCHEMA "${schema}"`);
     await admin.query(`
       CREATE TABLE "${schema}"."users" ("id" TEXT PRIMARY KEY, "workId" TEXT NOT NULL UNIQUE);
-      CREATE TABLE "${schema}"."sessions" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "spaceId" TEXT NOT NULL, "workspaceSnapshot" JSONB);
+      CREATE TABLE "${schema}"."workspaces" (
+        "id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "name" TEXT NOT NULL, "hostId" TEXT NOT NULL,
+        "platform" TEXT NOT NULL, "roots" JSONB NOT NULL, "cwd" JSONB NOT NULL, "worktree" JSONB NOT NULL,
+        "revision" INTEGER NOT NULL DEFAULT 1, "status" TEXT NOT NULL DEFAULT 'active',
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE "${schema}"."sessions" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "spaceId" TEXT NOT NULL, "workspaceId" TEXT);
       CREATE TABLE "${schema}"."agent_runs" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "spaceId" TEXT NOT NULL, "status" TEXT NOT NULL, "metadata" JSONB);
       CREATE TABLE "${schema}"."outbox_events" (
         "id" TEXT PRIMARY KEY, "topic" TEXT NOT NULL, "aggregateType" TEXT NOT NULL, "aggregateId" TEXT NOT NULL,
@@ -45,8 +51,15 @@ integration('device RPC against PostgreSQL', () => {
       INSERT INTO "${schema}"."agent_runs" VALUES ('r', 'u', 'work', 'running', '{"sessionId":"s"}');
     `);
     await admin.query(
-      `INSERT INTO "${schema}"."sessions" ("id", "userId", "spaceId", "workspaceSnapshot") VALUES ('s', 'u', 'work', $1)`,
-      [JSON.stringify(workspaceSnapshot)],
+      `INSERT INTO "${schema}"."workspaces" ("id", "userId", "name", "hostId", "platform", "roots", "cwd", "worktree", "revision")
+       VALUES ($1, 'u', $2, $3, $4, $5, $6, $7, $8)`,
+      [workspaceSnapshot.workspaceId, workspaceSnapshot.name, workspaceSnapshot.hostId, workspaceSnapshot.platform,
+        JSON.stringify(workspaceSnapshot.roots), JSON.stringify(workspaceSnapshot.cwd),
+        JSON.stringify(workspaceSnapshot.worktree), workspaceSnapshot.workspaceRevision],
+    );
+    await admin.query(
+      `INSERT INTO "${schema}"."sessions" ("id", "userId", "spaceId", "workspaceId") VALUES ('s', 'u', 'work', $1)`,
+      [workspaceSnapshot.workspaceId],
     );
     pool = new Pool({ connectionString: url.toString() });
     prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) });

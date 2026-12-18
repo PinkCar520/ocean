@@ -291,6 +291,41 @@
       "pullback": "拉回：只聊天",
       "prompt": "作为任务执行",
       "auto": "自动升级"
+    },
+    "binding": {
+      "bind": "绑定仓库",
+      "binding": "绑定中…",
+      "picker_title": "绑定仓库或 Workspace",
+      "environment": {
+        "cloud": "Cloud 仓库",
+        "local": "Local Workspace"
+      },
+      "loading": "加载中…",
+      "load_failed": "加载失败，请重试",
+      "no_repositories": "暂无仓库",
+      "no_workspaces": "暂无 Workspace",
+      "unavailable": "不可用",
+      "url_only": "仅有远程地址、未物化的仓库暂不可绑定",
+      "next_message_hint": "绑定对下一条消息生效，进行中的任务不受影响",
+      "needs_session": "发送第一条消息后可绑定仓库",
+      "stale": "绑定已失效",
+      "stale_hint": "绑定的仓库或 Workspace 已被删除，工具按未绑定处理",
+      "branch_warning_hint": "分支 {{branch}} 不存在，请改分支或换仓",
+      "rebind": "重新绑定",
+      "change": "换仓",
+      "change_branch": "改分支",
+      "branch": "分支",
+      "unbind": "解绑",
+      "error": {
+        "generic": "绑定操作失败，请重试",
+        "invalid_binding": "绑定参数无效",
+        "space_access_denied": "无权访问该仓库所在的空间",
+        "session_not_found": "会话不存在",
+        "repository_not_found": "仓库不存在",
+        "workspace_not_found": "Workspace 不存在",
+        "session_archived": "会话已归档，不能绑定",
+        "branch_not_found": "分支不存在"
+      }
     }
   },
   "dashboard": {

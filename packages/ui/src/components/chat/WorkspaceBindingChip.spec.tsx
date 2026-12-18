@@ -1,0 +1,102 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, it, expect } from 'vitest';
+import {
+  BindingMenuView, BindingPickerView, WorkspaceBindingChipView,
+} from './WorkspaceBindingChip';
+import {
+  bindingChipDisplay, bindingStateFromServer, unboundBindingState,
+} from '../../lib/workspace-binding';
+import zh from '../../locales/zh.json';
+import en from '../../locales/en.json';
+
+const makeT = (locale: unknown) => (key: string, options?: Record<string, unknown>) => {
+  const value = key.split('.').reduce<unknown>(
+    (node, part) => (node as Record<string, unknown>)?.[part], locale) as string;
+  return typeof value === 'string'
+    ? value.replace(/\{\{(\w+)\}\}/g, (_, name) => String(options?.[name] ?? ''))
+    : key;
+};
+const t = makeT(zh);
+const noop = () => undefined;
+
+describe('WorkspaceBindingChipView', () => {
+  it('shows the bind button while unbound', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceBindingChipView t={t} display={bindingChipDisplay(unboundBindingState)} />);
+    expect(html).toContain('绑定仓库');
+  });
+
+  it('shows label and branch while bound', () => {
+    const state = bindingStateFromServer(
+      { environment: 'cloud', repositoryId: 'r1', branch: 'main' }, 'ocean');
+    const html = renderToStaticMarkup(
+      <WorkspaceBindingChipView t={t} display={bindingChipDisplay(state)} />);
+    expect(html).toContain('ocean');
+    expect(html).toContain('main');
+    expect(html).not.toContain('绑定已失效');
+  });
+
+  it('shows the stale warning face', () => {
+    const state = bindingStateFromServer(
+      { environment: 'local', branch: 'dev', stale: true });
+    const html = renderToStaticMarkup(
+      <WorkspaceBindingChipView t={t} display={bindingChipDisplay(state)} />);
+    expect(html).toContain('绑定已失效');
+    expect(html).toContain('dev');
+    expect(html).toContain('text-status-warning');
+  });
+});
+
+describe('BindingPickerView', () => {
+  it('groups cloud and local choices and disables url-only repositories', () => {
+    const html = renderToStaticMarkup(
+      <BindingPickerView t={t} loading={false} error={false} onPick={noop}
+        repositories={[
+          { id: 'a', name: 'ocean', defaultBranch: 'main', available: true },
+          { id: 'b', name: 'remote-only', defaultBranch: 'dev', available: false },
+        ]}
+        workspaces={[{ id: 'w1', name: 'desk' }]} />);
+    expect(html).toContain('Cloud 仓库');
+    expect(html).toContain('Local Workspace');
+    expect(html).toContain('ocean');
+    expect(html).toContain('desk');
+    expect(html).toContain('不可用');
+    expect(html).toContain('disabled=""');
+    expect(html).not.toContain('项目');
+  });
+});
+
+describe('BindingMenuView', () => {
+  it('offers change, branch and unbind while bound', () => {
+    const display = bindingChipDisplay(bindingStateFromServer(
+      { environment: 'cloud', repositoryId: 'r1', branch: 'main' }, 'ocean'));
+    const html = renderToStaticMarkup(
+      <BindingMenuView t={t} display={display}
+        onRebind={noop} onChangeBranch={noop} onUnbind={noop} />);
+    expect(html).toContain('换仓');
+    expect(html).toContain('改分支');
+    expect(html).toContain('解绑');
+  });
+
+  it('offers rebind and unbind while stale, without branch editing', () => {
+    const display = bindingChipDisplay(bindingStateFromServer(
+      { environment: 'cloud', branch: 'main', stale: true }));
+    const html = renderToStaticMarkup(
+      <BindingMenuView t={t} display={display}
+        onRebind={noop} onChangeBranch={noop} onUnbind={noop} />);
+    expect(html).toContain('重新绑定');
+    expect(html).toContain('解绑');
+    expect(html).not.toContain('改分支');
+  });
+});
+
+describe('binding locales', () => {
+  it('keeps en and zh binding keys in sync', () => {
+    const keys = (value: unknown, prefix = ''): string[] =>
+      value && typeof value === 'object'
+        ? Object.entries(value as Record<string, unknown>)
+            .flatMap(([key, child]) => keys(child, `${prefix}${key}.`))
+        : [prefix];
+    expect(keys(en.chat.binding).sort()).toEqual(keys(zh.chat.binding).sort());
+  });
+});
