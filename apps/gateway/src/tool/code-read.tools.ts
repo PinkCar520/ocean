@@ -104,7 +104,19 @@ export interface CodeReadDb {
   session: {
     findFirst(args: {
       where: { id: string; userId: string };
-      select: Record<string, unknown>;
+      select: {
+        bindingEnvironment: true;
+        bindingBranch: true;
+        bindingRepository: {
+          select: {
+            id: true;
+            name: true;
+            path: true;
+            defaultBranch: true;
+            spaceId: true;
+          };
+        };
+      };
     }): Promise<{
       bindingEnvironment: string | null;
       bindingBranch: string | null;
