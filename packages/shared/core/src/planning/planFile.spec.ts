@@ -43,7 +43,8 @@ describe('Core private plan document', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
   it('never expands a hosted tool ceiling during planning', () => {
-    expect(planningToolScope(undefined, true)).toEqual(['local_file_read', 'NotebookRead', 'artifact.load']);
+    expect(planningToolScope(undefined, true)).toEqual(['local_file_read', 'NotebookRead', 'artifact.load', 'code.read', 'code.grep', 'code.glob']);
+    expect(planningToolScope(['code.read', 'code.diff'], true)).toEqual(['code.read']);
     expect(planningToolScope(['echo', 'NotebookRead'], true)).toEqual(['NotebookRead']);
     expect(planningToolScope([], true)).toEqual([]);
     expect(planningToolScope(['echo'], false)).toEqual(['echo']);

@@ -7,6 +7,9 @@ import { PipelineCard } from '../PipelineCard';
 import { TaskPlan } from '../TaskPlan';
 import { DiffViewer } from '../DiffViewer';
 import { InquiryWizardCard } from '../InquiryWizardCard';
+import { DiffCard } from './DiffCard';
+import { diffCardFromToolResult } from '../../lib/diff-card';
+import type { api } from '../../lib/api-client';
 
 interface ToolInvocationRendererProps {
   part: any;
@@ -15,6 +18,7 @@ interface ToolInvocationRendererProps {
   sendMessage: (msg: any) => Promise<void>;
   setPreviewAttachment: (attachment: any) => void;
   onExtract?: (data: { title: string; content: string; language: string }) => void;
+  client?: typeof api;
 }
 
 export function ToolInvocationRenderer({
@@ -23,10 +27,17 @@ export function ToolInvocationRenderer({
   getLocalizedName,
   sendMessage,
   setPreviewAttachment,
-  onExtract
+  onExtract,
+  client
 }: ToolInvocationRendererProps) {
   const result = part.output ?? part.result;
   const toolName = part.toolName || part.type?.replace('tool-', '') || '';
+
+  // Diff 卡片：code.diff 结果即卡片数据，带 diff 字段的写工具结果同构。
+  const diffCard = diffCardFromToolResult(toolName, result);
+  if (diffCard) {
+    return <DiffCard key={part.toolCallId} card={diffCard} t={t} client={client} />;
+  }
 
   // ── Gen 2: UI Protocol (ui 字段) → CapsuleAnchor handles this inline
   if (result?.ui && result.ui.uiType !== 'inquiry_card') {

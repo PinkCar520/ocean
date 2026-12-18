@@ -307,6 +307,7 @@ export const ChatMessage = React.memo(({
                         <ToolInvocationRenderer
                           key={part.toolCallId ?? `completed-tool:${index}`}
                           part={part}
+                          client={client}
                           t={t}
                           getLocalizedName={getLocalizedName}
                           sendMessage={sendMessage}

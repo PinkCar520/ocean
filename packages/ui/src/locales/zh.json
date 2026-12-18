@@ -326,6 +326,30 @@
         "session_archived": "会话已归档，不能绑定",
         "branch_not_found": "分支不存在"
       }
+    },
+    "diff_card": {
+      "title": "改动",
+      "files_changed": "{{count}} 个文件变更",
+      "expand": "展开文件 diff",
+      "collapse": "折叠文件 diff",
+      "status": {
+        "added": "新增",
+        "modified": "修改",
+        "deleted": "删除",
+        "renamed": "重命名"
+      },
+      "binary": "二进制",
+      "truncated": "该 diff 已截断，部分文件只显示统计；完整 diff 见代码投影。",
+      "truncated_file": "已截断",
+      "load_more": "继续加载（还剩 {{remaining}} 行）",
+      "approve": "批准",
+      "reject": "驳回",
+      "approved": "已批准",
+      "rejected": "已驳回",
+      "review_hint": "仅为审阅记录，不改变工具权限。",
+      "review_recorded": "审阅已记录。",
+      "review_failed": "审阅记录失败，请重试",
+      "revert": "退回"
     }
   },
   "dashboard": {

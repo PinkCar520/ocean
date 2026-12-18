@@ -91,14 +91,22 @@ export class CodeService {
     });
   }
 
-  /** 对 Diff 提交 Review 决策（幂等：同 Diff 已审则更新）。 */
+  /**
+   * 对 Diff 提交 Review 决策（幂等：同 Diff 已审则更新）。
+   * 审阅是执行后记录、不是工具权限，不触碰 run 状态。
+   * 口径与 cloud 绑定一致：校验仓库所在 space 的成员资格，而非只认
+   * Code Space——绑定允许任意有成员资格的 space，其 diff 须可审阅。
+   */
   async decideReview(userId: string, diffId: string, dto: CreateReviewDto) {
-    await this.guard(userId);
     const diff = await this.prisma.codeDiff.findFirst({
-      where: { id: diffId, repository: { spaceId: CodeService.CODE_SPACE_ID } },
-      select: { id: true },
+      where: { id: diffId },
+      select: { id: true, repository: { select: { spaceId: true } } },
     });
     if (!diff) throw new NotFoundException(`Diff ${diffId} not found`);
+    await this.spaceService.requireAccessibleSpace(
+      userId,
+      diff.repository.spaceId,
+    );
     const existing = await this.prisma.codeReview.findFirst({
       where: { diffId, reviewerId: userId },
       select: { id: true },

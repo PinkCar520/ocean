@@ -309,6 +309,30 @@
         "session_archived": "Session is archived and cannot be bound",
         "branch_not_found": "Branch not found"
       }
+    },
+    "diff_card": {
+      "title": "Changes",
+      "files_changed": "{{count}} files changed",
+      "expand": "Expand file diff",
+      "collapse": "Collapse file diff",
+      "status": {
+        "added": "Added",
+        "modified": "Modified",
+        "deleted": "Deleted",
+        "renamed": "Renamed"
+      },
+      "binary": "Binary",
+      "truncated": "This diff was truncated; some files show statistics only. Open the code projection for the full diff.",
+      "truncated_file": "Truncated",
+      "load_more": "Load more ({{remaining}} lines remaining)",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "review_hint": "Review record only; it does not change tool permissions.",
+      "review_recorded": "Review recorded.",
+      "review_failed": "Failed to record the review, please retry",
+      "revert": "Revert"
     }
   },
   "dashboard": {

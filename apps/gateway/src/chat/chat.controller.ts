@@ -46,6 +46,11 @@ import {
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
 import { UserService } from '../auth/user.service';
 import { SpaceService } from '../space/space.service';
+import { gatewayProductToolNames } from '../config/gateway-product-profile';
+import {
+  resolveContextToolNames,
+  type ToolBindingContext,
+} from '../tool/tool-groups';
 
 const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 
@@ -269,10 +274,14 @@ export class ChatController {
     let resolvedSpaceId = body.spaceId ?? 'work';
     const dbUserId = req.user?.dbId;
     let selectedSessionSkill: string | undefined;
+    // 工具按上下文加载：绑定读 Session 当前值（每条消息发送时判定，
+    // 非会话打开时快照）；无会话按未绑定处理。
+    let sessionBinding: ToolBindingContext = null;
     if (sessionId) {
       if (!dbUserId) throw new UnauthorizedException();
       const session = await this.sessionService.getSessionById(sessionId, dbUserId);
       resolvedSpaceId = session.spaceId;
+      sessionBinding = session.binding ?? null;
       if (finalSkillIds && finalSkillIds.length > 0) {
         selectedSessionSkill = finalSkillIds[0];
       } else if (session.activeSkillId) {
@@ -362,9 +371,16 @@ export class ChatController {
             body.maxTurns,
             body.systemPrompt,
             body.appendSystemPrompt,
-            // Switch off and no explicit tool scope: chat only, the
-            // model cannot escalate into a tool task this turn.
-            body.autoEscalation === false && body.toolNames === undefined ? [] : body.toolNames,
+            // 唯一判定点：优先级 总开关 > 分组天花板 > 显式 toolNames。
+            // 总开关关 ⇒ []（绑定不豁免，显式也不能放大）；
+            // ceiling = 分组 ∩ 产品天花板一处求交，显式只能收窄。
+            // run 创建后 toolNames 定格进 metadata，中途换仓不影响在跑 run。
+            resolveContextToolNames({
+              binding: sessionBinding,
+              autoEscalation: body.autoEscalation !== false,
+              explicitToolNames: body.toolNames,
+              productCeiling: gatewayProductToolNames(),
+            }),
             body.nonInteractive === true && body.sdkApproval === true,
           );
           if (sessionId && dbUserId && selectedSessionSkill) {

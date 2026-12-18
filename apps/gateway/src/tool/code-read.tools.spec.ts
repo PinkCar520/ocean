@@ -1,0 +1,314 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { diffCardSchema } from '@ocean/contracts';
+import {
+  buildDiffCard,
+  createCodeReadTools,
+  type CodeReadDb,
+} from './code-read.tools';
+import type { Tool, ToolContext } from './tool.types';
+
+const ctx: ToolContext = { runId: 'run-1', userId: 'user-1' };
+
+function git(cwd: string, ...args: string[]): void {
+  execFileSync('git', args, { cwd, stdio: 'pipe' });
+}
+
+describe('code read tools against a real git repository', () => {
+  let repoPath: string;
+  let db: CodeReadDb & {
+    codeDiff: { create: jest.Mock };
+    session: { findFirst: jest.Mock };
+    membership: { findUnique: jest.Mock };
+  };
+  let tools: Map<string, Tool>;
+
+  function sessionRow(overrides: Record<string, unknown> = {}) {
+    return {
+      bindingEnvironment: 'cloud',
+      bindingBranch: 'feature',
+      bindingRepository: {
+        id: 'repo-1',
+        name: 'fixture',
+        path: repoPath,
+        defaultBranch: 'main',
+        spaceId: 'code',
+      },
+      ...overrides,
+    };
+  }
+
+  beforeAll(() => {
+    repoPath = mkdtempSync(join(tmpdir(), 'ocean-code-read-'));
+    git(repoPath, 'init', '-b', 'main');
+    git(repoPath, 'config', 'user.email', 'test@example.com');
+    git(repoPath, 'config', 'user.name', 'Test');
+    mkdirSync(join(repoPath, 'src'));
+    writeFileSync(join(repoPath, 'src/a.ts'), 'export const a = 1;\n');
+    writeFileSync(join(repoPath, 'src/b.md'), '# hello needle\n');
+    writeFileSync(join(repoPath, 'del.txt'), 'to be deleted\n');
+    writeFileSync(
+      join(repoPath, 'many.txt'),
+      Array.from({ length: 250 }, (_, i) => `needle line ${i}`).join('\n'),
+    );
+    writeFileSync(join(repoPath, 'big.txt'), 'x'.repeat(300 * 1024));
+    writeFileSync(join(repoPath, 'bin.dat'), Buffer.from([0, 1, 2, 0, 3]));
+    git(repoPath, 'add', '-A');
+    git(repoPath, 'commit', '-m', 'main commit');
+
+    git(repoPath, 'checkout', '-b', 'feature');
+    writeFileSync(join(repoPath, 'src/a.ts'), 'export const a = 2;\n');
+    writeFileSync(join(repoPath, 'src/c.ts'), 'export const c = 3;\n');
+    writeFileSync(join(repoPath, 'bin2.dat'), Buffer.from([9, 0, 9]));
+    git(repoPath, 'rm', '-q', 'del.txt');
+    git(repoPath, 'mv', 'src/b.md', 'src/b2.md');
+    git(repoPath, 'add', '-A');
+    git(repoPath, 'commit', '-m', 'feature commit');
+  });
+
+  afterAll(() => {
+    rmSync(repoPath, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    db = {
+      agentRun: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({
+            userId: 'user-1',
+            metadata: { sessionId: 'session-1' },
+          }),
+      },
+      session: { findFirst: jest.fn().mockResolvedValue(sessionRow()) },
+      membership: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+      },
+      codeDiff: {
+        create: jest.fn().mockResolvedValue({ id: 'diff-1' }),
+      },
+    } as never;
+    tools = new Map(createCodeReadTools(db).map((tool) => [tool.name, tool]));
+  });
+
+  it('code.read reads the bound branch by default and honors branch override', async () => {
+    await expect(
+      tools.get('code.read')!.execute({ path: 'src/c.ts' }, ctx),
+    ).resolves.toMatchObject({
+      path: 'src/c.ts',
+      branch: 'feature',
+      content: 'export const c = 3;\n',
+      truncated: false,
+    });
+    await expect(
+      tools
+        .get('code.read')!
+        .execute({ path: 'src/c.ts', branch: 'main' }, ctx),
+    ).resolves.toMatchObject({ error: { code: 'PATH_NOT_FOUND' } });
+  });
+
+  it('code.read rejects path traversal and absolute paths', async () => {
+    for (const path of ['../secret', 'src/../../secret', '/etc/passwd', 'a\\b']) {
+      await expect(
+        tools.get('code.read')!.execute({ path }, ctx),
+      ).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
+    }
+  });
+
+  it('rejects branch option injection', async () => {
+    for (const branch of ['-x', '--upload-pack=touch pwned', 'a..b', 'a:b']) {
+      await expect(
+        tools.get('code.read')!.execute({ path: 'src/a.ts', branch }, ctx),
+      ).resolves.toMatchObject({ error: { code: 'INVALID_BRANCH' } });
+    }
+  });
+
+  it('reports BRANCH_NOT_FOUND for a deleted branch', async () => {
+    await expect(
+      tools
+        .get('code.read')!
+        .execute({ path: 'src/a.ts', branch: 'gone' }, ctx),
+    ).resolves.toMatchObject({ error: { code: 'BRANCH_NOT_FOUND' } });
+  });
+
+  it('code.read truncates at 256KB and flags binary files', async () => {
+    const big = (await tools
+      .get('code.read')!
+      .execute({ path: 'big.txt' }, ctx)) as {
+      content: string;
+      truncated: boolean;
+      sizeBytes: number;
+    };
+    expect(big.truncated).toBe(true);
+    expect(big.sizeBytes).toBe(300 * 1024);
+    expect(Buffer.byteLength(big.content)).toBeLessThanOrEqual(256 * 1024);
+    await expect(
+      tools.get('code.read')!.execute({ path: 'bin.dat' }, ctx),
+    ).resolves.toMatchObject({ binary: true });
+  });
+
+  it('url-only repository returns REPOSITORY_NOT_MATERIALIZED', async () => {
+    db.session.findFirst.mockResolvedValue(
+      sessionRow({
+        bindingRepository: {
+          id: 'repo-1',
+          name: 'fixture',
+          path: null,
+          defaultBranch: 'main',
+          spaceId: 'code',
+        },
+      }),
+    );
+    await expect(
+      tools.get('code.read')!.execute({ path: 'src/a.ts' }, ctx),
+    ).resolves.toMatchObject({
+      error: { code: 'REPOSITORY_NOT_MATERIALIZED' },
+    });
+    await expect(tools.get('code.diff')!.execute({}, ctx)).resolves.toMatchObject(
+      { error: { code: 'REPOSITORY_NOT_MATERIALIZED' } },
+    );
+  });
+
+  it('requires a cloud binding and current space membership', async () => {
+    db.session.findFirst.mockResolvedValue(
+      sessionRow({ bindingEnvironment: 'local', bindingRepository: null }),
+    );
+    await expect(
+      tools.get('code.grep')!.execute({ pattern: 'needle' }, ctx),
+    ).resolves.toMatchObject({ error: { code: 'NO_CLOUD_BINDING' } });
+
+    db.session.findFirst.mockResolvedValue(sessionRow());
+    db.membership.findUnique.mockResolvedValue(null);
+    await expect(
+      tools.get('code.grep')!.execute({ pattern: 'needle' }, ctx),
+    ).resolves.toMatchObject({ error: { code: 'SPACE_ACCESS_DENIED' } });
+  });
+
+  it('code.grep caps hits at 200 and flags truncation', async () => {
+    const result = (await tools
+      .get('code.grep')!
+      .execute({ pattern: 'needle' }, ctx)) as {
+      hits: Array<{ path: string; lineNumber: number; content: string }>;
+      truncated: boolean;
+    };
+    expect(result.hits).toHaveLength(200);
+    expect(result.truncated).toBe(true);
+    expect(result.hits[0]).toMatchObject({ path: expect.any(String) });
+
+    const scoped = (await tools
+      .get('code.grep')!
+      .execute({ pattern: 'needle', path: 'src/b2.md' }, ctx)) as {
+      hits: unknown[];
+      truncated: boolean;
+    };
+    expect(scoped.hits).toHaveLength(1);
+    expect(scoped.truncated).toBe(false);
+
+    await expect(
+      tools.get('code.grep')!.execute({ pattern: 'absent-string' }, ctx),
+    ).resolves.toMatchObject({ hits: [], truncated: false });
+  });
+
+  it('code.glob matches paths and basenames', async () => {
+    await expect(
+      tools.get('code.glob')!.execute({ pattern: 'src/**/*.ts' }, ctx),
+    ).resolves.toMatchObject({ paths: ['src/a.ts', 'src/c.ts'] });
+    await expect(
+      tools.get('code.glob')!.execute({ pattern: '*.md' }, ctx),
+    ).resolves.toMatchObject({ paths: ['src/b2.md'] });
+  });
+
+  it('code.diff returns diff card data and persists a CodeDiff record', async () => {
+    const result = await tools.get('code.diff')!.execute({}, ctx);
+    const card = diffCardSchema.parse(result);
+    expect(card.diffId).toBe('diff-1');
+    expect(card.baseRef).toBe('main');
+    expect(card.headRef).toBe('feature');
+    expect(card.repositoryLabel).toBe('fixture');
+
+    const byPath = new Map(card.files.map((file) => [file.path, file]));
+    expect(byPath.get('src/a.ts')?.status).toBe('modified');
+    expect(byPath.get('src/a.ts')?.hunks[0].lines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'deletion', content: 'export const a = 1;' }),
+        expect.objectContaining({ type: 'addition', content: 'export const a = 2;' }),
+      ]),
+    );
+    expect(byPath.get('src/c.ts')?.status).toBe('added');
+    expect(byPath.get('del.txt')?.status).toBe('deleted');
+    expect(byPath.get('src/b2.md')).toMatchObject({
+      status: 'renamed',
+      previousPath: 'src/b.md',
+    });
+    expect(byPath.get('bin2.dat')).toMatchObject({ binary: true, hunks: [] });
+
+    const additions = card.files.reduce((sum, f) => sum + f.additions, 0);
+    const deletions = card.files.reduce((sum, f) => sum + f.deletions, 0);
+    expect(card.totalAdditions).toBe(additions);
+    expect(card.totalDeletions).toBe(deletions);
+    expect(db.codeDiff.create).toHaveBeenCalledWith({
+      data: {
+        repositoryId: 'repo-1',
+        baseRef: 'main',
+        headRef: 'feature',
+        filesChanged: card.files.length,
+        additions,
+        deletions,
+      },
+      select: { id: true },
+    });
+  });
+});
+
+describe('buildDiffCard truncation', () => {
+  it('files over the per-file line cap keep stats only and flag truncated', () => {
+    const patchLines = Array.from({ length: 250 }, (_, i) => `+line ${i}`);
+    const card = buildDiffCard({
+      repositoryLabel: 'fixture',
+      branch: 'feature',
+      baseRef: 'main',
+      headRef: 'feature',
+      numstat: '250\t0\thuge.ts\0',
+      nameStatus: 'M\0huge.ts\0',
+      patch: [
+        'diff --git a/huge.ts b/huge.ts',
+        '--- a/huge.ts',
+        '+++ b/huge.ts',
+        '@@ -0,0 +1,250 @@',
+        ...patchLines,
+      ].join('\n'),
+    });
+    expect(card.files[0]).toMatchObject({
+      path: 'huge.ts',
+      additions: 250,
+      hunks: [],
+      truncated: true,
+    });
+    expect(card.truncated).toBe(true);
+    expect(card.totalAdditions).toBe(250);
+  });
+
+  it('files beyond the 50-file hunk budget keep stats only', () => {
+    const names = Array.from({ length: 55 }, (_, i) => `f${i}.ts`);
+    const card = buildDiffCard({
+      repositoryLabel: 'fixture',
+      branch: 'feature',
+      baseRef: 'main',
+      headRef: 'feature',
+      numstat: names.map((name) => `1\t0\t${name}`).join('\0') + '\0',
+      nameStatus: names.map((name) => `A\0${name}`).join('\0') + '\0',
+      patch: names
+        .map(
+          (name) =>
+            `diff --git a/${name} b/${name}\n--- /dev/null\n+++ b/${name}\n@@ -0,0 +1 @@\n+x`,
+        )
+        .join('\n'),
+    });
+    expect(card.files).toHaveLength(55);
+    expect(card.files[49].truncated).toBe(false);
+    expect(card.files[50]).toMatchObject({ hunks: [], truncated: true });
+    expect(card.truncated).toBe(true);
+  });
+});
