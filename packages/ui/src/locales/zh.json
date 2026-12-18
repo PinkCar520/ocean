@@ -377,7 +377,26 @@
       "worktree_branch": "worktree 分支",
       "worktree_dirty": "有未提交改动",
       "worktree_remove": "清理",
-      "worktree_failed": "worktree 操作失败。"
+      "worktree_failed": "worktree 操作失败。",
+      "panes": {
+        "label": "面板",
+        "diff": "改动",
+        "terminal": "终端",
+        "file": "文件",
+        "plan": "计划",
+        "resize": "调整面板宽度",
+        "empty_diff": "暂无改动",
+        "empty_terminal": "暂无工具活动",
+        "empty_file": "暂无文件",
+        "plan_status": "状态",
+        "plan_permission": "权限",
+        "status": {
+          "idle": "空闲",
+          "running": "运行中",
+          "completed": "已完成",
+          "error": "出错"
+        }
+      }
     }
   },
   "dashboard": {

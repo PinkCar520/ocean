@@ -360,7 +360,26 @@
       "worktree_branch": "worktree branch",
       "worktree_dirty": "uncommitted changes",
       "worktree_remove": "Remove",
-      "worktree_failed": "Worktree operation failed."
+      "worktree_failed": "Worktree operation failed.",
+      "panes": {
+        "label": "Panels",
+        "diff": "Diff",
+        "terminal": "Terminal",
+        "file": "Files",
+        "plan": "Plan",
+        "resize": "Resize panels",
+        "empty_diff": "No changes yet",
+        "empty_terminal": "No tool activity yet",
+        "empty_file": "No files yet",
+        "plan_status": "Status",
+        "plan_permission": "Permission",
+        "status": {
+          "idle": "idle",
+          "running": "running",
+          "completed": "completed",
+          "error": "error"
+        }
+      }
     }
   },
   "dashboard": {
