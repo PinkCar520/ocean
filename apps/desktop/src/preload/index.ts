@@ -1,9 +1,33 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
+export interface LocalSandboxStatus {
+  enabled: boolean
+  platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown'
+  available: boolean
+  reason?: string
+}
+
 export type LocalChatEvent =
-  | { type: 'started'; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak'; classifier: { wired: true; triggered: false } }
+  | {
+      type: 'started'
+      model: { id: string; provider: string }
+      priceTier: 'peak' | 'offPeak'
+      classifier: { wired: true; triggered: boolean }
+      tools: string[]
+      sandbox: LocalSandboxStatus
+      permissionMode?: 'manual' | 'auto'
+    }
   | { type: 'text'; delta: string }
+  | {
+      type: 'tool'
+      name: string
+      phase: 'call' | 'result'
+      toolCallId?: string
+      ok?: boolean
+      structuredDiff?: unknown
+    }
+  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string }
 
@@ -12,14 +36,25 @@ export interface LocalChatRequest {
   prompt: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   sessionId?: string
+  /** Absolute path of the bound workspace; enables local tools. */
+  workspace?: string
+  permissionMode?: 'manual' | 'auto'
 }
 
 export interface LocalRuntimeStatus {
   model?: { id: string; provider: string }
   priceTier: 'peak' | 'offPeak'
-  classifier: { wired: true; triggered: false }
+  classifier: { wired: true; triggered: boolean }
+  tools: string[]
+  sandbox: LocalSandboxStatus
   error?: string
 }
+
+export type LocalBranchResult =
+  | { status: 'branch'; branch: string; verified: true }
+  | { status: 'detached'; branch: null; verified: false }
+  | { status: 'not-a-repository'; branch: null; verified: false; reason: string }
+  | { status: 'unavailable'; branch: null; verified: false; reason: string }
 
 // Custom APIs for renderer
 const api = {
@@ -37,6 +72,20 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-chat-cancel', requestId),
   getLocalRuntimeStatus: (): Promise<LocalRuntimeStatus> =>
     ipcRenderer.invoke('workspace-host-local-status'),
+  // Answer an approval-request event; no answer within the host budget
+  // denies the tool call.
+  respondLocalApproval: (
+    requestId: string,
+    approvalId: string,
+    approved: boolean
+  ): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-approval-response', {
+      requestId,
+      approvalId,
+      approved
+    }),
+  getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>
+    ipcRenderer.invoke('workspace-host-local-branch', workspacePath),
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void
   ): (() => void) => {

@@ -1,13 +1,34 @@
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import * as path from 'node:path';
 import type { LanguageModel, ModelMessage } from 'ai';
-import { parseModelRoutingConfig, priceTierAt, type PriceTier } from '@ocean/core';
+import {
+  parseModelRoutingConfig,
+  priceTierAt,
+  type PermissionMode,
+  type PriceTier,
+  type ToolAuthorization,
+} from '@ocean/core';
 import type { ClassifyFn } from '@ocean/core/auto-classifier';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { cliConfigFromEnv } from './llm/cli-config.js';
 import { createModelRouter } from './llm/model-router.js';
 import { createCliClassifier } from './llm/auto-classifier.js';
 import { runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { preferencePath } from './llm/modelSelection.js';
 import { getAutoUserId } from './utils/auth.js';
+import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
+import {
+  createDesktopLocalTools,
+  desktopSandboxStatus,
+  queryDesktopLocalBranch,
+  DESKTOP_LOCAL_TOOL_NAMES,
+  type DesktopLocalBranchResult,
+  type DesktopSandboxStatus,
+} from './desktop-local-tools.js';
+
+export type { DesktopLocalBranchResult, DesktopSandboxStatus };
+export { DESKTOP_LOCAL_TOOL_NAMES, queryDesktopLocalBranch };
 
 /**
  * Desktop local runtime hosted in the workspace-host utility process.
@@ -15,13 +36,17 @@ import { getAutoUserId } from './utils/auth.js';
  * Same engine and configuration as the CLI: provider/model/credential
  * config comes from the shared environment mapping, the model selection
  * preference is read from the same ~/.ocean directory, peak/off-peak
- * routing is applied inside the model router, and the Auto classifier is
- * constructed over the same router (same provider configuration).
+ * routing is applied inside the model router, and the Auto classifier
+ * runs over the same router (same provider configuration) with the
+ * settings classifier model override read from the run's policy.
  *
- * This batch is conversation only: no tools are registered and tool
- * authorization denies everything, so the classifier is wired but never
- * triggered. Local tool execution joins this runtime in the next batch,
- * where the classifier feeds the authorization chain.
+ * Without a bound workspace a run stays conversation only: no tools
+ * are registered and authorization denies everything. With a bound
+ * workspace the local file/shell/git tool subset is registered and
+ * every call goes through the real authorization chain (Manual ask /
+ * Auto classifier, sandbox policy from the same PermissionPolicy).
+ * Approvals are asked through the host protocol and fail closed on
+ * denial, timeout or a missing responder.
  */
 
 export interface DesktopLocalModelInfo {
@@ -32,13 +57,43 @@ export interface DesktopLocalModelInfo {
 export interface DesktopLocalClassifierStatus {
   /** Classifier constructed over the shared model router. */
   wired: true;
-  /** No tools are authorized in this batch, so it is never invoked. */
-  triggered: false;
+  /** Whether the classifier has actually reviewed a tool call. */
+  triggered: boolean;
+}
+
+export interface DesktopLocalApprovalRequest {
+  approvalId: string;
+  toolName: string;
+  /** Tool arguments as proposed, size-capped for transport. */
+  input: unknown;
 }
 
 export type DesktopLocalChatEvent =
-  | { type: 'started'; model: DesktopLocalModelInfo; priceTier: PriceTier; classifier: DesktopLocalClassifierStatus }
+  | {
+      type: 'started';
+      model: DesktopLocalModelInfo;
+      priceTier: PriceTier;
+      classifier: DesktopLocalClassifierStatus;
+      /** Tools registered for this run; empty for pure conversation. */
+      tools: string[];
+      sandbox: DesktopSandboxStatus;
+      permissionMode?: PermissionMode;
+    }
   | { type: 'text'; delta: string }
+  | {
+      type: 'tool';
+      name: string;
+      phase: 'call' | 'result';
+      toolCallId?: string;
+      /** Result phase only: whether the tool succeeded. */
+      ok?: boolean;
+      /**
+       * Bounded structured diff from file edit tools, for diff-card
+       * review. Other tool result fields never leave the host.
+       */
+      structuredDiff?: unknown;
+    }
+  | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
   | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
   | { type: 'error'; message: string };
 
@@ -51,6 +106,14 @@ export interface DesktopLocalChatInput {
   prompt: string;
   history?: readonly DesktopLocalChatMessage[];
   sessionId?: string;
+  /** Absolute path of the bound workspace; enables local tools. */
+  workspace?: string;
+  permissionMode?: PermissionMode;
+  /**
+   * Ask the user to approve one tool call. Absent or returning false
+   * denies; the host handler supplies the protocol-backed version.
+   */
+  approve?: (request: DesktopLocalApprovalRequest) => Promise<boolean>;
 }
 
 export interface DesktopLocalRuntimeStatus {
@@ -58,6 +121,9 @@ export interface DesktopLocalRuntimeStatus {
   model?: DesktopLocalModelInfo;
   priceTier: PriceTier;
   classifier: DesktopLocalClassifierStatus;
+  /** Tool subset a workspace-bound run registers. */
+  tools: string[];
+  sandbox: DesktopSandboxStatus;
   error?: string;
 }
 
@@ -68,8 +134,7 @@ export interface DesktopLocalRuntime {
     onEvent: (event: DesktopLocalChatEvent) => void,
     signal?: AbortSignal,
   ): Promise<{ text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }>;
-  /** Classifier over the shared router, for the authorization chain that
-   * arrives with local tool execution. Not invoked by runChat. */
+  /** Classifier over the shared router, as used by the authorization chain. */
   classify: ClassifyFn;
 }
 
@@ -95,14 +160,55 @@ export interface DesktopLocalRuntimeDeps {
   now?: () => Date;
 }
 
-const SYSTEM_PROMPT = [
+const CONVERSATION_SYSTEM_PROMPT = [
   'You are Ocean, running locally in Ocean Desktop.',
   'Answer in the user\'s language, concisely and directly.',
   'This local chat has no tools available: you cannot read or modify files, run commands, or browse.',
   'If the user asks for an action that needs tools, say so plainly instead of claiming you did it.',
 ].join('\n');
 
-const classifierStatus: DesktopLocalClassifierStatus = { wired: true, triggered: false };
+function workspaceSystemPrompt(workspace: string, sandbox: DesktopSandboxStatus): string {
+  return [
+    'You are Ocean, running locally in Ocean Desktop with local tools.',
+    'Answer in the user\'s language, concisely and directly.',
+    `The bound workspace is ${workspace}. File, shell and git tools operate there;`,
+    'paths outside it need explicit permission rules.',
+    sandbox.available
+      ? 'Shell commands run inside the OS sandbox.'
+      : `Shell commands run without an OS sandbox (${sandbox.reason ?? 'sandbox unavailable'}).`,
+    'Tool calls may require user approval or classifier review; a denial is final for that call.',
+  ].join('\n');
+}
+
+/** Cap approval payloads and diff projections crossing the host channel. */
+const MAX_TRANSPORT_JSON_CHARS = 65_536;
+
+function transportInput(input: unknown): unknown {
+  try {
+    const json = JSON.stringify(input) ?? 'null';
+    if (json.length <= MAX_TRANSPORT_JSON_CHARS) return input;
+    return { truncated: true, preview: json.slice(0, MAX_TRANSPORT_JSON_CHARS) };
+  } catch {
+    return { truncated: true, preview: '[unserializable tool input]' };
+  }
+}
+
+function structuredDiffOf(result: unknown): unknown {
+  const diff = (result as { ui?: { props?: { structuredDiff?: unknown } } } | null)
+    ?.ui?.props?.structuredDiff;
+  if (diff === undefined) return undefined;
+  try {
+    // The diff builder already bounds rows and line length; this cap is
+    // the transport backstop so a result can never flood the channel.
+    return JSON.stringify(diff).length <= MAX_TRANSPORT_JSON_CHARS ? diff : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const denyAllAuthorization: ToolAuthorization = {
+  evaluate: async () => 'deny',
+};
 
 export async function createDesktopLocalRuntime(
   deps: DesktopLocalRuntimeDeps = {},
@@ -110,17 +216,31 @@ export async function createDesktopLocalRuntime(
   const config = cliConfigFromEnv(deps.env);
   const routing = parseModelRoutingConfig(config.modelRouting);
   const now = deps.now ?? (() => new Date());
+  let userId = deps.userId;
+  const resolveUserId = async (): Promise<string> => userId ??= await getAutoUserId();
   const router = deps.router ?? createModelRouter(config, {
-    preferenceFile: preferencePath(deps.userId ?? await getAutoUserId(), deps.home),
+    preferenceFile: preferencePath(await resolveUserId(), deps.home),
   });
   // Same provider configuration as the agent model: the classifier
-  // resolves its model through this router. The settings-file classifier
-  // model override joins when the permission policy is hosted here;
-  // OCEAN_CLASSIFIER_MODEL is already honored inside createCliClassifier.
-  const classify = deps.classify ?? createCliClassifier(router);
+  // resolves its model through this router. Workspace runs construct
+  // it per run so the settings-file classifier model override reads
+  // from that run's policy (the CLI wiring passes
+  // () => policy.getClassifierModel() the same way);
+  // OCEAN_CLASSIFIER_MODEL is honored inside createCliClassifier.
+  let classifierTriggered = false;
+  const trackClassify = (base: ClassifyFn): ClassifyFn =>
+    async (input, prompt, signal) => {
+      classifierTriggered = true;
+      return base(input, prompt, signal);
+    };
+  const classify = trackClassify(deps.classify ?? createCliClassifier(router));
   const runEphemeral = deps.runEphemeral ?? runOceanCoreEphemeral;
-  const workspace = deps.workspace ?? process.cwd();
+  const defaultWorkspace = deps.workspace ?? process.cwd();
 
+  const classifierStatus = (): DesktopLocalClassifierStatus => ({
+    wired: true,
+    triggered: classifierTriggered,
+  });
   const priceTier = (): PriceTier =>
     routing.peakPricing ? priceTierAt(now()) : 'offPeak';
   // Mirror getModel(): an explicit CLI model selection wins and is never
@@ -131,17 +251,27 @@ export async function createDesktopLocalRuntime(
     const resolved = router.resolveModel(router.getSelection().model ?? undefined);
     return { id: resolved.id, provider: resolved.provider };
   };
+  const statusSandbox = (): DesktopSandboxStatus =>
+    desktopSandboxStatus(
+      new PermissionPolicy(defaultWorkspace, deps.home),
+      defaultWorkspace,
+    );
 
   return {
     classify,
     status() {
       const tier = priceTier();
+      const shared = {
+        priceTier: tier,
+        classifier: classifierStatus(),
+        tools: [...DESKTOP_LOCAL_TOOL_NAMES],
+        sandbox: statusSandbox(),
+      };
       try {
-        return { model: resolveModel(), priceTier: tier, classifier: classifierStatus };
+        return { model: resolveModel(), ...shared };
       } catch (error) {
         return {
-          priceTier: tier,
-          classifier: classifierStatus,
+          ...shared,
           error: error instanceof Error ? error.message : 'No local model is configured.',
         };
       }
@@ -154,21 +284,88 @@ export async function createDesktopLocalRuntime(
         if (!input.prompt?.trim()) throw new Error('A local chat prompt is required.');
         const model = resolveModel();
         const tier = priceTier();
-        emit({ type: 'started', model, priceTier: tier, classifier: classifierStatus });
+        const sessionId = input.sessionId || randomUUID();
+
+        let workspace = defaultWorkspace;
+        let tools: Record<string, any> = {};
+        let authorization: ToolAuthorization = denyAllAuthorization;
+        let systemPrompt = CONVERSATION_SYSTEM_PROMPT;
+        let sandbox = statusSandbox();
+        let permissionMode: PermissionMode | undefined;
+
+        if (input.workspace !== undefined) {
+          if (!path.isAbsolute(input.workspace)) {
+            throw new Error('Local workspace path must be absolute.');
+          }
+          const info = await stat(input.workspace).catch(() => undefined);
+          if (!info?.isDirectory()) {
+            throw new Error('Local workspace path does not exist or is not a directory.');
+          }
+          workspace = input.workspace;
+          const policy = new PermissionPolicy(workspace, deps.home, {
+            mode: input.permissionMode,
+            sessionId,
+          });
+          permissionMode = policy.getSelectedMode();
+          sandbox = desktopSandboxStatus(policy, workspace);
+          tools = await createDesktopLocalTools({
+            workspace,
+            sessionId,
+            userId: await resolveUserId(),
+            policy,
+            signal,
+          });
+          authorization = createCliToolAuthorization(
+            policy,
+            async context => {
+              if (!input.approve) return false;
+              const request: DesktopLocalApprovalRequest = {
+                approvalId: randomUUID(),
+                toolName: context.toolName,
+                input: transportInput(context.input),
+              };
+              emit({ type: 'approval-request', ...request });
+              try {
+                return await input.approve(request) === true;
+              } catch {
+                return false;
+              }
+            },
+            tools,
+            undefined,
+            {
+              classify: trackClassify(
+                deps.classify
+                  ?? createCliClassifier(router, () => policy.getClassifierModel()),
+              ),
+              userRequest: () => input.prompt,
+            },
+          );
+          systemPrompt = workspaceSystemPrompt(workspace, sandbox);
+        }
+
+        emit({
+          type: 'started',
+          model,
+          priceTier: tier,
+          classifier: classifierStatus(),
+          tools: Object.keys(tools),
+          sandbox,
+          ...(permissionMode ? { permissionMode } : {}),
+        });
         const history: ModelMessage[] = (input.history ?? []).map(message => ({
           role: message.role,
           content: message.content,
         }));
         const result = await runEphemeral({
-          sessionId: input.sessionId || randomUUID(),
+          sessionId,
           prompt: input.prompt,
           history,
           workspace,
           model: router.getModel(),
-          systemPrompt: SYSTEM_PROMPT,
-          // Conversation only in this batch: no local tools execute here.
-          tools: {},
-          authorization: { evaluate: async () => 'deny' as const },
+          systemPrompt,
+          tools,
+          authorization,
           completion: {
             verify: async (_messages, text) => text.trim() ? ['Local chat reply verified'] : [],
             onIncomplete: async () => ({
@@ -177,8 +374,23 @@ export async function createDesktopLocalRuntime(
             }),
           },
           streaming: true,
-          maxSteps: 8,
+          maxSteps: input.workspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
+          onToolCall: (name, _input, toolCallId) => {
+            emit({ type: 'tool', name, phase: 'call', toolCallId });
+          },
+          onToolResult: (name, toolResult, toolCallId) => {
+            const record = toolResult as { error?: unknown; success?: unknown } | null;
+            const structuredDiff = structuredDiffOf(toolResult);
+            emit({
+              type: 'tool',
+              name,
+              phase: 'result',
+              toolCallId,
+              ok: !record?.error && record?.success !== false,
+              ...(structuredDiff !== undefined ? { structuredDiff } : {}),
+            });
+          },
           signal,
         });
         emit({ type: 'completed', text: result.text, model, priceTier: tier });
@@ -201,12 +413,29 @@ export async function createDesktopLocalRuntime(
  * connection logic.
  */
 export type DesktopLocalHostMessage =
-  | { type: 'local-chat'; requestId: string; prompt: string; history?: DesktopLocalChatMessage[]; sessionId?: string }
+  | {
+      type: 'local-chat';
+      requestId: string;
+      prompt: string;
+      history?: DesktopLocalChatMessage[];
+      sessionId?: string;
+      workspace?: string;
+      permissionMode?: PermissionMode;
+    }
   | { type: 'local-chat-cancel'; requestId: string }
-  | { type: 'local-status'; requestId: string };
+  | { type: 'local-status'; requestId: string }
+  | {
+      type: 'local-approval-response';
+      requestId: string;
+      approvalId: string;
+      approved: boolean;
+    }
+  | { type: 'local-branch'; requestId: string; workspacePath: string };
 
 const MAX_PROMPT_CHARS = 200_000;
 const MAX_HISTORY_MESSAGES = 200;
+const MAX_WORKSPACE_CHARS = 4_096;
+export const DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS = 300_000;
 
 const validRequestId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128;
@@ -228,15 +457,20 @@ function parseHistory(value: unknown): DesktopLocalChatMessage[] | undefined {
 export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHostMessage {
   if (!data || typeof data !== 'object') return false;
   const type = (data as { type?: unknown }).type;
-  return type === 'local-chat' || type === 'local-chat-cancel' || type === 'local-status';
+  return type === 'local-chat' || type === 'local-chat-cancel' || type === 'local-status'
+    || type === 'local-approval-response' || type === 'local-branch';
 }
 
 export function createDesktopLocalHostHandler(deps: {
   createRuntime: () => Promise<DesktopLocalRuntime>;
   post: (message: unknown) => void;
+  /** Approval wait budget; expiry denies. Injectable for tests. */
+  approvalTimeoutMs?: number;
+  queryBranch?: (workspacePath: string) => Promise<DesktopLocalBranchResult>;
 }): (data: unknown) => Promise<boolean> {
   let runtimePromise: Promise<DesktopLocalRuntime> | undefined;
   const active = new Map<string, AbortController>();
+  const pendingApprovals = new Map<string, (approved: boolean) => void>();
   const runtime = () => runtimePromise ??= deps.createRuntime().catch(error => {
     // A failed construction (e.g. identity lookup) must not poison the
     // host for the rest of its lifetime; the next request retries.
@@ -247,6 +481,7 @@ export function createDesktopLocalHostHandler(deps: {
     deps.post({ type: 'local-chat-event', requestId, event });
   const postError = (requestId: string, message: string) =>
     postEvent(requestId, { type: 'error', message });
+  const approvalTimeoutMs = deps.approvalTimeoutMs ?? DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS;
 
   return async (data: unknown): Promise<boolean> => {
     if (!isDesktopLocalHostMessage(data)) return false;
@@ -256,6 +491,39 @@ export function createDesktopLocalHostHandler(deps: {
 
     if (message.type === 'local-chat-cancel') {
       active.get(requestId)?.abort();
+      return true;
+    }
+    if (message.type === 'local-approval-response') {
+      const { approvalId, approved } = data as {
+        approvalId?: unknown; approved?: unknown;
+      };
+      if (validRequestId(approvalId) && typeof approved === 'boolean') {
+        pendingApprovals.get(`${requestId}:${approvalId}`)?.(approved);
+      }
+      return true;
+    }
+    if (message.type === 'local-branch') {
+      const { workspacePath } = data as { workspacePath?: unknown };
+      if (typeof workspacePath !== 'string' || !workspacePath
+          || workspacePath.length > MAX_WORKSPACE_CHARS
+          || !path.isAbsolute(workspacePath)) {
+        deps.post({
+          type: 'local-branch-result',
+          requestId,
+          error: 'Invalid local branch request.',
+        });
+        return true;
+      }
+      try {
+        const result = await (deps.queryBranch ?? queryDesktopLocalBranch)(workspacePath);
+        deps.post({ type: 'local-branch-result', requestId, result });
+      } catch (error) {
+        deps.post({
+          type: 'local-branch-result',
+          requestId,
+          error: error instanceof Error ? error.message : 'Local branch query failed.',
+        });
+      }
       return true;
     }
     if (message.type === 'local-status') {
@@ -272,13 +540,20 @@ export function createDesktopLocalHostHandler(deps: {
       return true;
     }
 
-    const { prompt, history: rawHistory, sessionId } = data as {
+    const {
+      prompt, history: rawHistory, sessionId, workspace, permissionMode,
+    } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
+      workspace?: unknown; permissionMode?: unknown;
     };
     const history = parseHistory(rawHistory);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS ||
         (rawHistory !== undefined && history === undefined) ||
-        (sessionId !== undefined && !validRequestId(sessionId))) {
+        (sessionId !== undefined && !validRequestId(sessionId)) ||
+        (workspace !== undefined && (typeof workspace !== 'string' || !workspace
+          || workspace.length > MAX_WORKSPACE_CHARS || !path.isAbsolute(workspace))) ||
+        (permissionMode !== undefined
+          && permissionMode !== 'manual' && permissionMode !== 'auto')) {
       postError(requestId, 'Invalid local chat request.');
       return true;
     }
@@ -288,14 +563,46 @@ export function createDesktopLocalHostHandler(deps: {
     }
     const controller = new AbortController();
     active.set(requestId, controller);
+    // Approval asks go out as their own host message; the matching
+    // local-approval-response (or timeout/abort) settles them, and
+    // anything else denies.
+    const approve = (request: DesktopLocalApprovalRequest): Promise<boolean> =>
+      new Promise<boolean>(resolve => {
+        const key = `${requestId}:${request.approvalId}`;
+        const settle = (approved: boolean) => {
+          clearTimeout(timer);
+          controller.signal.removeEventListener('abort', onAbort);
+          pendingApprovals.delete(key);
+          resolve(approved);
+        };
+        const onAbort = () => settle(false);
+        const timer = setTimeout(() => settle(false), approvalTimeoutMs);
+        timer.unref?.();
+        if (controller.signal.aborted) {
+          settle(false);
+          return;
+        }
+        controller.signal.addEventListener('abort', onAbort, { once: true });
+        pendingApprovals.set(key, settle);
+        deps.post({ type: 'local-approval-request', requestId, ...request });
+      });
     let terminal = false;
     try {
       const local = await runtime();
       await local.runChat(
-        { prompt, history, sessionId: sessionId as string | undefined },
+        {
+          prompt,
+          history,
+          sessionId: sessionId as string | undefined,
+          workspace: workspace as string | undefined,
+          permissionMode: permissionMode as PermissionMode | undefined,
+          approve,
+        },
         event => {
           if (event.type === 'completed' || event.type === 'error') terminal = true;
-          postEvent(requestId, event);
+          // The approval ask itself travels as local-approval-request
+          // (posted by approve above), not as a chat event.
+          if (event.type !== 'approval-request') postEvent(requestId, event);
         },
         controller.signal,
       );
@@ -307,6 +614,9 @@ export function createDesktopLocalHostHandler(deps: {
       }
     } finally {
       active.delete(requestId);
+      for (const [key, settle] of [...pendingApprovals]) {
+        if (key.startsWith(`${requestId}:`)) settle(false);
+      }
     }
     return true;
   };

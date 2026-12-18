@@ -1,0 +1,235 @@
+import { execFile } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import * as path from 'node:path';
+import {
+  getSandboxPlatform,
+  getSandboxUnavailableReason,
+  type SandboxPlatform,
+  type SandboxPlatformInfo,
+} from '@ocean/sandbox';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
+import { toAgentToolSet } from './tools/index.js';
+import type { ToolContext } from './types.js';
+
+/**
+ * Local tool surface for Desktop local execution.
+ *
+ * The subset is assembled through the same adapter the CLI uses
+ * (toAgentToolSet) and then filtered, instead of wrapping the raw tool
+ * factories: the adapter carries the path, shell and git permission
+ * gates, and its execute injects the ToolContext (bound workspace as
+ * cwd, session id, abort signal, sandbox policy). The permission mode
+ * and auto policies it reads come from the one PermissionPolicy the
+ * runtime also hands to the authorization chain, so mode, classifier
+ * model and sandbox settings stay consistent within a run.
+ *
+ * Worktree tools stay out until the worktree batch, and checkpoint is
+ * not exposed. The diff-card revert callback is deliberately not
+ * filled here either: the chat session UI is not wired to this runtime
+ * yet, so a revert callback would have nowhere to attach. It lands
+ * with the UI wiring batch rather than as a half-finished hook.
+ */
+export const DESKTOP_LOCAL_TOOL_NAMES = [
+  'bash',
+  'powershell',
+  'file_read',
+  'NotebookRead',
+  'file_write',
+  'file_edit',
+  'file_patch',
+  'NotebookEdit',
+  'grep',
+  'glob',
+  'local_git',
+] as const;
+
+export type DesktopLocalToolName = typeof DESKTOP_LOCAL_TOOL_NAMES[number];
+
+export interface DesktopSandboxStatus {
+  /** Sandbox requested by settings or OCEAN_SANDBOX_ENABLED. */
+  enabled: boolean;
+  platform: SandboxPlatform;
+  /** Shell commands will actually run inside the OS sandbox. */
+  available: boolean;
+  /** Why the sandbox is not wrapping shell commands, when it is not. */
+  reason?: string;
+}
+
+/**
+ * Pure sandbox status projection. Windows has no OS sandbox for shell
+ * commands (the same stance as the reference desktop app), and that is
+ * stated plainly instead of silently pretending. When settings
+ * explicitly enable the sandbox on an unsupported platform the status
+ * keeps enabled=true with available=false: execution then fails
+ * closed in the shell tools, never downgrades to unsandboxed.
+ */
+export function resolveDesktopSandboxStatus(input: {
+  enabled: boolean;
+  platform: SandboxPlatformInfo;
+  enabledPlatforms?: readonly SandboxPlatform[];
+}): DesktopSandboxStatus {
+  const { enabled, platform } = input;
+  if (!enabled) {
+    return {
+      enabled,
+      platform: platform.platform,
+      available: false,
+      reason: platform.platform === 'windows'
+        ? 'Windows shell commands run without an OS sandbox; the permission chain still applies.'
+        : 'Sandbox is disabled in settings; shell commands run without an OS sandbox.',
+    };
+  }
+  const unavailable = getSandboxUnavailableReason(platform, input.enabledPlatforms);
+  if (unavailable) {
+    return {
+      enabled,
+      platform: platform.platform,
+      available: false,
+      reason: `Sandbox is enabled but unavailable: ${unavailable}. Shell execution fails closed.`,
+    };
+  }
+  return { enabled, platform: platform.platform, available: true };
+}
+
+/** Sandbox status for a bound workspace under the run's policy. */
+export function desktopSandboxStatus(
+  policy: PermissionPolicy,
+  workspace: string,
+  platform: SandboxPlatformInfo = getSandboxPlatform(),
+): DesktopSandboxStatus {
+  try {
+    const sandbox = policy.getSandboxPolicy(workspace);
+    return resolveDesktopSandboxStatus({
+      enabled: sandbox.enabled,
+      platform,
+      enabledPlatforms: sandbox.enabledPlatforms,
+    });
+  } catch (error) {
+    // Invalid settings deny shell execution in the tools themselves;
+    // status reporting must not crash the run before that happens.
+    return {
+      enabled: false,
+      platform: platform.platform,
+      available: false,
+      reason: error instanceof Error ? error.message : 'Sandbox policy unavailable.',
+    };
+  }
+}
+
+export interface DesktopLocalToolsInput {
+  /** Absolute path of the bound workspace; becomes the tools' cwd. */
+  workspace: string;
+  sessionId: string;
+  userId: string;
+  policy: PermissionPolicy;
+  signal?: AbortSignal;
+}
+
+/**
+ * Assemble the desktop local tool subset in the shape the Core
+ * ephemeral runtime consumes (description/inputSchema/execute plus the
+ * authorization gates createCliToolAuthorization reads).
+ */
+export async function createDesktopLocalTools(
+  input: DesktopLocalToolsInput,
+): Promise<Record<DesktopLocalToolName, any>> {
+  const { workspace, sessionId, userId, policy, signal } = input;
+  const context: ToolContext = {
+    cwd: workspace,
+    userId,
+    sessionId,
+    signal,
+    getPermissionMode: () => policy.getSelectedMode(),
+    getAutoPolicies: () => policy.getAutoPolicies(),
+    getSandboxPolicy: cwd => policy.getSandboxPolicy(cwd),
+  };
+  const all = await toAgentToolSet(context);
+  const tools = {} as Record<DesktopLocalToolName, any>;
+  for (const name of DESKTOP_LOCAL_TOOL_NAMES) {
+    if (!all[name]) throw new Error(`Local tool ${name} is unavailable.`);
+    tools[name] = all[name];
+  }
+  return tools;
+}
+
+export type DesktopLocalBranchResult =
+  | { status: 'branch'; branch: string; verified: true }
+  | { status: 'detached'; branch: null; verified: false }
+  | { status: 'not-a-repository'; branch: null; verified: false; reason: string }
+  | { status: 'unavailable'; branch: null; verified: false; reason: string };
+
+type ExecFileLike = (
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; windowsHide: boolean },
+  callback: (error: Error | null, stdout: string, stderr: string) => void,
+) => void;
+
+const defaultExecFile: ExecFileLike = (file, args, options, callback) => {
+  execFile(file, [...args], { ...options, encoding: 'utf8' }, (error, stdout, stderr) => {
+    callback(error, String(stdout), String(stderr));
+  });
+};
+
+/**
+ * Report the real branch of a local workspace so a binding can be
+ * marked verified. Runs git without a shell; detached HEAD and
+ * non-repository directories are explicit states, never a guessed
+ * branch name.
+ */
+export async function queryDesktopLocalBranch(
+  workspacePath: string,
+  exec: ExecFileLike = defaultExecFile,
+): Promise<DesktopLocalBranchResult> {
+  if (typeof workspacePath !== 'string' || !path.isAbsolute(workspacePath)) {
+    return {
+      status: 'unavailable',
+      branch: null,
+      verified: false,
+      reason: 'Workspace path must be absolute.',
+    };
+  }
+  const info = await stat(workspacePath).catch(() => undefined);
+  if (!info?.isDirectory()) {
+    return {
+      status: 'unavailable',
+      branch: null,
+      verified: false,
+      reason: 'Workspace path does not exist or is not a directory.',
+    };
+  }
+  return new Promise(resolve => {
+    exec(
+      'git',
+      ['-C', workspacePath, 'rev-parse', '--abbrev-ref', 'HEAD'],
+      { timeout: 5_000, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) {
+          const detail = `${stderr}\n${error.message}`;
+          if (/not a git repository/i.test(detail)) {
+            resolve({
+              status: 'not-a-repository',
+              branch: null,
+              verified: false,
+              reason: 'Workspace is not a git repository.',
+            });
+          } else {
+            resolve({
+              status: 'unavailable',
+              branch: null,
+              verified: false,
+              reason: 'Could not read the workspace branch.',
+            });
+          }
+          return;
+        }
+        const branch = stdout.trim();
+        if (!branch || branch === 'HEAD') {
+          resolve({ status: 'detached', branch: null, verified: false });
+          return;
+        }
+        resolve({ status: 'branch', branch, verified: true });
+      },
+    );
+  });
+}

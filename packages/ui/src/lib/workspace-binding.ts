@@ -23,7 +23,7 @@ export interface WorkspaceBinding {
   boundAt?: string;
   /** Display label when the server provides one (list summaries do). */
   label?: string;
-  /** Local branch names are unverified until the host reports them. */
+  /** Whether the host verified the local branch name. */
   branchVerified?: boolean;
 }
 
@@ -41,6 +41,8 @@ export interface BindingTarget {
   workspaceId?: string;
   repositoryId?: string;
   branch?: string;
+  /** Host-verified local branch; only sent for local targets. */
+  branchVerified?: boolean;
   label?: string;
 }
 
@@ -371,5 +373,8 @@ export function bindingRequestBody(target: BindingTarget): Record<string, unknow
       ? { repositoryId: target.repositoryId }
       : { workspaceId: target.workspaceId }),
     ...(target.branch ? { branch: target.branch } : {}),
+    ...(target.environment === 'local' && typeof target.branchVerified === 'boolean'
+      ? { branchVerified: target.branchVerified }
+      : {}),
   };
 }

@@ -1,5 +1,5 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, type IpcMainInvokeEvent } from 'electron'
-import { join } from 'path'
+import { isAbsolute, join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
 import * as fs from 'fs'
@@ -75,6 +75,9 @@ function createWindow(): void {
     if (!chat || typeof chat.requestId !== 'string' || !chat.requestId || chat.requestId.length > 128 ||
         typeof chat.prompt !== 'string' || !chat.prompt.trim() || chat.prompt.length > 200_000 ||
         (chat.sessionId !== undefined && (typeof chat.sessionId !== 'string' || chat.sessionId.length > 128)) ||
+        (chat.workspace !== undefined && (typeof chat.workspace !== 'string' || !chat.workspace ||
+          chat.workspace.length > 4096 || !isAbsolute(chat.workspace))) ||
+        (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto') ||
         (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||
           chat.history.some((message) => !message ||
             (message.role !== 'user' && message.role !== 'assistant') ||
@@ -83,7 +86,14 @@ function createWindow(): void {
     }
     const requestId = chat.requestId
     await workspaceHost.localChat(
-      { requestId, prompt: chat.prompt, history: chat.history, sessionId: chat.sessionId },
+      {
+        requestId,
+        prompt: chat.prompt,
+        history: chat.history,
+        sessionId: chat.sessionId,
+        workspace: chat.workspace,
+        permissionMode: chat.permissionMode
+      },
       (chatEvent) => {
         if (!mainWindow.isDestroyed()) {
           mainWindow.webContents.send('workspace-host-local-chat-event', { requestId, event: chatEvent })
@@ -99,6 +109,25 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted local runtime status request.')
     return workspaceHost.localStatus()
   })
+  ipcMain.handle('workspace-host-local-approval-response', (event, response: unknown) => {
+    if (!trusted(event)) return false
+    const reply = response as {
+      requestId?: unknown; approvalId?: unknown; approved?: unknown
+    } | null
+    if (!reply || typeof reply.requestId !== 'string' || !reply.requestId ||
+        reply.requestId.length > 128 || typeof reply.approvalId !== 'string' ||
+        !reply.approvalId || reply.approvalId.length > 128 ||
+        typeof reply.approved !== 'boolean') return false
+    return workspaceHost.respondLocalApproval(reply.requestId, reply.approvalId, reply.approved)
+  })
+  ipcMain.handle('workspace-host-local-branch', (event, workspacePath: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted local branch request.')
+    if (typeof workspacePath !== 'string' || !workspacePath ||
+        workspacePath.length > 4096 || !isAbsolute(workspacePath)) {
+      throw new Error('Invalid local branch request.')
+    }
+    return workspaceHost.localBranch(workspacePath)
+  })
 
   mainWindow.webContents.on('render-process-gone', () => void workspaceHost.stop())
   mainWindow.webContents.on('did-start-navigation', (details) => {
@@ -111,6 +140,8 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-chat')
     ipcMain.removeHandler('workspace-host-local-chat-cancel')
     ipcMain.removeHandler('workspace-host-local-status')
+    ipcMain.removeHandler('workspace-host-local-approval-response')
+    ipcMain.removeHandler('workspace-host-local-branch')
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {

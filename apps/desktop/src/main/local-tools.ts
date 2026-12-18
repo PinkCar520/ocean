@@ -3,8 +3,22 @@ import { LOCAL_TOOL_NAMES, type LocalToolName } from '@ocean/local-tools'
 /**
  * Shared local tool surface available to the Desktop host.
  *
- * Batch 1 only proves the package imports and enumerates; hosting the
- * tools in the workspace host process lands in later batches. Nothing
- * here executes a tool.
+ * The workspace host process registers the file/shell/git subset below
+ * for workspace-bound local runs; worktree tools and checkpoint stay
+ * out for now. Nothing here executes a tool.
  */
 export const desktopLocalToolNames: readonly LocalToolName[] = LOCAL_TOOL_NAMES
+
+export const desktopHostedToolNames = [
+  'bash',
+  'powershell',
+  'file_read',
+  'NotebookRead',
+  'file_write',
+  'file_edit',
+  'file_patch',
+  'NotebookEdit',
+  'grep',
+  'glob',
+  'local_git'
+] as const satisfies readonly LocalToolName[]
