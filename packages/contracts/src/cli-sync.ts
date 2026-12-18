@@ -64,6 +64,38 @@ export type CliSyncSnapshot = z.infer<typeof cliSyncSnapshotSchema>;
 const REDACTED = '[redacted]';
 
 /**
+ * Remove PEM private-key blocks with a linear scan (a regex over
+ * uncontrolled text here is polynomial: many BEGIN markers without an
+ * END marker backtrack quadratically).
+ */
+function scrubPrivateKeyBlocks(text: string): string {
+  const beginMarker = 'PRIVATE KEY-----';
+  let out = '';
+  let cursor = 0;
+  for (;;) {
+    const begin = text.indexOf('-----BEGIN ', cursor);
+    if (begin === -1) return out + text.slice(cursor);
+    const headerEnd = text.indexOf(beginMarker, begin);
+    if (headerEnd === -1) return out + text.slice(cursor);
+    const header = text.slice(begin + '-----BEGIN '.length, headerEnd);
+    if (header.length > 32 || !/^[A-Z ]*$/.test(header)) {
+      out += text.slice(cursor, begin + 1);
+      cursor = begin + 1;
+      continue;
+    }
+    const endMarker = text.indexOf('-----END ', headerEnd);
+    const footerEnd =
+      endMarker === -1 ? -1 : text.indexOf(beginMarker, endMarker);
+    if (footerEnd === -1) {
+      // Unterminated block: redact from the BEGIN marker to the end.
+      return out + text.slice(cursor, begin) + REDACTED;
+    }
+    out += text.slice(cursor, begin) + REDACTED;
+    cursor = footerEnd + beginMarker.length;
+  }
+}
+
+/**
  * Best-effort credential scrub for synced text. Message text is only ever
  * uploaded after explicit per-session opt-in, but a pasted secret must not
  * ride along: exact known secret values (e.g. the CLI's own API key) and
@@ -78,11 +110,7 @@ export function scrubCliSyncText(
   for (const secret of knownSecrets) {
     if (secret && secret.length >= 8) out = out.split(secret).join(REDACTED);
   }
-  out = out
-    .replace(
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-      REDACTED,
-    )
+  out = scrubPrivateKeyBlocks(out)
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, `Bearer ${REDACTED}`)
     .replace(/\bocean_sk_[A-Za-z0-9_-]{8,}/g, REDACTED)
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, REDACTED)
