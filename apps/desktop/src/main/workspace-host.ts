@@ -19,6 +19,20 @@ export interface LocalSandboxStatus {
   reason?: string
 }
 
+export interface LocalWorktreeInfo {
+  name: string
+  path: string
+  branch: string
+  created: boolean
+}
+
+export interface LocalWorktreeEntry {
+  name: string
+  path: string
+  branch: string | null
+  dirty: boolean
+}
+
 export type LocalChatEvent =
   | {
       type: 'started'
@@ -28,6 +42,7 @@ export type LocalChatEvent =
       tools: string[]
       sandbox: LocalSandboxStatus
       permissionMode?: 'manual' | 'auto'
+      worktree?: LocalWorktreeInfo
     }
   | { type: 'text'; delta: string }
   | {
@@ -65,6 +80,7 @@ export interface LocalChatRequest {
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
   permissionMode?: 'manual' | 'auto'
+  worktree?: boolean
 }
 
 export interface LocalRuntimeStatus {
@@ -100,6 +116,10 @@ export class WorkspaceHost {
   }>()
   private pendingBranch = new Map<string, {
     resolve: (result: LocalBranchResult) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingWorktrees = new Map<string, {
+    resolve: (result: never) => void
     reject: (error: Error) => void
   }>()
 
@@ -160,6 +180,33 @@ export class WorkspaceHost {
     })
   }
 
+  /** Managed worktrees of a workspace; removal is manual only. */
+  localWorktrees(workspacePath: string): Promise<LocalWorktreeEntry[]> {
+    return this.worktreeRequest('local-worktrees', { workspacePath })
+  }
+
+  removeLocalWorktree(
+    workspacePath: string, name: string
+  ): Promise<{ name: string; branch: string | null }> {
+    return this.worktreeRequest('local-worktree-remove', { workspacePath, name })
+  }
+
+  private worktreeRequest<T>(
+    type: 'local-worktrees' | 'local-worktree-remove',
+    fields: { workspacePath: string; name?: string }
+  ): Promise<T> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before managing worktrees.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<T>((resolve, reject) => {
+      this.pendingWorktrees.set(requestId, {
+        resolve: resolve as (result: never) => void, reject
+      })
+      child.postMessage({ type, requestId, ...fields })
+    })
+  }
+
   localStatus(): Promise<LocalRuntimeStatus> {
     const child = this.child
     if (!child) throw new Error('Workspace Host is not running; sign in before querying the local runtime.')
@@ -184,6 +231,10 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingBranch]) {
       this.pendingBranch.delete(requestId)
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingWorktrees]) {
+      this.pendingWorktrees.delete(requestId)
       pending.reject(new Error(message))
     }
   }
@@ -305,7 +356,7 @@ export class WorkspaceHost {
       if (message && typeof message === 'object') {
         const local = message as {
           type?: unknown; requestId?: unknown; event?: LocalChatEvent
-          status?: LocalRuntimeStatus; result?: LocalBranchResult; error?: unknown
+          status?: LocalRuntimeStatus; result?: unknown; error?: unknown
           approvalId?: unknown; toolName?: unknown; input?: unknown
         }
         if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
@@ -333,8 +384,17 @@ export class WorkspaceHost {
           const pending = this.pendingBranch.get(local.requestId)
           if (pending) {
             this.pendingBranch.delete(local.requestId)
-            if (local.result) pending.resolve(local.result)
+            if (local.result) pending.resolve(local.result as LocalBranchResult)
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local branch query failed.'))
+          }
+        } else if ((local.type === 'local-worktrees-result'
+            || local.type === 'local-worktree-remove-result')
+            && typeof local.requestId === 'string') {
+          const pending = this.pendingWorktrees.get(local.requestId)
+          if (pending) {
+            this.pendingWorktrees.delete(local.requestId)
+            if (local.result !== undefined) pending.resolve(local.result as never)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Worktree request failed.'))
           }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)

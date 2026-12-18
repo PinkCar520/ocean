@@ -78,6 +78,8 @@ function createWindow(): void {
         (chat.workspace !== undefined && (typeof chat.workspace !== 'string' || !chat.workspace ||
           chat.workspace.length > 4096 || !isAbsolute(chat.workspace))) ||
         (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto') ||
+        (chat.worktree !== undefined && typeof chat.worktree !== 'boolean') ||
+        (chat.worktree === true && chat.workspace === undefined) ||
         (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||
           chat.history.some((message) => !message ||
             (message.role !== 'user' && message.role !== 'assistant') ||
@@ -92,7 +94,8 @@ function createWindow(): void {
         history: chat.history,
         sessionId: chat.sessionId,
         workspace: chat.workspace,
-        permissionMode: chat.permissionMode
+        permissionMode: chat.permissionMode,
+        worktree: chat.worktree
       },
       (chatEvent) => {
         if (!mainWindow.isDestroyed()) {
@@ -128,6 +131,24 @@ function createWindow(): void {
     }
     return workspaceHost.localBranch(workspacePath)
   })
+  ipcMain.handle('workspace-host-local-worktrees', (event, workspacePath: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted worktree request.')
+    if (typeof workspacePath !== 'string' || !workspacePath ||
+        workspacePath.length > 4096 || !isAbsolute(workspacePath)) {
+      throw new Error('Invalid worktree request.')
+    }
+    return workspaceHost.localWorktrees(workspacePath)
+  })
+  ipcMain.handle('workspace-host-local-worktree-remove', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted worktree request.')
+    const removal = request as { workspacePath?: unknown; name?: unknown } | null
+    if (!removal || typeof removal.workspacePath !== 'string' || !removal.workspacePath ||
+        removal.workspacePath.length > 4096 || !isAbsolute(removal.workspacePath) ||
+        typeof removal.name !== 'string' || !removal.name || removal.name.length > 64) {
+      throw new Error('Invalid worktree request.')
+    }
+    return workspaceHost.removeLocalWorktree(removal.workspacePath, removal.name)
+  })
 
   mainWindow.webContents.on('render-process-gone', () => void workspaceHost.stop())
   mainWindow.webContents.on('did-start-navigation', (details) => {
@@ -142,6 +163,8 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-status')
     ipcMain.removeHandler('workspace-host-local-approval-response')
     ipcMain.removeHandler('workspace-host-local-branch')
+    ipcMain.removeHandler('workspace-host-local-worktrees')
+    ipcMain.removeHandler('workspace-host-local-worktree-remove')
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {

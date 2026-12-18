@@ -26,6 +26,15 @@ import {
   type DesktopLocalBranchResult,
   type DesktopSandboxStatus,
 } from './desktop-local-tools.js';
+import {
+  ensureDesktopWorktree,
+  listDesktopWorktrees,
+  removeDesktopWorktree,
+  type DesktopWorktreeEntry,
+  type DesktopWorktreeInfo,
+} from './desktop-worktree.js';
+
+export type { DesktopWorktreeEntry, DesktopWorktreeInfo };
 
 export type { DesktopLocalBranchResult, DesktopSandboxStatus };
 export { DESKTOP_LOCAL_TOOL_NAMES, queryDesktopLocalBranch };
@@ -78,6 +87,8 @@ export type DesktopLocalChatEvent =
       tools: string[];
       sandbox: DesktopSandboxStatus;
       permissionMode?: PermissionMode;
+      /** Present when the run is isolated in a managed git worktree. */
+      worktree?: DesktopWorktreeInfo;
     }
   | { type: 'text'; delta: string }
   | {
@@ -116,6 +127,11 @@ export interface DesktopLocalChatInput {
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string;
   permissionMode?: PermissionMode;
+  /**
+   * Isolate the run in a managed git worktree of the workspace
+   * (default off, session-level opt-in). Requires a workspace.
+   */
+  worktree?: boolean;
   /**
    * Ask the user to approve one tool call. Absent or returning false
    * denies; the host handler supplies the protocol-backed version.
@@ -299,6 +315,7 @@ export async function createDesktopLocalRuntime(
         let systemPrompt = CONVERSATION_SYSTEM_PROMPT;
         let sandbox = statusSandbox();
         let permissionMode: PermissionMode | undefined;
+        let worktree: DesktopWorktreeInfo | undefined;
 
         if (input.workspace !== undefined) {
           if (!path.isAbsolute(input.workspace)) {
@@ -309,6 +326,12 @@ export async function createDesktopLocalRuntime(
             throw new Error('Local workspace path does not exist or is not a directory.');
           }
           workspace = input.workspace;
+          if (input.worktree) {
+            worktree = await ensureDesktopWorktree({
+              workspace, sessionId, env: deps.env,
+            });
+            workspace = worktree.path;
+          }
           const policy = new PermissionPolicy(workspace, deps.home, {
             mode: input.permissionMode,
             sessionId,
@@ -360,6 +383,7 @@ export async function createDesktopLocalRuntime(
           tools: Object.keys(tools),
           sandbox,
           ...(permissionMode ? { permissionMode } : {}),
+          ...(worktree ? { worktree } : {}),
         });
         const toolPaths = new Map<string, string>();
         const history: ModelMessage[] = (input.history ?? []).map(message => ({
@@ -438,8 +462,11 @@ export type DesktopLocalHostMessage =
       sessionId?: string;
       workspace?: string;
       permissionMode?: PermissionMode;
+      worktree?: boolean;
     }
   | { type: 'local-chat-cancel'; requestId: string }
+  | { type: 'local-worktrees'; requestId: string; workspacePath: string }
+  | { type: 'local-worktree-remove'; requestId: string; workspacePath: string; name: string }
   | { type: 'local-status'; requestId: string }
   | {
       type: 'local-approval-response';
@@ -475,7 +502,8 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
   if (!data || typeof data !== 'object') return false;
   const type = (data as { type?: unknown }).type;
   return type === 'local-chat' || type === 'local-chat-cancel' || type === 'local-status'
-    || type === 'local-approval-response' || type === 'local-branch';
+    || type === 'local-approval-response' || type === 'local-branch'
+    || type === 'local-worktrees' || type === 'local-worktree-remove';
 }
 
 export function createDesktopLocalHostHandler(deps: {
@@ -484,6 +512,9 @@ export function createDesktopLocalHostHandler(deps: {
   /** Approval wait budget; expiry denies. Injectable for tests. */
   approvalTimeoutMs?: number;
   queryBranch?: (workspacePath: string) => Promise<DesktopLocalBranchResult>;
+  listWorktrees?: (workspacePath: string) => Promise<DesktopWorktreeEntry[]>;
+  removeWorktree?: (input: { workspace: string; name: string }) =>
+    Promise<{ name: string; branch: string | null }>;
 }): (data: unknown) => Promise<boolean> {
   let runtimePromise: Promise<DesktopLocalRuntime> | undefined;
   const active = new Map<string, AbortController>();
@@ -543,6 +574,33 @@ export function createDesktopLocalHostHandler(deps: {
       }
       return true;
     }
+    if (message.type === 'local-worktrees' || message.type === 'local-worktree-remove') {
+      const { workspacePath, name } = data as { workspacePath?: unknown; name?: unknown };
+      const resultType = message.type === 'local-worktrees'
+        ? 'local-worktrees-result' : 'local-worktree-remove-result';
+      if (typeof workspacePath !== 'string' || !workspacePath
+          || workspacePath.length > MAX_WORKSPACE_CHARS
+          || !path.isAbsolute(workspacePath)
+          || (message.type === 'local-worktree-remove'
+            && (typeof name !== 'string' || !name || name.length > 64))) {
+        deps.post({ type: resultType, requestId, error: 'Invalid worktree request.' });
+        return true;
+      }
+      try {
+        const result = message.type === 'local-worktrees'
+          ? await (deps.listWorktrees ?? listDesktopWorktrees)(workspacePath)
+          : await (deps.removeWorktree ?? removeDesktopWorktree)({
+              workspace: workspacePath, name: name as string,
+            });
+        deps.post({ type: resultType, requestId, result });
+      } catch (error) {
+        deps.post({
+          type: resultType, requestId,
+          error: error instanceof Error ? error.message : 'Worktree request failed.',
+        });
+      }
+      return true;
+    }
     if (message.type === 'local-status') {
       try {
         const status = (await runtime()).status();
@@ -558,10 +616,10 @@ export function createDesktopLocalHostHandler(deps: {
     }
 
     const {
-      prompt, history: rawHistory, sessionId, workspace, permissionMode,
+      prompt, history: rawHistory, sessionId, workspace, permissionMode, worktree,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
-      workspace?: unknown; permissionMode?: unknown;
+      workspace?: unknown; permissionMode?: unknown; worktree?: unknown;
     };
     const history = parseHistory(rawHistory);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS ||
@@ -570,7 +628,9 @@ export function createDesktopLocalHostHandler(deps: {
         (workspace !== undefined && (typeof workspace !== 'string' || !workspace
           || workspace.length > MAX_WORKSPACE_CHARS || !path.isAbsolute(workspace))) ||
         (permissionMode !== undefined
-          && permissionMode !== 'manual' && permissionMode !== 'auto')) {
+          && permissionMode !== 'manual' && permissionMode !== 'auto') ||
+        (worktree !== undefined && typeof worktree !== 'boolean') ||
+        (worktree === true && workspace === undefined)) {
       postError(requestId, 'Invalid local chat request.');
       return true;
     }
@@ -613,6 +673,7 @@ export function createDesktopLocalHostHandler(deps: {
           sessionId: sessionId as string | undefined,
           workspace: workspace as string | undefined,
           permissionMode: permissionMode as PermissionMode | undefined,
+          worktree: worktree === true,
           approve,
         },
         event => {

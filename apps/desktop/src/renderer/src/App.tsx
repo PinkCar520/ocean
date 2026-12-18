@@ -48,6 +48,20 @@ interface LocalSandboxStatus {
   reason?: string;
 }
 
+interface LocalWorktreeInfo {
+  name: string;
+  path: string;
+  branch: string;
+  created: boolean;
+}
+
+interface LocalWorktreeEntry {
+  name: string;
+  path: string;
+  branch: string | null;
+  dirty: boolean;
+}
+
 type LocalChatEvent =
   | {
       type: 'started';
@@ -57,6 +71,7 @@ type LocalChatEvent =
       tools: string[];
       sandbox: LocalSandboxStatus;
       permissionMode?: 'manual' | 'auto';
+      worktree?: LocalWorktreeInfo;
     }
   | { type: 'text'; delta: string }
   | {
@@ -113,6 +128,7 @@ function getWorkspaceHostBridge() {
         sessionId?: string;
         workspace?: string;
         permissionMode?: 'manual' | 'auto';
+        worktree?: boolean;
       }) => Promise<void>;
       cancelLocalChat?: (requestId: string) => Promise<void>;
       getLocalRuntimeStatus?: () => Promise<LocalRuntimeStatus>;
@@ -122,6 +138,10 @@ function getWorkspaceHostBridge() {
         approved: boolean
       ) => Promise<boolean>;
       getLocalBranch?: (workspacePath: string) => Promise<LocalBranchResult>;
+      listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
+      removeLocalWorktree?: (
+        workspacePath: string, name: string
+      ) => Promise<{ name: string; branch: string | null }>;
       onLocalChatEvent?: (
         listener: (payload: { requestId: string; event: LocalChatEvent }) => void
       ) => () => void;
@@ -661,6 +681,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         cancelLocalChat: bridge.cancelLocalChat,
                         respondLocalApproval: bridge.respondLocalApproval,
                         onLocalChatEvent: bridge.onLocalChatEvent,
+                        listLocalWorktrees: bridge.listLocalWorktrees,
+                        removeLocalWorktree: bridge.removeLocalWorktree,
                       }
                     : undefined;
                 })()}

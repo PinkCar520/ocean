@@ -355,7 +355,12 @@
       "price_tier": {
         "peak": "peak",
         "offPeak": "off-peak"
-      }
+      },
+      "worktree_toggle": "Run in an isolated worktree (parallel sessions do not collide)",
+      "worktree_branch": "worktree branch",
+      "worktree_dirty": "uncommitted changes",
+      "worktree_remove": "Remove",
+      "worktree_failed": "Worktree operation failed."
     }
   },
   "dashboard": {
