@@ -8,6 +8,34 @@ import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 
 export const ESCALATION_ACTION = 'conversation.escalation';
+export const CLASSIFIER_ACTION = 'permission.auto_classifier';
+export const LOCAL_RUN_ACTION = 'local.run';
+export const LOCAL_TOOL_ACTION = 'local.tool_execution';
+export const LOCAL_APPROVAL_ACTION = 'local.approval';
+
+export type LocalRunEventKind =
+  | 'run-started' | 'tool' | 'classifier' | 'approval'
+  | 'run-completed' | 'run-error';
+
+/** Metadata-only local run event reported by Desktop after a local run. */
+export interface LocalRunEventInput {
+  kind: LocalRunEventKind;
+  toolName?: string | null;
+  ok?: boolean;
+  approved?: boolean;
+  outcome?: string;
+  reason?: string;
+  model?: string;
+  priceTier?: string;
+  permissionMode?: string;
+  sandboxAvailable?: boolean;
+  latencyMs?: number;
+  stage?: number;
+  paused?: boolean;
+  consecutiveBlocks?: number;
+  totalBlocks?: number;
+  toolCount?: number;
+}
 
 export interface EscalationRecordInput {
   kind: 'escalate' | 'pullback' | 'prompt';
@@ -75,6 +103,64 @@ export class AuditService {
       },
       authorization: event.trigger === 'user' ? 'user-correction' : 'model-escalation',
     });
+  }
+
+  /**
+   * Record Desktop local-run audit events (batch 4 audit return).
+   * Classifier verdicts reuse the classifier action so the existing
+   * observability UI shows local and cloud verdicts together; a run
+   * that registered tools also records a conversation escalation with
+   * the same shape as Gateway runs. Metadata only: callers whitelist
+   * fields, message text and tool input are never accepted here.
+   */
+  async recordLocalRun(
+    userId: string,
+    spaceId: string,
+    input: { sessionId?: string | null; runId: string; events: LocalRunEventInput[] },
+  ) {
+    if (this.spaceService) {
+      await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    }
+    let recorded = 0;
+    for (const event of input.events) {
+      const base = {
+        actorUserId: userId, spaceId,
+        sessionId: input.sessionId ?? null, runId: input.runId,
+        toolName: event.toolName ?? null,
+      };
+      if (event.kind === 'classifier') {
+        await this.record({ ...base, action: CLASSIFIER_ACTION,
+          inputJson: { outcome: event.outcome, reason: event.reason ?? '',
+            model: event.model, latencyMs: event.latencyMs, stage: event.stage,
+            paused: event.paused === true,
+            consecutiveBlocks: event.consecutiveBlocks ?? 0,
+            totalBlocks: event.totalBlocks ?? 0, source: 'desktop-local' },
+          authorization: 'auto-classifier' });
+      } else if (event.kind === 'tool') {
+        await this.record({ ...base, action: LOCAL_TOOL_ACTION,
+          inputJson: { ok: event.ok === true, source: 'desktop-local' },
+          authorization: 'local-authorization-chain' });
+      } else if (event.kind === 'approval') {
+        await this.record({ ...base, action: LOCAL_APPROVAL_ACTION,
+          inputJson: { approved: event.approved === true, source: 'desktop-local' },
+          authorization: event.approved ? 'user-approval' : 'user-denial' });
+      } else {
+        await this.record({ ...base, action: LOCAL_RUN_ACTION,
+          inputJson: { kind: event.kind, model: event.model,
+            priceTier: event.priceTier, permissionMode: event.permissionMode,
+            sandboxAvailable: event.sandboxAvailable,
+            toolCount: event.toolCount, source: 'desktop-local' },
+          authorization: 'desktop-local' });
+        if (event.kind === 'run-started' && (event.toolCount ?? 0) > 0) {
+          await this.recordEscalation(userId, spaceId, {
+            kind: 'escalate', from: 'chat', to: 'work', trigger: 'model',
+            sessionId: input.sessionId ?? null, runId: input.runId,
+          });
+        }
+      }
+      recorded += 1;
+    }
+    return { recorded };
   }
 
   /**

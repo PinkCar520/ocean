@@ -25,9 +25,24 @@ export type LocalChatEvent =
       phase: 'call' | 'result'
       toolCallId?: string
       ok?: boolean
-      structuredDiff?: unknown
+      structuredDiff?: unknown;
+      path?: string;
     }
   | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
+  | {
+      type: 'classifier';
+      record: {
+        toolName: string;
+        outcome: 'allow' | 'block' | 'fallback-ask' | 'shadow-allow' | 'shadow-block' | 'shadow-fallback';
+        reason: string;
+        model?: string;
+        latencyMs: number;
+        paused: boolean;
+        consecutiveBlocks: number;
+        totalBlocks: number;
+        stage?: 1 | 2;
+      };
+    }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string }
 

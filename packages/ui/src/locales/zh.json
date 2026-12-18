@@ -350,6 +350,29 @@
       "review_recorded": "审阅已记录。",
       "review_failed": "审阅记录失败，请重试",
       "revert": "退回"
+    },
+    "local": {
+      "open": "本地运行",
+      "title": "本地会话",
+      "close": "关闭",
+      "workspace": "本地工作区",
+      "no_workspace": "不绑定工作区（仅对话）",
+      "placeholder": "让本地 agent 做点什么…",
+      "run": "运行",
+      "stop": "停止",
+      "failed": "本地运行失败。",
+      "no_sandbox": "Shell 未经 OS 沙箱运行",
+      "tool_running": "执行中",
+      "tool_ok": "完成",
+      "tool_failed": "失败",
+      "classifier": "分类器",
+      "approval": "批准工具调用",
+      "approve": "批准",
+      "deny": "拒绝",
+      "price_tier": {
+        "peak": "峰时",
+        "offPeak": "闲时"
+      }
     }
   },
   "dashboard": {

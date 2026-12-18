@@ -333,6 +333,29 @@
       "review_recorded": "Review recorded.",
       "review_failed": "Failed to record the review, please retry",
       "revert": "Revert"
+    },
+    "local": {
+      "open": "Run locally",
+      "title": "Local session",
+      "close": "Close",
+      "workspace": "Local workspace",
+      "no_workspace": "No workspace (conversation only)",
+      "placeholder": "Ask the local agent…",
+      "run": "Run",
+      "stop": "Stop",
+      "failed": "Local run failed.",
+      "no_sandbox": "Shell runs without an OS sandbox",
+      "tool_running": "running",
+      "tool_ok": "done",
+      "tool_failed": "failed",
+      "classifier": "Classifier",
+      "approval": "Approve tool call",
+      "approve": "Approve",
+      "deny": "Deny",
+      "price_tier": {
+        "peak": "peak",
+        "offPeak": "off-peak"
+      }
     }
   },
   "dashboard": {

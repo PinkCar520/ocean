@@ -9,7 +9,7 @@ import {
   type PriceTier,
   type ToolAuthorization,
 } from '@ocean/core';
-import type { ClassifyFn } from '@ocean/core/auto-classifier';
+import type { ClassifierAuditRecord, ClassifyFn } from '@ocean/core/auto-classifier';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { cliConfigFromEnv } from './llm/cli-config.js';
 import { createModelRouter } from './llm/model-router.js';
@@ -92,6 +92,13 @@ export type DesktopLocalChatEvent =
        * review. Other tool result fields never leave the host.
        */
       structuredDiff?: unknown;
+      /** Workspace-relative file path for diff-card labelling. */
+      path?: string;
+    }
+  | {
+      type: 'classifier';
+      /** Verdict metadata only; never the user request or tool input. */
+      record: ClassifierAuditRecord;
     }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
   | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
@@ -305,6 +312,7 @@ export async function createDesktopLocalRuntime(
           const policy = new PermissionPolicy(workspace, deps.home, {
             mode: input.permissionMode,
             sessionId,
+            onClassifierAudit: record => emit({ type: 'classifier', record }),
           });
           permissionMode = policy.getSelectedMode();
           sandbox = desktopSandboxStatus(policy, workspace);
@@ -353,6 +361,7 @@ export async function createDesktopLocalRuntime(
           sandbox,
           ...(permissionMode ? { permissionMode } : {}),
         });
+        const toolPaths = new Map<string, string>();
         const history: ModelMessage[] = (input.history ?? []).map(message => ({
           role: message.role,
           content: message.content,
@@ -376,7 +385,13 @@ export async function createDesktopLocalRuntime(
           streaming: true,
           maxSteps: input.workspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
-          onToolCall: (name, _input, toolCallId) => {
+          onToolCall: (name, toolInput, toolCallId) => {
+            const rawPath = (toolInput as { path?: unknown; file_path?: unknown } | null)?.path
+              ?? (toolInput as { file_path?: unknown } | null)?.file_path;
+            if (toolCallId && typeof rawPath === 'string') {
+              toolPaths.set(toolCallId, path.isAbsolute(rawPath)
+                ? path.relative(workspace, rawPath) : rawPath);
+            }
             emit({ type: 'tool', name, phase: 'call', toolCallId });
           },
           onToolResult: (name, toolResult, toolCallId) => {
@@ -388,6 +403,8 @@ export async function createDesktopLocalRuntime(
               phase: 'result',
               toolCallId,
               ok: !record?.error && record?.success !== false,
+              ...(toolCallId && toolPaths.has(toolCallId)
+                ? { path: toolPaths.get(toolCallId) } : {}),
               ...(structuredDiff !== undefined ? { structuredDiff } : {}),
             });
           },

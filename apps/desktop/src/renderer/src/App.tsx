@@ -66,8 +66,23 @@ type LocalChatEvent =
       toolCallId?: string;
       ok?: boolean;
       structuredDiff?: unknown;
+      path?: string;
     }
   | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
+  | {
+      type: 'classifier';
+      record: {
+        toolName: string;
+        outcome: 'allow' | 'block' | 'fallback-ask' | 'shadow-allow' | 'shadow-block' | 'shadow-fallback';
+        reason: string;
+        model?: string;
+        latencyMs: number;
+        paused: boolean;
+        consecutiveBlocks: number;
+        totalBlocks: number;
+        stage?: 1 | 2;
+      };
+    }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
@@ -637,6 +652,18 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth }}
                 onWorkspacePathChange={handleWorkspacePathChange}
                 canSelectWorkspaceFolder
+                localBridge={(() => {
+                  const bridge = getWorkspaceHostBridge();
+                  return bridge?.localChat && bridge.cancelLocalChat
+                    && bridge.respondLocalApproval && bridge.onLocalChatEvent
+                    ? {
+                        localChat: bridge.localChat,
+                        cancelLocalChat: bridge.cancelLocalChat,
+                        respondLocalApproval: bridge.respondLocalApproval,
+                        onLocalChatEvent: bridge.onLocalChatEvent,
+                      }
+                    : undefined;
+                })()}
                 spaceTabs={spaceTabs}
                 onSpaceTabChange={handleSpaceTabChange}
                 createSession={createSession}
