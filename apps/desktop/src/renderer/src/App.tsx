@@ -41,18 +41,50 @@ type WorkspaceHostInfo = Pick<WorkspaceConfiguration, 'hostId' | 'platform'>;
 
 type WorkspaceHostHealth = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable';
 
+interface LocalSandboxStatus {
+  enabled: boolean;
+  platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown';
+  available: boolean;
+  reason?: string;
+}
+
 type LocalChatEvent =
-  | { type: 'started'; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak'; classifier: { wired: true; triggered: false } }
+  | {
+      type: 'started';
+      model: { id: string; provider: string };
+      priceTier: 'peak' | 'offPeak';
+      classifier: { wired: true; triggered: boolean };
+      tools: string[];
+      sandbox: LocalSandboxStatus;
+      permissionMode?: 'manual' | 'auto';
+    }
   | { type: 'text'; delta: string }
+  | {
+      type: 'tool';
+      name: string;
+      phase: 'call' | 'result';
+      toolCallId?: string;
+      ok?: boolean;
+      structuredDiff?: unknown;
+    }
+  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
 interface LocalRuntimeStatus {
   model?: { id: string; provider: string };
   priceTier: 'peak' | 'offPeak';
-  classifier: { wired: true; triggered: false };
+  classifier: { wired: true; triggered: boolean };
+  tools: string[];
+  sandbox: LocalSandboxStatus;
   error?: string;
 }
+
+type LocalBranchResult =
+  | { status: 'branch'; branch: string; verified: true }
+  | { status: 'detached'; branch: null; verified: false }
+  | { status: 'not-a-repository'; branch: null; verified: false; reason: string }
+  | { status: 'unavailable'; branch: null; verified: false; reason: string };
 
 function getWorkspaceHostBridge() {
   return (window as Window & {
@@ -64,9 +96,17 @@ function getWorkspaceHostBridge() {
         prompt: string;
         history?: Array<{ role: 'user' | 'assistant'; content: string }>;
         sessionId?: string;
+        workspace?: string;
+        permissionMode?: 'manual' | 'auto';
       }) => Promise<void>;
       cancelLocalChat?: (requestId: string) => Promise<void>;
       getLocalRuntimeStatus?: () => Promise<LocalRuntimeStatus>;
+      respondLocalApproval?: (
+        requestId: string,
+        approvalId: string,
+        approved: boolean
+      ) => Promise<boolean>;
+      getLocalBranch?: (workspacePath: string) => Promise<LocalBranchResult>;
       onLocalChatEvent?: (
         listener: (payload: { requestId: string; event: LocalChatEvent }) => void
       ) => () => void;

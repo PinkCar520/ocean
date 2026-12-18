@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LanguageModel } from 'ai';
@@ -78,6 +78,8 @@ describe('desktop local runtime', () => {
         model: { id: 'routed-model', provider: 'deepseek' },
         priceTier: 'peak',
         classifier: { wired: true, triggered: false },
+        tools: [],
+        sandbox: expect.objectContaining({ available: expect.any(Boolean) }),
       },
       { type: 'text', delta: 'hello ' },
       { type: 'text', delta: 'from local' },
@@ -92,9 +94,9 @@ describe('desktop local runtime', () => {
     // No explicit selection: resolveModel() is where applyPeakRouting runs.
     expect(router.resolveModel).toHaveBeenCalledWith(undefined);
     expect(router.getModel).toHaveBeenCalledWith();
-    // Wired for the next batch, never invoked without tools to authorize.
+    // Wired into the authorization chain, never invoked without tools.
     expect(classify).not.toHaveBeenCalled();
-    expect(runtime.classify).toBe(classify);
+    expect(typeof runtime.classify).toBe('function');
 
     const options = runEphemeral.mock.calls[0][0] as Record<string, never>;
     expect(options).toMatchObject({
@@ -129,11 +131,13 @@ describe('desktop local runtime', () => {
       runEphemeral: fakeEphemeral() as never,
       now: () => PEAK,
     });
-    expect(runtime.status()).toEqual({
+    expect(runtime.status()).toMatchObject({
       model: { id: 'chosen-model', provider: 'deepseek' },
       priceTier: 'offPeak',
       classifier: { wired: true, triggered: false },
     });
+    expect(runtime.status().tools).toContain('bash');
+    expect(runtime.status().sandbox).toMatchObject({ platform: expect.any(String) });
     expect(router.resolveModel).toHaveBeenCalledWith('chosen-model');
   });
 
@@ -175,7 +179,7 @@ describe('desktop local runtime', () => {
         runEphemeral: fakeEphemeral() as never,
         now: () => OFF_PEAK,
       });
-      expect(runtime.status()).toEqual({
+      expect(runtime.status()).toMatchObject({
         model: { id: 'deepseek-chat', provider: 'deepseek' },
         priceTier: 'offPeak',
         classifier: { wired: true, triggered: false },
@@ -233,6 +237,8 @@ describe('desktop local host message dispatch', () => {
         model: { id: 'routed-model', provider: 'deepseek' },
         priceTier: 'offPeak',
         classifier: { wired: true, triggered: false },
+        tools: [],
+        sandbox: { enabled: false, platform: 'linux' as const, available: false },
       }),
       runChat: vi.fn(async (_input, onEvent) => {
         onEvent({ type: 'text', delta: 'hi' });
@@ -370,5 +376,281 @@ describe('desktop local host message dispatch', () => {
       requestId: 'r2',
       event: { type: 'completed', text: 'hi' },
     });
+  });
+});
+
+describe('desktop local runtime with a bound workspace', () => {
+  function workspaceRuntime(runEphemeral: unknown, classify?: unknown) {
+    return createDesktopLocalRuntime({
+      env: {},
+      router: fakeRouter(),
+      classify: (classify ?? vi.fn(async () => ({ verdict: 'allow', reason: 'ok' }))) as never,
+      runEphemeral: runEphemeral as never,
+      now: () => OFF_PEAK,
+      userId: 'tester',
+    });
+  }
+
+  test('manual mode registers tools and asks before a write; approval executes', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.tools = Object.keys(options.tools);
+        seen.workspace = options.workspace;
+        const context = {
+          runId: 'run-1', invocationId: 'call-1', toolName: 'file_write',
+          input: { path: 'out.txt', content: 'written' },
+        };
+        seen.decision = await options.authorization.evaluate(context);
+        seen.approved = await options.authorization.approve(context);
+        if (seen.approved) {
+          options.onToolCall('file_write', context.input, 'call-1');
+          const result = await options.tools.file_write.execute(context.input, { toolCallId: 'call-1' });
+          options.onToolResult('file_write', {
+            ...result,
+            ui: { props: { structuredDiff: { status: 'ready', rows: [], added: 1, removed: 0, omitted: 0 }, secret: 'nope' } },
+          }, 'call-1');
+        }
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      const approve = vi.fn(async () => true);
+      await runtime.runChat(
+        { prompt: 'write out.txt', workspace, permissionMode: 'manual', approve },
+        event => events.push(event),
+      );
+      expect(seen.workspace).toBe(workspace);
+      expect(seen.tools).toEqual([
+        'bash', 'powershell', 'file_read', 'NotebookRead', 'file_write',
+        'file_edit', 'file_patch', 'NotebookEdit', 'grep', 'glob', 'local_git',
+      ]);
+      expect(seen.decision).toBe('ask');
+      expect(seen.approved).toBe(true);
+      expect(approve).toHaveBeenCalledWith(expect.objectContaining({
+        toolName: 'file_write',
+        input: { path: 'out.txt', content: 'written' },
+      }));
+      expect(existsSync(join(workspace, 'out.txt'))).toBe(true);
+      const started = events.find(event => event.type === 'started');
+      expect(started).toMatchObject({
+        permissionMode: 'manual',
+        tools: expect.arrayContaining(['bash', 'file_write']),
+        sandbox: { platform: expect.any(String) },
+      });
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'approval-request', toolName: 'file_write',
+      }));
+      expect(events).toContainEqual({
+        type: 'tool', name: 'file_write', phase: 'call', toolCallId: 'call-1',
+      });
+      const resultEvent = events.find(
+        event => event.type === 'tool' && event.phase === 'result',
+      );
+      expect(resultEvent).toMatchObject({
+        ok: true,
+        structuredDiff: { status: 'ready', added: 1 },
+      });
+      // Only the bounded diff crosses; other result fields stay in the host.
+      expect(JSON.stringify(resultEvent)).not.toContain('secret');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('manual denial and missing approver both deny', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const approvals: unknown[] = [];
+      const runEphemeral = vi.fn(async (options: any) => {
+        approvals.push(await options.authorization.approve({
+          runId: 'run-1', invocationId: 'call-1', toolName: 'bash',
+          input: { command: 'rm -rf build' },
+        }));
+        return { text: 'ok', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      await runtime.runChat(
+        { prompt: 'clean', workspace, permissionMode: 'manual', approve: async () => false },
+        () => {},
+      );
+      await runtime.runChat(
+        { prompt: 'clean', workspace, permissionMode: 'manual' },
+        () => {},
+      );
+      expect(approvals).toEqual([false, false]);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('auto mode triggers the classifier with the user request', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const classify = vi.fn(async (_input: any) => ({ verdict: 'allow', reason: 'routine' }));
+      const decisions: unknown[] = [];
+      const runEphemeral = vi.fn(async (options: any) => {
+        decisions.push(await options.authorization.evaluate({
+          runId: 'run-1', invocationId: 'call-1', toolName: 'bash',
+          input: { command: 'npm test' },
+        }));
+        return { text: 'ok', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral, classify);
+      await runtime.runChat(
+        { prompt: 'run the tests', workspace, permissionMode: 'auto' },
+        () => {},
+      );
+      expect(decisions).toEqual(['allow']);
+      expect(classify).toHaveBeenCalled();
+      expect(classify.mock.calls[0][0]).toMatchObject({
+        toolName: 'bash',
+        userRequest: 'run the tests',
+      });
+      expect(runtime.status().classifier.triggered).toBe(true);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('invalid workspace paths fail before any tool registration', async () => {
+    const runEphemeral = fakeEphemeral();
+    const runtime = await workspaceRuntime(runEphemeral);
+    const events: DesktopLocalChatEvent[] = [];
+    await expect(runtime.runChat(
+      { prompt: 'hi', workspace: 'relative/path' },
+      event => events.push(event),
+    )).rejects.toThrow('must be absolute');
+    await expect(runtime.runChat(
+      { prompt: 'hi', workspace: join(tmpdir(), 'ocean-missing-workspace-xyz') },
+      () => {},
+    )).rejects.toThrow('does not exist');
+    expect(runEphemeral).not.toHaveBeenCalled();
+    expect(events).toEqual([
+      { type: 'error', message: 'Local workspace path must be absolute.' },
+    ]);
+  });
+});
+
+describe('desktop local host approval and branch protocol', () => {
+  test('approval request is posted and the response settles it', async () => {
+    const posted: any[] = [];
+    let approved: unknown;
+    const runtime: DesktopLocalRuntime = {
+      status: () => ({
+        priceTier: 'offPeak',
+        classifier: { wired: true, triggered: false },
+        tools: [],
+        sandbox: { enabled: false, platform: 'linux', available: false },
+      }),
+      runChat: vi.fn(async (input: any, onEvent: any) => {
+        onEvent({
+          type: 'approval-request', approvalId: 'a1',
+          toolName: 'bash', input: { command: 'ls' },
+        });
+        approved = await input.approve({
+          approvalId: 'a1', toolName: 'bash', input: { command: 'ls' },
+        });
+        onEvent({
+          type: 'completed', text: 'ok',
+          model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak',
+        });
+        return { text: 'ok', model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak' as const };
+      }) as never,
+      classify: vi.fn(async () => 'allow') as never,
+    };
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: async () => runtime,
+      post: message => posted.push(message),
+    });
+    const chat = handle({
+      type: 'local-chat', requestId: 'r1', prompt: 'hi',
+      workspace: '/tmp', permissionMode: 'manual',
+    });
+    await vi.waitFor(() => expect(posted).toContainEqual(expect.objectContaining({
+      type: 'local-approval-request', requestId: 'r1', approvalId: 'a1',
+    })));
+    // The ask travels as its own message, not duplicated as a chat event.
+    expect(posted.filter(m => m.type === 'local-chat-event')).toEqual([]);
+    await handle({
+      type: 'local-approval-response', requestId: 'r1', approvalId: 'a1', approved: true,
+    });
+    await chat;
+    expect(approved).toBe(true);
+  });
+
+  test('approval timeout denies', async () => {
+    const posted: any[] = [];
+    let approved: unknown;
+    const runtime: DesktopLocalRuntime = {
+      status: () => ({
+        priceTier: 'offPeak',
+        classifier: { wired: true, triggered: false },
+        tools: [],
+        sandbox: { enabled: false, platform: 'linux', available: false },
+      }),
+      runChat: vi.fn(async (input: any, onEvent: any) => {
+        approved = await input.approve({
+          approvalId: 'a1', toolName: 'bash', input: { command: 'ls' },
+        });
+        onEvent({
+          type: 'completed', text: 'ok',
+          model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak',
+        });
+        return { text: 'ok', model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak' as const };
+      }) as never,
+      classify: vi.fn(async () => 'allow') as never,
+    };
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: async () => runtime,
+      post: message => posted.push(message),
+      approvalTimeoutMs: 20,
+    });
+    await handle({ type: 'local-chat', requestId: 'r1', prompt: 'hi', workspace: '/tmp' });
+    expect(approved).toBe(false);
+    expect(posted).toContainEqual(expect.objectContaining({
+      type: 'local-approval-request', approvalId: 'a1',
+    }));
+  });
+
+  test('invalid workspace and permission mode are rejected by the handler', async () => {
+    const posted: any[] = [];
+    const createRuntime = vi.fn(async () => { throw new Error('must not run'); });
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: createRuntime as never,
+      post: message => posted.push(message),
+    });
+    await handle({ type: 'local-chat', requestId: 'r1', prompt: 'hi', workspace: 'relative' });
+    await handle({ type: 'local-chat', requestId: 'r2', prompt: 'hi', permissionMode: 'yolo' });
+    expect(createRuntime).not.toHaveBeenCalled();
+    expect(posted).toEqual([
+      { type: 'local-chat-event', requestId: 'r1', event: { type: 'error', message: 'Invalid local chat request.' } },
+      { type: 'local-chat-event', requestId: 'r2', event: { type: 'error', message: 'Invalid local chat request.' } },
+    ]);
+  });
+
+  test('branch query round-trips through the host protocol', async () => {
+    const posted: any[] = [];
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: async () => { throw new Error('branch needs no runtime'); },
+      post: message => posted.push(message),
+      queryBranch: async workspacePath => ({
+        status: 'branch', branch: 'feat/x', verified: true,
+      }),
+    });
+    await handle({ type: 'local-branch', requestId: 'b1', workspacePath: '/tmp/repo' });
+    await handle({ type: 'local-branch', requestId: 'b2', workspacePath: 'relative' });
+    expect(posted).toEqual([
+      {
+        type: 'local-branch-result', requestId: 'b1',
+        result: { status: 'branch', branch: 'feat/x', verified: true },
+      },
+      {
+        type: 'local-branch-result', requestId: 'b2',
+        error: 'Invalid local branch request.',
+      },
+    ]);
   });
 });

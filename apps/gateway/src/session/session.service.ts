@@ -58,6 +58,7 @@ export class SessionService {
         bindingRepositoryId: true,
         bindingEnvironment: true,
         bindingBranch: true,
+        bindingBranchVerified: true,
         boundAt: true,
         ...WORKSPACE_BINDING_INCLUDE,
         updatedAt: true,
@@ -105,12 +106,14 @@ export class SessionService {
       bindingRepositoryId: string | null;
       bindingEnvironment: string | null;
       bindingBranch: string | null;
+      bindingBranchVerified: boolean;
       boundAt: Date | null;
     } = {
       workspaceId: null,
       bindingRepositoryId: null,
       bindingEnvironment: null,
       bindingBranch: null,
+      bindingBranchVerified: false,
       boundAt: null,
     };
     let workspaceName: string | undefined;
@@ -145,6 +148,8 @@ export class SessionService {
         bindingRepositoryId: null,
         bindingEnvironment: 'local',
         bindingBranch: bindingBranch ?? 'main',
+        // 建会话路径无 host 核实上报，恒未核实；核实走绑定更新。
+        bindingBranchVerified: false,
         boundAt: new Date(),
       };
     }
@@ -225,7 +230,7 @@ export class SessionService {
         message = parent;
       }
 
-      // Fork 继承绑定（复制 workspaceId + 四绑定字段，含 stale 残留态），
+      // Fork 继承绑定（复制 workspaceId + 绑定字段，含 stale 残留态），
       // 审计记 bind 且 via:'fork'。不重新校验目标成员资格/存在性：
       // 目标已删时 FK 已 SetNull，归一化自然呈 stale。
       const fork = await tx.session.create({
@@ -238,6 +243,7 @@ export class SessionService {
           bindingRepositoryId: source.bindingRepositoryId,
           bindingEnvironment: source.bindingEnvironment,
           bindingBranch: source.bindingBranch,
+          bindingBranchVerified: source.bindingBranchVerified,
           boundAt: source.boundAt,
         },
       });

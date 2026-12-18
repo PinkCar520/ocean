@@ -276,6 +276,36 @@ describe('workspace binding contract (2.1)', () => {
     });
   });
 
+  it('accepts host-reported branchVerified on local requests only', () => {
+    expect(
+      workspaceBindingRequestSchema.parse({
+        environment: 'local',
+        workspaceId: 'ws-1',
+        branch: 'feat/x',
+        branchVerified: true,
+      }),
+    ).toEqual({
+      environment: 'local',
+      workspaceId: 'ws-1',
+      branch: 'feat/x',
+      branchVerified: true,
+    });
+    expect(
+      workspaceBindingRequestSchema.safeParse({
+        environment: 'local',
+        workspaceId: 'ws-1',
+        branchVerified: 'yes',
+      }).success,
+    ).toBe(false);
+    expect(
+      workspaceBindingRequestSchema.safeParse({
+        environment: 'cloud',
+        repositoryId: 'repo-1',
+        branchVerified: true,
+      }).success,
+    ).toBe(false);
+  });
+
   it('validates branch names: charset, length, .. and leading / or -', () => {
     for (const branch of [
       'main',

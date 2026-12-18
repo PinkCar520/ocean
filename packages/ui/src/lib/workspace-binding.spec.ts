@@ -155,6 +155,15 @@ describe('binding payload mapping', () => {
       .toEqual({ environment: 'cloud', repositoryId: 'r1' });
     expect(bindingRequestBody({ environment: 'local', workspaceId: 'w1', branch: 'dev' }))
       .toEqual({ environment: 'local', workspaceId: 'w1', branch: 'dev' });
+    expect(bindingRequestBody({
+      environment: 'local', workspaceId: 'w1', branch: 'dev', branchVerified: true,
+    })).toEqual({
+      environment: 'local', workspaceId: 'w1', branch: 'dev', branchVerified: true,
+    });
+    // Cloud targets never carry the host verification flag.
+    expect(bindingRequestBody({
+      environment: 'cloud', repositoryId: 'r1', branchVerified: true,
+    })).toEqual({ environment: 'cloud', repositoryId: 'r1' });
     expect(workspaceBindingPath('s 1')).toBe('/api/sessions/s%201/workspace-binding');
   });
 

@@ -242,3 +242,105 @@ test('local chat forwards to the host process and streams events back', async ()
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('local approval asks forward to the chat listener and answers return to the host', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ocean-host-approval-'))
+  const host = new WorkspaceHost('https://gateway', directory, 'host.cjs')
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = async (url, request) => {
+    if (url.endsWith('/account')) return Response.json({ accountId: 'alice' })
+    const { hostId } = JSON.parse(request.body)
+    return Response.json({
+      success: true,
+      data: { hostId, credential: 'ocean_wh_' + 'ab'.repeat(32) }
+    })
+  }
+  try {
+    assert.equal(host.respondLocalApproval('r1', 'a1', true), false)
+    assert.throws(() => host.localBranch('/tmp/repo'), /not running/)
+
+    host.login('alice')
+    for (let attempt = 0; attempt < 100 && host.status().health !== 'online'; attempt++) {
+      await pause(5)
+    }
+    assert.equal(host.status().health, 'online')
+    const child = children.at(-1)
+
+    const events = []
+    const chat = host.localChat(
+      { requestId: 'r1', prompt: 'edit it', workspace: '/tmp/repo', permissionMode: 'manual' },
+      (event) => events.push(event)
+    )
+    assert.deepEqual(child.messages.at(-1), {
+      type: 'local-chat',
+      requestId: 'r1',
+      prompt: 'edit it',
+      workspace: '/tmp/repo',
+      permissionMode: 'manual'
+    })
+    child.emit('message', {
+      type: 'local-approval-request',
+      requestId: 'r1',
+      approvalId: 'a1',
+      toolName: 'file_write',
+      input: { path: 'a.txt', content: 'x' }
+    })
+    assert.deepEqual(events, [{
+      type: 'approval-request',
+      approvalId: 'a1',
+      toolName: 'file_write',
+      input: { path: 'a.txt', content: 'x' }
+    }])
+    assert.equal(host.respondLocalApproval('r1', 'a1', true), true)
+    assert.deepEqual(child.messages.at(-1), {
+      type: 'local-approval-response',
+      requestId: 'r1',
+      approvalId: 'a1',
+      approved: true
+    })
+    // An approval ask for an unknown run is denied, never left hanging.
+    child.emit('message', {
+      type: 'local-approval-request',
+      requestId: 'gone',
+      approvalId: 'a2',
+      toolName: 'bash',
+      input: { command: 'ls' }
+    })
+    assert.deepEqual(child.messages.at(-1), {
+      type: 'local-approval-response',
+      requestId: 'gone',
+      approvalId: 'a2',
+      approved: false
+    })
+    child.emit('message', {
+      type: 'local-chat-event',
+      requestId: 'r1',
+      event: {
+        type: 'completed',
+        text: 'done',
+        model: { id: 'm', provider: 'deepseek' },
+        priceTier: 'offPeak'
+      }
+    })
+    await chat
+
+    const branchPromise = host.localBranch('/tmp/repo')
+    const branchRequest = child.messages.at(-1)
+    assert.equal(branchRequest.type, 'local-branch')
+    assert.equal(branchRequest.workspacePath, '/tmp/repo')
+    child.emit('message', {
+      type: 'local-branch-result',
+      requestId: branchRequest.requestId,
+      result: { status: 'branch', branch: 'feat/x', verified: true }
+    })
+    assert.deepEqual(await branchPromise, {
+      status: 'branch',
+      branch: 'feat/x',
+      verified: true
+    })
+  } finally {
+    await host.stop()
+    globalThis.fetch = previousFetch
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

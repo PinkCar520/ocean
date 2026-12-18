@@ -454,6 +454,7 @@ model Session {
   bindingRepository CodeRepository? @relation(fields: [bindingRepositoryId], references: [id], onDelete: SetNull)
   bindingEnvironment String? // 'local' | 'cloud'，null=未绑定
   bindingBranch String?
+  bindingBranchVerified Boolean @default(false) // local 由 host 上报；cloud 绑定时按默认分支计算
   boundAt DateTime?
 
   favorited Boolean @default(false)

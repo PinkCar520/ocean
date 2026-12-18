@@ -188,7 +188,7 @@ const workspaceBindingBaseShape = {
   boundAt: z.string().datetime({ offset: true }),
   // 展示名（仓库名 / Workspace 名）；stale 时缺省。
   label: z.string().min(1).max(256).optional(),
-  // local 分支未经 host 核实（2.4 前）；cloud 仅默认分支为 true。
+  // local 分支由 host 上报核实结果；cloud 仅默认分支为 true。
   branchVerified: z.boolean().optional(),
   stale: z.boolean().optional(),
 };
@@ -256,6 +256,8 @@ export const workspaceBindingRequestSchema = z.discriminatedUnion(
         environment: z.literal('local'),
         workspaceId: z.string().min(1).max(200),
         branch: workspaceBindingBranchSchema.optional(),
+        // host 已核实 branch 为工作区真实分支时上报 true；缺省未核实。
+        branchVerified: z.boolean().optional(),
       })
       .strict(),
     z

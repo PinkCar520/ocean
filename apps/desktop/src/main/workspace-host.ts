@@ -12,9 +12,33 @@ type Health = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthori
 /** Local chat runs on the Core runtime inside the workspace host process.
  * Provider credentials stay in that process; only these events cross to
  * the renderer. */
+export interface LocalSandboxStatus {
+  enabled: boolean
+  platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown'
+  available: boolean
+  reason?: string
+}
+
 export type LocalChatEvent =
-  | { type: 'started'; model: { id: string; provider: string }; priceTier: PriceTier; classifier: { wired: true; triggered: false } }
+  | {
+      type: 'started'
+      model: { id: string; provider: string }
+      priceTier: PriceTier
+      classifier: { wired: true; triggered: boolean }
+      tools: string[]
+      sandbox: LocalSandboxStatus
+      permissionMode?: 'manual' | 'auto'
+    }
   | { type: 'text'; delta: string }
+  | {
+      type: 'tool'
+      name: string
+      phase: 'call' | 'result'
+      toolCallId?: string
+      ok?: boolean
+      structuredDiff?: unknown
+    }
+  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: PriceTier }
   | { type: 'error'; message: string }
 
@@ -23,14 +47,25 @@ export interface LocalChatRequest {
   prompt: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   sessionId?: string
+  /** Absolute path of the bound workspace; enables local tools. */
+  workspace?: string
+  permissionMode?: 'manual' | 'auto'
 }
 
 export interface LocalRuntimeStatus {
   model?: { id: string; provider: string }
   priceTier: PriceTier
-  classifier: { wired: true; triggered: false }
+  classifier: { wired: true; triggered: boolean }
+  tools: string[]
+  sandbox: LocalSandboxStatus
   error?: string
 }
+
+export type LocalBranchResult =
+  | { status: 'branch'; branch: string; verified: true }
+  | { status: 'detached'; branch: null; verified: false }
+  | { status: 'not-a-repository'; branch: null; verified: false; reason: string }
+  | { status: 'unavailable'; branch: null; verified: false; reason: string }
 class GatewayUnavailable extends Error {}
 
 const credentialPattern = /^ocean_wh_[0-9a-f]{64}$/
@@ -46,6 +81,10 @@ export class WorkspaceHost {
   private pendingChats = new Map<string, (event: LocalChatEvent) => void>()
   private pendingStatus = new Map<string, {
     resolve: (status: LocalRuntimeStatus) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingBranch = new Map<string, {
+    resolve: (result: LocalBranchResult) => void
     reject: (error: Error) => void
   }>()
 
@@ -87,6 +126,25 @@ export class WorkspaceHost {
     this.child?.postMessage({ type: 'local-chat-cancel', requestId })
   }
 
+  /** Answer one approval ask from the host. No host means no approval. */
+  respondLocalApproval(requestId: string, approvalId: string, approved: boolean): boolean {
+    if (!this.child || !this.childReady) return false
+    this.child.postMessage({ type: 'local-approval-response', requestId, approvalId, approved })
+    return true
+  }
+
+  /** Real branch of a local workspace, reported by the host process. */
+  localBranch(workspacePath: string): Promise<LocalBranchResult> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before querying a local branch.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<LocalBranchResult>((resolve, reject) => {
+      this.pendingBranch.set(requestId, { resolve, reject })
+      child.postMessage({ type: 'local-branch', requestId, workspacePath })
+    })
+  }
+
   localStatus(): Promise<LocalRuntimeStatus> {
     const child = this.child
     if (!child) throw new Error('Workspace Host is not running; sign in before querying the local runtime.')
@@ -107,6 +165,10 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingStatus]) {
       this.pendingStatus.delete(requestId)
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingBranch]) {
+      this.pendingBranch.delete(requestId)
       pending.reject(new Error(message))
     }
   }
@@ -226,9 +288,39 @@ export class WorkspaceHost {
     child.on('message', (message: unknown) => {
       if (signal.aborted) return
       if (message && typeof message === 'object') {
-        const local = message as { type?: unknown; requestId?: unknown; event?: LocalChatEvent; status?: LocalRuntimeStatus; error?: unknown }
+        const local = message as {
+          type?: unknown; requestId?: unknown; event?: LocalChatEvent
+          status?: LocalRuntimeStatus; result?: LocalBranchResult; error?: unknown
+          approvalId?: unknown; toolName?: unknown; input?: unknown
+        }
         if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
           this.pendingChats.get(local.requestId)?.(local.event)
+        } else if (local.type === 'local-approval-request' && typeof local.requestId === 'string' &&
+            typeof local.approvalId === 'string' && typeof local.toolName === 'string') {
+          const deliver = this.pendingChats.get(local.requestId)
+          if (deliver) {
+            deliver({
+              type: 'approval-request',
+              approvalId: local.approvalId,
+              toolName: local.toolName,
+              input: local.input
+            })
+          } else {
+            // Nobody is listening for this run; deny instead of hanging.
+            child.postMessage({
+              type: 'local-approval-response',
+              requestId: local.requestId,
+              approvalId: local.approvalId,
+              approved: false
+            })
+          }
+        } else if (local.type === 'local-branch-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingBranch.get(local.requestId)
+          if (pending) {
+            this.pendingBranch.delete(local.requestId)
+            if (local.result) pending.resolve(local.result)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local branch query failed.'))
+          }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)
           if (pending) {

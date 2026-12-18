@@ -157,6 +157,68 @@ describe('WorkspaceBindingService.bind (2.1)', () => {
     });
   });
 
+  it('binding local 存 host 上报的 branchVerified 并可读回', async () => {
+    const { service, prisma } = createService();
+
+    const result = await service.bind('user-1', 'session-1', {
+      environment: 'local',
+      workspaceId: 'ws-1',
+      branch: 'feat/x',
+      branchVerified: true,
+    });
+
+    expect(result.binding).toEqual(
+      expect.objectContaining({ branch: 'feat/x', branchVerified: true }),
+    );
+    expect(prisma.session.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: expect.objectContaining({
+        bindingBranch: 'feat/x',
+        bindingBranchVerified: true,
+      }),
+    });
+    expect(
+      normalizeWorkspaceBinding({
+        workspaceId: 'ws-1',
+        bindingRepositoryId: null,
+        bindingEnvironment: 'local',
+        bindingBranch: 'feat/x',
+        bindingBranchVerified: true,
+        boundAt,
+        workspace: { id: 'ws-1', name: 'Ocean Workspace', status: 'active' },
+      }),
+    ).toEqual(expect.objectContaining({ branchVerified: true }));
+    // 未上报核实结果的存量行仍读为未核实。
+    expect(
+      normalizeWorkspaceBinding({
+        workspaceId: 'ws-1',
+        bindingRepositoryId: null,
+        bindingEnvironment: 'local',
+        bindingBranch: 'feat/x',
+        boundAt,
+        workspace: { id: 'ws-1', name: 'Ocean Workspace', status: 'active' },
+      }),
+    ).toEqual(expect.objectContaining({ branchVerified: false }));
+  });
+
+  it('binding local 无 branch 时核实声明不成立', async () => {
+    const { service, prisma } = createService();
+
+    const result = await service.bind('user-1', 'session-1', {
+      environment: 'local',
+      workspaceId: 'ws-1',
+      branchVerified: true,
+    });
+
+    expect(result.binding).toEqual(
+      expect.objectContaining({ branch: 'main', branchVerified: false }),
+    );
+    expect(prisma.session.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: expect.objectContaining({ bindingBranchVerified: false }),
+    });
+  });
+
   it('换仓审计 rebind 且旧目标清除', async () => {
     const { service, prisma } = createService();
     prisma.session.findFirst.mockResolvedValue(
@@ -359,6 +421,7 @@ describe('WorkspaceBindingService.unbind (2.1)', () => {
         bindingRepositoryId: null,
         bindingEnvironment: null,
         bindingBranch: null,
+        bindingBranchVerified: false,
         boundAt: null,
       },
     });

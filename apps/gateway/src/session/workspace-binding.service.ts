@@ -42,6 +42,7 @@ export interface BindingSessionRow {
   bindingRepositoryId: string | null;
   bindingEnvironment: string | null;
   bindingBranch: string | null;
+  bindingBranchVerified?: boolean | null;
   boundAt: Date | null;
   workspace?: { id: string; name: string; status?: string } | null;
   bindingRepository?: {
@@ -119,7 +120,8 @@ export function normalizeWorkspaceBinding(
       label: workspace.name,
       branch,
       boundAt,
-      branchVerified: false,
+      // host 上报的核实结果存列读取；未上报（缺省）即未核实。
+      branchVerified: session.bindingBranchVerified === true,
     };
   }
 
@@ -259,10 +261,11 @@ export class WorkspaceBindingService {
           `Workspace ${request.workspaceId} not found`,
         );
       }
-      // local 真实分支待 2.4 host 上报，先存请求值/缺省 main。
+      // local 真实分支由 host 核实后随请求上报；未带 branch 的
+      // 核实声明不成立（缺省 main 未经核实），按未核实存。
       branch = request.branch ?? 'main';
       label = workspace.name;
-      branchVerified = false;
+      branchVerified = request.branchVerified === true && request.branch !== undefined;
     } else {
       const repository = await this.prisma.codeRepository.findUnique({
         where: { id: request.repositoryId },
@@ -310,6 +313,7 @@ export class WorkspaceBindingService {
             request.environment === 'cloud' ? request.repositoryId : null,
           bindingEnvironment: request.environment,
           bindingBranch: branch,
+          bindingBranchVerified: branchVerified,
           boundAt,
         },
       });
@@ -365,6 +369,7 @@ export class WorkspaceBindingService {
             bindingRepositoryId: null,
             bindingEnvironment: null,
             bindingBranch: null,
+            bindingBranchVerified: false,
             boundAt: null,
           },
         });
@@ -397,6 +402,7 @@ export class WorkspaceBindingService {
         bindingRepositoryId: true,
         bindingEnvironment: true,
         bindingBranch: true,
+        bindingBranchVerified: true,
         boundAt: true,
       },
     });
