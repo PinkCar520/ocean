@@ -568,8 +568,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 token={token}
                 user={user}
                 spaceId={activeSpaceId}
-                workspacePath={conversations.find((conversation) => conversation.id === sessionIdFromUrl)?.workspacePath}
-                workspaceSnapshot={conversations.find((conversation) => conversation.id === sessionIdFromUrl)?.workspaceSnapshot}
                 workspacePaths={workspacePaths}
                 workspaceSnapshots={workspaceSnapshots}
                 workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth }}

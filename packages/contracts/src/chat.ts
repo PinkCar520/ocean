@@ -40,7 +40,6 @@ export const chatRequestSchema = z
     model: z.string().min(1).optional(),
     sessionId: z.string().min(1).nullable().optional(),
     parentId: z.string().min(1).nullable().optional(),
-    workspacePath: z.string().min(1).optional(),
     nonInteractive: z.boolean().optional(),
     sdkApproval: z.boolean().optional(),
     toolNames: z.array(z.string().min(1)).optional(),

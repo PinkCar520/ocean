@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { workspaceRecordSchema, workspaceSnapshotSchema, type WorkspaceSnapshot } from '@ocean/contracts';
+import { workspaceRecordSchema, workspaceSnapshotSchema } from '@ocean/contracts';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, realpath, stat } from 'node:fs/promises';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
@@ -52,14 +52,6 @@ async function saveHost(host: PairedHost) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if ((await lstat(directory)).isSymbolicLink()) throw new Error('Unsafe Ocean configuration directory.');
   await atomicWriteFile(hostFile, `${JSON.stringify(host, null, 2)}\n`, { defaultMode: 0o600 });
-}
-
-export async function remoteWorkspaceSnapshot(id: string): Promise<WorkspaceSnapshot> {
-  const list = z.array(workspaceRecordSchema).parse(await gatewayRequest('workspaces'));
-  const workspace = list.find((row) => row.id === id);
-  if (!workspace) throw new Error('Unknown Ocean Remote workspace.');
-  const { id: workspaceId, revision: workspaceRevision, status, ...configuration } = workspace;
-  return workspaceSnapshotSchema.parse({ ...configuration, schemaVersion: 1, workspaceId, workspaceRevision });
 }
 
 export function registerRemoteCommands(program: Command): void {

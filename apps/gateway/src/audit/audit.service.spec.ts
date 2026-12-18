@@ -125,6 +125,9 @@ describe('AuditService escalation records (unified entry phase one)', () => {
       kind: 'pullback', from: 'work', to: 'chat', trigger: 'user', sessionId: 's1', runId: 'r1',
     });
     expect(rows[0].action).toBe('conversation.escalation');
+    // 2.1: escalation writes also fill the AuditLog.sessionId column.
+    expect(rows[0].sessionId).toBe('s1');
+    expect(rows[1].sessionId).toBe('s1');
     expect(rows[0].inputJson).toEqual({
       kind: 'escalate', from: 'chat', to: 'work', trigger: 'model', sessionId: 's1',
     });

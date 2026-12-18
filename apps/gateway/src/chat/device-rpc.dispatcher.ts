@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DEVICE_RPC_TOPIC } from '../tool/device-rpc.broker';
 import { RemoteRpcError, RpcGateway } from './rpc.gateway';
 import { workspaceHostMethodSchema, workspaceSnapshotSchema } from '@ocean/contracts';
+import { sessionWorkspaceSelect, snapshotFromSession } from '../workspace/workspace-snapshot';
 
 /** A Gateway dispatches persisted requests only for CLI sockets connected to this process. */
 @Injectable()
@@ -59,11 +60,15 @@ export class DeviceRpcDispatcher implements OnModuleInit, OnModuleDestroy {
     }
     const session = await this.prisma.session.findFirst({
       where: { id: request.sessionId, userId: request.userId },
-      select: { workspaceSnapshot: true },
+      select: { ...sessionWorkspaceSelect },
     });
-    const persistedSnapshot = workspaceSnapshotSchema.safeParse(session?.workspaceSnapshot);
-    if (!persistedSnapshot.success || JSON.stringify(persistedSnapshot.data) !== JSON.stringify(snapshot.data)) {
-      await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', lastError: 'Session Workspace snapshot changed before dispatch.' } });
+    // Re-derive from the bound Workspace record and compare revisions: any
+    // Workspace edit (or rebind/archive) since the request was persisted
+    // bumps revision or changes identity and must fail closed.
+    const currentSnapshot = snapshotFromSession(session, request.userId);
+    if (!currentSnapshot || currentSnapshot.workspaceId !== snapshot.data.workspaceId
+      || currentSnapshot.workspaceRevision !== snapshot.data.workspaceRevision) {
+      await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', lastError: 'Workspace revision changed before dispatch.' } });
       return;
     }
     const claim = await this.prisma.outboxEvent.updateMany({

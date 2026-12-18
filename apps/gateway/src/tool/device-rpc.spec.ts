@@ -21,13 +21,27 @@ describe('Run device RPC bridge', () => {
     worktree: { enabled: false },
   };
 
+  const workspaceRecord = {
+    id: workspaceSnapshot.workspaceId,
+    userId: 'db-a',
+    name: workspaceSnapshot.name,
+    hostId: workspaceSnapshot.hostId,
+    platform: workspaceSnapshot.platform,
+    roots: workspaceSnapshot.roots,
+    cwd: workspaceSnapshot.cwd,
+    worktree: workspaceSnapshot.worktree,
+    revision: workspaceSnapshot.workspaceRevision,
+    status: 'active',
+  };
+  const boundSession = { id: 's-a', workspaceId: workspaceSnapshot.workspaceId, workspace: workspaceRecord };
+
   function setup() {
     const rows = new Map<string, any>();
     let notifyCreated!: () => void;
     const created = new Promise<void>(resolve => { notifyCreated = resolve; });
     const prisma = {
       agentRun: { findUnique: jest.fn().mockResolvedValue({ userId: 'db-a', spaceId: 'work', status: 'running', metadata: { sessionId: 's-a' }, user: { workId: 'alice' } }) },
-      session: { findFirst: jest.fn().mockResolvedValue({ id: 's-a', workspaceSnapshot }) },
+      session: { findFirst: jest.fn().mockResolvedValue(boundSession) },
       outboxEvent: {
         upsert: jest.fn(async ({ where, create }: any) => {
           if (!rows.has(where.id)) { rows.set(where.id, { ...create, status: 'pending', createdAt: new Date() }); notifyCreated(); }
@@ -145,12 +159,30 @@ describe('Run device RPC bridge', () => {
     await expect(tools[1].execute({ path: 'n.ipynb', mode: 'insert', new_source: 'x' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'c' })).rejects.toThrow('cell_type');
     expect(prisma.outboxEvent.upsert).not.toHaveBeenCalled();
 
-    prisma.session.findFirst.mockResolvedValue({ id: 's-a', workspaceSnapshot: null });
-    await expect(tools[0].execute({ path: 'n.ipynb' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'c-no-workspace' })).rejects.toThrow('valid Session Workspace snapshot');
+    prisma.session.findFirst.mockResolvedValue({ id: 's-a', workspaceId: null, workspace: null });
+    await expect(tools[0].execute({ path: 'n.ipynb' }, { runId: 'r-a', userId: 'db-a', toolCallId: 'c-no-workspace' })).rejects.toThrow('bound to an active Workspace');
     expect(prisma.outboxEvent.upsert).not.toHaveBeenCalled();
   });
 
-  it('fails closed if the stored Session snapshot changes before dispatch', async () => {
+  it('derives the device RPC snapshot from the bound Workspace record', async () => {
+    const { created, prisma, rows, rpc, broker, dispatcher } = setup();
+    rpc.sendToHost.mockResolvedValue({ content: 'a' });
+    const pending = broker.request('file_read', { path: 'a.txt' }, {
+      runId: 'r-a',
+      userId: 'db-a',
+      toolCallId: 'derived-snapshot',
+    });
+    await created;
+    // Session row carries no snapshot; payload snapshot is built from Workspace.
+    expect(prisma.session.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ workspaceId: true, workspace: expect.anything() }),
+    }));
+    expect([...rows.values()][0].payload.workspaceSnapshot).toEqual(workspaceSnapshot);
+    await dispatcher.poll();
+    await expect(pending).resolves.toEqual({ content: 'a' });
+  });
+
+  it('rejects dispatch when the Workspace revision no longer matches the request snapshot', async () => {
     const { created, prisma, rpc, rows, broker, dispatcher } = setup();
     const pending = broker.request('file_read', { path: 'a.txt' }, {
       runId: 'r-a',
@@ -160,12 +192,13 @@ describe('Run device RPC bridge', () => {
     await created;
     prisma.session.findFirst.mockResolvedValue({
       id: 's-a',
-      workspaceSnapshot: { ...workspaceSnapshot, workspaceRevision: 2 },
+      workspaceId: workspaceSnapshot.workspaceId,
+      workspace: { ...workspaceRecord, revision: 2 },
     });
 
     await dispatcher.poll();
 
-    await expect(pending).rejects.toThrow('snapshot changed');
+    await expect(pending).rejects.toThrow('revision changed');
     expect([...rows.values()][0].status).toBe('failed');
     expect(rpc.sendToHost).not.toHaveBeenCalled();
   });

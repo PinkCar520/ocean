@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
@@ -14,10 +15,14 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { SessionService } from './session.service';
+import { WorkspaceBindingService } from './workspace-binding.service';
 
 @Controller('api/sessions')
 export class SessionController {
-  constructor(private readonly sessionService: SessionService) {}
+  constructor(
+    private readonly sessionService: SessionService,
+    private readonly workspaceBindingService: WorkspaceBindingService,
+  ) {}
 
   /**
    * GET /api/sessions
@@ -45,8 +50,8 @@ export class SessionController {
       body.title || 'New Chat',
       undefined,
       body.spaceId,
-      body.workspacePath,
-      body.workspaceSnapshot,
+      body.workspaceId,
+      body.bindingBranch ?? body.branch,
     );
     return { success: true, data: session };
   }
@@ -59,6 +64,37 @@ export class SessionController {
       throw new BadRequestException('Invalid fork message ID.');
     }
     const data = await this.sessionService.forkSession(id, userId, messageId);
+    return { success: true, data };
+  }
+
+  /**
+   * PUT /api/sessions/:id/workspace-binding
+   * 绑定或换仓（整体替换，幂等）：
+   * {environment:'cloud', repositoryId, branch?} |
+   * {environment:'local', workspaceId, branch?}
+   */
+  @Put(':id/workspace-binding')
+  async bindWorkspace(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: any,
+  ) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const data = await this.workspaceBindingService.bind(userId, id, body);
+    return { success: true, data };
+  }
+
+  /**
+   * DELETE /api/sessions/:id/workspace-binding
+   * 解绑（幂等，未绑定也 200）；scene 按 escalation 审计派生。
+   */
+  @Delete(':id/workspace-binding')
+  @HttpCode(HttpStatus.OK)
+  async unbindWorkspace(@Param('id') id: string, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const data = await this.workspaceBindingService.unbind(userId, id);
     return { success: true, data };
   }
 

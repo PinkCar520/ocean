@@ -16,6 +16,8 @@ import { OCEAN_SESSION_COOKIE, readCookie } from '../auth/auth-cookie';
 import { OrchestratorService } from './orchestrator.service';
 import { WorkspaceHostService } from '../workspace/workspace-host.service';
 import { workspaceHostMethodSchema, workspaceSnapshotSchema } from '@ocean/contracts';
+import { isDeepStrictEqual } from 'node:util';
+import { sessionWorkspaceSelect, snapshotFromSession } from '../workspace/workspace-snapshot';
 
 export class RemoteRpcError extends Error {}
 
@@ -255,16 +257,16 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (sessionId) {
       const session = await this.prisma.session.findFirst({
         where: { id: sessionId, user: { workId } },
-        select: { workspaceSnapshot: true },
+        select: { userId: true, ...sessionWorkspaceSelect },
       });
       if (!session) throw new RemoteRpcError('Workspace tool session access denied.');
-      if (session.workspaceSnapshot != null) {
-        const snapshot = workspaceSnapshotSchema.safeParse(session.workspaceSnapshot);
-        if (!snapshot.success) throw new RemoteRpcError('Invalid Session workspace snapshot.');
-        return this.sendToHost(snapshot.data.hostId, method, {
+      if (session.workspaceId != null) {
+        const snapshot = snapshotFromSession(session, session.userId);
+        if (!snapshot) throw new RemoteRpcError('Session Workspace is invalid or no longer active.');
+        return this.sendToHost(snapshot.hostId, method, {
           ...input,
           sessionId,
-          workspaceSnapshot: snapshot.data,
+          workspaceSnapshot: snapshot,
         });
       }
     }
@@ -283,7 +285,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     const suppliedSnapshot = workspaceSnapshotSchema.safeParse(params?.workspaceSnapshot);
     if (!suppliedSnapshot.success || suppliedSnapshot.data.hostId !== hostId || suppliedSnapshot.data.platform !== host.platform) {
-      throw new RemoteRpcError('Workspace Host does not match the Session snapshot.');
+      throw new RemoteRpcError('Workspace Host does not match the Session Workspace.');
     }
     const sessionId = params?.sessionId;
     if (typeof sessionId !== 'string' || !sessionId) {
@@ -291,11 +293,13 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     const session = await this.prisma.session.findFirst({
       where: { id: sessionId, userId: host.userId },
-      select: { workspaceSnapshot: true },
+      select: { ...sessionWorkspaceSelect },
     });
-    const storedSnapshot = workspaceSnapshotSchema.safeParse(session?.workspaceSnapshot);
-    if (!storedSnapshot.success || JSON.stringify(storedSnapshot.data) !== JSON.stringify(suppliedSnapshot.data)) {
-      throw new RemoteRpcError('Workspace Host does not match the Session snapshot.');
+    // The supplied snapshot must equal the one derived from the Workspace
+    // record currently bound to the session (revision included).
+    const derivedSnapshot = snapshotFromSession(session, host.userId);
+    if (!derivedSnapshot || !isDeepStrictEqual(derivedSnapshot, suppliedSnapshot.data)) {
+      throw new RemoteRpcError('Workspace Host does not match the Session Workspace.');
     }
 
     const id = randomUUID();

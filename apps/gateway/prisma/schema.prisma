@@ -445,10 +445,16 @@ model Session {
   channel       String  @default("web") // 'web', 'cli', 'im'
   status        String  @default("active") // 'active' | 'archived'
   activeSkillId String? // 当前会话锁定的技能 ID
-  workspacePath String? @map("workspacePath")
-  workspaceSnapshot Json? @map("workspaceSnapshot")
+  // Workspace 绑定（2.1）：environment='local' ⇔ workspaceId 非空；
+  // 'cloud' ⇔ bindingRepositoryId 非空；null ⇔ 未绑定（service 层强制）。
+  // 目标被删 FK SetNull 后 environment 残留，读取时归一化为 stale。
   workspaceId String?
   workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  bindingRepositoryId String?
+  bindingRepository CodeRepository? @relation(fields: [bindingRepositoryId], references: [id], onDelete: SetNull)
+  bindingEnvironment String? // 'local' | 'cloud'，null=未绑定
+  bindingBranch String?
+  boundAt DateTime?
 
   favorited Boolean @default(false)
   pinned    Boolean @default(false)
@@ -466,6 +472,7 @@ model Session {
 
   @@index([spaceId])
   @@index([workspaceId])
+  @@index([bindingRepositoryId])
   @@index([projectId])
   @@map("sessions")
 }
@@ -868,6 +875,7 @@ model CodeRepository {
 
   diffs CodeDiff[]
   terminalSessions TerminalSession[]
+  boundSessions Session[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1026,6 +1034,7 @@ model AuditLog {
   action         String // tool.execute / approval.requested / approval.resolved / grant.created / grant.revoked
   spaceId        String // 操作发生的 Space
   space          Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  sessionId      String? // 关联会话（无 FK：审计不随会话删除，2.1 scene 派生/binding 查询）
   runId          String?
   toolName       String?
   inputJson      Json? // 工具输入快照（"用了什么输入"）
@@ -1035,5 +1044,6 @@ model AuditLog {
   @@index([actorUserId])
   @@index([spaceId])
   @@index([action])
+  @@index([sessionId, action, createdAt])
   @@map("audit_logs")
 }

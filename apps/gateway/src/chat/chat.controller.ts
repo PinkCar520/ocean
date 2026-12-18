@@ -293,7 +293,6 @@ export class ChatController {
       dbId: req.user?.dbId,
       source: 'web',
       userMessage,
-      workspacePath: body.workspacePath,
       skillIds: finalSkillIds,
       // @ts-ignore
       search: body.search,

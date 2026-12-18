@@ -8,9 +8,15 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import { SpaceService } from '../space/space.service';
-import { workspaceSnapshotSchema } from '@ocean/contracts';
+import { workspaceBindingBranchSchema } from '@ocean/contracts';
+import {
+  WORKSPACE_BINDING_INCLUDE,
+  deriveConversationScene,
+  normalizeWorkspaceBinding,
+  summarizeWorkspaceBinding,
+  workspaceBindingAuditData,
+} from './workspace-binding.service';
 
 export interface CreateMessageDto {
   role: 'user' | 'assistant' | 'system';
@@ -48,8 +54,12 @@ export class SessionService {
         pinned: true,
         projectId: true,
         spaceId: true,
-        workspacePath: true,
-        workspaceSnapshot: true,
+        workspaceId: true,
+        bindingRepositoryId: true,
+        bindingEnvironment: true,
+        bindingBranch: true,
+        boundAt: true,
+        ...WORKSPACE_BINDING_INCLUDE,
         updatedAt: true,
         createdAt: true,
         _count: { select: { messages: true } },
@@ -57,6 +67,8 @@ export class SessionService {
       orderBy: { updatedAt: 'desc' },
     });
 
+    // 列表带 binding 精简版 {environment,label,branch} 供侧栏标注；
+    // 不带 scene，避免 N+1 审计查询。
     return sessions.map((s) => ({
       id: s.id,
       title: s.title,
@@ -66,8 +78,9 @@ export class SessionService {
       pinned: s.pinned,
       projectId: s.projectId,
       spaceId: s.spaceId,
-      workspacePath: s.workspacePath,
-      workspaceSnapshot: s.workspaceSnapshot,
+      workspaceId: s.workspaceId,
+      bindingRepositoryId: s.bindingRepositoryId,
+      binding: summarizeWorkspaceBinding(s),
       messageCount: s._count.messages,
       updatedAt: s.updatedAt,
       createdAt: s.createdAt,
@@ -80,12 +93,62 @@ export class SessionService {
     title = 'New Chat',
     activeSkillId?: string,
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
-    workspacePath?: string,
-    workspaceSnapshot?: unknown,
+    workspaceId?: string,
+    bindingBranch?: string,
   ) {
     await this.spaceService.requireAccessibleSpace(userId, spaceId);
-    const binding = await this.resolveWorkspaceBinding(this.prisma, userId, spaceId, workspacePath, workspaceSnapshot);
-    return this.prisma.session.create({
+    // 建会话时传 workspaceId 即 local 绑定（2.1；CLI 改传 workspaceId，
+    // 不再传 workspacePath/workspaceSnapshot）。local 沿用 Work-only，
+    // 目标须本人所有且 active，统一 404 不泄露存在性。
+    let binding: {
+      workspaceId: string | null;
+      bindingRepositoryId: string | null;
+      bindingEnvironment: string | null;
+      bindingBranch: string | null;
+      boundAt: Date | null;
+    } = {
+      workspaceId: null,
+      bindingRepositoryId: null,
+      bindingEnvironment: null,
+      bindingBranch: null,
+      boundAt: null,
+    };
+    let workspaceName: string | undefined;
+    if (workspaceId !== undefined) {
+      if (spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID) {
+        throw new BadRequestException(
+          'A local workspace can only be attached to a Work session',
+        );
+      }
+      if (
+        bindingBranch !== undefined &&
+        !workspaceBindingBranchSchema.safeParse(bindingBranch).success
+      ) {
+        throw new BadRequestException({
+          code: 'INVALID_BINDING',
+          message: `Invalid branch name: ${bindingBranch}`,
+        });
+      }
+      const workspace = await this.prisma.workspace.findFirst({
+        where: { id: workspaceId, userId, status: 'active' },
+        select: { id: true, name: true },
+      });
+      if (!workspace) {
+        throw new NotFoundException({
+          code: 'WORKSPACE_NOT_FOUND',
+          message: `Workspace ${workspaceId} not found`,
+        });
+      }
+      workspaceName = workspace.name;
+      binding = {
+        workspaceId: workspace.id,
+        bindingRepositoryId: null,
+        bindingEnvironment: 'local',
+        bindingBranch: bindingBranch ?? 'main',
+        boundAt: new Date(),
+      };
+    }
+    const created = await this.prisma.session.create({
       data: {
         userId,
         channel,
@@ -96,104 +159,41 @@ export class SessionService {
         ...binding,
       },
     });
-  }
-
-  private async resolveWorkspaceBinding(
-    db: Pick<PrismaClient, 'workspace'>,
-    userId: string,
-    spaceId: string,
-    workspacePath?: string,
-    workspaceSnapshot?: unknown,
-  ) {
-    let parsedWorkspaceSnapshot:
-      | ReturnType<typeof workspaceSnapshotSchema.parse>
-      | undefined;
-    let workspaceId: string | undefined;
-    if (workspacePath !== undefined) {
-      if (spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID) {
-        throw new BadRequestException(
-          'A local workspace folder can only be attached to a Work session',
-        );
-      }
-      if (
-        typeof workspacePath !== 'string' ||
-        workspacePath.trim().length === 0 ||
-        workspacePath.length > 4096 ||
-        workspacePath.includes('\0')
-      ) {
-        throw new BadRequestException('Invalid workspace path');
-      }
-    }
-    if (workspaceSnapshot !== undefined) {
-      if (spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID) {
-        throw new BadRequestException(
-          'A local workspace can only be attached to a Work session',
-        );
-      }
-      const parsed = workspaceSnapshotSchema.safeParse(workspaceSnapshot);
-      if (!parsed.success) {
-        throw new BadRequestException(
-          `Invalid workspace snapshot: ${parsed.error.issues[0]?.message ?? 'invalid data'}`,
-        );
-      }
-      parsedWorkspaceSnapshot = parsed.data;
-      const workspace = await db.workspace.findFirst({
-        where: {
-          id: parsed.data.workspaceId,
-          userId,
-          status: 'active',
-        },
-      });
-      if (!workspace) {
-        throw new NotFoundException(
-          `Workspace ${parsed.data.workspaceId} not found`,
-        );
-      }
-      const snapshotConfiguration = {
-        name: parsed.data.name,
-        hostId: parsed.data.hostId,
-        platform: parsed.data.platform,
-        roots: parsed.data.roots,
-        cwd: parsed.data.cwd,
-        worktree: parsed.data.worktree,
-      };
-      const storedConfiguration = {
-        name: workspace.name,
-        hostId: workspace.hostId,
-        platform: workspace.platform,
-        roots: workspace.roots,
-        cwd: workspace.cwd,
-        worktree: workspace.worktree,
-      };
-      if (
-        workspace.revision !== parsed.data.workspaceRevision ||
-        !isDeepStrictEqual(snapshotConfiguration, storedConfiguration)
-      ) {
-        throw new ConflictException(
-          'Workspace changed since it was selected; refresh its Session snapshot',
-        );
-      }
-      workspaceId = workspace.id;
-      const primaryRoot = parsed.data.roots.find(
-        (root) => root.role === 'primary',
-      );
-      if (workspacePath !== undefined && primaryRoot?.path !== workspacePath) {
-        throw new BadRequestException(
-          'Workspace path must match the snapshot primary root',
-        );
-      }
-      workspacePath = primaryRoot?.path;
-    }
-    return { workspacePath, workspaceId, workspaceSnapshot: parsedWorkspaceSnapshot };
+    return {
+      ...created,
+      binding: normalizeWorkspaceBinding({
+        ...binding,
+        workspace: workspaceName
+          ? {
+              id: binding.workspaceId as string,
+              name: workspaceName,
+              status: 'active',
+            }
+          : null,
+        bindingRepository: null,
+      }),
+    };
   }
 
   async getSessionById(id: string, userId: string, spaceId?: string) {
     const session = await this.prisma.session.findFirst({
       where: { id, userId, ...(spaceId ? { spaceId } : {}) },
+      include: WORKSPACE_BINDING_INCLUDE,
     });
     if (!session) throw new NotFoundException(`Session ${id} not found`);
     await this.spaceService.assertAccess(userId, session.spaceId);
-    return session;
+    const { workspace, bindingRepository, ...rest } = session;
+    // 刷新恢复：binding 归一化（含 stale）+ scene 由最近 escalation
+    // 审计派生（绑定≠已升级，有 binding 且无 escalate 时 scene 仍 chat）。
+    return {
+      ...rest,
+      binding: normalizeWorkspaceBinding({
+        ...rest,
+        workspace,
+        bindingRepository,
+      }),
+      scene: await deriveConversationScene(this.prisma, id),
+    };
   }
 
   async forkSession(id: string, userId: string, messageId?: string) {
@@ -204,42 +204,70 @@ export class SessionService {
         where: { sessionId: id },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
-      const byId = new Map(rows.map(row => [row.id, row]));
+      const byId = new Map(rows.map((row) => [row.id, row]));
       const branch: typeof rows = [];
       const visited = new Set<string>();
       let message = messageId === undefined ? rows.at(-1) : byId.get(messageId);
-      if (messageId !== undefined && !message) throw new NotFoundException('Fork message not found in this session.');
+      if (messageId !== undefined && !message)
+        throw new NotFoundException('Fork message not found in this session.');
       while (message) {
-        if (visited.has(message.id)) throw new ConflictException('Session history contains a cycle.');
+        if (visited.has(message.id))
+          throw new ConflictException('Session history contains a cycle.');
         visited.add(message.id);
         branch.push(message);
         const parentId: string | null = message.parentId;
         const parent = parentId === null ? undefined : byId.get(parentId);
         if (parentId !== null && !parent) {
-          throw new ConflictException('Session history contains a missing parent.');
+          throw new ConflictException(
+            'Session history contains a missing parent.',
+          );
         }
         message = parent;
       }
 
-      // A fork keeps the project binding, not the source's execution ownership.
-      // Revalidate the saved configuration exactly as a newly attached session;
-      // never silently fall back to an unbound session or upgrade a stale snapshot.
-      const binding = await this.resolveWorkspaceBinding(
-        tx, userId, source.spaceId, source.workspacePath ?? undefined, source.workspaceSnapshot ?? undefined,
-      );
-      if (source.workspaceId && binding.workspaceId !== source.workspaceId) {
-        throw new ConflictException('Session Workspace binding is inconsistent.');
+      // Fork 继承绑定（复制 workspaceId + 四绑定字段，含 stale 残留态），
+      // 审计记 bind 且 via:'fork'。不重新校验目标成员资格/存在性：
+      // 目标已删时 FK 已 SetNull，归一化自然呈 stale。
+      const fork = await tx.session.create({
+        data: {
+          userId,
+          spaceId: source.spaceId,
+          title: source.title,
+          channel: 'cli',
+          workspaceId: source.workspaceId,
+          bindingRepositoryId: source.bindingRepositoryId,
+          bindingEnvironment: source.bindingEnvironment,
+          bindingBranch: source.bindingBranch,
+          boundAt: source.boundAt,
+        },
+      });
+      if (
+        source.bindingEnvironment === 'local' ||
+        source.bindingEnvironment === 'cloud'
+      ) {
+        await tx.auditLog.create({
+          data: workspaceBindingAuditData(userId, source.spaceId, fork.id, {
+            kind: 'bind',
+            environment: source.bindingEnvironment,
+            workspaceId: source.workspaceId ?? undefined,
+            repositoryId: source.bindingRepositoryId ?? undefined,
+            branch: source.bindingBranch,
+            via: 'fork',
+          }),
+        });
       }
-      const fork = await tx.session.create({ data: {
-        userId, spaceId: source.spaceId, title: source.title, channel: 'cli', ...binding,
-      } });
       let parentId: string | null = null;
-      const messages = branch.reverse().map(row => {
+      const messages = branch.reverse().map((row) => {
         const id = randomUUID();
         const data = {
-          id, parentId, sessionId: fork.id, role: row.role, content: row.content,
+          id,
+          parentId,
+          sessionId: fork.id,
+          role: row.role,
+          content: row.content,
           parts: row.parts === null ? Prisma.DbNull : row.parts,
-          attachments: row.attachments === null ? Prisma.DbNull : row.attachments,
+          attachments:
+            row.attachments === null ? Prisma.DbNull : row.attachments,
           usage: row.usage === null ? Prisma.DbNull : row.usage,
           createdAt: row.createdAt,
         };
@@ -247,7 +275,7 @@ export class SessionService {
         return data;
       });
       if (messages.length) await tx.message.createMany({ data: messages });
-      return fork;
+      return { ...fork, binding: source.binding };
     });
   }
 

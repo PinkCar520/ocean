@@ -2,7 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { workspaceSnapshotSchema, type WorkspaceHostMethod, type WorkspaceSnapshot } from '@ocean/contracts';
+import type { WorkspaceHostMethod, WorkspaceSnapshot } from '@ocean/contracts';
+import { sessionWorkspaceSelect, snapshotFromSession } from '../workspace/workspace-snapshot';
 import { TerminalToolError, type ToolContext } from './tool.types';
 
 export const DEVICE_RPC_TOPIC = 'device.rpc';
@@ -25,12 +26,14 @@ export class DeviceRpcBroker {
     if (typeof metadata?.sessionId !== 'string' || !metadata.sessionId) throw new TerminalToolError('Device operation requires an owned conversation session.');
     const session = await this.prisma.session.findFirst({
       where: { id: metadata.sessionId, userId: ctx.userId, spaceId: run.spaceId },
-      select: { id: true, workspaceSnapshot: true },
+      select: { id: true, ...sessionWorkspaceSelect },
     });
     if (!session) throw new TerminalToolError('Device session ownership check failed.');
-    const snapshot = workspaceSnapshotSchema.safeParse(session.workspaceSnapshot);
-    if (!snapshot.success) throw new TerminalToolError('Device operation requires a valid Session Workspace snapshot.');
-    const payload: Payload = { runId: ctx.runId, toolCallId: ctx.toolCallId, userId: ctx.userId, workId: run.user.workId, sessionId: session.id, workspaceSnapshot: snapshot.data, method, input: JSON.parse(JSON.stringify(input)), expiresAt: new Date(Date.now() + 25_000).toISOString() };
+    // Derive the routing/authorization snapshot from the Workspace record
+    // bound via Session.workspaceId; sessions store no snapshot copy.
+    const snapshot = snapshotFromSession(session, ctx.userId);
+    if (!snapshot) throw new TerminalToolError('Device operation requires a Session bound to an active Workspace.');
+    const payload: Payload = { runId: ctx.runId, toolCallId: ctx.toolCallId, userId: ctx.userId, workId: run.user.workId, sessionId: session.id, workspaceSnapshot: snapshot, method, input: JSON.parse(JSON.stringify(input)), expiresAt: new Date(Date.now() + 25_000).toISOString() };
     const id = `device-${createHash('sha256').update(JSON.stringify([ctx.runId, ctx.toolCallId])).digest('hex')}`;
     const row = await this.prisma.outboxEvent.upsert({
       where: { id },

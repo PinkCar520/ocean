@@ -274,6 +274,41 @@
       "pullback": "Back to chat only",
       "prompt": "Run as a task",
       "auto": "Auto-escalate"
+    },
+    "binding": {
+      "bind": "Bind repository",
+      "binding": "Binding…",
+      "picker_title": "Bind a repository or workspace",
+      "environment": {
+        "cloud": "Cloud repositories",
+        "local": "Local workspaces"
+      },
+      "loading": "Loading…",
+      "load_failed": "Failed to load, please retry",
+      "no_repositories": "No repositories",
+      "no_workspaces": "No workspaces",
+      "unavailable": "Unavailable",
+      "url_only": "Url-only repositories are not materialized and cannot be bound yet",
+      "next_message_hint": "Binding applies from the next message; a running task is unaffected",
+      "needs_session": "Send the first message to bind a repository",
+      "stale": "Binding stale",
+      "stale_hint": "The bound repository or workspace was deleted; tools run as unbound",
+      "branch_warning_hint": "Branch {{branch}} was not found; change branch or repository",
+      "rebind": "Bind again",
+      "change": "Change repository",
+      "change_branch": "Change branch",
+      "branch": "Branch",
+      "unbind": "Unbind",
+      "error": {
+        "generic": "Binding failed, please retry",
+        "invalid_binding": "Invalid binding",
+        "space_access_denied": "No access to the space that owns this repository",
+        "session_not_found": "Session not found",
+        "repository_not_found": "Repository not found",
+        "workspace_not_found": "Workspace not found",
+        "session_archived": "Session is archived and cannot be bound",
+        "branch_not_found": "Branch not found"
+      }
     }
   },
   "dashboard": {
