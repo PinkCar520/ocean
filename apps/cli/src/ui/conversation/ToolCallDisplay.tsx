@@ -6,7 +6,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
 import { readPresentationOutput, renderToolResultMessage, renderToolUseMessage, renderToolUseErrorMessage } from '../../tools/FileReadTool/UI.js';
-import type { Input as ReadInput } from '../../tools/FileReadTool/FileReadTool.js';
+import type { Input as ReadInput } from '@ocean/local-tools/tools/FileReadTool/FileReadTool.js';
 
 export interface DisplayToolCall { id: string; name: string; args: unknown }
 export interface DisplayToolResult { id: string; name: string; result: unknown }
@@ -175,7 +175,7 @@ function structuredDiffLines(value: unknown, expanded: boolean): ResultLine[] | 
   if (omitted) lines.push({ text: '… +' + omitted + ' diff rows (preview)' });
   return lines;
 }
-export function liveShellLines(progress: import('../../tools/shellProgress.js').ShellProgress, expanded = false): ResultLine[] {
+export function liveShellLines(progress: import('@ocean/local-tools/tools/shellProgress.js').ShellProgress, expanded = false): ResultLine[] {
   const lines: ResultLine[] = [{ text: 'Running… ' + Math.floor(progress.elapsedMs / 1000) + 's · ' + progress.bytes + ' bytes' }];
   for (const [channel, output] of [['stdout', progress.stdout], ['stderr', progress.stderr]] as const) {
     if (!output) continue;
@@ -186,7 +186,7 @@ export function liveShellLines(progress: import('../../tools/shellProgress.js').
   if (progress.truncated) lines.push({ text: '… output tail (bounded)' });
   return lines;
 }
-function ShellProgressDetails({ progress, expanded }: { progress: import('../../tools/shellProgress.js').ShellProgress; expanded: boolean }) {
+function ShellProgressDetails({ progress, expanded }: { progress: import('@ocean/local-tools/tools/shellProgress.js').ShellProgress; expanded: boolean }) {
   return <Box paddingLeft={2} flexDirection="column">{liveShellLines(progress, expanded).map((line, i) =>
     <Text key={i} color={line.tone === 'warning' ? cliColors.warning : undefined} dimColor={line.tone !== 'warning'}>{(i === 0 ? '└ ' : '  ') + line.text}</Text>)}</Box>;
 }

@@ -2,9 +2,9 @@ import { it, expect } from 'vitest';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FileEditTool } from './file-edit.js';
-import { Checkpoints } from '../../utils/checkpoints.js';
-import { createFileEditTool, createFilePatchTool } from '../core-tools.js';
+import { FileEditTool } from '@ocean/local-tools/tools/local/file-edit.js';
+import { Checkpoints } from '@ocean/local-tools/utils/checkpoints.js';
+import { createFileEditTool, createFilePatchTool } from '@ocean/local-tools/tools/core-tools.js';
 import { specializedToolResult, detailedToolText } from '../../ui/conversation/ToolCallDisplay.js';
 
 it('tracks legacy and Agent edits together and protects subsequent edits during rollback', async () => {

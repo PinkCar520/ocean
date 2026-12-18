@@ -2,7 +2,7 @@ import {expect,it,vi} from 'vitest';
 import {discoverMcpPromptCommands,resolveMcpPromptCommand,createMcpPromptReader} from './mcpPromptCommands.js';
 import {referencePromptForHistory,referenceSummaries} from '../references/contextReferences.js';
 import type {McpClientManager} from '../../mcp/client.js';
-import type {PermissionPolicy} from '../../utils/permission-policy.js';
+import type {PermissionPolicy} from '@ocean/local-tools/utils/permission-policy.js';
 import type {LifecycleHooks} from '../../utils/lifecycle-hooks.js';
 
 it('resolves paginated command arguments and persists remote messages as user-level attachments',async()=>{

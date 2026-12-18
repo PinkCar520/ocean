@@ -1,7 +1,7 @@
 import { opendir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { homedir } from 'node:os';
-import { resolveWorkingDirectory } from './sessionContext.js';
+import { resolveWorkingDirectory } from '@ocean/local-tools/utils/permissions/sessionContext.js';
 
 export type DirectorySuggestion = { name: string; path: string };
 const cache = new Map<string, { at: number; entries: DirectorySuggestion[] }>();

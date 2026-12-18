@@ -7,7 +7,7 @@ import {
   PLAN_ENTRY_APPROVE, PLAN_ENTRY_QUESTION, readHostedPlan, resolveHostedPlanEntry,
   resolveHostedPlanReview, reviewDigest,
 } from '@ocean/core';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 it.each(['manual', 'auto'] as const)('replays the same review decisions through CLI and durable Core in %s', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-review-replay-'));

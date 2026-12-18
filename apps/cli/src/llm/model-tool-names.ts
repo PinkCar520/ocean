@@ -1,7 +1,7 @@
 import { BUILTIN_TOOL_NAMES } from '@ocean/contracts';
 import { toolUsageGuidance } from './tool-usage-guidance.js';
 import type { ModelMessage } from 'ai';
-import { readModelInputSchema, readModelInputToHost, readHostInputToModel } from '../tools/FileReadTool/modelInput.js';
+import { readModelInputSchema, readModelInputToHost, readHostInputToModel } from '@ocean/local-tools/tools/FileReadTool/modelInput.js';
 /** Claude Code reference tool names at the provider boundary only.
  * Stable host IDs still drive permissions, Skills, journals, Hooks and RPC.
  * Do not expose two names for the same host executor. */

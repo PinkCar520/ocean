@@ -1,0 +1,68 @@
+{
+  "dependencies": {
+    "@ocean/contracts": "workspace:*",
+    "@ocean/core": "workspace:*",
+    "@ocean/sandbox": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
+    "@vscode/ripgrep": "1.18.0",
+    "ai": "^7.1.3",
+    "ignore": "7.0.17",
+    "lru-cache": "11.5.4",
+    "sharp": "0.35.6",
+    "zod": "^4.4.3"
+  },
+  "description": "Ocean shared local tool layer: file/shell/search/git tools, host contract, permission policy and sandbox support for CLI and Desktop hosts",
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "typescript": "^5.4.0",
+    "vitest": "^3.2.6"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./host.js": {
+      "import": "./dist/host.js",
+      "types": "./dist/host.d.ts"
+    },
+    "./tools/*.js": {
+      "types": "./dist/tools/*.d.ts",
+      "import": "./dist/tools/*.js"
+    },
+    "./utils/*.js": {
+      "types": "./dist/utils/*.d.ts",
+      "import": "./dist/utils/*.js"
+    },
+    "./constants/*.js": {
+      "types": "./dist/constants/*.d.ts",
+      "import": "./dist/constants/*.js"
+    },
+    "./memdir/*.js": {
+      "types": "./dist/memdir/*.d.ts",
+      "import": "./dist/memdir/*.js"
+    },
+    "./types/*.js": {
+      "types": "./dist/types/*.d.ts",
+      "import": "./dist/types/*.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.spec.*"
+  ],
+  "main": "./dist/index.js",
+  "name": "@ocean/local-tools",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run src/index.spec.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "1.0.0"
+}

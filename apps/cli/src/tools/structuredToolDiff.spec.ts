@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildStructuredToolDiff } from './structuredToolDiff.js';
+import { buildStructuredToolDiff } from '@ocean/local-tools/tools/structuredToolDiff.js';
 import { specializedToolResult, liveShellLines } from '../ui/conversation/ToolCallDisplay.js';
 
 it('uses actual line coordinates and retains nearby context for separated replacements', () => {

@@ -1,5 +1,5 @@
 import type { McpClientManager } from '../../mcp/client.js';
-import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import type { LifecycleHooks } from '../../utils/lifecycle-hooks.js';
 import { allowedReferenceTool, attachMcpPrompt, type ReferencePrompt } from '../references/contextReferences.js';
 import type { CommandDescriptor } from './slashCommands.js';

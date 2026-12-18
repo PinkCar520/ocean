@@ -83,7 +83,7 @@ it('invalidates a running Host after persisted trust is removed, even if restore
 });
 
 it('denies live project configuration decisions when the Host trust is revoked', async () => {
-  const { PermissionPolicy } = await import('../permission-policy.js');
+  const { PermissionPolicy } = await import('@ocean/local-tools/utils/permission-policy.js');
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-trust-policy-')));
   try {
     const home = path.join(root, 'home'), workspace = path.join(root, 'project');

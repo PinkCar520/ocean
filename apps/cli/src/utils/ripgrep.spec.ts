@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ripGrep, ripgrepCommand } from './ripgrep.js'
+import { ripGrep, ripgrepCommand } from '@ocean/local-tools/utils/ripgrep.js'
 
 describe('packaged native ripgrep', () => {
   let root = ''

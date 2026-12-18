@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
-import { observeShellProgress, type ShellProgress } from './shellProgress.js';
+import { observeShellProgress, type ShellProgress } from '@ocean/local-tools/tools/shellProgress.js';
 
 it('observes real child stdout and stderr before final receipt and preserves output', async () => {
   const snapshots: ShellProgress[] = [];

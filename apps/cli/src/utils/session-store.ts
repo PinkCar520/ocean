@@ -15,7 +15,7 @@ import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath, projectSettledToolBatches } from './permissions/toolResultStorage.js';
 import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
 import { PlanFile } from './permissions/planFile.js';
-import { bindSessionPermissionState, readDurablePlanning } from './permissions/sessionContext.js';
+import { bindSessionPermissionState, readDurablePlanning } from '@ocean/local-tools/utils/permissions/sessionContext.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;

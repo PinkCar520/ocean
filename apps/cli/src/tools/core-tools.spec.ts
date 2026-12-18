@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, utimes, writ
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createFileReadTool, createFileEditTool, createFileWriteTool, createFilePatchTool } from './core-tools.js';
-import { createReadFileStateScope } from '../utils/fileStateScope.js';
+import { createFileReadTool, createFileEditTool, createFileWriteTool, createFilePatchTool } from '@ocean/local-tools/tools/core-tools.js';
+import { createReadFileStateScope } from '@ocean/local-tools/utils/fileStateScope.js';
 import { toAgentToolSet } from './index.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import { ensureScratchpadDir, releaseScratchpadDir } from '../utils/permissions/scratchpad.js';
@@ -12,7 +12,7 @@ import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
 import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules, generateSuggestions, createReadRuleSuggestion, parseSessionPermissionUpdate, applyPermissionUpdates } from '@ocean/core';
 import { applyApprovalGate } from '../llm/chat.js';
 import { SessionStore } from '../utils/session-store.js';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 
 describe('CLI file_read tool', () => {
   let tempRoot = '';

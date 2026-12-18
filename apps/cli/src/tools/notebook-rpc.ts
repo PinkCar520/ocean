@@ -1,10 +1,10 @@
-import { executeTool } from './base.js';
+import { executeTool } from '@ocean/local-tools/tools/base.js';
 import * as path from 'node:path';
-import { createFileReadTool, createNotebookReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from './core-tools.js';
+import { createFileReadTool, createNotebookReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from '@ocean/local-tools/tools/core-tools.js';
 import { createLspTool } from './lsp.js';
-import { createNotebookEditTool } from './notebook-edit.js';
-import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { createNotebookEditTool } from '@ocean/local-tools/tools/notebook-edit.js';
+import { NotebookSnapshots } from '@ocean/local-tools/utils/notebook-snapshots.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { workspaceHostMethodSchema, workspaceSnapshotSchema, type WorkspaceHostMethod } from '@ocean/contracts';
 
 function isWithinRoot(rootPath: string, targetPath: string): boolean {

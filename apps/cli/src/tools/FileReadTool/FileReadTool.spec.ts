@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import * as projectContext from '../../utils/project-context.js';
+import * as projectContext from '@ocean/local-tools/utils/project-context.js';
 import { mkdtemp, writeFile, realpath, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createFileReadTool, registerFileReadListener } from './FileReadTool.js';
-import { createReadFileStateScope } from '../../utils/fileStateScope.js';
+import { createFileReadTool, registerFileReadListener } from '@ocean/local-tools/tools/FileReadTool/FileReadTool.js';
+import { createReadFileStateScope } from '@ocean/local-tools/utils/fileStateScope.js';
 
 describe('dedicated FileReadTool execution', () => {
   it('calls reference-style listeners with selected content and records the actual range', async () => {

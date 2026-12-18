@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
 import { executePlanCommand } from './planCommand.js';
-import { PermissionPolicy } from '../../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { PlanFile } from '../../utils/permissions/planFile.js';
 
 it('enters on explicit user command, previews the actual plan and commits only a verified staged edit', async () => {

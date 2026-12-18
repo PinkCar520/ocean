@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { InkApprovalCoordinator } from './ink-approval.js';
 import { applyApprovalGate, normalizeApprovalHandler } from '../llm/chat.js';
-import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
+import { PermissionPolicy, defaultSessionPermissionGrants } from '@ocean/local-tools/utils/permission-policy.js';
 import type { ApprovalDecision, ApprovalRequest } from './types.js';
 
 function makeTool(execute = vi.fn(async () => ({ ok: true }))) {

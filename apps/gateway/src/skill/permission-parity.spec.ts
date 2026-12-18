@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-// Runtime loading keeps the CLI fixture outside Gateway's composite build graph.
-const { PermissionPolicy } = require('../../../cli/src/utils/permission-policy');
+// Runtime loading keeps the shared local-tools fixture outside Gateway's composite build graph.
+const { PermissionPolicy } = require('../../../../packages/local-tools/src/utils/permission-policy');
 import { PermissionService } from './permission.service';
 import { evaluatePermission, normalizeRules, mergeManagedPermissionSettings, PermissionSettings } from '@ocean/core';
 

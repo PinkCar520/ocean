@@ -25,7 +25,7 @@ import { ResumePicker } from '../panels/ResumePicker.js';
 import { ContextWarning, calculateTokenWarningState } from '../conversation/ContextWarning.js';
 import { SessionStore } from '../../utils/session-store.js';
 import { PermissionRuleList } from '../permissions/PermissionRuleList.js';
-import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';

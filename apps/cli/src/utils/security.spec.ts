@@ -2,11 +2,11 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SecurityEngine } from './security.js';
-import { createFileEditTool, createFilePatchTool, createFileWriteTool } from '../tools/core-tools.js';
-import { createGrepTool } from '../tools/GrepTool/GrepTool.js';
-import { createGlobTool } from '../tools/GlobTool/GlobTool.js';
-import { FileEditTool as LocalFileEditTool } from '../tools/local/file-edit.js';
+import { SecurityEngine } from '@ocean/local-tools/utils/security.js';
+import { createFileEditTool, createFilePatchTool, createFileWriteTool } from '@ocean/local-tools/tools/core-tools.js';
+import { createGrepTool } from '@ocean/local-tools/tools/GrepTool/GrepTool.js';
+import { createGlobTool } from '@ocean/local-tools/tools/GlobTool/GlobTool.js';
+import { FileEditTool as LocalFileEditTool } from '@ocean/local-tools/tools/local/file-edit.js';
 
 describe('CLI workspace security', () => {
   let parent: string;
@@ -292,7 +292,7 @@ it('checks the actual Bash template path, including symlink targets and compound
     await writeFile(path.join(root, '.env'), 'secret');
     await symlink(path.join(root, '.env'), path.join(root, '.env.example'));
     await expect(security.resolveReadablePath('.env.example')).rejects.toThrow('credential-like');
-    const { createBashTool } = await import('../tools/core-tools.js');
+    const { createBashTool } = await import('@ocean/local-tools/tools/core-tools.js');
     const result = await createBashTool().execute({ command: 'git diff -- .env.example' }, { cwd: root, userId: 'u', sessionId: 's' });
     expect(result.error).toContain('credential-like');
   } finally { await rm(root, { recursive: true, force: true }); }

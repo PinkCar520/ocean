@@ -5,7 +5,7 @@ import { recoveryStatePrompt } from './recovery-state.js';
 import { legacyModelToolSet, projectModelToolNames, restoreHostToolNames, hostModelToolInput } from './model-tool-names.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
-import { PermissionPolicy } from '../utils/permission-policy.js';
+import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import { buildEffectiveSystemPrompt } from './system-prompt.js';
 import { compactContext, type Compaction, type TokenUsageSnapshot } from './compaction.js';

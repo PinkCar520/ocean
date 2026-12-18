@@ -2,10 +2,10 @@ import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:f
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
+import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from '@ocean/local-tools/tools/powershell.js';
 import { decodePowerShellAst, checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInAllowedWorkingPath, checkPowerShellPathEvidence, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, powershellToolCheckExactMatchPermission, powershellToolCheckPermission, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
-import { SecurityEngine } from '../utils/security.js';
+import { SecurityEngine } from '@ocean/local-tools/utils/security.js';
 import { toAgentToolSet } from './index.js';
 
 describe('CLI PowerShell tool', () => {

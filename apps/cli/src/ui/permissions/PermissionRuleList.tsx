@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { Box, Text, useInput } from 'ink';
 import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { PermissionAction, PermissionSettingsDestination } from '@ocean/core/permission-policy';
-import type { PermissionPolicy, PanelRule, PanelDirectory } from '../../utils/permission-policy.js';
+import type { PermissionPolicy, PanelRule, PanelDirectory } from '@ocean/local-tools/utils/permission-policy.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { cliColors } from '../design/tokens.js';
 import { selectionMarker } from '../design/symbols.js';

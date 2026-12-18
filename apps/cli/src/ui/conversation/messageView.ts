@@ -1,5 +1,5 @@
 import type { ModelMessage } from 'ai';
-import type { ShellProgress } from '../../tools/shellProgress.js';
+import type { ShellProgress } from '@ocean/local-tools/tools/shellProgress.js';
 import { markExecutionActivity } from './executionProgress.js';
 import { visibleAssistantText } from '../../llm/messages.js';
 import type { DisplayToolCall, DisplayToolResult } from './ToolCallDisplay.js';

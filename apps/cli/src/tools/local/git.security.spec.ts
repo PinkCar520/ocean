@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildGitArgs, tokenizeGitArgs } from './git.js';
-import { createGitAgentTool } from './git-agent.js';
+import { buildGitArgs, tokenizeGitArgs } from '@ocean/local-tools/tools/local/git.js';
+import { createGitAgentTool } from '@ocean/local-tools/tools/local/git-agent.js';
 
 describe('local Git tool argument boundary', () => {
   it('tokenizes quoted legacy arguments without shell evaluation', () => {

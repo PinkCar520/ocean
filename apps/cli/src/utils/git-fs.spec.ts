@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSafeRefName, isValidGitSha } from './git-fs';
+import { isSafeRefName, isValidGitSha } from '@ocean/local-tools/utils/git-fs.js';
 
 describe('cli git-fs security utils', () => {
   it('rejects unsafe ref names', () => {

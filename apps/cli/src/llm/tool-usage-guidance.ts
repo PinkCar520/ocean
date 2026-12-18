@@ -1,9 +1,9 @@
-import { getSimplePrompt } from '../tools/BashTool/prompt.js'
-import { renderPromptTemplate, LINE_FORMAT_INSTRUCTION, OFFSET_INSTRUCTION_TARGETED } from '../tools/FileReadTool/prompt.js'
-import { getDescription as grepDescription } from '../tools/GrepTool/prompt.js'
-import { DESCRIPTION as globDescription } from '../tools/GlobTool/prompt.js'
-import { getEditToolDescription } from '../tools/FileEditTool/prompt.js'
-import { getWriteToolDescription } from '../tools/FileWriteTool/prompt.js'
+import { getSimplePrompt } from '@ocean/local-tools/tools/BashTool/prompt.js'
+import { renderPromptTemplate, LINE_FORMAT_INSTRUCTION, OFFSET_INSTRUCTION_TARGETED } from '@ocean/local-tools/tools/FileReadTool/prompt.js'
+import { getDescription as grepDescription } from '@ocean/local-tools/tools/GrepTool/prompt.js'
+import { DESCRIPTION as globDescription } from '@ocean/local-tools/tools/GlobTool/prompt.js'
+import { getEditToolDescription } from '@ocean/local-tools/tools/FileEditTool/prompt.js'
+import { getWriteToolDescription } from '@ocean/local-tools/tools/FileWriteTool/prompt.js'
 
 /** Provider catalog adapter for the migrated prompt modules.
  * Actual input schemas and the authorization runtime remain authoritative.

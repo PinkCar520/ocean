@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ToolDefinition } from '../types.js';
-import { readProjectMemory, updateProjectMemory } from '../utils/project-context.js';
+import { readProjectMemory, updateProjectMemory } from '@ocean/local-tools/utils/project-context.js';
 
 const keySchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const schema = z.discriminatedUnion('action', [

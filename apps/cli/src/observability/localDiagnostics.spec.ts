@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { createLocalSpanProcessor } from './cliTracing.js';
 import { enableDebugLogging, closeDebugLogging, diagnosticCommand, readDebugSnapshot, toPerfettoTrace } from './debugLog.js';
+import './registerLocalToolDiagnostics.js';
 import { dirname } from 'node:path';
 import { readFileSync, rmSync } from 'node:fs';
 
@@ -73,7 +74,7 @@ it('does not attribute an unscoped span to an unrelated session at end', async (
 
 
 it('records only bounded Git operation metadata within the active debug capture', async () => {
-  const { beginGitObservation } = await import('../tools/gitOperationTracking.js');
+  const { beginGitObservation } = await import('@ocean/local-tools/tools/gitOperationTracking.js');
   const before = beginGitObservation('git commit -m private-message', 'bash');
   const path = enableDebugLogging()!;
   try {

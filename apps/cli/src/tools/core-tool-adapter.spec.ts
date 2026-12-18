@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { createCliToolHost } from './core-tool-adapter.js';
+import { createCliToolHost } from '@ocean/local-tools/tools/core-tool-adapter.js';
 
 describe('CLI shared tool runtime adapter', () => {
  it('validates inputs and executes through the local host', async () => {
