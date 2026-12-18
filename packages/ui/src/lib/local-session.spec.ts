@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
+  localAuditEvents, type LocalChatEvent,
+} from './local-session';
+
+const started: LocalChatEvent = {
+  type: 'started', model: { id: 'deepseek-flash', provider: 'deepseek' },
+  priceTier: 'offPeak', classifier: { wired: true, triggered: false },
+  tools: ['file_edit'], permissionMode: 'auto',
+  sandbox: { enabled: true, platform: 'macos', available: true },
+};
+
+describe('local session state', () => {
+  it('folds tool, classifier, approval and completion events', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, { type: 'tool', name: 'file_edit', phase: 'call', toolCallId: 'c1' });
+    state = applyLocalEvent(state, {
+      type: 'classifier',
+      record: { toolName: 'file_edit', outcome: 'allow', reason: 'ok', latencyMs: 12,
+        paused: false, consecutiveBlocks: 0, totalBlocks: 0, stage: 1 },
+    });
+    state = applyLocalEvent(state, {
+      type: 'approval-request', approvalId: 'a1', toolName: 'bash', input: { command: 'ls' },
+    });
+    state = applyLocalEvent(state, {
+      type: 'tool', name: 'file_edit', phase: 'result', toolCallId: 'c1', ok: true,
+      path: 'src/a.ts',
+      structuredDiff: { status: 'ready', added: 1, removed: 1, omitted: 0, rows: [
+        { kind: 'deletion', oldLine: 2, text: 'old' },
+        { kind: 'addition', newLine: 2, text: 'new' },
+      ] },
+    });
+    state = applyLocalEvent(state, { type: 'text', delta: 'done' });
+    state = applyLocalEvent(state, {
+      type: 'completed', text: 'done',
+      model: { id: 'deepseek-flash', provider: 'deepseek' }, priceTier: 'offPeak',
+    });
+    expect(state.status).toBe('completed');
+    expect(state.tools[0].ok).toBe(true);
+    expect(state.tools[0].card?.files[0].path).toBe('src/a.ts');
+    expect(state.tools[0].card?.totalAdditions).toBe(1);
+    expect(state.classifierOutcomes).toEqual([{ toolName: 'file_edit', outcome: 'allow' }]);
+    expect(state.approvals).toEqual([]);
+  });
+
+  it('maps structured diff rows and rejects unavailable diffs', () => {
+    expect(diffCardFromStructuredDiff('a.ts', { status: 'unavailable' })).toBeNull();
+    const card = diffCardFromStructuredDiff(undefined, {
+      status: 'ready', added: 2, removed: 0, omitted: 3,
+      rows: [{ kind: 'addition', newLine: 1, text: 'x' }],
+    });
+    expect(card?.files[0].path).toBe('local file');
+    expect(card?.truncated).toBe(true);
+    expect(card?.diffId).toBeUndefined();
+  });
+
+  it('builds a metadata-only audit batch', () => {
+    const batch = localAuditEvents([
+      started,
+      { type: 'text', delta: 'secret reply' },
+      { type: 'tool', name: 'file_edit', phase: 'result', ok: true, path: '/home/user/secret.ts' },
+      { type: 'classifier', record: { toolName: 'file_edit', outcome: 'block',
+        reason: 'risky', latencyMs: 9, paused: false, consecutiveBlocks: 1, totalBlocks: 1 } },
+      { type: 'completed', text: 'secret reply',
+        model: { id: 'deepseek-flash', provider: 'deepseek' }, priceTier: 'offPeak' },
+    ], [{ toolName: 'bash', approved: false }]);
+    expect(batch.map((e) => e.kind)).toEqual([
+      'run-started', 'tool', 'classifier', 'run-completed', 'approval',
+    ]);
+    const serialized = JSON.stringify(batch);
+    expect(serialized).not.toContain('secret');
+    expect(serialized).not.toContain('/home/user');
+  });
+});

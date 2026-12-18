@@ -40,6 +40,8 @@ import {
   type ConversationScene,
 } from '../lib/conversation-escalation';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
+import { LocalSessionPanel } from './chat/LocalSessionPanel';
+import type { LocalSessionBridge } from '../lib/local-session';
 import {
   countBranchNotFound, parseSessionBindingInit, sessionPath,
   type SessionBinding,
@@ -91,6 +93,8 @@ export interface ChatSessionProps {
     path: string | undefined,
   ) => Promise<WorkspaceSnapshot | undefined> | WorkspaceSnapshot | undefined;
   canSelectWorkspaceFolder?: boolean;
+  /** Desktop only: bridge to the local Core runtime; absent on Web. */
+  localBridge?: LocalSessionBridge;
   /** 空间 Tab（工作|生活）——空状态独立顶部切换区 */
   spaceTabs?: Array<{ id: string; label: string }>;
   onSpaceTabChange?: (id: string) => void;
@@ -136,6 +140,7 @@ export function ChatSession({
   workspaceHost,
   onWorkspacePathChange,
   canSelectWorkspaceFolder = false,
+  localBridge,
   spaceTabs,
   onSpaceTabChange,
   t,
@@ -695,6 +700,18 @@ export function ChatSession({
             }).catch(() => undefined);
           }}
         />
+
+        {localBridge && (
+          <LocalSessionPanel
+            bridge={localBridge}
+            workspacePaths={workspacePaths}
+            sessionId={sessionId}
+            spaceId={spaceId}
+            permissionMode={permissionMode === 'auto' ? 'auto' : 'manual'}
+            client={host.transport.api}
+            t={t}
+          />
+        )}
 
         <ChatInput
           client={host.transport.api}

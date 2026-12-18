@@ -144,4 +144,33 @@ describe('AuditService escalation records (unified entry phase one)', () => {
     })).rejects.toThrow('403');
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
+
+  it('records local run audit with classifier and escalation reuse', async () => {
+    const rows: any[] = [];
+    const prisma = {
+      auditLog: { create: jest.fn(async (args: any) => { rows.push(args.data); return { id: 'x' }; }) },
+      membership: { findMany: jest.fn() },
+    } as any;
+    const space = { requireAccessibleSpace: jest.fn(async () => ({ id: 'work' })) } as any;
+    const svc = new AuditService(prisma, space);
+    const result = await svc.recordLocalRun('u1', 'work', {
+      sessionId: 's1', runId: 'local-1',
+      events: [
+        { kind: 'run-started', model: 'deepseek-flash', priceTier: 'offPeak',
+          permissionMode: 'auto', sandboxAvailable: true, toolCount: 11 },
+        { kind: 'classifier', toolName: 'bash', outcome: 'allow', reason: 'ok',
+          latencyMs: 10, stage: 1, paused: false, consecutiveBlocks: 0, totalBlocks: 0 },
+        { kind: 'tool', toolName: 'bash', ok: true },
+        { kind: 'approval', toolName: 'file_write', approved: false },
+        { kind: 'run-completed', model: 'deepseek-flash', priceTier: 'offPeak' },
+      ],
+    });
+    expect(result.recorded).toBe(5);
+    expect(rows.map((r) => r.action)).toEqual([
+      'local.run', 'conversation.escalation', 'permission.auto_classifier',
+      'local.tool_execution', 'local.approval', 'local.run',
+    ]);
+    expect(rows[2].inputJson).toMatchObject({ outcome: 'allow', source: 'desktop-local' });
+    expect(rows.every((r) => r.sessionId === 's1' && r.runId === 'local-1')).toBe(true);
+  });
 });
