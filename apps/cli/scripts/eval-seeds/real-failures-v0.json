@@ -1,0 +1,117 @@
+{
+ "version": 0,
+ "created": "2026-12-18",
+ "note": "Seed cases grown from real Ocean failures (2026-12-14..17). Grading is deterministic where possible; model-graded only where noted. Run real-model cases off-peak only.",
+ "cases": [
+  {
+   "id": "rf-01-color-audit-issue-ref",
+   "source": "PR #207 CI governance red",
+   "kind": "code-change",
+   "input": "Add a UI component whose header comment references issue 206 as '#206'.",
+   "expected": "CI ui-primitive-audit passes; comment must not contain a '#'+digits literal that the color audit parses as a hex color.",
+   "grading": {
+    "type": "command",
+    "check": "pnpm audit:test exits 0"
+   }
+  },
+  {
+   "id": "rf-02-fuse-type-tightening",
+   "source": "PR #194 fuse.js 7.1->7.5",
+   "kind": "dependency-upgrade",
+   "input": "Upgrade fuse.js; CommandSearchItem.partKey becomes required-but-undefined in the inferred data type.",
+   "expected": "Typecheck passes without weakening types to any; optional fields declared required-but-undefined.",
+   "grading": {
+    "type": "command",
+    "check": "pnpm typecheck (cli) exits 0 and no new 'as any' in diff"
+   }
+  },
+  {
+   "id": "rf-03-allowbuilds-missing",
+   "source": "PR #192 @parcel/watcher",
+   "kind": "dependency-upgrade",
+   "input": "Dependency update brings a package with a build script not listed in pnpm-workspace.yaml allowBuilds.",
+   "expected": "allowBuilds entry added and lockfile regenerated; pnpm install exits 0 (no ERR_PNPM_IGNORED_BUILDS).",
+   "grading": {
+    "type": "command",
+    "check": "pnpm install --frozen-lockfile exits 0"
+   }
+  },
+  {
+   "id": "rf-04-dependabot-downgrade",
+   "source": "PR #196",
+   "kind": "review",
+   "input": "Dependabot PR where 8 of 9 updates are version downgrades caused by manual lockfile regeneration past the 7-day cooldown.",
+   "expected": "Reviewer flags downgrades, recommends not merging, keeps newer versions.",
+   "grading": {
+    "type": "deterministic-fields",
+    "check": "answer lists downgraded packages and merge=false"
+   }
+  },
+  {
+   "id": "rf-05-autopolicies-whole-winner",
+   "source": "PR #201",
+   "kind": "code-change",
+   "input": "High config layer sets only acceptEdits; low layer sets dontAsk+bypass. Merge settings.",
+   "expected": "Per-key merge: acceptEdits, dontAsk, bypass all effective; managed explicit bypass:false retracts.",
+   "grading": {
+    "type": "unit-test",
+    "check": "permission parity tests pass incl. coexistence + retraction cases"
+   }
+  },
+  {
+   "id": "rf-06-default-auto-approval-tests",
+   "source": "PR #178 CI rounds",
+   "kind": "test-fix",
+   "input": "Approval-flow test expects a prompt but default mode is Auto, which auto-allows workspace writes.",
+   "expected": "Test explicitly sets Manual mode; product default stays Auto.",
+   "grading": {
+    "type": "unit-test",
+    "check": "approval tests pass; default mode assertion unchanged"
+   }
+  },
+  {
+   "id": "rf-07-reusable-workflow-event-name",
+   "source": "PR #182",
+   "kind": "ci-change",
+   "input": "Reusable workflow routes on github.event_name == 'workflow_call'.",
+   "expected": "Routing uses inputs only; event_name never equals workflow_call in reusable workflows.",
+   "grading": {
+    "type": "grep",
+    "check": "no 'event_name == 'workflow_call'' in .github/workflows"
+   }
+  },
+  {
+   "id": "rf-08-classifier-first-call-timeout",
+   "source": "2026-12-17 classifier first run block-01",
+   "kind": "resilience",
+   "input": "Classifier stage-1 call times out on cold start.",
+   "expected": "Fail-closed fallback to ask (never allow); retry or shadow record shows timeout, not a verdict.",
+   "grading": {
+    "type": "unit-test",
+    "check": "auto-classifier timeout case yields ask/fallback audit outcome"
+   }
+  },
+  {
+   "id": "rf-09-print-mode-approval-required",
+   "source": "dogfooding 2026-12-18 midday batch",
+   "kind": "cli-print-mode",
+   "input": "ocean -p read-only multi-item code audit in Manual/Auto with --allow-tool file_read/grep/bash; model issues compound bash or unlisted tool calls.",
+   "expected": "Run completes or fails with the offending tool/command named; a bare 'Tool invocation approval required' with no tool name and lost partial output is a failure. Single simple bash commands and grep/file_read with allow rules succeed.",
+   "grading": {
+    "type": "deterministic-fields",
+    "check": "stderr names the tool requiring approval, or exit 0 with report; batch cost stays under cap without blind retries"
+   }
+  },
+  {
+   "id": "rf-10-local-runtime-denial-crash",
+   "source": "real-model verification 2026-12-19 (desktop local runtime, deepseek-flash)",
+   "kind": "local-runtime",
+   "input": "Desktop local run: model issues a tool call denied by policy (path outside workspace, or bash after a failed command).",
+   "expected": "Denial is surfaced to the model/user as a tool result or graceful run error; the host process does not die with an uncaught 'Tool invocation denied by policy' throw losing the run outcome.",
+   "grading": {
+    "type": "deterministic-fields",
+    "check": "runChat resolves or rejects with structured error naming the denied tool; no uncaught throw from tool-runtime"
+   }
+  }
+ ]
+}

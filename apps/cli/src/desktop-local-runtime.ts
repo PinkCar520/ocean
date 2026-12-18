@@ -398,6 +398,9 @@ export async function createDesktopLocalRuntime(
           model: router.getModel(),
           systemPrompt,
           tools,
+          // Policy/approval denials settle as tool results the model can
+          // react to instead of crashing the local run.
+          reportPolicyDenials: true,
           authorization,
           completion: {
             verify: async (_messages, text) => text.trim() ? ['Local chat reply verified'] : [],

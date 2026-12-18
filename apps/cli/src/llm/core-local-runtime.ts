@@ -690,7 +690,9 @@ async function executeCoreLocal(
       return request;
     },
     authorization: options.authorization,
-    reportPolicyDenials: !!sessions && !!options.reportPolicyDenials && !directShell && !manual,
+    // Ephemeral hosts (Desktop local) settle denials in their in-memory
+    // transcript the same way; no durable session is required.
+    reportPolicyDenials: !!options.reportPolicyDenials && !directShell && !manual,
     restoreSkills: async sessionId => {
       return [...(options.inheritedSkills ?? []), ...skillPort.restoreSkills(await transcript.load(sessionId))];
     },
