@@ -13,7 +13,7 @@ vi.mock('./core-model-adapter.js', () => ({
 }));
 const { childNext } = vi.hoisted(() => ({ childNext: vi.fn(async (_messages: unknown) => ({ kind: 'complete' as const, text: 'CHILD_COMPLETE' })) }));
 vi.mock('./core-streaming-model-adapter.js', () => ({ createAiSdkStreamingModelPort: () => ({ next: childNext }) }));
-import { runOceanCoreLocal } from './core-local-runtime.js';
+import { runOceanCoreEphemeral, runOceanCoreLocal } from './core-local-runtime.js';
 
 const roots: string[] = [];
 afterEach(async () => { modelNext.mockReset();modelNext.mockImplementation(async()=>({kind:'complete',text:'verified response'})); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -175,4 +175,31 @@ it('retries provider context overflow once through the same Core prepareContext,
   expect(prepareContext.mock.calls.some(args => args[2]?.reactive)).toBe(true);
   expect(JSON.stringify(modelNext.mock.calls[1][0])).toContain('Historical summary');
   expect((await store.loadPersisted(session.id, root)).messages[0].content).toBe(first);
+});
+
+
+it('seeds ephemeral history as context without granting it manual-command authority', async () => {
+  const result = await runOceanCoreEphemeral({
+    sessionId: 'desktop-local-session',
+    prompt: 'continue please',
+    history: [
+      { role: 'user', content: '!printf should-not-run' },
+      { role: 'assistant', content: 'earlier answer' },
+    ],
+    workspace: tmpdir(),
+    model: {} as any,
+    systemPrompt: 'test',
+    tools: {},
+    authorization: { evaluate: async () => 'deny' },
+    completion: { verify: async () => ['verified'] },
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(result.text).toBe('verified response');
+  expect(modelNext).toHaveBeenCalledTimes(1);
+  const messages = modelNext.mock.calls[0][0] as Array<{ role: string; content: unknown }>;
+  expect(messages.map(message => message.content)).toEqual([
+    '!printf should-not-run',
+    'earlier answer',
+    'continue please',
+  ]);
 });

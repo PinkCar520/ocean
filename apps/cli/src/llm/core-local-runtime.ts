@@ -259,18 +259,26 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
 
 /** Execute without opening a persistent Session, journal or Runtime file. */
 export async function runOceanCoreEphemeral(
-  options: Omit<CoreLocalOptions, 'sessionStore' | 'runId' | 'resume' | 'runtimeDirectory'> & { prompt: string },
+  options: Omit<CoreLocalOptions, 'sessionStore' | 'runId' | 'resume' | 'runtimeDirectory'> & {
+    prompt: string;
+    /** Prior conversation turns seeded into the ephemeral transcript before
+     * the prompt; the caller owns persistence across turns. */
+    history?: readonly ModelMessage[];
+  },
 ) {
-  const { prompt, ...execution } = options;
+  const { prompt, history = [], ...execution } = options;
   if (!prompt.trim()) throw new Error('An ephemeral turn requires a prompt.');
   return executeCoreLocal({ ...execution, runId: randomUUID(), planning: planningIntent(prompt) !== 'execute' ? 'only' : execution.planning,
-    initialMessages: [{ role: 'user', content: prompt }],
+    initialMessages: [...history, { role: 'user', content: prompt }],
+    // Only the current prompt may carry manual-command authority; seeded
+    // history is model context, never a skill or shell invocation.
+    promptMessageIndex: history.length,
   }, new MemoryRuntimeEventStore());
 }
 
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
-    sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[]; promptMessageIndex?: number;
     persistedDelegatedSession?: boolean;
     inheritedSkills?: readonly SessionSkillActivation[];
     forkShell?: ForkShellRequest;
@@ -407,7 +415,7 @@ async function executeCoreLocal(
   // the only manual command authority. A model cannot supply this channel.
   const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined && (saved.coreTurn.promptCount??1)===1
     ? saved.messages[saved.coreTurn.promptIndex]
-    : !sessions ? options.initialMessages?.[0] : undefined;
+    : !sessions ? options.initialMessages?.[options.promptMessageIndex ?? 0] : undefined;
   const manual = !options.forkShell && promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
   const directShell=!options.forkShell&&promptMessage?.role==='user'?explicitShellCommand(promptMessage.content):undefined;
   const directShellId='manual-shell-'+options.runId;

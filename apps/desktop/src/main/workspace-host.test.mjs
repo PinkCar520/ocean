@@ -42,10 +42,14 @@ globalThis.workspaceHostTestElectron = {
   utilityProcess: {
     fork() {
       const child = Object.assign(new EventEmitter(), {
+        messages: [],
         kill() { setImmediate(() => child.emit('exit')) },
-        postMessage(config) {
-          child.config = config
-          child.emit('message', 'online')
+        postMessage(message) {
+          child.messages.push(message)
+          if (message && typeof message === 'object' && 'gateway' in message) {
+            child.config = message
+            child.emit('message', 'online')
+          }
         }
       })
       children.push(child)
@@ -122,4 +126,119 @@ test('account switch stops the previous process and switching back uses its encr
     rmSync(directory, { recursive: true, force: true })
   }
   assert.deepEqual(host.status(), { info: undefined, health: 'signed-out' })
+})
+
+test('local chat forwards to the host process and streams events back', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ocean-host-local-'))
+  const host = new WorkspaceHost('https://gateway', directory, 'host.cjs')
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = async (url, request) => {
+    if (url.endsWith('/account')) return Response.json({ accountId: 'alice' })
+    const { hostId } = JSON.parse(request.body)
+    return Response.json({
+      success: true,
+      data: { hostId, credential: 'ocean_wh_' + 'ab'.repeat(32) }
+    })
+  }
+  try {
+    assert.throws(
+      () => host.localChat({ requestId: 'early', prompt: 'hi' }, () => {}),
+      /not running/
+    )
+    assert.throws(() => host.localStatus(), /not running/)
+
+    host.login('alice')
+    for (let attempt = 0; attempt < 100 && host.status().health !== 'online'; attempt++) {
+      await pause(5)
+    }
+    assert.equal(host.status().health, 'online')
+    const child = children.at(-1)
+
+    const events = []
+    const chat = host.localChat(
+      { requestId: 'r1', prompt: 'hi', history: [{ role: 'user', content: 'earlier' }] },
+      (event) => events.push(event)
+    )
+    assert.deepEqual(child.messages.at(-1), {
+      type: 'local-chat',
+      requestId: 'r1',
+      prompt: 'hi',
+      history: [{ role: 'user', content: 'earlier' }]
+    })
+    assert.throws(
+      () => host.localChat({ requestId: 'r1', prompt: 'again' }, () => {}),
+      /already in progress/
+    )
+    child.emit('message', {
+      type: 'local-chat-event',
+      requestId: 'r1',
+      event: { type: 'text', delta: 'he' }
+    })
+    child.emit('message', {
+      type: 'local-chat-event',
+      requestId: 'other',
+      event: { type: 'text', delta: 'ignored' }
+    })
+    child.emit('message', {
+      type: 'local-chat-event',
+      requestId: 'r1',
+      event: {
+        type: 'completed',
+        text: 'hello',
+        model: { id: 'm', provider: 'deepseek' },
+        priceTier: 'offPeak'
+      }
+    })
+    await chat
+    assert.deepEqual(events.map((event) => event.type), ['text', 'completed'])
+
+    const statusPromise = host.localStatus()
+    const statusRequest = child.messages.at(-1)
+    assert.equal(statusRequest.type, 'local-status')
+    child.emit('message', {
+      type: 'local-status-result',
+      requestId: statusRequest.requestId,
+      status: {
+        model: { id: 'm', provider: 'deepseek' },
+        priceTier: 'offPeak',
+        classifier: { wired: true, triggered: false }
+      }
+    })
+    assert.deepEqual(await statusPromise, {
+      model: { id: 'm', provider: 'deepseek' },
+      priceTier: 'offPeak',
+      classifier: { wired: true, triggered: false }
+    })
+
+    const cancelled = []
+    const cancelChat = host.localChat(
+      { requestId: 'r2', prompt: 'stop me' },
+      (event) => cancelled.push(event)
+    )
+    host.cancelLocalChat('r2')
+    assert.deepEqual(child.messages.at(-1), { type: 'local-chat-cancel', requestId: 'r2' })
+    child.emit('message', {
+      type: 'local-chat-event',
+      requestId: 'r2',
+      event: { type: 'error', message: 'aborted' }
+    })
+    await cancelChat
+    assert.deepEqual(cancelled, [{ type: 'error', message: 'aborted' }])
+
+    // A host exit settles in-flight chats with an error instead of hanging.
+    const orphaned = []
+    const orphanChat = host.localChat(
+      { requestId: 'r3', prompt: 'anyone there' },
+      (event) => orphaned.push(event)
+    )
+    child.emit('exit')
+    await orphanChat
+    assert.equal(orphaned.length, 1)
+    assert.equal(orphaned[0].type, 'error')
+    assert.match(orphaned[0].message, /exited/)
+  } finally {
+    await host.stop()
+    globalThis.fetch = previousFetch
+    rmSync(directory, { recursive: true, force: true })
+  }
 })

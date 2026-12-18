@@ -11,6 +11,7 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
+  - '**/tiktoken_bg.wasm'
 win:
   icon: resources/icon.png
   executableName: ocean
