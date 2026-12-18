@@ -21,6 +21,7 @@ import type { CliConfig, LoadedSkill, ModelProvider, ToolContext } from '../type
 import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
 import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal } from '../llm/core-local-runtime.js';
+import { maybeSyncCliSession, runCliSyncCommand } from '../llm/cli-session-sync.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { createCliClassifier } from '../llm/auto-classifier.js';
 import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
@@ -576,6 +577,10 @@ export function InkApp(props: InkAppProps) {
         store: props.sessionStore, session: persisted, model, ...props.modelRouter.getCompactionOptions(), systemPrompt,
         signal: abortController.signal, verifyTrust: props.toolContext.verifyWorkspaceTrust,
       });
+      // 2.7: upload only when this session explicitly opted into sync.
+      const syncWarning = await maybeSyncCliSession(props.sessionStore, props.workspace, sessionId);
+      if (syncWarning) setCommandOutput(syncWarning);
+      else props.activeSession.session = await props.sessionStore.load(sessionId, props.workspace) ?? props.activeSession.session;
     } catch (err: any) {
       inputQueue.setPaused(props.activeSession.session.id,true);
       const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
@@ -743,7 +748,9 @@ export function InkApp(props: InkAppProps) {
         await props.sessionStore.bindPermissionState(props.activeSession.session);
         setMessages([]);
         await props.sessionLifecycle?.start(id, 'clear');
-        setCommandOutput('Conversation cleared');
+        // A synced session must not keep the cleared copy on the Gateway.
+        const clearSyncWarning = await maybeSyncCliSession(props.sessionStore, props.workspace, id);
+        setCommandOutput(clearSyncWarning ?? 'Conversation cleared');
         setCommandType('help');
         break;
       }
@@ -813,6 +820,16 @@ export function InkApp(props: InkAppProps) {
         const session = await props.sessionStore.load(props.activeSession.session.id, props.workspace);
         setCommandOutput(formatTaskPlan(session.plan));
         setCommandType('tasks');
+        break;
+      }
+
+      case 'sync': {
+        const result = await runCliSyncCommand(
+          props.sessionStore, props.workspace, props.activeSession.session.id, args,
+        );
+        props.activeSession.session = result.session;
+        setCommandOutput(result.message);
+        setCommandType('help');
         break;
       }
 

@@ -29,6 +29,7 @@ import {
   History,
   Search,
   Puzzle,
+  Terminal,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
@@ -48,6 +49,7 @@ import {
   DropdownMenuPortal,
 } from './ui/dropdown-menu';
 import type { ConversationSummary } from '../lib/useConversations';
+import { cliSyncBadge } from '../lib/cli-sync';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -173,6 +175,15 @@ function ChatRow({
           <Pin className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="truncate flex-1">{chat.title}</span>
+        {cliSyncBadge(chat) && (
+          <span
+            title={t('sidebar.cli_synced_hint')}
+            className="shrink-0 inline-flex items-center gap-1 rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+          >
+            <Terminal className="w-3 h-3" />
+            {t('sidebar.cli_synced')}
+          </span>
+        )}
       </button>
 
       {/* Three-dot trigger — using standard DropdownMenu for reliability */}

@@ -14,7 +14,12 @@ type GatewayConnection = Pick<GatewaySessionOptions, 'gatewayUrl' | 'apiKey' | '
 export async function readGatewaySessions(connection: GatewayConnection, sessionId?: string, spaceId?: string) {
   const url = new URL(`${connection.gatewayUrl.replace(/\/$/, '')}/api/sessions`);
   if (sessionId !== undefined) url.pathname += `/${encodeURIComponent(sessionId)}/messages`;
-  else if (spaceId) url.searchParams.set('spaceId', spaceId);
+  else {
+    // Explicit CLI lookup: unsynced CLI sessions are hidden from the
+    // unified list by default and only surface on this opt-in query.
+    url.searchParams.set('includeCli', '1');
+    if (spaceId) url.searchParams.set('spaceId', spaceId);
+  }
   const response = await fetch(url, {
     headers: { 'x-api-key': connection.apiKey, Authorization: `Bearer ${connection.apiKey}` },
     signal: connection.signal,

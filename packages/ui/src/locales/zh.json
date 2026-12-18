@@ -511,7 +511,9 @@
     "delete": "删除",
     "delete_chat_title": "删除对话？",
     "delete_chat_desc": "这将永久删除对话 \"{{title}}\" 及其消息历史。此操作无法撤销。",
-    "admin": "管理员"
+    "admin": "管理员",
+    "cli_synced": "CLI · 已同步",
+    "cli_synced_hint": "由 CLI 同步：消息文本和工具活动已上传到 Gateway。在 CLI 关闭同步即可将其移出列表并删除已同步副本。"
   },
   "projects": {
     "title": "项目",

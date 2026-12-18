@@ -35,6 +35,7 @@ import {
 } from './llm/chat.js';
 import { resolveApiKey } from './utils/auth.js';
 import { gatewayPrintSession } from './llm/gateway-session.js';
+import { maybeSyncCliSession, runCliSyncCommand } from './llm/cli-session-sync.js';
 import { toAgentToolSet, createAgentMcpHost } from './tools/index.js';
 import { createGatewayApprovalHandler } from './approval/gateway-approval.js';
 import { discoverSkills } from './skills/loader.js';
@@ -746,6 +747,11 @@ async function runSingleQuery(
         await maybeExtractSessionMemory({ store: sessionStore, session: persisted, model,
           ...modelRouter.getCompactionOptions(options.modelId), systemPrompt, signal });
       }
+      // 2.7: upload only when this session explicitly opted into sync.
+      if (sessionStore && sessionId) {
+        const warning = await maybeSyncCliSession(sessionStore, options.workspace, sessionId);
+        if (warning) console.error(chalk.yellow(warning));
+      }
       if (!options.print && streamedText) process.stdout.write('\\n');
       return sessionId;
     }
@@ -978,6 +984,9 @@ async function runReadlineRepl(options: ReplOptions) {
         messages.splice(0, messages.length, ...activeSession.session.messages);
         if (sessionMemoryEnabled()) activeSession.session = await maybeExtractSessionMemory({ store: sessionStore,
           session: activeSession.session, model, ...modelRouter.getCompactionOptions(), systemPrompt });
+        const syncWarning = await maybeSyncCliSession(sessionStore, options.workspace, activeSession.session.id);
+        if (syncWarning) console.error(chalk.yellow(syncWarning));
+        else activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
         if (streamedText) process.stdout.write('\\n');
       } catch (err: any) {
         spinner.stop();
@@ -1039,6 +1048,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /skills            ') + chalk.white('- List available skills'));
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
       console.log(chalk.cyan('  /mcp               ') + chalk.white('- List MCP tools'));
+      console.log(chalk.cyan('  /sync [on|off]     ') + chalk.white('- Sync this session to the Gateway list (default off; on uploads message text + tool activity)'));
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
       break;
     case 'debug':
@@ -1056,7 +1066,8 @@ async function handleCommand(
       );
       messages.length = 0;
       await sessions.lifecycle.open(sessions.activeSession.session.id, 'clear', sessions.loadHooks);
-      console.log(chalk.gray('Conversation cleared'));
+      const clearSyncWarning = await maybeSyncCliSession(sessions.store, sessions.workspace, sessions.activeSession.session.id);
+      console.log(chalk.gray(clearSyncWarning ?? 'Conversation cleared'));
       break;
     case 'new':
       sessions.activeSession.session = sessions.store.createDraft(sessions.workspace);
@@ -1199,6 +1210,18 @@ async function handleCommand(
         for (const t of mcpTools) console.log(`  ${chalk.green(t.name)} - ${t.description}`);
       }
       break;
+    case 'sync': {
+      try {
+        const result = await runCliSyncCommand(
+          sessions.store, sessions.workspace, sessions.activeSession.session.id, args,
+        );
+        sessions.activeSession.session = result.session;
+        console.log(chalk.gray(result.message));
+      } catch (error) {
+        console.log(chalk.red(error instanceof Error ? error.message : String(error)));
+      }
+      break;
+    }
     case 'exit':
     case 'quit':
       console.log(chalk.gray('\nGoodbye!'));
