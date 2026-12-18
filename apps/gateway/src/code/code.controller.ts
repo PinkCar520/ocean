@@ -3,7 +3,8 @@ import { CodeService } from './code.service';
 
 /**
  * CodeController —— Phase 6 6c：Code 投影 API（仓库 / Diff / Review）。
- * 所有端点要求用户有 Code Space（id='code'）Membership。
+ * 仓库/终端端点要求 Code Space（id='code'）Membership；diff 审阅按
+ * 仓库所在 space 的成员资格校验（与 cloud 绑定口径一致，见 service）。
  */
 @Controller('api/code')
 export class CodeController {
@@ -116,9 +117,13 @@ export class CodeController {
   ) {
     const userId = this.userId(req);
     if (!userId) return { success: false, error: 'Unauthorized' };
+    const statuses = ['pending', 'approved', 'changes_requested', 'rejected'];
+    if (!statuses.includes(body?.status)) {
+      return { success: false, error: 'INVALID_REVIEW_STATUS' };
+    }
     const review = await this.codeService.decideReview(userId, id, {
       status: body.status,
-      comment: body.comment,
+      comment: typeof body.comment === 'string' ? body.comment : undefined,
     });
     return { success: true, data: review };
   }

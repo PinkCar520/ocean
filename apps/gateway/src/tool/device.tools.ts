@@ -1,7 +1,53 @@
 import { z } from 'zod';
-import { lspInputSchema } from '@ocean/contracts';
+import { diffCardSchema, lspInputSchema, type DiffCard } from '@ocean/contracts';
 import { DeviceRpcBroker } from './device-rpc.broker';
 import { TerminalToolError, type Tool } from './tool.types';
+
+/** 与 code.diff 单文件 hunk 行数上限一致。 */
+const NOTEBOOK_DIFF_MAX_LINES = 200;
+
+/**
+ * NotebookEdit 结果的 diff 字段（试点）：gateway 只有编辑输入、没有
+ * host 侧的 before 内容，故 insert/replace 以新 cell 源码为 addition
+ * 行展示，delete 只给统计行；真正的 before/after 由本地写面填充。
+ */
+export function notebookEditDiff(input: z.infer<typeof editSchema>): DiffCard {
+  const source = input.new_source ?? '';
+  const allLines = source === '' ? [] : source.replace(/\n$/, '').split('\n');
+  const truncated = allLines.length > NOTEBOOK_DIFF_MAX_LINES;
+  const lines = allLines.slice(0, NOTEBOOK_DIFF_MAX_LINES).map((content, index) => ({
+    lineNumber: index + 1,
+    type: 'addition' as const,
+    content,
+  }));
+  return diffCardSchema.parse({
+    files: [{
+      path: input.path,
+      status: 'modified',
+      additions: allLines.length,
+      deletions: 0,
+      hunks: lines.length > 0
+        ? [{ header: `@@ cell ${input.cell_id ?? 'new'} (${input.mode}) @@`, lines }]
+        : [],
+      truncated,
+    }],
+    totalAdditions: allLines.length,
+    totalDeletions: 0,
+    truncated,
+  });
+}
+
+function withNotebookDiff(result: unknown, input: z.infer<typeof editSchema>): unknown {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  const record = result as Record<string, unknown>;
+  if (record.error || record.diff) return result;
+  try {
+    return { ...record, diff: notebookEditDiff(input) };
+  } catch {
+    // diff 是展示字段，构造失败不影响工具结果本身。
+    return result;
+  }
+}
 
 const notebookPath = z.string().min(1).max(4096).refine(value => /\.ipynb$/i.test(value), 'Notebook path must end in .ipynb.');
 const readSchema = z.object({ path: notebookPath }).strict();
@@ -31,6 +77,7 @@ export function createDeviceTools(broker: DeviceRpcBroker): Tool[] {
   return [
     {
       name: 'NotebookRead',
+      effect: 'read',
       description: 'Read a Jupyter notebook on the connected local device. An owned conversation session is required.',
       inputSchema: readSchema,
       async execute(input, ctx) {
@@ -47,11 +94,13 @@ export function createDeviceTools(broker: DeviceRpcBroker): Tool[] {
       async execute(input, ctx) {
         const parsed = editSchema.safeParse(input);
         if (!parsed.success) throw new TerminalToolError(`Invalid notebook edit: ${parsed.error.message}`);
-        return broker.request('NotebookEdit', parsed.data, ctx);
+        const result = await broker.request('NotebookEdit', parsed.data, ctx);
+        return withNotebookDiff(result, parsed.data);
       },
     },
     {
       name: 'local_file_read',
+      effect: 'read',
       description: 'Read a text file, image, or notebook from the connected local workspace. Supports 0-based line offset and limit for text.',
       inputSchema: fileReadSchema,
       async execute(input, ctx) {

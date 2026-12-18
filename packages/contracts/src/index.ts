@@ -8,3 +8,4 @@ export * from './lsp.js';
 export * from './tool-names.js';
 export * from './interactionMode.js';
 export * from './planning.js';
+export * from './diff.js';

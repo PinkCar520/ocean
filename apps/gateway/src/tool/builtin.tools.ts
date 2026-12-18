@@ -19,6 +19,7 @@ const delegateTool: Tool = {
 const echoTool: Tool = {
   name: 'echo',
   description: 'Returns the input text unchanged.',
+  effect: 'read',
   inputSchema: z.object({ text: z.string().describe('text to echo back') }),
   async execute(input: Record<string, unknown>) {
     return { text: typeof input.text === 'string' ? input.text : '' };
@@ -78,6 +79,7 @@ const notifySendTool: Tool = {
 function createWebGetTool(egress: EgressPolicy): Tool {
   return {
     name: 'web.get',
+    effect: 'read',
     description:
       'Fetches a URL over HTTP(S) subject to the egress allowlist (default deny: unlisted hosts are rejected and audited).',
     inputSchema: z.object({
@@ -149,6 +151,7 @@ function createArtifactTools(store: ArtifactStore): Tool[] {
     },
     {
       name: 'artifact.load',
+      effect: 'read',
       description:
         'Loads artifact content by artifactId (must belong to the same run).',
       inputSchema: z.object({

@@ -1,0 +1,781 @@
+/**
+ * code-read.tools.ts —— Cloud 只读代码工具 code.read/grep/glob/diff。
+ *
+ * 数据源：会话绑定（cloud）的 CodeRepository.path 指向的服务端可读
+ * 目录（git 工作区或裸仓均可）。url-only 仓库（path 为空）返回结构化
+ * 错误 REPOSITORY_NOT_MATERIALIZED，不自动 clone（clone 是新执行面）。
+ *
+ * 安全边界：
+ * - 只读 git 子命令白名单（show/grep/ls-tree/diff/rev-parse），参数
+ *   数组传参（execFile，无 shell 拼接），`--` 分隔 pathspec 防选项注入；
+ * - branch/ref 过 contracts branch 正则；path 相对仓库根，拒绝绝对
+ *   路径与 `..` 穿越；
+ * - 工具不接受 repository 参数：目标仓库只能来自当前会话绑定
+ *   （run → metadata.sessionId → Session 绑定，与 checkpoint/device
+ *   工具同一机制），执行时复查仓库 space 成员资格；
+ * - 输出上限：read 256KB、grep 200 命中、glob 500 路径、diff patch
+ *   512KB / 单文件 200 行 / 50 文件带 hunks，超限标 truncated。
+ *
+ * code.diff 结果即 diff 卡片数据（contracts diffCardSchema），并落一条
+ * CodeDiff 记录拿到 diffId，供卡片审阅挂 CodeReview
+ * （POST /api/code/diffs/:id/reviews 既有接口）。
+ */
+import { execFile } from 'node:child_process';
+import {
+  diffCardSchema,
+  workspaceBindingBranchSchema,
+  type DiffCard,
+  type DiffFile,
+  type DiffHunk,
+  type DiffLine,
+} from '@ocean/contracts';
+import { z } from 'zod';
+import type { Tool, ToolContext } from './tool.types';
+
+export const CODE_READ_MAX_BYTES = 256 * 1024;
+export const CODE_GREP_MAX_HITS = 200;
+export const CODE_GLOB_MAX_PATHS = 500;
+export const CODE_DIFF_MAX_PATCH_BYTES = 512 * 1024;
+export const CODE_DIFF_MAX_FILE_LINES = 200;
+export const CODE_DIFF_MAX_FILES_WITH_HUNKS = 50;
+
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  'show',
+  'grep',
+  'ls-tree',
+  'diff',
+  'rev-parse',
+]);
+
+export interface CodeToolError {
+  error: { code: string; message: string };
+}
+
+function toolError(code: string, message: string): CodeToolError {
+  return { error: { code, message } };
+}
+
+/** 相对仓库根的安全路径：拒绝绝对路径、盘符、`..` 穿越与 NUL。 */
+export function isSafeRepoPath(path: string): boolean {
+  return (
+    path.length > 0 &&
+    path.length <= 4096 &&
+    !path.includes('\0') &&
+    !path.includes('\\') &&
+    !path.startsWith('/') &&
+    !/^[a-z]:/i.test(path) &&
+    !path.split('/').includes('..') &&
+    !path.split('/').includes('')
+  );
+}
+
+export function isSafeBranchName(branch: string): boolean {
+  return workspaceBindingBranchSchema.safeParse(branch).success;
+}
+
+const branchInput = z.string().max(255).optional();
+const repoPathInput = z.string().min(1).max(4096);
+
+const readSchema = z
+  .object({ path: repoPathInput, branch: branchInput })
+  .strict();
+const grepSchema = z
+  .object({
+    pattern: z.string().min(1).max(1000),
+    branch: branchInput,
+    path: repoPathInput.optional(),
+  })
+  .strict();
+const globSchema = z
+  .object({ pattern: z.string().min(1).max(1000), branch: branchInput })
+  .strict();
+const diffSchema = z
+  .object({ baseRef: branchInput, headRef: branchInput })
+  .strict();
+
+/** 工具所需的最小 DB 面（PrismaClient 结构满足；测试可注入假实现）。 */
+export interface CodeReadDb {
+  agentRun: {
+    findUnique(args: {
+      where: { id: string };
+      select: { userId: true; metadata: true };
+    }): Promise<{ userId: string; metadata: unknown } | null>;
+  };
+  session: {
+    findFirst(args: {
+      where: { id: string; userId: string };
+      select: Record<string, unknown>;
+    }): Promise<{
+      bindingEnvironment: string | null;
+      bindingBranch: string | null;
+      bindingRepository: {
+        id: string;
+        name: string;
+        path: string | null;
+        defaultBranch: string;
+        spaceId: string;
+      } | null;
+    } | null>;
+  };
+  membership: {
+    findUnique(args: {
+      where: { spaceId_userId: { spaceId: string; userId: string } };
+      select: { id: true };
+    }): Promise<{ id: string } | null>;
+  };
+  codeDiff: {
+    create(args: {
+      data: {
+        repositoryId: string;
+        baseRef: string;
+        headRef: string;
+        filesChanged: number;
+        additions: number;
+        deletions: number;
+      };
+      select: { id: true };
+    }): Promise<{ id: string }>;
+  };
+}
+
+interface BoundRepository {
+  id: string;
+  name: string;
+  path: string;
+  defaultBranch: string;
+  branch: string;
+}
+
+type GitResult = { code: number; stdout: Buffer; stderr: string };
+export type GitRunner = (
+  repoPath: string,
+  subcommand: string,
+  args: string[],
+  signal?: AbortSignal,
+) => Promise<GitResult>;
+
+const defaultGitRunner: GitRunner = (repoPath, subcommand, args, signal) =>
+  new Promise((resolve) => {
+    execFile(
+      'git',
+      ['-C', repoPath, '-c', 'core.quotepath=false', subcommand, ...args],
+      {
+        encoding: 'buffer',
+        maxBuffer: 32 * 1024 * 1024,
+        timeout: 30_000,
+        signal,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      },
+      (error, stdout, stderr) => {
+        const code =
+          error && typeof (error as { code?: unknown }).code === 'number'
+            ? ((error as { code: number }).code as number)
+            : error
+              ? 1
+              : 0;
+        resolve({
+          code,
+          stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? ''),
+          stderr: Buffer.isBuffer(stderr)
+            ? stderr.toString('utf8')
+            : String(stderr ?? ''),
+        });
+      },
+    );
+  });
+
+export function createCodeReadTools(
+  db: CodeReadDb,
+  git: GitRunner = defaultGitRunner,
+): Tool[] {
+  async function runGit(
+    repo: BoundRepository,
+    subcommand: string,
+    args: string[],
+    signal?: AbortSignal,
+  ): Promise<GitResult> {
+    if (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand)) {
+      throw new Error(`git subcommand not allowlisted: ${subcommand}`);
+    }
+    return git(repo.path, subcommand, args, signal);
+  }
+
+  /** run → session → cloud 绑定 → 仓库；任一环缺失返回结构化错误。 */
+  async function resolveBoundRepository(
+    ctx?: ToolContext,
+  ): Promise<BoundRepository | CodeToolError> {
+    if (!ctx?.runId || !ctx.userId) {
+      return toolError(
+        'NO_RUN_CONTEXT',
+        'Code tools require an authenticated Run context.',
+      );
+    }
+    const run = await db.agentRun.findUnique({
+      where: { id: ctx.runId },
+      select: { userId: true, metadata: true },
+    });
+    if (!run || run.userId !== ctx.userId) {
+      return toolError('NO_RUN_CONTEXT', 'Run not found for this user.');
+    }
+    const sessionId = (run.metadata as { sessionId?: unknown } | null)
+      ?.sessionId;
+    if (typeof sessionId !== 'string' || !sessionId) {
+      return toolError(
+        'NO_CLOUD_BINDING',
+        'Code tools require a conversation session bound to a cloud repository.',
+      );
+    }
+    const session = await db.session.findFirst({
+      where: { id: sessionId, userId: ctx.userId },
+      select: {
+        bindingEnvironment: true,
+        bindingBranch: true,
+        bindingRepository: {
+          select: {
+            id: true,
+            name: true,
+            path: true,
+            defaultBranch: true,
+            spaceId: true,
+          },
+        },
+      },
+    });
+    const repository = session?.bindingRepository;
+    if (session?.bindingEnvironment !== 'cloud' || !repository) {
+      return toolError(
+        'NO_CLOUD_BINDING',
+        'This session is not bound to a cloud repository (or the binding is stale).',
+      );
+    }
+    // 绑定时已校验成员资格；执行时复查，防绑定后权限被回收。
+    const membership = await db.membership.findUnique({
+      where: {
+        spaceId_userId: { spaceId: repository.spaceId, userId: ctx.userId },
+      },
+      select: { id: true },
+    });
+    if (!membership) {
+      return toolError(
+        'SPACE_ACCESS_DENIED',
+        'User no longer has access to the bound repository space.',
+      );
+    }
+    if (!repository.path) {
+      return toolError(
+        'REPOSITORY_NOT_MATERIALIZED',
+        `Repository ${repository.name} has no server-side checkout (url-only); code tools cannot read it.`,
+      );
+    }
+    return {
+      id: repository.id,
+      name: repository.name,
+      path: repository.path,
+      defaultBranch: repository.defaultBranch,
+      branch: session.bindingBranch ?? repository.defaultBranch,
+    };
+  }
+
+  async function verifyBranch(
+    repo: BoundRepository,
+    branch: string,
+    signal?: AbortSignal,
+  ): Promise<CodeToolError | null> {
+    const result = await runGit(
+      repo,
+      'rev-parse',
+      ['--verify', '--quiet', `${branch}^{commit}`],
+      signal,
+    );
+    if (result.code !== 0) {
+      return toolError(
+        'BRANCH_NOT_FOUND',
+        `Branch or ref not found in bound repository: ${branch}`,
+      );
+    }
+    return null;
+  }
+
+  function validateBranchInput(
+    branch: string | undefined,
+  ): CodeToolError | null {
+    if (branch !== undefined && !isSafeBranchName(branch)) {
+      return toolError('INVALID_BRANCH', `Invalid branch name: ${branch}`);
+    }
+    return null;
+  }
+
+  const readTool: Tool = {
+    name: 'code.read',
+    description:
+      'Read a file from the cloud repository bound to this session (read-only). Path is relative to the repository root; branch defaults to the bound branch.',
+    effect: 'read',
+    inputSchema: readSchema,
+    async execute(input, ctx) {
+      const parsed = readSchema.safeParse(input);
+      if (!parsed.success) {
+        return toolError('INVALID_INPUT', parsed.error.issues[0].message);
+      }
+      if (!isSafeRepoPath(parsed.data.path)) {
+        return toolError(
+          'INVALID_PATH',
+          `Path must stay within the repository: ${parsed.data.path}`,
+        );
+      }
+      const branchError = validateBranchInput(parsed.data.branch);
+      if (branchError) return branchError;
+      const repo = await resolveBoundRepository(ctx);
+      if ('error' in repo) return repo;
+      const branch = parsed.data.branch ?? repo.branch;
+      const missing = await verifyBranch(repo, branch, ctx?.signal);
+      if (missing) return missing;
+      const result = await runGit(
+        repo,
+        'show',
+        [`${branch}:${parsed.data.path}`],
+        ctx?.signal,
+      );
+      if (result.code !== 0) {
+        return toolError(
+          'PATH_NOT_FOUND',
+          `Path not found at ${branch}: ${parsed.data.path}`,
+        );
+      }
+      const bytes = result.stdout;
+      const binary = bytes.subarray(0, 8192).includes(0);
+      if (binary) {
+        return {
+          path: parsed.data.path,
+          branch,
+          binary: true,
+          sizeBytes: bytes.length,
+          truncated: false,
+        };
+      }
+      const truncated = bytes.length > CODE_READ_MAX_BYTES;
+      return {
+        path: parsed.data.path,
+        branch,
+        content: new TextDecoder().decode(
+          truncated ? bytes.subarray(0, CODE_READ_MAX_BYTES) : bytes,
+        ),
+        sizeBytes: bytes.length,
+        truncated,
+      };
+    },
+  };
+
+  const grepTool: Tool = {
+    name: 'code.grep',
+    description:
+      'Search file contents in the cloud repository bound to this session (read-only, fixed-string match). Returns at most 200 hits.',
+    effect: 'read',
+    inputSchema: grepSchema,
+    async execute(input, ctx) {
+      const parsed = grepSchema.safeParse(input);
+      if (!parsed.success) {
+        return toolError('INVALID_INPUT', parsed.error.issues[0].message);
+      }
+      if (parsed.data.path !== undefined && !isSafeRepoPath(parsed.data.path)) {
+        return toolError(
+          'INVALID_PATH',
+          `Path must stay within the repository: ${parsed.data.path}`,
+        );
+      }
+      const branchError = validateBranchInput(parsed.data.branch);
+      if (branchError) return branchError;
+      const repo = await resolveBoundRepository(ctx);
+      if ('error' in repo) return repo;
+      const branch = parsed.data.branch ?? repo.branch;
+      const missing = await verifyBranch(repo, branch, ctx?.signal);
+      if (missing) return missing;
+      const args = ['-n', '-I', '-F', '-e', parsed.data.pattern, branch, '--'];
+      if (parsed.data.path) args.push(`:(literal)${parsed.data.path}`);
+      const result = await runGit(repo, 'grep', args, ctx?.signal);
+      if (result.code === 1) {
+        return { pattern: parsed.data.pattern, branch, hits: [], truncated: false };
+      }
+      if (result.code !== 0) {
+        return toolError('GIT_FAILED', `git grep failed: ${result.stderr.trim()}`);
+      }
+      const lines = result.stdout.toString('utf8').split('\n').filter(Boolean);
+      const hits = lines.slice(0, CODE_GREP_MAX_HITS).map((line) => {
+        // 形如 <branch>:<path>:<lineNumber>:<content>
+        const match = line.match(/^.*?:(.+):(\d+):(.*)$/);
+        return match
+          ? {
+              path: match[1],
+              lineNumber: Number(match[2]),
+              content: match[3].slice(0, 2000),
+            }
+          : { path: '', lineNumber: 0, content: line.slice(0, 2000) };
+      });
+      return {
+        pattern: parsed.data.pattern,
+        branch,
+        hits,
+        truncated: lines.length > CODE_GREP_MAX_HITS,
+      };
+    },
+  };
+
+  const globTool: Tool = {
+    name: 'code.glob',
+    description:
+      'List file paths in the cloud repository bound to this session matching a glob pattern (read-only, e.g. "src/**/*.ts"). Returns at most 500 paths.',
+    effect: 'read',
+    inputSchema: globSchema,
+    async execute(input, ctx) {
+      const parsed = globSchema.safeParse(input);
+      if (!parsed.success) {
+        return toolError('INVALID_INPUT', parsed.error.issues[0].message);
+      }
+      const branchError = validateBranchInput(parsed.data.branch);
+      if (branchError) return branchError;
+      const repo = await resolveBoundRepository(ctx);
+      if ('error' in repo) return repo;
+      const branch = parsed.data.branch ?? repo.branch;
+      const missing = await verifyBranch(repo, branch, ctx?.signal);
+      if (missing) return missing;
+      const result = await runGit(
+        repo,
+        'ls-tree',
+        ['-r', '-z', '--name-only', branch, '--'],
+        ctx?.signal,
+      );
+      if (result.code !== 0) {
+        return toolError(
+          'GIT_FAILED',
+          `git ls-tree failed: ${result.stderr.trim()}`,
+        );
+      }
+      const paths = result.stdout
+        .toString('utf8')
+        .split('\0')
+        .filter(Boolean);
+      const matcher = globMatcher(parsed.data.pattern);
+      const matched = paths.filter(matcher);
+      return {
+        pattern: parsed.data.pattern,
+        branch,
+        paths: matched.slice(0, CODE_GLOB_MAX_PATHS),
+        truncated: matched.length > CODE_GLOB_MAX_PATHS,
+      };
+    },
+  };
+
+  const diffTool: Tool = {
+    name: 'code.diff',
+    description:
+      'Diff two refs in the cloud repository bound to this session (read-only). Defaults: baseRef = repository default branch, headRef = bound branch. Returns structured diff card data and persists a reviewable diff record.',
+    effect: 'read',
+    inputSchema: diffSchema,
+    async execute(input, ctx) {
+      const parsed = diffSchema.safeParse(input);
+      if (!parsed.success) {
+        return toolError('INVALID_INPUT', parsed.error.issues[0].message);
+      }
+      for (const ref of [parsed.data.baseRef, parsed.data.headRef]) {
+        const refError = validateBranchInput(ref);
+        if (refError) return refError;
+      }
+      const repo = await resolveBoundRepository(ctx);
+      if ('error' in repo) return repo;
+      const baseRef = parsed.data.baseRef ?? repo.defaultBranch;
+      const headRef = parsed.data.headRef ?? repo.branch;
+      for (const ref of [baseRef, headRef]) {
+        const missing = await verifyBranch(repo, ref, ctx?.signal);
+        if (missing) return missing;
+      }
+
+      const [numstat, nameStatus, patch] = await Promise.all([
+        runGit(
+          repo,
+          'diff',
+          ['--numstat', '-z', '--find-renames', baseRef, headRef, '--'],
+          ctx?.signal,
+        ),
+        runGit(
+          repo,
+          'diff',
+          ['--name-status', '-z', '--find-renames', baseRef, headRef, '--'],
+          ctx?.signal,
+        ),
+        runGit(
+          repo,
+          'diff',
+          ['--find-renames', '--no-color', baseRef, headRef, '--'],
+          ctx?.signal,
+        ),
+      ]);
+      if (numstat.code !== 0 || nameStatus.code !== 0) {
+        return toolError(
+          'GIT_FAILED',
+          `git diff failed: ${(numstat.stderr || nameStatus.stderr).trim()}`,
+        );
+      }
+
+      const card = buildDiffCard({
+        repositoryLabel: repo.name,
+        branch: repo.branch,
+        baseRef,
+        headRef,
+        numstat: numstat.stdout.toString('utf8'),
+        nameStatus: nameStatus.stdout.toString('utf8'),
+        patch: patch.code === 0 ? patch.stdout.toString('utf8') : null,
+      });
+
+      const record = await db.codeDiff.create({
+        data: {
+          repositoryId: repo.id,
+          baseRef,
+          headRef,
+          filesChanged: card.files.length,
+          additions: card.totalAdditions,
+          deletions: card.totalDeletions,
+        },
+        select: { id: true },
+      });
+      return diffCardSchema.parse({ ...card, diffId: record.id });
+    },
+  };
+
+  return [readTool, grepTool, globTool, diffTool];
+}
+
+/** glob → 路径匹配：`**` 跨目录、`*` 单段、`?` 单字符；无 `/` 时匹配 basename。 */
+export function globMatcher(pattern: string): (path: string) => boolean {
+  let source = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const char = pattern[i];
+    if (char === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') {
+          source += '(?:.*/)?';
+          i += 2;
+        } else {
+          source += '.*';
+          i += 1;
+        }
+      } else {
+        source += '[^/]*';
+      }
+    } else if (char === '?') {
+      source += '[^/]';
+    } else {
+      source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  const regex = new RegExp(`^${source}$`);
+  const basenameOnly = !pattern.includes('/');
+  return (path) =>
+    regex.test(path) ||
+    (basenameOnly && regex.test(path.split('/').at(-1) ?? path));
+}
+
+interface NumstatEntry {
+  path: string;
+  previousPath?: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+function parseNumstat(output: string): NumstatEntry[] {
+  const tokens = output.split('\0');
+  const entries: NumstatEntry[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!token) continue;
+    const match = token.match(/^(-|\d+)\t(-|\d+)\t(.*)$/s);
+    if (!match) continue;
+    const binary = match[1] === '-';
+    const entry: NumstatEntry = {
+      path: match[3],
+      additions: binary ? 0 : Number(match[1]),
+      deletions: binary ? 0 : Number(match[2]),
+      binary,
+    };
+    if (!match[3]) {
+      // rename：<add>\t<del>\t\0<old>\0<new>
+      entry.previousPath = tokens[i + 1] ?? '';
+      entry.path = tokens[i + 2] ?? '';
+      i += 2;
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
+function parseNameStatus(
+  output: string,
+): Map<string, { status: DiffFile['status']; previousPath?: string }> {
+  const tokens = output.split('\0').filter(Boolean);
+  const statuses = new Map<
+    string,
+    { status: DiffFile['status']; previousPath?: string }
+  >();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const code = tokens[i][0];
+    if (code === 'R' || code === 'C') {
+      const previousPath = tokens[i + 1];
+      const path = tokens[i + 2];
+      if (path) {
+        statuses.set(path, {
+          status: code === 'R' ? 'renamed' : 'added',
+          previousPath,
+        });
+      }
+      i += 2;
+    } else {
+      const path = tokens[i + 1];
+      if (path) {
+        statuses.set(path, {
+          status:
+            code === 'A'
+              ? 'added'
+              : code === 'D'
+                ? 'deleted'
+                : 'modified',
+        });
+      }
+      i += 1;
+    }
+  }
+  return statuses;
+}
+
+/** patch 文本 → 按新路径（deleted 时旧路径）索引的 hunks。 */
+function parsePatchHunks(patch: string): Map<string, DiffHunk[]> {
+  const byPath = new Map<string, DiffHunk[]>();
+  const sections = patch.split(/^diff --git /m).filter(Boolean);
+  for (const section of sections) {
+    const lines = section.split('\n');
+    let newPath: string | undefined;
+    let oldPath: string | undefined;
+    const hunks: DiffHunk[] = [];
+    let current: DiffHunk | null = null;
+    let oldLine = 0;
+    let newLine = 0;
+    for (const line of lines) {
+      if (line.startsWith('--- ')) {
+        const path = line.slice(4).trim();
+        if (path !== '/dev/null') oldPath = path.replace(/^a\//, '');
+        continue;
+      }
+      if (line.startsWith('+++ ')) {
+        const path = line.slice(4).trim();
+        if (path !== '/dev/null') newPath = path.replace(/^b\//, '');
+        continue;
+      }
+      const hunkHeader = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (hunkHeader) {
+        oldLine = Number(hunkHeader[1]);
+        newLine = Number(hunkHeader[2]);
+        current = { header: line, lines: [] };
+        hunks.push(current);
+        continue;
+      }
+      if (!current) continue;
+      const marker = line[0];
+      if (marker === '+') {
+        current.lines.push({
+          lineNumber: newLine,
+          type: 'addition',
+          content: line.slice(1),
+        } satisfies DiffLine);
+        newLine += 1;
+      } else if (marker === '-') {
+        current.lines.push({
+          lineNumber: oldLine,
+          type: 'deletion',
+          content: line.slice(1),
+        } satisfies DiffLine);
+        oldLine += 1;
+      } else if (marker === ' ') {
+        current.lines.push({
+          lineNumber: newLine,
+          type: 'context',
+          content: line.slice(1),
+        } satisfies DiffLine);
+        oldLine += 1;
+        newLine += 1;
+      }
+      // '\ No newline at end of file' 等行忽略。
+    }
+    const path = newPath ?? oldPath;
+    if (path) byPath.set(path, hunks);
+  }
+  return byPath;
+}
+
+export function buildDiffCard(input: {
+  repositoryLabel: string;
+  branch: string;
+  baseRef: string;
+  headRef: string;
+  numstat: string;
+  nameStatus: string;
+  patch: string | null;
+}): Omit<DiffCard, 'diffId'> {
+  const stats = parseNumstat(input.numstat);
+  const statuses = parseNameStatus(input.nameStatus);
+  const hunksByPath =
+    input.patch === null ? new Map<string, DiffHunk[]>() : parsePatchHunks(input.patch);
+
+  let patchBytesUsed = 0;
+  let truncated = input.patch === null && stats.length > 0;
+  const files: DiffFile[] = stats.map((entry, index) => {
+    const statusInfo = statuses.get(entry.path);
+    const file: DiffFile = {
+      path: entry.path,
+      ...(entry.previousPath || statusInfo?.previousPath
+        ? { previousPath: entry.previousPath ?? statusInfo?.previousPath }
+        : {}),
+      status: statusInfo?.status ?? 'modified',
+      additions: entry.additions,
+      deletions: entry.deletions,
+      hunks: [],
+      truncated: false,
+      ...(entry.binary ? { binary: true } : {}),
+    };
+    if (entry.binary) return file;
+
+    const hunks = hunksByPath.get(entry.path) ?? [];
+    const lineCount = hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
+    const byteCount = hunks.reduce(
+      (sum, hunk) =>
+        sum +
+        hunk.lines.reduce(
+          (inner, line) => inner + Buffer.byteLength(line.content, 'utf8') + 1,
+          0,
+        ),
+      0,
+    );
+    const overLimit =
+      index >= CODE_DIFF_MAX_FILES_WITH_HUNKS ||
+      lineCount > CODE_DIFF_MAX_FILE_LINES ||
+      patchBytesUsed + byteCount > CODE_DIFF_MAX_PATCH_BYTES ||
+      (input.patch === null && lineCount === 0 && entry.additions + entry.deletions > 0);
+    if (overLimit) {
+      // 超限文件只给统计行（path/+n/−n），卡片明示已截断。
+      file.truncated = true;
+      truncated = true;
+      return file;
+    }
+    patchBytesUsed += byteCount;
+    file.hunks = hunks;
+    return file;
+  });
+
+  return {
+    repositoryLabel: input.repositoryLabel,
+    branch: input.branch,
+    baseRef: input.baseRef,
+    headRef: input.headRef,
+    files,
+    totalAdditions: stats.reduce((sum, entry) => sum + entry.additions, 0),
+    totalDeletions: stats.reduce((sum, entry) => sum + entry.deletions, 0),
+    truncated,
+  };
+}

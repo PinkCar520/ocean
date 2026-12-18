@@ -1,6 +1,7 @@
 import { GatewayCheckpointService } from './checkpoint.service';
 import type { ToolDescriptor } from '@ocean/core';
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import type { PrismaClient } from '@prisma/client';
 
 import { ArtifactStore } from '../artifact/artifact.store';
 import { EgressPolicy } from '../sandbox/egress-policy';
@@ -8,6 +9,7 @@ import { createBuiltinTools } from './builtin.tools';
 import { TOOL_REGISTRY, Tool } from './tool.types';
 import { DeviceRpcBroker } from './device-rpc.broker';
 import { createDeviceTools } from './device.tools';
+import { createCodeReadTools } from './code-read.tools';
 
 @Injectable()
 export class ToolRegistry {
@@ -18,12 +20,16 @@ export class ToolRegistry {
     artifactStore?: ArtifactStore,
     @Optional() deviceRpc?: DeviceRpcBroker,
     @Optional() checkpoints?: GatewayCheckpointService,
+    @Optional() @Inject('PRISMA_CLIENT') prisma?: PrismaClient,
   ) {
     for (const tool of createBuiltinTools(egress, artifactStore)) {
       this.register(tool);
     }
     if (checkpoints) for (const tool of checkpoints.tools()) this.register(tool);
     if (deviceRpc) for (const tool of createDeviceTools(deviceRpc)) this.register(tool);
+    // code.* 只读代码工具：目标仓库来自会话绑定，需要 DB 解析
+    // run → session → binding（与 checkpoint/device 同一机制）。
+    if (prisma) for (const tool of createCodeReadTools(prisma)) this.register(tool);
   }
 
   register(tool: Tool): void {

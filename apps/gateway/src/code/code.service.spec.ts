@@ -29,7 +29,11 @@ describe('CodeService (Phase 6 6c Code 投影)', () => {
       codeDiff: {
         findMany: jest.fn().mockResolvedValue([{ id: 'd1', reviews: [] }]),
         findFirst:
-          overrides.diffFindFirst ?? jest.fn().mockResolvedValue({ id: 'd1' }),
+          overrides.diffFindFirst ??
+          jest.fn().mockResolvedValue({
+            id: 'd1',
+            repository: { spaceId: 'code' },
+          }),
         count: jest.fn().mockResolvedValue(3),
       },
       codeReview: {
@@ -94,6 +98,53 @@ describe('CodeService (Phase 6 6c Code 投影)', () => {
       comment: 'lgtm',
     });
     expect(review.status).toBe('approved');
+    // 审阅只写 CodeReview，不触碰 run 状态（prisma 无 run 面被调用）。
+    expect((svc as any).prisma.codeReview.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          diffId: 'd1',
+          reviewerId: 'u1',
+          status: 'approved',
+        }),
+      }),
+    );
+  });
+
+  it('decideReview：非 code space 仓库，有成员资格可批准（与绑定口径一致）', async () => {
+    const requireAccessibleSpace = jest
+      .fn()
+      .mockResolvedValue({ id: 'team-a', type: 'work' });
+    const svc = create({
+      guard: { requireAccessibleSpace },
+      diffFindFirst: jest.fn().mockResolvedValue({
+        id: 'd2',
+        repository: { spaceId: 'team-a' },
+      }),
+    });
+    const review = await svc.decideReview('u1', 'd2', { status: 'approved' });
+    expect(review.status).toBe('approved');
+    expect(requireAccessibleSpace).toHaveBeenCalledWith('u1', 'team-a');
+  });
+
+  it('decideReview：仓库所在 space 无成员资格 → Forbidden，不写 review', async () => {
+    const svc = create({
+      guard: guardDeny,
+      diffFindFirst: jest.fn().mockResolvedValue({
+        id: 'd2',
+        repository: { spaceId: 'team-a' },
+      }),
+    });
+    await expect(
+      svc.decideReview('outsider', 'd2', { status: 'approved' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect((svc as any).prisma.codeReview.create).not.toHaveBeenCalled();
+  });
+
+  it('decideReview：diff 不存在 → NotFound', async () => {
+    const svc = create({ diffFindFirst: jest.fn().mockResolvedValue(null) });
+    await expect(
+      svc.decideReview('u1', 'nope', { status: 'rejected' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('无 Membership 用户访问 Code Space → Forbidden（跨 Space 默认拒绝）', async () => {

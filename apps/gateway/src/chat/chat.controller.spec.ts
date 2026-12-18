@@ -469,3 +469,95 @@ describe('owned Run realtime narration HTTP boundary', () => {
     expect(Buffer.concat(bytes)).toEqual(Buffer.from([1,2,3]));
   });
 });
+
+
+describe('ChatController tool context loading (2.2 判定点)', () => {
+  async function runWith(body: Record<string, unknown>, binding: unknown) {
+    const sessionService = {
+      getSessionById: jest
+        .fn()
+        .mockResolvedValue({ spaceId: 'work', binding }),
+      getMessages: jest.fn().mockResolvedValue([]),
+      addMessage: jest.fn().mockResolvedValue('user-1'),
+      updateSession: jest.fn(),
+    };
+    const chatService = {
+      runChatStream: jest.fn().mockResolvedValue('answer'),
+    };
+    const controller = new ChatController(
+      {} as never,
+      {} as never,
+      {} as never,
+      sessionService as never,
+      chatService as never,
+      {} as never,
+      {} as never,
+    );
+    const response = {
+      setHeaders: jest.fn(),
+      writeHead: jest.fn(),
+      once: jest.fn(),
+      off: jest.fn(),
+      destroyed: false,
+      writableFinished: false,
+      write: jest.fn(() => true),
+      end: jest.fn(() => {
+        response.writableFinished = true;
+      }),
+    };
+    await controller.handleChatStream(
+      {
+        sessionId: 'session-1',
+        messages: [{ role: 'user', content: '查一下代码' }],
+        ...body,
+      },
+      { user: { dbId: 'user-db', workId: 'user-work' } },
+      response as never,
+    );
+    // runChatStream 第 13 个参数是判定后的 toolNames。
+    return chatService.runChatStream.mock.calls[0][12] as string[];
+  }
+
+  const cloudBinding = {
+    environment: 'cloud',
+    repositoryId: 'repo-1',
+    label: 'ocean',
+    branch: 'main',
+    boundAt: '2026-12-18T00:00:00.000Z',
+  };
+
+  it('bound cloud session gets code tools, no device tools, no mcp_call_tool', async () => {
+    const toolNames = await runWith({}, cloudBinding);
+    expect(toolNames).toEqual(
+      expect.arrayContaining(['code.read', 'code.grep', 'code.glob', 'code.diff']),
+    );
+    expect(toolNames).not.toContain('NotebookRead');
+    expect(toolNames).not.toContain('local_file_write');
+    expect(toolNames).not.toContain('mcp_call_tool');
+  });
+
+  it('unbound session gets work tools without device or code tools', async () => {
+    const toolNames = await runWith({}, null);
+    expect(toolNames).toContain('mcp_call_tool');
+    expect(toolNames).not.toContain('NotebookRead');
+    expect(toolNames).not.toContain('code.read');
+  });
+
+  it('master switch off yields [] even for a bound session with explicit tools', async () => {
+    await expect(
+      runWith(
+        { autoEscalation: false, toolNames: ['code.read', 'echo'] },
+        cloudBinding,
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it('explicit toolNames are intersected with the binding group', async () => {
+    await expect(
+      runWith(
+        { toolNames: ['echo', 'NotebookRead', 'code.read'] },
+        null,
+      ),
+    ).resolves.toEqual(['echo']);
+  });
+});
