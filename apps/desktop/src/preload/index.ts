@@ -8,6 +8,20 @@ export interface LocalSandboxStatus {
   reason?: string
 }
 
+export interface LocalWorktreeInfo {
+  name: string
+  path: string
+  branch: string
+  created: boolean
+}
+
+export interface LocalWorktreeEntry {
+  name: string
+  path: string
+  branch: string | null
+  dirty: boolean
+}
+
 export type LocalChatEvent =
   | {
       type: 'started'
@@ -17,6 +31,7 @@ export type LocalChatEvent =
       tools: string[]
       sandbox: LocalSandboxStatus
       permissionMode?: 'manual' | 'auto'
+      worktree?: LocalWorktreeInfo
     }
   | { type: 'text'; delta: string }
   | {
@@ -54,6 +69,7 @@ export interface LocalChatRequest {
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
   permissionMode?: 'manual' | 'auto'
+  worktree?: boolean
 }
 
 export interface LocalRuntimeStatus {
@@ -101,6 +117,12 @@ const api = {
     }),
   getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>
     ipcRenderer.invoke('workspace-host-local-branch', workspacePath),
+  listLocalWorktrees: (workspacePath: string): Promise<LocalWorktreeEntry[]> =>
+    ipcRenderer.invoke('workspace-host-local-worktrees', workspacePath),
+  removeLocalWorktree: (
+    workspacePath: string, name: string
+  ): Promise<{ name: string; branch: string | null }> =>
+    ipcRenderer.invoke('workspace-host-local-worktree-remove', { workspacePath, name }),
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void
   ): (() => void) => {

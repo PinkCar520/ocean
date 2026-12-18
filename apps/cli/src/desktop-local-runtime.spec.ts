@@ -460,6 +460,50 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('worktree opt-in isolates the run workspace and reports the branch', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-wt-'));
+    try {
+      const { execFileSync } = await import('node:child_process');
+      const { writeFileSync } = await import('node:fs');
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: workspace, stdio: 'pipe' });
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      writeFileSync(join(workspace, 'file.txt'), 'base\n');
+      writeFileSync(join(workspace, '.gitignore'), '.ocean/\n');
+      git('add', '.');
+      git('commit', '-qm', 'base');
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.workspace = options.workspace;
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'edit', workspace, sessionId: 'wt-session', worktree: true },
+        event => events.push(event),
+      );
+      expect(seen.workspace).toContain(join('.ocean', 'worktrees'));
+      expect(seen.workspace).not.toBe(workspace);
+      const started = events.find(event => event.type === 'started');
+      expect(started).toMatchObject({
+        worktree: { branch: expect.stringMatching(/^ocean\/session-/), created: true },
+      });
+      // Second turn of the same session resumes, never recreates.
+      await runtime.runChat(
+        { prompt: 'again', workspace, sessionId: 'wt-session', worktree: true },
+        event => events.push(event),
+      );
+      const startedAgain = events.filter(event => event.type === 'started')[1];
+      expect(startedAgain).toMatchObject({ worktree: { created: false } });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('manual denial and missing approver both deny', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     try {

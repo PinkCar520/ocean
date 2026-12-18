@@ -372,7 +372,12 @@
       "price_tier": {
         "peak": "峰时",
         "offPeak": "闲时"
-      }
+      },
+      "worktree_toggle": "在独立 worktree 中运行（并行会话互不踩文件）",
+      "worktree_branch": "worktree 分支",
+      "worktree_dirty": "有未提交改动",
+      "worktree_remove": "清理",
+      "worktree_failed": "worktree 操作失败。"
     }
   },
   "dashboard": {

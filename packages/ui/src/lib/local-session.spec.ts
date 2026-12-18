@@ -44,6 +44,19 @@ describe('local session state', () => {
     expect(state.approvals).toEqual([]);
   });
 
+  it('folds worktree info and audits only the isolation flag', () => {
+    const withWorktree: LocalChatEvent = {
+      ...started,
+      worktree: { name: 'session-x', path: '/repo/.ocean/worktrees/session-x',
+        branch: 'ocean/session-x', created: true },
+    };
+    const state = applyLocalEvent(initialLocalRunState, withWorktree);
+    expect(state.worktree?.branch).toBe('ocean/session-x');
+    const batch = localAuditEvents([withWorktree], []);
+    expect(batch[0]).toMatchObject({ kind: 'run-started', worktree: true });
+    expect(JSON.stringify(batch)).not.toContain('/repo/');
+  });
+
   it('maps structured diff rows and rejects unavailable diffs', () => {
     expect(diffCardFromStructuredDiff('a.ts', { status: 'unavailable' })).toBeNull();
     const card = diffCardFromStructuredDiff(undefined, {

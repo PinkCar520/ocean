@@ -4,6 +4,7 @@ import {
   answerApproval, applyLocalEvent, initialLocalRunState, localAuditEvents,
   LOCAL_AUDIT_PATH,
   type LocalChatEvent, type LocalRunState, type LocalSessionBridge,
+  type LocalWorktreeEntry,
 } from '../../lib/local-session';
 import { DiffCard } from './DiffCard';
 
@@ -32,6 +33,10 @@ export function LocalSessionPanel({
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [workspace, setWorkspace] = useState<string>('');
+  const [worktree, setWorktree] = useState(false);
+  const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
+  const [worktreeError, setWorktreeError] = useState<string | null>(null);
+  const localSessionRef = useRef<string | null>(null);
   const [state, setState] = useState<LocalRunState>(initialLocalRunState);
   const requestRef = useRef<string | null>(null);
   const eventsRef = useRef<LocalChatEvent[]>([]);
@@ -65,7 +70,7 @@ export function LocalSessionPanel({
   const run = useCallback(async () => {
     const text = prompt.trim();
     if (!text || state.status === 'running') return;
-    const requestId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const requestId = `local-${crypto.randomUUID()}`;
     requestRef.current = requestId;
     eventsRef.current = [];
     answersRef.current = [];
@@ -76,9 +81,11 @@ export function LocalSessionPanel({
       await bridge.localChat({
         requestId, prompt: text,
         history: historyRef.current.slice(0, -1),
-        sessionId: sessionId ?? undefined,
+        sessionId: sessionId ?? (localSessionRef.current ??=
+          `panel-${crypto.randomUUID()}`),
         workspace: workspace || undefined,
         permissionMode,
+        worktree: worktree && workspace ? true : undefined,
       });
     } catch (error) {
       setState((previous) => previous.status === 'running'
@@ -86,7 +93,30 @@ export function LocalSessionPanel({
             error: error instanceof Error ? error.message : t('chat.local.failed') }
         : previous);
     }
-  }, [bridge, permissionMode, prompt, sessionId, state.status, t, workspace]);
+  }, [bridge, permissionMode, prompt, sessionId, state.status, t, workspace, worktree]);
+
+  const refreshWorktrees = useCallback(async () => {
+    if (!bridge.listLocalWorktrees || !workspace) { setWorktrees([]); return; }
+    try {
+      setWorktrees(await bridge.listLocalWorktrees(workspace));
+      setWorktreeError(null);
+    } catch (error) {
+      setWorktreeError(error instanceof Error ? error.message : t('chat.local.worktree_failed'));
+    }
+  }, [bridge, t, workspace]);
+
+  useEffect(() => { if (open) void refreshWorktrees(); }, [open, refreshWorktrees]);
+
+  const removeWorktree = useCallback(async (name: string) => {
+    if (!bridge.removeLocalWorktree || !workspace) return;
+    try {
+      await bridge.removeLocalWorktree(workspace, name);
+      setWorktreeError(null);
+    } catch (error) {
+      setWorktreeError(error instanceof Error ? error.message : t('chat.local.worktree_failed'));
+    }
+    void refreshWorktrees();
+  }, [bridge, refreshWorktrees, t, workspace]);
 
   const answer = useCallback((approvalId: string, toolName: string, approved: boolean) => {
     const requestId = requestRef.current;
@@ -122,6 +152,11 @@ export function LocalSessionPanel({
               {state.permissionMode ? ` · ${state.permissionMode}` : ''}
             </span>
           )}
+          {state.worktree && (
+            <span className="text-xs text-muted-foreground">
+              {t('chat.local.worktree_branch')} <span className="font-mono">{state.worktree.branch}</span>
+            </span>
+          )}
           {state.sandbox && !state.sandbox.available && (
             <span className="text-xs text-status-warning">{t('chat.local.no_sandbox')}</span>
           )}
@@ -140,6 +175,32 @@ export function LocalSessionPanel({
               <option key={path} value={path}>{path}</option>
             ))}
           </select>
+        )}
+
+        {workspace && (
+          <label className="mt-2 flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={worktree}
+              onChange={(event) => setWorktree(event.target.checked)} />
+            {t('chat.local.worktree_toggle')}
+          </label>
+        )}
+        {worktrees.length > 0 && (
+          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+            {worktrees.map((entry) => (
+              <li key={entry.name} className="flex items-center gap-2">
+                <span className="font-mono">{entry.branch ?? entry.name}</span>
+                {entry.dirty && <span>{t('chat.local.worktree_dirty')}</span>}
+                <button type="button" disabled={entry.dirty}
+                  onClick={() => void removeWorktree(entry.name)}
+                  className="rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
+                  {t('chat.local.worktree_remove')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {worktreeError && (
+          <div className="mt-2 text-xs text-status-warning">{worktreeError}</div>
         )}
 
         {state.tools.length > 0 && (

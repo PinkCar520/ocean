@@ -15,6 +15,20 @@ export interface LocalSandboxStatus {
   reason?: string;
 }
 
+export interface LocalWorktreeInfo {
+  name: string;
+  path: string;
+  branch: string;
+  created: boolean;
+}
+
+export interface LocalWorktreeEntry {
+  name: string;
+  path: string;
+  branch: string | null;
+  dirty: boolean;
+}
+
 export type LocalClassifierOutcome =
   | 'allow' | 'block' | 'fallback-ask'
   | 'shadow-allow' | 'shadow-block' | 'shadow-fallback';
@@ -28,6 +42,7 @@ export type LocalChatEvent =
       tools: string[];
       sandbox: LocalSandboxStatus;
       permissionMode?: 'manual' | 'auto';
+      worktree?: LocalWorktreeInfo;
     }
   | { type: 'text'; delta: string }
   | {
@@ -65,6 +80,8 @@ export interface LocalSessionBridge {
     sessionId?: string;
     workspace?: string;
     permissionMode?: 'manual' | 'auto';
+    /** Isolate in a managed git worktree; default off. */
+    worktree?: boolean;
   }) => Promise<void>;
   cancelLocalChat: (requestId: string) => Promise<void>;
   respondLocalApproval: (
@@ -73,6 +90,11 @@ export interface LocalSessionBridge {
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void,
   ) => () => void;
+  /** Manual worktree cleanup; absent on hosts without worktree support. */
+  listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
+  removeLocalWorktree?: (
+    workspacePath: string, name: string,
+  ) => Promise<{ name: string; branch: string | null }>;
 }
 
 export interface LocalToolActivity {
@@ -95,6 +117,7 @@ export interface LocalRunState {
   model?: { id: string; provider: string };
   priceTier?: 'peak' | 'offPeak';
   permissionMode?: 'manual' | 'auto';
+  worktree?: LocalWorktreeInfo;
   sandbox?: LocalSandboxStatus;
   toolCount: number;
   tools: LocalToolActivity[];
@@ -117,6 +140,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         ...initialLocalRunState, status: 'running',
         model: event.model, priceTier: event.priceTier,
         permissionMode: event.permissionMode, sandbox: event.sandbox,
+        worktree: event.worktree,
         toolCount: event.tools.length,
       };
     case 'text':
@@ -229,7 +253,8 @@ export function localAuditEvents(
     if (event.type === 'started') {
       batch.push({ kind: 'run-started', model: event.model.id,
         priceTier: event.priceTier, permissionMode: event.permissionMode,
-        sandboxAvailable: event.sandbox.available, toolCount: event.tools.length });
+        sandboxAvailable: event.sandbox.available, toolCount: event.tools.length,
+        worktree: event.worktree !== undefined });
     } else if (event.type === 'tool' && event.phase === 'result') {
       batch.push({ kind: 'tool', toolName: event.name, ok: event.ok === true });
     } else if (event.type === 'classifier') {
