@@ -210,12 +210,6 @@ importers:
         specifier: ^5.4.0
         version: 5.9.3
 
-  agents/skills:
-    dependencies:
-      '@ocean/core':
-        specifier: workspace:*
-        version: link:../../packages/shared/core
-
   apps/cli:
     dependencies:
       '@ai-sdk/anthropic':

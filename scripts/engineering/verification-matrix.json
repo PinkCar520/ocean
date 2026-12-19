@@ -92,14 +92,6 @@
       ]
     },
     {
-      "name": "@ocean/skills",
-      "checks": [],
-      "external": [],
-      "gaps": [
-        "Data-only workspace; no executable verification script"
-      ]
-    },
-    {
       "name": "@ocean/core",
       "checks": [
         [

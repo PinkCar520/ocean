@@ -22,7 +22,6 @@ services:
     env_file:
       - .env
     volumes:
-      - ./agents/skills:/app/agents/skills:ro
       - ocean_gateway_uploads:/app/apps/gateway/public/uploads
     environment:
       - NODE_ENV=production

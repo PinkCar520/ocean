@@ -1,9 +1,0 @@
-{
-  "name": "@ocean/skills",
-  "version": "1.0.0",
-  "description": "SOP Business Workflow Orchestration Layer (Intelligence Zone) for Ocean",
-  "private": true,
-  "dependencies": {
-    "@ocean/core": "workspace:*"
-  }
-}
