@@ -9,7 +9,6 @@ packages:
   - "packages/tools/*"
   - "agents/agp"
   - "agents/skills"
-  - "agents/mcp/*"
 
 allowBuilds:
   '@nestjs/core': true

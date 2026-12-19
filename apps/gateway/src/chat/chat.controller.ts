@@ -8,7 +8,6 @@ import {
   Body,
   Req,
   Res,
-  Headers,
   SetMetadata,
   UseInterceptors,
   UploadedFile,
@@ -35,7 +34,6 @@ import { SkillOrchestrator } from '../skill/skill.orchestrator';
 import { SkillLoader } from '../skill/skill.loader';
 import { RpcGateway } from './rpc.gateway';
 import { SessionService } from '../session/session.service';
-import { UpChatHandler } from '@ocean/mcp-im';
 import { planningIntent, type SkillContext } from '@ocean/core';
 import {
   autocompleteRequestSchema,
@@ -44,8 +42,6 @@ import {
   type ChatMessage,
 } from '@ocean/contracts';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
-import { UserService } from '../auth/user.service';
-import { SpaceService } from '../space/space.service';
 import { gatewayProductToolNames } from '../config/gateway-product-profile';
 import {
   resolveContextToolNames,
@@ -107,7 +103,6 @@ function messagePath(
 
 @Controller('api/chat')
 export class ChatController {
-  private imHandler = new UpChatHandler();
   private readonly speechTokenBudget = new RealtimeSpeechTokenBudget();
   private readonly runSpeechBudget = new RealtimeSpeechTokenBudget();
 
@@ -117,8 +112,6 @@ export class ChatController {
     private readonly rpcGateway: RpcGateway,
     private readonly sessionService: SessionService,
     private readonly chatService: ChatService,
-    private readonly userService: UserService,
-    private readonly spaceService: SpaceService,
   ) {}
 
   @Get('sessions/:sessionId/pending-interaction')
@@ -415,54 +408,6 @@ export class ChatController {
       status: 200,
       stream,
     });
-  }
-
-  /**
-   * POST /api/chat/webhook-im
-   * 银联 UpChat IM Bot Webhook
-   * 🔄 已切换到 SkillOrchestrator（非流式文本响应）
-   */
-  @Public()
-  @Post('webhook-im')
-  async handleImWebhook(
-    @Body() payload: any,
-    @Res() res: Response,
-    @Headers('x-up-signature') signature: string,
-  ) {
-    if (signature) {
-      console.log(
-        `[Gateway] Verifying UnionPay UpChat signature: ${signature}`,
-      );
-    }
-
-    const message = this.imHandler.parseWebhook(payload);
-    if (!message) {
-      return res.status(200).send('Ignored');
-    }
-
-    console.log(
-      `[Gateway] UpChat Webhook from ${message.senderName} (${message.senderId}): ${message.content}`,
-    );
-
-    // 立即返回 200 防止银联服务器超时重试
-    res.status(200).send('OK');
-
-    // Run 驱动（第 3 条）：IM 用户经 SSO 同步并确保 work space 访问后，
-    // 走统一 Run API（worker 工具循环 + 审批 + 幂等），不再直接调模型。
-    const dbUser = await this.userService.syncUserFromSso(
-      message.senderId,
-      message.senderName,
-    );
-    const userId = dbUser?.id ?? message.senderId;
-    await this.spaceService.ensureMembershipIfMissing(userId, 'work');
-    const replyText = await this.chatService.runToText(userId, message.content, {
-      source: 'im',
-    });
-
-    console.log(
-      `[Gateway] Agent Reply to UpChat (${message.senderId}): ${replyText}`,
-    );
-    // 真实生产环境：this.imHandler.sendReply(message.chatId, { text: replyText });
   }
 
   /**

@@ -93,12 +93,11 @@ protocol: AGP/1.0
 **行为强制力**：当携带此字段时，即使底层挂载了包含数百个工具的 MCP Server 集群，符合 AGP 标准的网关也**只允许**将名单内的指定工具临时注入模型上下文。白名单之外的所有工具均被物理拦截，对大模型不可见。
 
 ```yaml
-# 仅允许模型使用这 4 个工具
+# 仅允许模型使用这 3 个工具
 allowed-tools:
-  - mcp.zentao.getBugInfo
-  - mcp.git.status
-  - mcp.git.commit
-  - mcp.zentao.resolveBug
+  - zentao__getBugInfo
+  - local_git
+  - zentao__resolveBug
 ```
 
 #### `requires-approval` (高危操作字段 / 按需填写)
@@ -110,8 +109,8 @@ allowed-tools:
 ```yaml
 # 以下操作在执行前必须经过人工确认
 requires-approval:
-  - mcp.git.commit
-  - mcp.zentao.resolveBug
+  - local_git
+  - zentao__resolveBug
 ```
 
 #### 其他元数据字段（推荐）
@@ -136,17 +135,16 @@ description: >
   修复禅道缺陷的完整全链路工作流。当用户提到修复、fix bug、
   解决缺陷、处理 BUG-xxx 时激活。
 
-# 沙盒：大模型本次会话只能看到以下 4 个工具
+# 沙盒：大模型本次会话只能看到以下 3 个工具
 allowed-tools:
-  - mcp.zentao.getBugInfo
-  - mcp.git.status
-  - mcp.git.commit
-  - mcp.zentao.resolveBug
+  - zentao__getBugInfo
+  - local_git
+  - zentao__resolveBug
 
 # 拦截：以下工具调用前必须等待人工确认
 requires-approval:
-  - mcp.git.commit
-  - mcp.zentao.resolveBug
+  - local_git
+  - zentao__resolveBug
 
 metadata:
   author: pinkcar/ocean-team
@@ -161,11 +159,11 @@ metadata:
 
 ## 执行流程（必须按顺序执行）
 
-- [ ] 步骤 1：调用 `mcp.zentao.getBugInfo` 拉取缺陷详情，向用户汇报缺陷摘要
-- [ ] 步骤 2：调用 `mcp.git.status` 读取当前工作区代码变更
+- [ ] 步骤 1：调用 `zentao__getBugInfo` 拉取缺陷详情，向用户汇报缺陷摘要
+- [ ] 步骤 2：调用 `local_git` 的 `status` 操作读取当前工作区代码变更
 - [ ] 步骤 3：展示即将提交的 commit message，等待用户 Y/N 确认
-- [ ] 步骤 4：确认后调用 `mcp.git.commit` 提交代码（网关自动触发拦截确认）
-- [ ] 步骤 5：调用 `mcp.zentao.resolveBug` 关闭缺陷（网关自动触发拦截确认）
+- [ ] 步骤 4：确认后调用 `local_git` 的 `commit` 操作提交代码（网关自动触发拦截确认）
+- [ ] 步骤 5：调用 `zentao__resolveBug` 关闭缺陷（网关自动触发拦截确认）
 - [ ] 步骤 6：向用户汇报完整结果：commit hash、关闭的 Bug ID
 
 ## Gotchas

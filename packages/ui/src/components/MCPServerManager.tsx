@@ -525,7 +525,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                         onChange={(e) => setFormData({ ...formData, args: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                         rows={2}
-                        placeholder='["../../../agents/mcp/mcp-zentao/dist/server.js"]'
+                        placeholder='["/path/to/your-mcp-server.js"]'
                       />
                     </div>
 
