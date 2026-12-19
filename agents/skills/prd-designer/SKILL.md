@@ -11,7 +11,7 @@ requires-approval:
   - createProductStory
   - createProduct
   - createProject
-compatibility: "需要 mcp-zentao MCP Server"
+compatibility: "需要禅道服务配置（ZENTAO_BASE_URL / ZENTAO_API_TOKEN）"
 locales:
   zh:
     displayName: "PRD 需求助手"

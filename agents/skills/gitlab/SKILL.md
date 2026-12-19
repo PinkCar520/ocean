@@ -17,7 +17,7 @@ requires-approval:
   - gitlab__createIssue
   - gitlab__mergeMR
   - gitlab__createBranch
-compatibility: "需要 mcp-gitlab MCP Server v2.0 在线"
+compatibility: "需要 GITLAB_BASE_URL / GITLAB_TOKEN 环境变量"
 locales:
   zh:
     displayName: "GitLab 生产级全托管"
@@ -42,7 +42,6 @@ locales:
 ## 前置检查
 
 1. 确认 `GITLAB_BASE_URL` 和 `GITLAB_TOKEN` 已配置。
-2. 确认 `mcp-gitlab` v2.0 已启动。
 
 ---
 

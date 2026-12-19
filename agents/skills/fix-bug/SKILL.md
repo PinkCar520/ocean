@@ -12,7 +12,7 @@ requires-approval:
   - local_git
   - local_bash
   - zentao__resolveBug
-compatibility: "需要 mcp-zentao MCP Server 和本地 CLI 节点在线（RPC 通道）"
+compatibility: "需要本地 CLI 节点在线（RPC 通道）"
 locales:
   zh:
     displayName: "缺陷修复工作流"

@@ -1,6 +1,6 @@
 # MCP 工具参数参考
 
-本文件描述 GitLab Skill 依赖的所有工具及其参数规范。所有工具由 `mcp-gitlab` MCP Server 提供。
+本文件描述 GitLab Skill 依赖的所有工具及其参数规范。所有工具由 GitLab 集成工具提供。
 
 ---
 
