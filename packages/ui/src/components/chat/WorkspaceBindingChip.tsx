@@ -17,7 +17,6 @@ import {
   type BindingChipDisplay, type BindingTarget, type RepositoryChoice,
   type SessionBinding, type WorkspaceChoice,
 } from '../../lib/workspace-binding';
-import type { ConversationScene } from '../../lib/conversation-escalation';
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 type Panel = 'menu' | 'picker' | 'branch';
@@ -178,12 +177,11 @@ export interface WorkspaceBindingChipProps {
   initialBindingLoaded?: boolean;
   /** Branch-missing tool results seen in the stream so far. */
   branchNotFoundCount?: number;
-  onSceneChange?: (scene: ConversationScene | 'code') => void;
 }
 
 export function WorkspaceBindingChip({
   sessionId, client, t, initialBinding = null, initialBindingLoaded = true,
-  branchNotFoundCount = 0, onSceneChange,
+  branchNotFoundCount = 0,
 }: WorkspaceBindingChipProps) {
   const [state, dispatch] = useReducer(
     bindingChipReducer,
@@ -273,12 +271,11 @@ export function WorkspaceBindingChip({
         workspaceBindingPath(sessionId), bindingRequestBody(target));
       const result = parseBindingMutation(payload);
       dispatch({ type: 'bind-succeeded', binding: result.binding, label: target.label });
-      if (result.scene) onSceneChange?.(result.scene);
     } catch (error) {
       dispatch({ type: 'request-failed' });
       reportError(error);
     }
-  }, [sessionId, client, onSceneChange, reportError]);
+  }, [sessionId, client, reportError]);
 
   const unbind = useCallback(async () => {
     if (!sessionId) return;
@@ -288,12 +285,11 @@ export function WorkspaceBindingChip({
       const payload = await client.delete<unknown>(workspaceBindingPath(sessionId));
       const result = parseBindingMutation(payload);
       dispatch({ type: 'unbind-succeeded' });
-      if (result.scene) onSceneChange?.(result.scene);
     } catch (error) {
       dispatch({ type: 'request-failed' });
       reportError(error);
     }
-  }, [sessionId, client, onSceneChange, reportError]);
+  }, [sessionId, client, reportError]);
 
   const changeBranch = useCallback(() => {
     if (!binding || !branchDraft.trim()) return;

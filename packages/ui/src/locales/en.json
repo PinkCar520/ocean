@@ -258,16 +258,6 @@
     "voice_chat_soon": "Real-time voice chat is coming soon!",
     "permissions": "Permissions",
     "approval_center": "Approvals & Permissions",
-    "escalation": {
-      "scene": {
-        "chat": "Chat",
-        "work": "Working"
-      },
-      "escalated_with": "Escalated to a task via",
-      "pullback": "Back to chat only",
-      "prompt": "Run as a task",
-      "auto": "Auto-escalate"
-    },
     "binding": {
       "bind": "Bind repository",
       "binding": "Binding…",
@@ -938,12 +928,7 @@
     }
   },
   "space": {
-    "filter": {
-      "label": "Filter conversations",
-      "all": "All",
-      "work": "Work",
-      "life": "Life"
-    }
+    "life": "Life"
   },
   "active_context": {
     "project": "Current Project",

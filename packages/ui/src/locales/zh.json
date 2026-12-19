@@ -273,16 +273,6 @@
     "voice_chat_soon": "实时语音对话功能即将上线，敬请期待！",
     "permissions": "审批权限",
     "approval_center": "审批与权限",
-    "escalation": {
-      "scene": {
-        "chat": "聊天",
-        "work": "任务执行中"
-      },
-      "escalated_with": "已升级为任务，首个工具",
-      "pullback": "拉回：只聊天",
-      "prompt": "作为任务执行",
-      "auto": "自动升级"
-    },
     "binding": {
       "bind": "绑定仓库",
       "binding": "绑定中…",
@@ -954,12 +944,7 @@
     }
   },
   "space": {
-    "filter": {
-      "label": "会话筛选",
-      "all": "全部",
-      "work": "工作",
-      "life": "生活"
-    }
+    "life": "生活"
   },
   "active_context": {
     "project": "当前项目",

@@ -153,7 +153,7 @@ export function AllChatsManager({
                       <span className="truncate">{chat.title}</span>
                       {isLifeConversation(chat) && (
                         <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                          {t('space.filter.life', '生活')}
+                          {t('space.life', '生活')}
                         </span>
                       )}
                     </h3>
