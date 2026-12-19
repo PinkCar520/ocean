@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import {
   ChevronRight, Sun, Moon, Globe,
-  User, Edit2, CreditCard, Key,
-  Plus, MoreVertical, TerminalSquare, Rocket, MonitorSmartphone, Shield
+  User, Edit2, CreditCard, Key, Plus, MonitorSmartphone, Shield
 } from 'lucide-react';
 import { PermissionManager } from './PermissionManager';
 import { cn } from '../lib/utils';
@@ -24,7 +23,7 @@ export function Settings() {
       <div className="flex-1 overflow-y-auto px-8 md:px-12 py-8 scroll-smooth">
         <header className="mb-12 max-w-4xl">
           <h2 className="text-4xl font-display font-extrabold tracking-tight text-foreground mb-2">Settings</h2>
-          <p className="text-muted-foreground text-lg">Manage your account preferences, integrations, and workspace configuration.</p>
+          <p className="text-muted-foreground text-lg">Manage your account preferences and workspace configuration.</p>
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 max-w-6xl">
@@ -160,55 +159,14 @@ export function Settings() {
                   <div className="bg-primary/10 p-2 rounded-lg text-primary">
                     <Key className="w-5 h-5" />
                   </div>
-                  <h3 className="text-xl font-bold tracking-tight text-foreground">API &amp; Integrations</h3>
+                  <h3 className="text-xl font-bold tracking-tight text-foreground">API Keys</h3>
                 </div>
                 <button className="text-primary text-sm font-bold flex items-center gap-2 hover:bg-primary/5 px-3 py-1.5 rounded-lg transition-colors">
-                  <Plus className="w-4 h-4" /> New Integration
+                  <Plus className="w-4 h-4" /> New API Key
                 </button>
               </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* API Item 1 */}
-                <div className="flex flex-col justify-between p-5 bg-muted border border-border/50 rounded-[20px] transition-all hover:shadow-md">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-card flex items-center justify-center shadow-sm border border-border/50 text-brand-gitlab">
-                        <TerminalSquare className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-foreground">GitLab Integration</p>
-                        <p className="text-[11px] font-semibold text-muted-foreground mt-0.5">Last used 2 hours ago</p>
-                      </div>
-                    </div>
-                    <button className="text-muted-foreground hover:bg-card hover:shadow-sm p-1.5 rounded-lg transition-colors">
-                      <MoreVertical className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between mt-auto">
-                    <code className="bg-card border border-border/50 px-3 py-1.5 rounded-md text-[11px] font-mono font-bold text-muted-foreground">••••••••••••4f2a</code>
-                  </div>
-                </div>
-
-                {/* API Item 2 */}
-                <div className="flex flex-col justify-between p-5 bg-muted border border-border/50 rounded-[20px] transition-all hover:shadow-md">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-card flex items-center justify-center shadow-sm border border-border/50 text-brand-jenkins-legacy">
-                        <Rocket className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-foreground">ZenTao Intelligence</p>
-                        <p className="text-[11px] font-semibold text-muted-foreground mt-0.5">Connected since Feb 2024</p>
-                      </div>
-                    </div>
-                    <button className="text-muted-foreground hover:bg-card hover:shadow-sm p-1.5 rounded-lg transition-colors">
-                      <MoreVertical className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between mt-auto">
-                    <code className="bg-card border border-border/50 px-3 py-1.5 rounded-md text-[11px] font-mono font-bold text-muted-foreground">••••••••••••92k1</code>
-                  </div>
-                </div>
+              <div className="py-12 border border-dashed border-border rounded-2xl text-center">
+                <p className="text-sm font-medium text-muted-foreground">No API keys configured</p>
               </div>
             </section>
 

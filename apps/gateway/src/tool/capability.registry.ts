@@ -18,35 +18,6 @@ export interface RegisteredCapability extends CapabilityContract {
 }
 
 export const OCEAN_CAPABILITIES: Record<string, RegisteredCapability> = {
-  // zentao tools
-  getBugInfo: {
-    capability: 'zentao.bug.read',
-    execution: 'server',
-    sideEffect: 'read',
-    supportsIdempotency: true,
-    supportsQuery: true,
-    supportsCancel: false,
-    defaultDecision: 'allow',
-  },
-  searchBugs: {
-    capability: 'zentao.bug.search',
-    execution: 'server',
-    sideEffect: 'read',
-    supportsIdempotency: true,
-    supportsQuery: true,
-    supportsCancel: false,
-    defaultDecision: 'allow',
-  },
-  resolveBug: {
-    capability: 'zentao.bug.resolve',
-    execution: 'server',
-    sideEffect: 'reversible_write',
-    supportsIdempotency: false,
-    supportsQuery: true,
-    supportsCancel: false,
-    defaultDecision: 'confirmed',
-  },
-
   // local workstation tools (executed through the CLI RPC bridge)
   local_file_read: {
     capability: 'local.file.read',

@@ -1,30 +1,14 @@
-# Ocean MCP Docker 部署指南
+# Ocean Docker 部署与 MCP Server 管理
 
 ## 部署架构
 
-Compose 启动 Gateway、Worker、Web、PostgreSQL、Redis 和 Inference Service。Gateway 使用远程 Jenkins、GitLab 和禅道实例提供集成能力。
+Compose 启动 Gateway、Worker、Web、PostgreSQL、Redis 和 Inference Service。仓库不再打包平台专用工具适配器；需要外部工具时，可配置自有 MCP Server。
 
 ## 部署步骤
 
 ### 1. 环境变量配置
 
-编辑 `.env` 文件，添加以下配置：
-
-```bash
-# ============ MCP Servers ============
-
-# Jenkins CI/CD
-JENKINS_BASE_URL=https://jenkins.example.com
-JENKINS_TOKEN=your_jenkins_token_here
-
-# GitLab Repository
-GITLAB_BASE_URL=https://gitlab.example.com
-GITLAB_TOKEN=your_gitlab_token_here
-
-# ZenTao (已有)
-ZENTAO_BASE_URL=https://zentao.example.com
-ZENTAO_API_TOKEN=your_zentao_token_here
-```
+按 [快速开始](./QUICK_START.md) 配置核心服务所需环境变量。外部 MCP Server 的连接配置在 MCP Server 管理界面中维护，不需要在 Compose 中添加平台专用环境变量。
 
 ### 2. 首次部署
 
@@ -32,7 +16,7 @@ ZENTAO_API_TOKEN=your_zentao_token_here
 # 1. 拉取最新代码
 git pull origin main
 
-# 2. 构建所有服务（包含新增的 MCP Servers）
+# 2. 构建核心服务镜像
 docker compose build --no-cache
 
 # 3. 初始化新数据库或应用待执行的迁移
@@ -69,9 +53,9 @@ curl http://localhost:3000/api/mcp-servers
 
 ---
 
-## 远程集成配置
+## MCP Server 配置
 
-在对应远程实例中创建集成凭据，填入 `.env`，并确认 Gateway 容器可以访问配置的地址。
+在 MCP Server 管理界面添加自有服务器，设置其传输方式、启动命令和所需环境变量。使用 stdio 的服务器必须能从 Gateway 容器内启动；HTTP/SSE 服务器则必须能从该容器访问。
 
 ## 更新部署
 
@@ -81,7 +65,7 @@ curl http://localhost:3000/api/mcp-servers
 # 1. 拉取最新代码
 git pull origin main
 
-# 2. 仅重新构建 Gateway（包含 MCP Servers）
+# 2. 重新构建 Gateway
 docker compose build gateway
 
 # 3. 更新 Gateway 和 Worker
@@ -89,16 +73,6 @@ docker compose up -d gateway worker
 
 # 4. 查看日志确认启动成功
 docker compose logs -f gateway
-```
-
-### 更新 MCP Servers
-
-```bash
-# 1. 重新构建 Gateway
-docker compose build gateway
-
-# 2. 更新 Gateway 和 Worker
-docker compose up -d gateway worker
 ```
 
 ### 数据库迁移
@@ -121,8 +95,8 @@ GitHub Actions 仅从 `main` 发布五种镜像至 TCR，产出已验证的版�
 | 文件 | 配置内容 |
 | --- | --- |
 | `.env` | 保留 `DATABASE_URL`、`POSTGRES_PASSWORD`、PostgreSQL 用户与库名、端口绑定。Compose 单独把数据库连接交给 Gateway、Worker 和迁移任务，把 PostgreSQL 密码交给 PostgreSQL。 |
-| `secrets/gateway.env` | 必填 `JWT_SECRET`。按需复制 Gateway 所用的模型、登录、追踪和集成配置。 |
-| `secrets/worker.env` | 按需复制 Worker 所用的模型、工具集成、Hooks 和处理参数。 |
+| `secrets/gateway.env` | 必填 `JWT_SECRET`。按需复制 Gateway 所用的模型、登录和追踪配置。 |
+| `secrets/worker.env` | 按需复制 Worker 所用的模型、Hooks 和处理参数。 |
 | `secrets/inference.env` | 仅计算服务所需模型配置，例如 DEFAULT_AI_PROVIDER、对应 API_KEY/BASE_URL、EMBEDDING_MODEL_NAME。 |
 
 三个服务文件都采用 `KEY=value` 格式，填写实际值。Node.js 加载时不会展开变量引用。无额外配置时可以保留一个空的 Worker 文件。宿主机上的 `secrets/` 目录应只允许部署账户进入，例如 `chmod 0700 secrets`。两个文件需要容器内 UID 1000 可读。可在该私有目录内设置 `chmod 0444 secrets/gateway.env secrets/worker.env`，或设置相应的属主和读取权限。更新服务文件后，使用生产 Compose 的 `up -d --force-recreate gateway worker` 让新容器重新读取。
@@ -148,15 +122,19 @@ Inference Service 作为内部计算服务由生产 Compose 启动，Gateway 与
 
 ### 启用/禁用 MCP Server
 
-编辑 `apps/gateway/mcp.config.json`：
+通过 MCP Server 管理界面添加或修改自有服务器。示例配置如下：
 
 ```json
 {
   "mcpServers": [
     {
-      "id": "jenkins",
-      "enabled": true,  // 改为 false 禁用
-      "approved": true  // 改为 false 需要审批
+      "id": "custom-server",
+      "name": "Custom MCP Server",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["/path/to/server.js"],
+      "env": {},
+      "enabled": true
     }
   ]
 }
@@ -165,11 +143,8 @@ Inference Service 作为内部计算服务由生产 Compose 启动，Gateway 与
 重新加载配置（无需重启容器）：
 
 ```bash
-# 方式 1：通过 REST API
+# 手动重载文件配置
 curl -X POST http://localhost:3000/api/mcp/config/reload
-
-# 方式 2：重启 Gateway
-docker compose restart gateway
 ```
 
 ### 查看 MCP Server 状态
@@ -179,7 +154,7 @@ docker compose restart gateway
 curl http://localhost:3000/api/mcp-servers
 
 # 查看健康检查
-curl http://localhost:3000/api/mcp-servers/health/all
+curl -X POST http://localhost:3000/api/mcp-servers/health/all
 ```
 
 ---
@@ -204,14 +179,11 @@ docker compose logs gateway
 # 检查 MCP Server 日志
 docker compose logs gateway | grep -i "mcp"
 
-# 检查环境变量
-docker compose exec gateway env | grep -E "JENKINS|GITLAB|ZENTAO"
-
-# 手动测试连接
-docker compose exec gateway node /app/agents/mcp/mcp-jenkins/dist/server.js
+# 查看已配置的 MCP Servers
+curl http://localhost:3000/api/mcp-servers
 ```
 
-### 远程集成无法访问
+### 外部 MCP Server 无法访问
 
 检查 Gateway 所在网络能否解析并访问远程地址，再检查凭据权限和 Gateway 日志。
 
@@ -230,23 +202,6 @@ services:
         reservations:
           memory: 512M
 
-  jenkins:
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 2G
-        reservations:
-          memory: 1G
-
-  gitlab:
-    deploy:
-      resources:
-        limits:
-          cpus: '4'
-          memory: 4G
-        reservations:
-          memory: 2G
 ```
 
 ### 日志管理
@@ -315,13 +270,11 @@ pnpm dev
    # 内部服务可省略宿主机端口映射
    ```
 
-4. **使用 Docker Secrets**
+4. **使用 Docker Secrets**（如部署自有 MCP Server 时需要）
    ```yaml
    secrets:
-     jenkins_token:
-       file: ./secrets/jenkins_token.txt
-     gitlab_token:
-       file: ./secrets/gitlab_token.txt
+     mcp_server_token:
+       file: ./secrets/mcp_server_token.txt
    ```
 
 ---

@@ -8,20 +8,18 @@ import { RAGService } from '../rag/rag.service';
 import { SkillLoader } from '../skill/skill.loader';
 import { InteractiveManager } from '../skill/interactive.manager';
 import { TracingService } from '../tracing/tracing.service';
-import { ZentaoService } from '../zentao/zentao.service';
 import { PolicyEvaluator } from './policy.evaluator';
 
 /**
  * ToolRuntime —— 工具装配与执行入口（Agent Runtime 第 4/6 模块）。
  * 从原 SkillOrchestrator 的 buildTools 拆分：负责组装
- * 原子工具（禅道/本地文件/Git/Shell/Plan/RAG/Skill 激活）+ 意图澄清工具
+ * 原子工具（本地文件/Git/Shell/Plan/RAG/Skill 激活）+ 意图澄清工具
  * + MCP 工具，并按 PolicyEvaluator 的判定对高危工具做审批拦截包装。
  * 只负责「工具集装配」，不包含模型执行。
  */
 @Injectable()
 export class ToolRuntime {
   constructor(
-    private readonly zentaoService: ZentaoService,
     private readonly rpcGateway: RpcGateway,
     private readonly ragService: RAGService,
     private readonly tracingService: TracingService,
@@ -38,56 +36,6 @@ export class ToolRuntime {
     const currentUserId = ctx.userId;
 
     const atomicTools: Record<string, any> = {
-      getBugInfo: tool({
-        description: '获取指定 Bug ID 的详细信息，结果将以卡片形式展示',
-        inputSchema: z.object({
-          bugId: z.string().describe('缺陷的 ID，如 BUG-2048'),
-        }),
-        execute: async ({ bugId }) => {
-          const bug = await this.zentaoService.getBugInfo(bugId);
-          if (!bug) {
-            return { found: false, message: `未找到 BUG-${bugId}` };
-          }
-          return {
-            found: true,
-            bugId: bug.id,
-            ui: {
-              uiType: 'bug_card',
-              props: {
-                id: bug.id,
-                title: bug.title,
-                status: bug.status,
-                assignee: bug.assignee,
-                severity: bug.severity,
-                description: bug.description,
-                createdAt: bug.createdAt,
-              },
-            },
-          };
-        },
-      }),
-
-      searchBugs: tool({
-        description: '根据关键词在禅道中搜索缺陷',
-        inputSchema: z.object({
-          query: z.string().describe('搜索关键词'),
-        }),
-        execute: async ({ query }) => {
-          return await this.zentaoService.searchBugs(query);
-        },
-      }),
-
-      resolveBug: tool({
-        description: '在禅道中将指定的 Bug 标记为已解决（Resolved）',
-        inputSchema: z.object({
-          bugId: z.string().describe('缺陷的 ID，如 BUG-5'),
-        }),
-        execute: async ({ bugId }) => {
-          const success = await this.zentaoService.resolveBug(bugId);
-          return { status: success ? 'Success' : 'Error', bugId };
-        },
-      }),
-
       local_file_read: tool({
         description: '读取开发者本地工作站的文件内容',
         inputSchema: z.object({

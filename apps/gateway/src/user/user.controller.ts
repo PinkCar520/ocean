@@ -144,7 +144,7 @@ export class UserController {
 
   /**
    * POST /api/user/credentials
-   * 同步外部系统凭证（如禅道 Token）
+   * Store credentials for an external integration.
    */
   @Post('credentials')
   async updateCredentials(@Req() req: any, @Body() body: any) {

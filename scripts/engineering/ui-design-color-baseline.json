@@ -225,14 +225,6 @@
         "text-orange-500": 1
       }
     },
-    "packages/ui/src/components/chat/IntegrationsPanel.tsx": {
-      "disposition": "brand",
-      "reason": "Existing third-party GitLab/Jenkins icon backgrounds; status dots migrated.",
-      "literals": {
-        "#0e1529": 1,
-        "#1c1b1b": 2
-      }
-    },
     "packages/ui/src/components/ChatSession.tsx": {
       "disposition": "separate-domain",
       "reason": "Existing dark code artifact preview surface; separate syntax/display domain.",
@@ -258,14 +250,6 @@
         "bg-red-50": 1,
         "border-red-200": 1,
         "text-red-600": 2
-      }
-    },
-    "packages/ui/src/components/Settings/tabs/IntegrationsTab.tsx": {
-      "disposition": "brand",
-      "reason": "Third-party integration brand marks; existing colors only.",
-      "literals": {
-        "#00acee": 2,
-        "#fc6d26": 2
       }
     },
     "packages/ui/src/components/Settings/tabs/ProfileTab.tsx": {

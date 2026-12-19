@@ -30,9 +30,6 @@ async function main() {
   const servers = config.mcpServers || [];
 
   const categoryMap: Record<string, string> = {
-    ZenTao: 'pm',
-    Jenkins: 'cicd',
-    GitLab: 'vc',
     Local: 'data_science',
   };
 
@@ -40,7 +37,10 @@ async function main() {
     const existing = await prisma.mCPServer.findFirst({
       where: { name: srv.name, spaceId: 'work' },
     });
-    const category = categoryMap[srv.name.split(' ')[0]] || null;
+    const category =
+      typeof srv.category === 'string'
+        ? srv.category
+        : categoryMap[srv.name.split(' ')[0]] || null;
 
     if (existing) {
       await prisma.mCPServer.update({

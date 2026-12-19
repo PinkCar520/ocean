@@ -377,13 +377,13 @@ model ApiKey {
   @@map("api_keys")
 }
 
-// 外部系统凭证（如禅道、GitLab Token）
+// Credentials for external integrations.
 model UserCredential {
   id     String @id @default(uuid())
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  systemType String // 'zentao', 'gitlab', 'jenkins'
+  systemType String // External integration identifier.
   token      String // 加密后的 Token
   username   String?
 
@@ -656,7 +656,7 @@ model Span {
 
   spanId       String
   parentSpanId String?
-  name         String // Span 名称 (e.g., "Tool Call: zentao")
+  name         String // Span 名称 (e.g., "Tool Call: custom_tool")
   kind         String  @default("internal") // 'client', 'server', 'internal'
 
   startTime DateTime
@@ -878,7 +878,7 @@ model CodeRepository {
   path          String?  // 本地/远端路径
   defaultBranch String  @default("main") @map("defaultBranch")
   description   String? @db.Text
-  provider      String  @default("git") // git / gitlab / github / zentao
+  provider      String  @default("git") // git / gitlab / github
   lastSyncedAt  DateTime? @map("lastSyncedAt")
 
   spaceId String

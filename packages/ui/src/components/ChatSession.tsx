@@ -14,7 +14,6 @@ import { ConversationThumbnails } from './chat/ConversationThumbnails';
 import { ConversationFind } from './chat/ConversationFind';
 import { ConversationHeader } from './chat/ConversationHeader';
 import type { ConversationSummary } from '../lib/useConversations';
-import { IntegrationsPanel } from './chat/IntegrationsPanel';
 import { useSessionUsage } from '../lib/useSessionUsage';
 import { useSessionModes } from '../lib/useSessionModes';
 import { getBranchMetadata, getSiblings } from '../lib/message-tree';
@@ -808,11 +807,6 @@ export function ChatSession({
                         sendMessage({ content: `APPROVE:${(payload as any).requestId}`, role: 'user' });
                       } else if (actionId === 'reject_request') {
                         sendMessage({ content: `REJECT:${(payload as any).requestId}`, role: 'user' });
-                      } else if (actionId === 'create_zentao_task') {
-                        const d = payload as any;
-                        sendMessage({ content: `Create ZenTao task for ${d.bugId}: assignee=${d.assignee}`, role: 'user' });
-                      } else if (actionId === 'open_bug_detail') {
-                        console.log('[Capsule] Open bug detail:', (payload as any).id);
                       } else if (actionId === 'view_logs') {
                         console.log('[Capsule] View pipeline logs:', (payload as any).pipelineId);
                       } else if (actionId === 'retry_pipeline') {
@@ -840,9 +834,6 @@ export function ChatSession({
                 onFormSubmit({ content: action, role: 'user' });
               }}
             />
-            <div className="border-t border-border/60 bg-muted/30">
-              <IntegrationsPanel t={t} />
-            </div>
           </div>
         )}
       </aside>

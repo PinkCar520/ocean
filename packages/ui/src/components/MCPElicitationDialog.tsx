@@ -16,15 +16,15 @@ import { motion, AnimatePresence } from 'framer-motion';
  *   isOpen={showDialog}
  *   request={{
  *     id: 'elicitation-uuid',
- *     message: '请提供缺陷 ID',
+ *     message: '请提供 Issue ID',
  *     requestedSchema: {
  *       type: 'object',
  *       properties: {
- *         bugId: { type: 'string', description: '缺陷 ID' }
+ *         issueId: { type: 'string', description: 'Issue ID' }
  *       },
- *       required: ['bugId']
+ *       required: ['issueId']
  *     },
- *     serverId: 'zentao'
+ *     serverId: 'issue-tracker'
  *   }}
  *   onSubmit={(response) => handleSubmitElicitation(response)}
  *   onClose={() => setShowDialog(false)}

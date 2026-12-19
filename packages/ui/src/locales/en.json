@@ -172,18 +172,11 @@
     "role_user": "Developer",
     "empty_state": {
       "title": "Deployment Efficiency Optimized",
-      "desc": "Based on current GitLab PR patterns and Jenkins pipeline history, I've identified performance bottlenecks in your staging environment.",
+      "desc": "Based on recent code changes and workflow history, I've identified performance bottlenecks in your staging environment.",
       "improvement_label": "Est. Improvement",
       "improvement_value": "15% Cycle Reduction",
       "success_label": "Success Probability",
       "success_value": "94%"
-    },
-    "integrations": {
-      "active_title": "Active Integrations",
-      "manage": "Manage",
-      "pending_mrs": "Pending MRs",
-      "pipeline_running": "Pipeline Running",
-      "active_tasks": "Active Tasks"
     },
     "meta": {
       "system_tokens": "System prompt",
@@ -416,18 +409,6 @@
       "standby": "Standby"
     },
     "tools": {
-      "zentao": {
-        "name": "ZenTao MCP Server",
-        "desc": "Connects to ZenTao project management, supporting defect flow, requirement sync, and task tracking."
-      },
-      "gitlab": {
-        "name": "GitLab Connector",
-        "desc": "Deep GitLab API integration for automated code review, branch management, and MR tracking."
-      },
-      "jenkins": {
-        "name": "Jenkins Master",
-        "desc": "Control Jenkins pipelines, support remote build triggering, log fetching, and status monitoring."
-      },
       "local_fs": {
         "name": "Filesystem MCP",
         "desc": "Authorize AI access to restricted local file systems for log analysis, AST refactoring, and file processing."
@@ -654,18 +635,6 @@
       "button": "Enable Full Suite"
     },
     "cards": {
-      "zentao": {
-        "title": "ZenTao PM Integration",
-        "desc": "Sync Ocean tasks directly with ZenTao projects. Automate sprint planning and bug tracking via natural language."
-      },
-      "jenkins": {
-        "title": "Jenkins CI/CD",
-        "desc": "Monitor pipelines, trigger builds, and analyze build logs directly within your chat session."
-      },
-      "gitlab": {
-        "title": "GitLab Repo",
-        "desc": "Advanced repository analysis. Perform code reviews and manage Merge Requests with AI-driven insights."
-      },
       "slack": {
         "title": "Slack Bot Integration",
         "desc": "Bridge Ocean to your Slack workspace. Notify teams of AI milestones and query Ocean from channels."
@@ -724,11 +693,10 @@
   "user_center": {
     "member_center": "Member Center",
     "welcome": "Welcome back, ",
-    "welcome_desc": "Manage your enterprise identity, AI model preferences, and productivity integrations.",
+    "welcome_desc": "Manage your enterprise identity, AI model preferences, and account settings.",
     "tabs": {
       "general": "General Settings",
       "account": "Account",
-      "integrations": "Connectors & Keys",
       "billing": "Usage & Quota",
       "instructions": "Custom Instructions",
       "permissions": "Permissions"
@@ -783,14 +751,6 @@
       "department": "Department",
       "edit_avatar": "Edit Avatar"
     },
-    "integrations": {
-      "title": "Active Connectors",
-      "add": "Add Integration",
-      "empty": "No systems connected yet",
-      "empty_desc": "Connect ZenTao or GitLab to enable AI task orchestration",
-      "active": "ACTIVE",
-      "settings": "Settings"
-    },
     "usage": {
       "storage": "Storage Used",
       "tokens": "Tokens Consumed",
@@ -813,7 +773,6 @@
       "syncing": "Synchronizing User Assets...",
       "id_label": "ID: ",
       "user_label": "User: ",
-      "prompt_zentao": "Enter your ZenTao API Token:",
       "search": "Search",
       "settings": "Settings"
     },
@@ -870,28 +829,16 @@
     "reject": "Reject"
   },
   "tools": {
-    "getBugInfo": "Get Bug Info",
-    "searchBugs": "Search Bugs",
-    "resolveBug": "Resolve Bug",
-    "getBugStats": "Bug Statistics",
     "getPipelineStatus": "Pipeline Status",
     "proposePlan": "Propose Plan",
     "runLocalCommand": "Local Command",
-    "activate_skill": "Skill Activation",
-    "zentao_mcp": "ZenTao MCP",
-    "createProductStory": "Create Story",
-    "getStoryInfo": "Get Story Info",
-    "searchProductStories": "Search Stories",
-    "listProducts": "List Products",
-    "createProduct": "Create Product",
-    "createProject": "Create Project"
+    "activate_skill": "Skill Activation"
   },
   "gallery": {
     "title": "Stitch Design Gallery",
     "description": "Visual regression testing for all Stitch-designed components.",
     "sections": {
       "thinking_pills": "Thinking Pills",
-      "zentao_task": "ZenTao Task Integration",
       "leave_request": "Leave Request Form",
       "code_diff": "Code Diff Viewer",
       "print_console": "Print Console"
@@ -909,24 +856,16 @@
     },
     "demo_data": {
       "thinking": {
-        "checking_zentao": "Checking ZenTao project board",
         "fetching_member": "Fetching member availability",
         "optimizing_allocation": "Optimizing allocation",
         "locating_report": "Locating report.pdf",
         "checking_printer": "Checking Printer-03 status",
-        "reading_gitlab": "Reading gitlab-api-v4.ts...",
+        "reading_api": "Reading api-client.ts...",
         "comparing_oauth": "Comparing against OAuth 2.1 best practices...",
         "identifying_leakage": "Identifying potential token leakage in logs..."
       },
-      "zentao": {
-        "title": "Authentication Refactor",
-        "assignee_1": "Sarah Chen",
-        "assignee_2": "Marcus Thorne",
-        "sprint_name": "Sprint 24: Q3 Security Overhaul",
-        "sprint_starts": "Starts in 12h"
-      },
       "diff_viewer": {
-        "file_name": "gitlab-api-v4.ts"
+        "file_name": "api-client.ts"
       },
       "print_console": {
         "printer_name": "OfficeJet X-900",
@@ -968,13 +907,13 @@
       "pattern": "Pattern",
       "comment": "Comment (optional)",
       "comment_placeholder": "Description...",
-      "pattern_placeholder": "e.g. mcp__zentao:*, Bash(git:*)",
+      "pattern_placeholder": "e.g. mcp__issues:*, Bash(git:*)",
       "cancel": "Cancel"
     },
     "test": {
       "title": "Test Tool Evaluation",
       "label": "Tool Name",
-      "placeholder": "e.g. getBugInfo, mcp__zentao:createProduct",
+      "placeholder": "e.g. listIssues, mcp__issues:listItems",
       "evaluate": "Evaluate",
       "result": "Tool \"{tool}\" → {action}"
     },
