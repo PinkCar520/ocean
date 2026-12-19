@@ -43,6 +43,12 @@ try {
   symlinkSync(entry, join(bin, 'ocean'));
   const command = join(bin, 'ocean');
   assert.equal(run(command, ['--version']).trim(), manifest.version);
+  // Token counting lazily requires tiktoken from inside Core's own
+  // node_modules; a relocated package must resolve it without the
+  // monorepo layout (regression: real-model eval requests=0).
+  const tokenizer = new URL('node_modules/@ocean/core/dist/tokenizer.js', 'file://' + install + '/').href;
+  assert.match(run(process.execPath, ['--input-type=module', '-e',
+    `import { countTextTokens } from ${JSON.stringify(tokenizer)}; console.log(countTextTokens('hello ocean'));`]), /^[1-9]\d*$/m);
   assert.match(run(command, ['--help']), /Usage: ocean/);
   const noAuth = spawnSync(command, ['-p', 'must require authentication'], { cwd, env: { ...env, OCEAN_API_KEY: undefined }, encoding: 'utf8', timeout: 10000 });
   assert.ifError(noAuth.error);

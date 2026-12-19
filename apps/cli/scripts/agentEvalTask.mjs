@@ -16,7 +16,10 @@ export const cases = [
     source: 'module.exports = (items, key) => { throw new Error("not implemented"); };\n',
   },
 ];
-export const limits = Object.freeze({ requests: 8, outputTokens: 2048, requestBytes: 128 * 1024, responseBytes: 2 * 1024 * 1024, milliseconds: 180000 });
+// Request budget covers main-model turns plus Auto classifier calls
+// through the same relay; 8 was exhausted by correct-but-chatty runs
+// (unknown-tool retries, re-reads) before the task could finish.
+export const limits = Object.freeze({ requests: 16, outputTokens: 2048, requestBytes: 128 * 1024, responseBytes: 2 * 1024 * 1024, milliseconds: 180000 });
 export function prepareRequest(raw, model, used) {
   if (used >= limits.requests) throw Error('Request budget exceeded');
   if (Buffer.byteLength(raw) > limits.requestBytes) throw Error('Request too large');
