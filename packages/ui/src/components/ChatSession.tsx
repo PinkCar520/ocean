@@ -245,10 +245,13 @@ export function ChatSession({
   // Local runs bind the conversation's workspace: the draft/explicit
   // selection first, then the server binding's local root, then the
   // host's first workspace (the panel-era default).
-  const boundWorkspacePath = bindingInit?.sessionId === sessionId
+  const boundWorkspaceId = bindingInit?.sessionId === sessionId
     && bindingInit.binding && 'workspaceId' in bindingInit.binding
+    ? bindingInit.binding.workspaceId
+    : undefined;
+  const boundWorkspacePath = boundWorkspaceId
     ? workspaceSnapshots.find(
-        (snapshot) => snapshot.workspaceId === bindingInit.binding?.workspaceId,
+        (snapshot) => snapshot.workspaceId === boundWorkspaceId,
       )?.roots.find((root) => root.role === 'primary')?.path
     : undefined;
   const localWorkspacePath = selectedWorkspacePath ?? boundWorkspacePath
