@@ -295,7 +295,7 @@ export class ChatController {
     const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
     const ctx: SkillContext = {
       ...(body.interactionMode && { interactionMode: body.interactionMode }),
-      // Unified entry master switch: absent means auto-escalation on.
+      // Unified entry: escalation is invisible in the UI; absent means on.
       autoEscalation: body.autoEscalation !== false,
       ...(intent !== 'execute' && !review && { planOnly: true }),
       ...(review && { reviewBeforeExecution: true }),

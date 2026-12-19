@@ -32,11 +32,6 @@ import { UI_LAYER } from './ui/layers';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
-import { EscalationBarView } from './EscalationBar';
-import {
-  currentScene, latestEscalation, ESCALATION_CORRECTION_PATH,
-  type ConversationScene,
-} from '../lib/conversation-escalation';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { LocalSidePanes } from './chat/LocalSidePanes';
 import type { LocalSessionBridge } from '../lib/local-session';
@@ -162,18 +157,11 @@ export function ChatSession({
 
   // ── Session Configuration State ──
   const { isSearchMode, setIsSearchMode, isKnowledgeMode, setIsKnowledgeMode } = useSessionModes(host);
-  // Unified entry master switch, default on, persisted per host.
-  const [autoEscalation, setAutoEscalation] = useState(() => host.readMode('auto-escalation'));
-  const [pulledBackRunId, setPulledBackRunId] = useState<string | null>(null);
-  useEffect(() => { setPulledBackRunId(null); }, [sessionId]);
-  // Refresh recovery: the session read carries the workspace binding and
-  // the server-derived scene; stream events keep updating the scene after.
-  const [serverScene, setServerScene] = useState<ConversationScene | null>(null);
+  // Refresh recovery: the session read carries the workspace binding.
   const [bindingInit, setBindingInit] = useState<{
     sessionId: string; binding: SessionBinding;
   } | null>(null);
   useEffect(() => {
-    setServerScene(null);
     setBindingInit(null);
     if (!sessionId) return;
     let active = true;
@@ -182,7 +170,6 @@ export function ChatSession({
         if (!active) return;
         const init = parseSessionBindingInit(payload);
         setBindingInit({ sessionId, binding: init.binding });
-        setServerScene(init.scene);
       })
       .catch(() => {
         // Binding stays unknown-but-enabled; a bind attempt surfaces errors.
@@ -190,10 +177,6 @@ export function ChatSession({
       });
     return () => { active = false; };
   }, [sessionId, host]);
-  const toggleAutoEscalation = useCallback((enabled: boolean) => {
-    setAutoEscalation(enabled);
-    host.writeMode('auto-escalation', enabled);
-  }, [host]);
   const [draftWorkspacePath, setDraftWorkspacePath] = useState<string | undefined>();
   const [draftWorkspaceSnapshot, setDraftWorkspaceSnapshot] = useState<WorkspaceSnapshot>();
   const selectedWorkspacePath = sessionId ? workspacePath ?? undefined : draftWorkspacePath;
@@ -237,7 +220,7 @@ export function ChatSession({
     sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
-    isSearchMode, isKnowledgeMode, autoEscalation, onStreamFinished, spaceId
+    isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
   // Local environment (Desktop only): the local conversation is this
@@ -718,11 +701,8 @@ export function ChatSession({
 
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
-        {!local.isLocal && <EscalationBarView
-          scene={latestEscalation(data)
-            ? currentScene(latestEscalation(data), autoEscalation, pulledBackRunId)
-            : autoEscalation ? (serverScene ?? 'chat') : 'chat'}
-          bindingChip={(
+        {!local.isLocal && (
+          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 pb-2">
             <WorkspaceBindingChip
               key={sessionId ?? 'new'}
               sessionId={sessionId}
@@ -731,33 +711,9 @@ export function ChatSession({
               initialBinding={bindingInit?.sessionId === sessionId ? bindingInit.binding : null}
               initialBindingLoaded={!sessionId || bindingInit?.sessionId === sessionId}
               branchNotFoundCount={countBranchNotFound(data)}
-              onSceneChange={(scene) => {
-                if (scene === 'chat' || scene === 'work') setServerScene(scene);
-              }}
             />
-          )}
-          autoEscalation={autoEscalation}
-          escalation={latestEscalation(data)}
-          t={t}
-          onToggle={toggleAutoEscalation}
-          onPullback={() => {
-            const escalation = latestEscalation(data);
-            setPulledBackRunId(escalation?.runId ?? 'current');
-            toggleAutoEscalation(false);
-            if (isLoading) handleStop();
-            void host.transport.api.post(ESCALATION_CORRECTION_PATH, {
-              kind: 'pullback', from: 'work', to: 'chat',
-              spaceId: spaceId ?? 'work', sessionId, runId: escalation?.runId ?? null,
-            }).catch(() => undefined);
-          }}
-          onPrompt={() => {
-            toggleAutoEscalation(true);
-            void host.transport.api.post(ESCALATION_CORRECTION_PATH, {
-              kind: 'prompt', from: 'chat', to: 'work',
-              spaceId: spaceId ?? 'work', sessionId,
-            }).catch(() => undefined);
-          }}
-        />}
+          </div>
+        )}
 
         {localBridge && !sessionId && (
           <div className="mx-auto flex w-full max-w-3xl items-center gap-1 px-4 pb-2"

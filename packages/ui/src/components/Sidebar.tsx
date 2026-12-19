@@ -50,7 +50,7 @@ import {
 } from './ui/dropdown-menu';
 import type { ConversationSummary } from '../lib/useConversations';
 import { cliSyncBadge } from '../lib/cli-sync';
-import { filterConversationsBySpace, isLifeConversation, type SpaceFilter } from '../lib/space-filter';
+import { isLifeConversation } from '../lib/space-filter';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -178,7 +178,7 @@ function ChatRow({
         <span className="truncate flex-1">{chat.title}</span>
         {isLifeConversation(chat) && (
           <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            {t('space.filter.life', '生活')}
+            {t('space.life', '生活')}
           </span>
         )}
         {cliSyncBadge(chat) && (
@@ -562,12 +562,8 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Unified entry: one list across spaces; this filter only narrows it.
-  const [spaceFilter, setSpaceFilter] = useState<SpaceFilter>('all');
-  const visibleConversations = filterConversationsBySpace(
-    conversations as ConversationSummary[],
-    spaceFilter,
-  );
+  // Unified entry: one list across spaces, no scene filter.
+  const visibleConversations = conversations as ConversationSummary[];
 
   // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
   const recentChats = visibleConversations.slice(0, 12);
@@ -804,25 +800,6 @@ export function Sidebar({
               <History className="w-4 h-4" />
               <span>{t('sidebar.all_chats')}</span>
             </button>
-
-            <div className="flex items-center gap-1 px-1 mb-2" role="group" aria-label={t('space.filter.label', '会话筛选')}>
-              {(['all', 'work', 'life'] as SpaceFilter[]).map(filter => (
-                <button
-                  key={filter}
-                  type="button"
-                  aria-pressed={spaceFilter === filter}
-                  onClick={() => setSpaceFilter(filter)}
-                  className={cn(
-                    'px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors',
-                    spaceFilter === filter
-                      ? 'bg-foreground/[0.08] text-foreground'
-                      : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
-                  )}
-                >
-                  {t(`space.filter.${filter}`, filter === 'all' ? '全部' : filter === 'work' ? '工作' : '生活')}
-                </button>
-              ))}
-            </div>
 
             {visibleConversations.length > 0 && (
               <section
