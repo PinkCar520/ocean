@@ -837,17 +837,11 @@ export class AgentExecutionEngine<Message> {
         throw new Error('Model returned an empty tool batch');
       }
       await runtime.transition(runId, 'validating_tools');
-      let prepared: Array<{ call: (typeof decision.calls)[number]; descriptor: ToolDescriptor }>;
-      try {
-        prepared = decision.calls.map(call => {
-          const descriptor = ports.resolveTool(call.name);
-          if (!descriptor) throw new Error(`Unknown tool: ${call.name}`);
-          return { call, descriptor };
-        });
-      } catch (error) {
-        await runtime.transition(runId, 'failed');
-        throw error;
-      }
+      // An unknown tool name is a model-correctable proposal error, not a
+      // run failure: settle it below as an input rejection tool result so
+      // the model can continue with the tools actually provided.
+      const prepared: Array<{ call: (typeof decision.calls)[number]; descriptor: ToolDescriptor | undefined }> =
+        decision.calls.map(call => ({ call, descriptor: ports.resolveTool(call.name) }));
       // Persist all model-declared calls atomically, before the first host
       // effect; a partial batch must not silently disappear on recovery.
       try {
@@ -876,7 +870,12 @@ export class AgentExecutionEngine<Message> {
           let result: unknown;
           let rejection: 'policy' | 'approval' | 'input' | undefined;
           try {
-            result = await tools.invoke(runId, call.id, descriptor, call.input);
+            if (!descriptor) {
+              rejection = 'input';
+              result = { error: `Unknown tool: ${call.name}. Use only tools provided in this run; do not retry this tool name.` };
+            } else {
+              result = await tools.invoke(runId, call.id, descriptor, call.input);
+            }
           } catch (error) {
             signal?.throwIfAborted();
             if (error instanceof InvalidToolInput) rejection = 'input';

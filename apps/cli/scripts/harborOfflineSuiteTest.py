@@ -56,10 +56,13 @@ class PeakEntryTests(unittest.TestCase):
                 self.assertEqual(self.run_entry(peak=False, environ=environ), 0)
                 self.assertEqual(len(self.ran), 1)
 
-    def test_peak_skip_precedes_configuration_failure_in_ci(self):
+    def test_configuration_failure_precedes_peak_skip_in_ci(self):
         bad = {**CONFIG, "OCEAN_EVAL_API_KEY": ""}
-        self.assertEqual(self.run_entry(peak=True, environ=CI, config=bad), 0)
-        self.assertEqual(self.read()["status"], "skipped")
+        self.assertEqual(self.run_entry(peak=True, environ=CI, config=bad), 1)
+        report = self.read()
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["stage"], "configuration")
+        self.assertEqual(report["issues"], ["MISSING_OCEAN_EVAL_API_KEY"])
 
     def test_guard_failure_is_a_failure_not_a_skip(self):
         def broken():

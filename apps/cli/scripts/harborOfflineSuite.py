@@ -364,13 +364,23 @@ def peak_pricing_window(environ=None):
 
 
 def real_entry(root, output, real_config, *, environ=None, peak_check=None, run=None):
-    # Peak is decided once, here, before configuration, journal, Docker or
-    # any paid call. In CI a peak window is a neutral skip (exit 0, skipped
-    # report, no failure artifact); a local/manual run hard-fails with
-    # exit 3 so peak money cannot be spent by accident. The host-side
-    # assertOffPeak in agentEvalHarborHost.mjs remains as a backstop if a
-    # run crosses into a peak window mid-flight.
+    # Configuration is validated first so a peak window (or a broken
+    # guard) never masks a configuration error. Peak is then decided
+    # once, here, before journal, Docker or any paid call. In CI a peak
+    # window is a neutral skip (exit 0, skipped report); a local/manual
+    # run hard-fails with exit 3 so peak money cannot be spent by
+    # accident. The host-side assertOffPeak in agentEvalHarborHost.mjs
+    # remains as a backstop if a run crosses into a peak window mid-flight.
     environ = os.environ if environ is None else environ
+    issues = configuration_issues(real_config)
+    if issues:
+        try:
+            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, initial=True)
+        except FileExistsError:
+            print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
+            return 1
+        print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
+        return 1
     try:
         peak = (peak_check or (lambda: peak_pricing_window(environ)))()
     except RuntimeError:
@@ -392,12 +402,7 @@ def real_entry(root, output, real_config, *, environ=None, peak_check=None, run=
             print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
             return 1
         return 0
-    issues = configuration_issues(real_config)
     try:
-        if issues:
-            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, initial=True)
-            print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
-            return 1
         journal = RealJournal(output)
     except FileExistsError:
         print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
