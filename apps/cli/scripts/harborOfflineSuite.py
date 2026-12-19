@@ -243,7 +243,9 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                 if real:
                     reports.append({"id": task, "passed": False, "failure": {"code": "HARBOR_TRIAL_FAILED", "classification": "execution_or_infrastructure_unknown"}, "hostAccounting": accounting})
                     journal.complete(reports[-1])
-                    print(f"{task}: FAIL [HARBOR_TRIAL_FAILED]", flush=True)
+                    summary = {k: accounting.get(k) for k in ("requests", "inputTokens", "outputTokens", "usageComplete")}
+                    summary["provider"] = accounting.get("provider")
+                    print(f"{task}: FAIL [HARBOR_TRIAL_FAILED] hostAccounting=" + json.dumps(summary, separators=(",", ":")), flush=True)
                     continue
                 raise RuntimeError(f"{name}: {result.exception_info.exception_type}")
             if result.verifier_environment_mode != "separate" or result.verifier_result is None or result.agent_result is None:

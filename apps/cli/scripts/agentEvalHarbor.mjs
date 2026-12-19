@@ -42,9 +42,19 @@ try {
 } catch (error) {
   // Emit only a fixed diagnostic subtype, never the original exception/output.
   const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
-  const subtype = stage === 'cli_process' && /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(stderr) ? 'module_missing'
-    : stage === 'cli_process' && /EACCES|EPERM/.test(stderr) ? 'permission'
-    : stage === 'cli_process' && error?.killed ? 'timeout'
+  const stdout = typeof error?.stdout === 'string' ? error.stdout : '';
+  const text = stderr + '\n' + stdout;
+  // Fixed enums only: classify the CLI failure without emitting raw output.
+  const subtype = stage !== 'cli_process' ? 'unspecified'
+    : /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(text) ? 'module_missing'
+    : /EACCES|EPERM/.test(text) ? 'permission'
+    : error?.killed ? 'timeout'
+    : /Maximum model turns reached|max-turns|turn limit/i.test(text) ? 'max_turns'
+    : /approval required|requires approval|permission denied by|denied by policy|tool.*rejected/i.test(text) ? 'approval'
+    : /Unknown tool/i.test(text) ? 'unknown_tool'
+    : /Model stream failed|Cannot connect to API|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND/i.test(text) ? 'model_stream'
+    : /empty.*response|no response|empty tool batch/i.test(text) ? 'empty_response'
+    : /status.*failed/i.test(text) ? 'cli_failed'
     : 'unspecified';
   console.error('OCEAN_HARBOR_EXEC:' + stage + ':' + subtype);
   // No exception text, secrets, prompts, candidate contents or self-assigned reward.
