@@ -56,6 +56,19 @@ describe('portable Agent execution engine', () => {
   expect(transcript).toHaveLength(3);
   expect((await events.read('run')).some(event => event.type === 'tool.prepared')).toBe(true);
  });
+ it('settles an unknown tool name as a model-visible input rejection and continues', async () => {
+  const { engine, events, transcript, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'call-unknown', name: 'Bash', input: { command: 'pwd' } }] },
+   { kind: 'complete', text: 'done without bash' },
+  ]);
+  const result = await engine.run('session', 'run');
+  expect(result.snapshot.state).toBe('completed');
+  expect(calls()).toBe(0);
+  expect(transcript.at(-2)?.content).toContain('Unknown tool: Bash');
+  expect((await events.read('run'))).toContainEqual(expect.objectContaining({
+   type: 'tool.rejected', invocationId: 'call-unknown', toolName: 'Bash', reason: 'input', transcriptRecorded: true,
+  }));
+ });
  it('rejects completion without host verification', async () => {
   const fixtureResult = fixture([{ kind: 'complete', text: 'unverified' }]);
   const ports = (fixtureResult.engine as any).ports as AgentExecutionPorts<Message>;

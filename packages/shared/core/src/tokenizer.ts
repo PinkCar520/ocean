@@ -16,22 +16,38 @@ let getEncoding: typeof import('tiktoken').get_encoding | undefined;
  *
  * Resolution cannot use import.meta: Gateway tests compile Core sources
  * to CommonJS, where import.meta is a compile error. Anchor the require
- * at this file when __filename exists (CommonJS hosts and tests, where
- * node_modules lookup starts beside Core or the bundle), otherwise walk
- * up from the working directory and the entry script (ESM hosts), also
- * probing the monorepo Core location at each level.
+ * at this file: __filename in CommonJS hosts, otherwise this module's
+ * own stack frame (ESM hosts). Anchoring at the real module location is
+ * what makes a packaged install work, where Core sits in a pnpm virtual
+ * store and tiktoken is only resolvable from inside Core's own
+ * node_modules, not from the entry script or working directory. The
+ * cwd/entry walk below remains as a fallback for bundled hosts whose
+ * stack frames do not name a real file.
  */
+function ownModuleAnchor(): string | undefined {
+  const stack = new Error().stack ?? '';
+  for (const line of stack.split('\n').slice(1)) {
+    const url = line.match(/file:\/\/[^\s)]+/);
+    if (url) return url[0].replace(/:\d+:\d+$/, '');
+    const plain = line.match(/\((\/[^\s)]+|[A-Za-z]:\\[^\s)]+)\)/);
+    if (plain) return pathToFileURL(plain[1].replace(/:\d+:\d+$/, '')).href;
+  }
+  return undefined;
+}
+
 function loadGetEncoding(): typeof import('tiktoken').get_encoding {
   if (!getEncoding) {
     const anchors: string[] = [];
-    if (typeof __filename !== 'undefined') anchors.push(__filename);
+    if (typeof __filename !== 'undefined') anchors.push(pathToFileURL(__filename).href);
+    const own = ownModuleAnchor();
+    if (own) anchors.push(own);
     const starts = [process.cwd(), process.argv[1] ? dirname(process.argv[1]) : undefined];
     for (const start of starts) {
       if (!start) continue;
       let dir = start;
       for (;;) {
-        anchors.push(join(dir, 'ocean-tokenizer.js'));
-        anchors.push(join(dir, 'packages', 'shared', 'core', 'dist', 'tokenizer.js'));
+        anchors.push(pathToFileURL(join(dir, 'ocean-tokenizer.js')).href);
+        anchors.push(pathToFileURL(join(dir, 'packages', 'shared', 'core', 'dist', 'tokenizer.js')).href);
         const parent = dirname(dir);
         if (parent === dir) break;
         dir = parent;
@@ -40,7 +56,7 @@ function loadGetEncoding(): typeof import('tiktoken').get_encoding {
     let lastError: unknown;
     for (const anchor of anchors) {
       try {
-        const require = createRequire(pathToFileURL(anchor).href);
+        const require = createRequire(anchor);
         getEncoding = (require('tiktoken') as typeof import('tiktoken')).get_encoding;
         break;
       } catch (error) {
