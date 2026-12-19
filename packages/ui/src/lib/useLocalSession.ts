@@ -1,0 +1,249 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  answerApproval, applyLocalEvent, initialLocalRunState, localAuditEvent,
+  localAuditStorage, LocalAuditReporter, loadSessionEnvironments,
+  localRunAssistantMessage, localTurnsToMessages, localUserMessage,
+  recordSessionEnvironment, LOCAL_AUDIT_PATH,
+  type LocalChatEvent, type LocalFlowMessage, type LocalRunState,
+  type LocalSessionBridge, type LocalTurn, type LocalWorktreeEntry,
+  type SessionEnvironment,
+} from './local-session';
+
+interface UseLocalSessionProps {
+  /** Desktop bridge; absent on Web, where every value stays inert. */
+  bridge?: LocalSessionBridge;
+  sessionId: string | null;
+  spaceId?: string;
+  permissionMode: 'manual' | 'auto';
+  /** Workspace bound to this conversation, when one is selected. */
+  workspacePath?: string;
+  client: { post: <T>(url: string, data?: any) => Promise<T> };
+}
+
+/**
+ * Local-environment state for ChatSession (parity batch B): the local
+ * conversation IS the main conversation. Turns render through the same
+ * message model as cloud turns, the composer routes here when the
+ * session environment is local, approvals surface inline, and only the
+ * side panes (diff/terminal/file/plan) remain panel-shaped. History
+ * restores from ~/.ocean/sessions through the bridge and never syncs
+ * to the Gateway; audit reporting stays metadata-only and incremental.
+ */
+export function useLocalSession({
+  bridge, sessionId, spaceId, permissionMode, workspacePath, client,
+}: UseLocalSessionProps) {
+  const [draftEnvironment, setDraftEnvironment] =
+    useState<SessionEnvironment>('cloud');
+  const [environments, setEnvironments] = useState(loadSessionEnvironments);
+  const [historyTurns, setHistoryTurns] = useState<LocalTurn[]>([]);
+  const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
+  const [turnMessages, setTurnMessages] = useState<LocalFlowMessage[]>([]);
+  const [runState, setRunState] = useState<LocalRunState>(initialLocalRunState);
+  const [worktree, setWorktree] = useState(false);
+  const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
+  const [worktreeError, setWorktreeError] = useState<string | null>(null);
+  const requestRef = useRef<string | null>(null);
+  const runMessageIdRef = useRef<string | null>(null);
+  const turnsRef = useRef<LocalTurn[]>([]);
+
+  const storedEnvironment = sessionId ? environments[sessionId] : undefined;
+  // Panel-era sessions have local history but no environment record:
+  // stored turns are the evidence they ran locally.
+  const environment: SessionEnvironment = !bridge ? 'cloud'
+    : sessionId
+      ? storedEnvironment
+        ?? (historyLoadedFor === sessionId && historyTurns.length > 0
+          ? 'local' : 'cloud')
+      : draftEnvironment;
+  const isLocal = environment === 'local';
+  const running = runState.status === 'running';
+
+  // Reset per-session state and restore local history into the flow.
+  useEffect(() => {
+    setTurnMessages([]);
+    setRunState(initialLocalRunState);
+    setHistoryTurns([]);
+    setHistoryLoadedFor(null);
+    turnsRef.current = [];
+    requestRef.current = null;
+    runMessageIdRef.current = null;
+    if (!bridge?.loadLocalHistory || !sessionId) return;
+    let active = true;
+    void bridge.loadLocalHistory(sessionId, workspacePath)
+      .then((turns) => {
+        if (!active || !Array.isArray(turns)) return;
+        const clean = turns.filter((turn) =>
+          (turn?.role === 'user' || turn?.role === 'assistant')
+          && typeof turn.content === 'string');
+        setHistoryTurns(clean);
+        turnsRef.current = clean;
+        setHistoryLoadedFor(sessionId);
+      })
+      .catch(() => { if (active) setHistoryLoadedFor(sessionId); });
+    return () => { active = false; };
+    // workspacePath is the binding at open time; rebinding mid-session
+    // must not reload (and clobber) the flow.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, sessionId]);
+
+  const auditReporterRef = useRef<LocalAuditReporter | null>(null);
+  const auditReporter = useCallback(() => {
+    auditReporterRef.current ??= new LocalAuditReporter(
+      (batch) => client.post(LOCAL_AUDIT_PATH, batch),
+      localAuditStorage(),
+    );
+    return auditReporterRef.current;
+  }, [client]);
+  useEffect(() => {
+    if (bridge) void auditReporter().flush();
+  }, [auditReporter, bridge]);
+
+  const reportAuditEvent = useCallback((requestId: string, event: LocalChatEvent) => {
+    const audit = localAuditEvent(event);
+    if (!audit) return;
+    auditReporter().enqueue({
+      spaceId: spaceId ?? 'work', sessionId, runId: requestId, events: [audit],
+    });
+  }, [auditReporter, sessionId, spaceId]);
+
+  useEffect(() => {
+    if (!bridge) return;
+    return bridge.onLocalChatEvent(({ requestId, event }) => {
+      if (requestRef.current !== requestId) return;
+      setRunState((previous) => applyLocalEvent(previous, event));
+      reportAuditEvent(requestId, event);
+      if (event.type === 'completed') {
+        turnsRef.current = [
+          ...turnsRef.current, { role: 'assistant', content: event.text },
+        ];
+      }
+    });
+  }, [bridge, reportAuditEvent]);
+
+  /** Pin the environment to a freshly created session (sticky). */
+  const bindEnvironment = useCallback((id: string) => {
+    if (!bridge) return;
+    recordSessionEnvironment(id, draftEnvironment);
+    setEnvironments((previous) => ({ ...previous, [id]: draftEnvironment }));
+  }, [bridge, draftEnvironment]);
+
+  const send = useCallback(async (text: string): Promise<boolean> => {
+    const prompt = text.trim();
+    if (!bridge || !sessionId || !prompt || running) return false;
+    const requestId = `local-${crypto.randomUUID()}`;
+    const userMessage = localUserMessage(`local-user-${requestId}`, prompt);
+    runMessageIdRef.current = `local-assistant-${requestId}`;
+    requestRef.current = requestId;
+    setTurnMessages((previous) => [...previous, userMessage]);
+    setRunState({ ...initialLocalRunState, status: 'running' });
+    const priorTurns = turnsRef.current;
+    turnsRef.current = [...priorTurns, { role: 'user', content: prompt }];
+    try {
+      await bridge.localChat({
+        requestId,
+        prompt,
+        history: priorTurns,
+        sessionId,
+        workspace: workspacePath,
+        permissionMode,
+        worktree: worktree && workspacePath ? true : undefined,
+      });
+      return true;
+    } catch (error) {
+      setRunState((previous) => previous.status === 'running'
+        ? { ...previous, status: 'error', approvals: [],
+            error: error instanceof Error ? error.message : undefined }
+        : previous);
+      return true;
+    }
+  }, [bridge, permissionMode, running, sessionId, workspacePath, worktree]);
+
+  // When a run settles, freeze its assistant message into the flow so
+  // the next turn starts from a clean run state.
+  const settledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (runState.status !== 'completed' && runState.status !== 'error') return;
+    const messageId = runMessageIdRef.current;
+    if (!messageId || settledRef.current === messageId) return;
+    settledRef.current = messageId;
+    setTurnMessages((previous) => [
+      ...previous, localRunAssistantMessage(messageId, runState),
+    ]);
+  }, [runState]);
+
+  const cancel = useCallback(() => {
+    if (bridge && requestRef.current) {
+      void bridge.cancelLocalChat(requestRef.current);
+    }
+  }, [bridge]);
+
+  const answer = useCallback((approvalId: string, toolName: string, approved: boolean) => {
+    const requestId = requestRef.current;
+    if (!bridge || !requestId) return;
+    auditReporter().enqueue({
+      spaceId: spaceId ?? 'work', sessionId, runId: requestId,
+      events: [{ kind: 'approval', toolName, approved }],
+    });
+    setRunState((previous) => answerApproval(previous, approvalId));
+    void bridge.respondLocalApproval(requestId, approvalId, approved)
+      .catch(() => undefined);
+  }, [auditReporter, bridge, sessionId, spaceId]);
+
+  const refreshWorktrees = useCallback(async () => {
+    if (!bridge?.listLocalWorktrees || !workspacePath) {
+      setWorktrees([]);
+      return;
+    }
+    try {
+      setWorktrees(await bridge.listLocalWorktrees(workspacePath));
+      setWorktreeError(null);
+    } catch (error) {
+      setWorktreeError(error instanceof Error ? error.message : null);
+    }
+  }, [bridge, workspacePath]);
+
+  useEffect(() => {
+    if (isLocal) void refreshWorktrees();
+  }, [isLocal, refreshWorktrees, runState.status]);
+
+  const removeWorktree = useCallback(async (name: string) => {
+    if (!bridge?.removeLocalWorktree || !workspacePath) return;
+    try {
+      await bridge.removeLocalWorktree(workspacePath, name);
+      setWorktreeError(null);
+    } catch (error) {
+      setWorktreeError(error instanceof Error ? error.message : null);
+    }
+    void refreshWorktrees();
+  }, [bridge, refreshWorktrees, workspacePath]);
+
+  const messages = useMemo<LocalFlowMessage[]>(() => {
+    if (!isLocal || !sessionId) return [];
+    const history = localTurnsToMessages(sessionId, historyTurns);
+    const live = running && runMessageIdRef.current
+      ? [localRunAssistantMessage(runMessageIdRef.current, runState)]
+      : [];
+    return [...history, ...turnMessages, ...live];
+  }, [historyTurns, isLocal, runState, running, sessionId, turnMessages]);
+
+  return {
+    environment,
+    isLocal,
+    draftEnvironment,
+    setDraftEnvironment,
+    bindEnvironment,
+    messages,
+    runState,
+    running,
+    send,
+    cancel,
+    answerApproval: answer,
+    worktree,
+    setWorktree,
+    worktrees,
+    worktreeError,
+    removeWorktree,
+  };
+}

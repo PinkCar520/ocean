@@ -108,6 +108,18 @@ function createWindow(): void {
     if (!trusted(event)) return
     if (typeof requestId === 'string' && requestId.length <= 128) workspaceHost.cancelLocalChat(requestId)
   })
+  ipcMain.handle('workspace-host-local-history', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted local history request.')
+    const query = request as { sessionId?: unknown; workspace?: unknown } | null
+    if (!query || typeof query.sessionId !== 'string' || !query.sessionId ||
+        query.sessionId.length > 128 ||
+        (query.workspace !== undefined && (typeof query.workspace !== 'string' ||
+          !query.workspace || query.workspace.length > 4096 ||
+          !isAbsolute(query.workspace)))) {
+      throw new Error('Invalid local history request.')
+    }
+    return workspaceHost.localHistory(query.sessionId, query.workspace)
+  })
   ipcMain.handle('workspace-host-local-status', (event) => {
     if (!trusted(event)) throw new Error('Untrusted local runtime status request.')
     return workspaceHost.localStatus()

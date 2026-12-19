@@ -328,14 +328,7 @@
       "revert": "Revert"
     },
     "local": {
-      "open": "Run locally",
       "title": "Local session",
-      "close": "Close",
-      "workspace": "Local workspace",
-      "no_workspace": "No workspace (conversation only)",
-      "placeholder": "Ask the local agent…",
-      "run": "Run",
-      "stop": "Stop",
       "failed": "Local run failed.",
       "no_sandbox": "Shell runs without an OS sandbox",
       "tool_running": "running",
@@ -372,7 +365,13 @@
           "completed": "completed",
           "error": "error"
         }
-      }
+      },
+      "environment": {
+        "label": "Environment",
+        "cloud": "Cloud",
+        "local": "Local"
+      },
+      "attachments_unsupported": "Attachments are not supported in local sessions yet"
     }
   },
   "dashboard": {

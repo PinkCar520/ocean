@@ -118,6 +118,10 @@ export class WorkspaceHost {
     resolve: (result: LocalBranchResult) => void
     reject: (error: Error) => void
   }>()
+  private pendingHistory = new Map<string, {
+    resolve: (turns: Array<{ role: 'user' | 'assistant'; content: string }>) => void
+    reject: (error: Error) => void
+  }>()
   private pendingWorktrees = new Map<string, {
     resolve: (result: never) => void
     reject: (error: Error) => void
@@ -207,6 +211,19 @@ export class WorkspaceHost {
     })
   }
 
+  /** Stored local turns for reopening a session; local-only. */
+  localHistory(
+    sessionId: string, workspace?: string
+  ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> {
+    const child = this.child
+    if (!child || !this.childReady) return Promise.resolve([])
+    const requestId = randomUUID()
+    return new Promise((resolve, reject) => {
+      this.pendingHistory.set(requestId, { resolve, reject })
+      child.postMessage({ type: 'local-history', requestId, sessionId, workspace })
+    })
+  }
+
   localStatus(): Promise<LocalRuntimeStatus> {
     const child = this.child
     if (!child) throw new Error('Workspace Host is not running; sign in before querying the local runtime.')
@@ -236,6 +253,10 @@ export class WorkspaceHost {
     for (const [requestId, pending] of [...this.pendingWorktrees]) {
       this.pendingWorktrees.delete(requestId)
       pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingHistory]) {
+      this.pendingHistory.delete(requestId)
+      pending.resolve([])
     }
   }
 
@@ -357,6 +378,7 @@ export class WorkspaceHost {
         const local = message as {
           type?: unknown; requestId?: unknown; event?: LocalChatEvent
           status?: LocalRuntimeStatus; result?: unknown; error?: unknown
+          turns?: Array<{ role: 'user' | 'assistant'; content: string }>
           approvalId?: unknown; toolName?: unknown; input?: unknown
         }
         if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
@@ -395,6 +417,12 @@ export class WorkspaceHost {
             this.pendingWorktrees.delete(local.requestId)
             if (local.result !== undefined) pending.resolve(local.result as never)
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Worktree request failed.'))
+          }
+        } else if (local.type === 'local-history-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingHistory.get(local.requestId)
+          if (pending) {
+            this.pendingHistory.delete(local.requestId)
+            pending.resolve(Array.isArray(local.turns) ? local.turns : [])
           }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)

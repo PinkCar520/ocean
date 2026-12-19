@@ -38,8 +38,9 @@ import {
   type ConversationScene,
 } from '../lib/conversation-escalation';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
-import { LocalSessionPanel } from './chat/LocalSessionPanel';
+import { LocalSidePanes } from './chat/LocalSidePanes';
 import type { LocalSessionBridge } from '../lib/local-session';
+import { useLocalSession } from '../lib/useLocalSession';
 import {
   countBranchNotFound, parseSessionBindingInit, sessionPath,
   type SessionBinding,
@@ -231,13 +232,44 @@ export function ChatSession({
 
   // ── Hooks ──
   const {
-    messages, fullTree, sendMessage, status, error,
-    isLoading, isStopped, handleStop,
+    messages: cloudMessages, fullTree, sendMessage, status, error,
+    isLoading: cloudIsLoading, isStopped, handleStop: handleCloudStop,
     sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
     isSearchMode, isKnowledgeMode, autoEscalation, onStreamFinished, spaceId
   });
+
+  // Local environment (Desktop only): the local conversation is this
+  // conversation — same message flow, composer routes by environment.
+  // Local runs bind the conversation's workspace: the draft/explicit
+  // selection first, then the server binding's local root, then the
+  // host's first workspace (the panel-era default).
+  const boundWorkspaceId = bindingInit?.sessionId === sessionId
+    && bindingInit.binding && 'workspaceId' in bindingInit.binding
+    ? bindingInit.binding.workspaceId
+    : undefined;
+  const boundWorkspacePath = boundWorkspaceId
+    ? workspaceSnapshots.find(
+        (snapshot) => snapshot.workspaceId === boundWorkspaceId,
+      )?.roots.find((root) => root.role === 'primary')?.path
+    : undefined;
+  const localWorkspacePath = selectedWorkspacePath ?? boundWorkspacePath
+    ?? workspacePaths[0];
+  const local = useLocalSession({
+    bridge: localBridge,
+    sessionId,
+    spaceId,
+    permissionMode: permissionMode === 'auto' ? 'auto' : 'manual',
+    workspacePath: localWorkspacePath,
+    client: host.transport.api,
+  });
+  const messages = local.isLocal ? local.messages : cloudMessages;
+  const isLoading = cloudIsLoading || local.running;
+  const handleStop = useCallback(() => {
+    if (local.isLocal) local.cancel();
+    else handleCloudStop();
+  }, [handleCloudStop, local]);
 
   const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
     () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
@@ -265,10 +297,33 @@ export function ChatSession({
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments, addFiles, removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
-    sendMessage, createSession: createSessionForWorkspace, onSessionCreated: bindDraftMode, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
+    sendMessage, createSession: createSessionForWorkspace, onSessionCreated: (id: string) => { bindDraftMode(id); local.bindEnvironment(id); }, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api
   });
+
+  // Composer routing by session environment: local sessions run on the
+  // Desktop runtime, cloud sessions on the Gateway. A brand-new local
+  // conversation still creates its session record first (identity and
+  // sidebar entry), pins the environment to it, then auto-submits here.
+  const handleSubmit = useCallback(async (e?: any) => {
+    if (local.isLocal && sessionId) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (attachments.length > 0) {
+        globalToast(t('chat.local.attachments_unsupported'));
+        return;
+      }
+      const text = localInput;
+      if (!text.trim() || local.running) return;
+      setLocalInput('');
+      setSelectedSkill(null);
+      userScrolledUpRef.current = false;
+      await local.send(text);
+      return;
+    }
+    await onFormSubmit(e);
+  }, [attachments.length, local, localInput, onFormSubmit, sessionId,
+    setLocalInput, setSelectedSkill, t]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
@@ -318,9 +373,9 @@ export function ChatSession({
     if (sessionId && autoSubmitKey && handledAutoSubmitKeyRef.current !== autoSubmitKey) {
       handledAutoSubmitKeyRef.current = autoSubmitKey;
       navigation.clearState?.();
-      window.setTimeout(() => onFormSubmit(), 0);
+      window.setTimeout(() => void handleSubmit(), 0);
     }
-  }, [sessionId, navigation, onFormSubmit]);
+  }, [sessionId, navigation, handleSubmit]);
 
   useEffect(() => {
     if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
@@ -533,7 +588,7 @@ export function ChatSession({
                   key="empty-conversation"
                   t={t}
                   setLocalInput={setLocalInput}
-                  onFormSubmit={onFormSubmit}
+                  onFormSubmit={handleSubmit}
                   showSuggestions={false}
                 />
               ) : (
@@ -578,6 +633,27 @@ export function ChatSession({
                 ))}
               </div>
             )}
+
+            {local.isLocal && local.runState.approvals.map((ask) => (
+              <div key={ask.approvalId} className="w-full rounded-md border p-3 text-xs">
+                <div>{t('chat.local.approval')} <span className="font-mono">{ask.toolName}</span></div>
+                <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-muted-foreground">
+                  {JSON.stringify(ask.input, null, 2)?.slice(0, 2000)}
+                </pre>
+                <div className="mt-2 flex gap-2">
+                  <button type="button"
+                    onClick={() => local.answerApproval(ask.approvalId, ask.toolName, true)}
+                    className="rounded-md border px-2.5 py-1 hover:bg-muted">
+                    {t('chat.local.approve')}
+                  </button>
+                  <button type="button"
+                    onClick={() => local.answerApproval(ask.approvalId, ask.toolName, false)}
+                    className="rounded-md border px-2.5 py-1 hover:bg-muted">
+                    {t('chat.local.deny')}
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -642,7 +718,7 @@ export function ChatSession({
 
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
-        <EscalationBarView
+        {!local.isLocal && <EscalationBarView
           scene={latestEscalation(data)
             ? currentScene(latestEscalation(data), autoEscalation, pulledBackRunId)
             : autoEscalation ? (serverScene ?? 'chat') : 'chat'}
@@ -681,16 +757,33 @@ export function ChatSession({
               spaceId: spaceId ?? 'work', sessionId,
             }).catch(() => undefined);
           }}
-        />
+        />}
 
-        {localBridge && (
-          <LocalSessionPanel
-            bridge={localBridge}
-            workspacePaths={workspacePaths}
-            sessionId={sessionId}
-            spaceId={spaceId}
-            permissionMode={permissionMode === 'auto' ? 'auto' : 'manual'}
-            client={host.transport.api}
+        {localBridge && !sessionId && (
+          <div className="mx-auto flex w-full max-w-3xl items-center gap-1 px-4 pb-2"
+            role="group" aria-label={t('chat.local.environment.label')}>
+            {(['cloud', 'local'] as const).map((env) => (
+              <button key={env} type="button"
+                aria-pressed={local.draftEnvironment === env}
+                onClick={() => local.setDraftEnvironment(env)}
+                className={local.draftEnvironment === env
+                  ? 'rounded-md border bg-muted px-2.5 py-1 text-xs'
+                  : 'rounded-md border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted'}>
+                {t(`chat.local.environment.${env}`)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {local.isLocal && sessionId && (
+          <LocalSidePanes
+            state={local.runState}
+            workspacePath={localWorkspacePath}
+            worktree={local.worktree}
+            onWorktreeChange={local.setWorktree}
+            worktrees={local.worktrees}
+            worktreeError={local.worktreeError}
+            onRemoveWorktree={(name) => void local.removeWorktree(name)}
             t={t}
           />
         )}
@@ -712,7 +805,7 @@ export function ChatSession({
           setIsSearchMode={setIsSearchMode}
           isKnowledgeMode={isKnowledgeMode}
           setIsKnowledgeMode={setIsKnowledgeMode}
-          onFormSubmit={onFormSubmit}
+          onFormSubmit={handleSubmit}
           handleStop={handleStop}
           isLoading={isLoading}
           models={models}
@@ -831,7 +924,8 @@ export function ChatSession({
               workspaceHostHealth={workspaceHost?.hostId && selectedWorkspaceSnapshot &&
                 selectedWorkspaceSnapshot.hostId !== workspaceHost.hostId ? 'other-host' : workspaceHost?.health}
               onAction={(action) => {
-                onFormSubmit({ content: action, role: 'user' });
+                if (local.isLocal) void local.send(action);
+                else onFormSubmit({ content: action, role: 'user' });
               }}
             />
           </div>
