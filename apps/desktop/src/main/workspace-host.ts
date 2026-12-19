@@ -177,7 +177,8 @@ export class WorkspaceHost {
     if (!this.child || !this.childReady) return false
     this.child.postMessage({
       type: 'local-approval-response', requestId, approvalId, approved,
-      feedback: options?.feedback, mode: options?.mode
+      ...(options?.feedback ? { feedback: options.feedback } : {}),
+      ...(options?.mode ? { mode: options.mode } : {})
     })
     return true
   }
@@ -403,8 +404,9 @@ export class WorkspaceHost {
               approvalId: local.approvalId,
               toolName: local.toolName,
               input: local.input,
-              expiresAt: typeof local.expiresAt === 'number' ? local.expiresAt : undefined,
-              planReview: local.planReview
+              ...(typeof local.expiresAt === 'number'
+                ? { expiresAt: local.expiresAt } : {}),
+              ...(local.planReview ? { planReview: local.planReview } : {})
             })
           } else {
             // Nobody is listening for this run; deny instead of hanging.
