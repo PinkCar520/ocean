@@ -4,6 +4,7 @@
 import { z } from 'zod/v4'
 import { relative, resolve } from 'node:path'
 import type { ToolContext, ToolResult } from '../../host.js'
+import { createUIKit } from '@ocean/contracts'
 import { glob } from '../../utils/glob.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { DESCRIPTION, GLOB_TOOL_NAME } from './prompt.js'
@@ -114,14 +115,14 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
         return {
           data: { files: data.filenames, count: data.numFiles, durationMs: data.durationMs,
             ...(data.truncated && { truncated: true, message: 'More files matched; narrow the glob pattern or search path.' }) },
-          ui: { uiType: 'code_block', props: { command: 'glob ' + JSON.stringify(input.pattern), output,
-            status: data.numFiles ? 'success' : 'warning', language: 'text' } },
+          ui: createUIKit({ version: 2, uiType: 'code_block', props: { command: 'glob ' + JSON.stringify(input.pattern), output,
+            status: data.numFiles ? 'success' : 'warning', language: 'text' } }),
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         return { data: null, error: message,
-          ui: { uiType: 'code_block', props: { command: 'glob ' + JSON.stringify(input.pattern),
-            output: message, status: 'error', language: 'text' } } }
+          ui: createUIKit({ version: 2, uiType: 'code_block', props: { command: 'glob ' + JSON.stringify(input.pattern),
+            output: message, status: 'error', language: 'text' } }) }
       }
     },
   }

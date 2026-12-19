@@ -31,6 +31,10 @@ import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
+import { McpAppHost } from './McpAppHost';
+import { parseMcpAppDescriptor } from '../lib/mcp-app-host';
+import { callMcpAppTool } from '../lib/mcp-app-api';
+import { cardActionToEvent, dispatchUiAction } from '../lib/ui-action';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { LocalSidePanes } from './chat/LocalSidePanes';
@@ -281,13 +285,21 @@ export function ChatSession({
     return list;
   }, [data]);
 
+  // Overwrite-style generative-UI context (ui/update-model-context):
+  // latest value wins, attached to the next outgoing message.
+  const pendingUiContextRef = useRef<string | null>(null);
+  const consumePendingUiContext = useCallback(() => {
+    const value = pendingUiContextRef.current;
+    pendingUiContextRef.current = null;
+    return value;
+  }, []);
   const {
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments, addFiles, removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
     sendMessage, createSession: createSessionForWorkspace, onSessionCreated: (id: string) => { bindDraftMode(id); local.bindEnvironment(id); }, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
-    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api
+    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext
   });
 
   // Composer routing by session environment: local sessions run on the
@@ -306,12 +318,13 @@ export function ChatSession({
       setLocalInput('');
       setSelectedSkill(null);
       userScrolledUpRef.current = false;
-      await local.send(text);
+      const pendingContext = consumePendingUiContext();
+      await local.send(pendingContext ? `${text}\n\n${pendingContext}` : text);
       return;
     }
     await onFormSubmit(e);
   }, [attachments.length, local, localInput, onFormSubmit, sessionId,
-    setLocalInput, setSelectedSkill, t]);
+    setLocalInput, setSelectedSkill, t, consumePendingUiContext]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
@@ -336,6 +349,9 @@ export function ChatSession({
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
     uiKit?: any;
+    mcpApp?: unknown;
+    toolInput?: unknown;
+    toolResult?: unknown;
     artifact?: {
       type: 'code' | 'web';
       title: string;
@@ -872,7 +888,7 @@ export function ChatSession({
                   {activeCapsule.artifact ? '代码组件' : '交互胶囊'}
                 </span>
                 <span className="text-[10px] text-muted-foreground bg-border px-1.5 py-0.5 rounded-full">
-                  {activeCapsule.artifact ? activeCapsule.artifact.language : activeCapsule.uiKit?.uiType}
+                  {activeCapsule.artifact ? activeCapsule.artifact.language : activeCapsule.mcpApp ? 'mcp_app' : activeCapsule.uiKit?.uiType}
                 </span>
               </div>
               <button
@@ -897,16 +913,56 @@ export function ChatSession({
                     />
                   </div>
                 </div>
+              ) : activeCapsule.mcpApp ? (
+                <div className="p-4">
+                  {(() => {
+                    const descriptor = parseMcpAppDescriptor(activeCapsule.mcpApp);
+                    if (!descriptor) return <p className="text-sm text-muted-foreground">第三方应用描述无效，已拒绝渲染。</p>;
+                    return (
+                      <McpAppHost
+                        {...descriptor}
+                        approvedToolInput={activeCapsule.toolInput ?? null}
+                        toolResult={activeCapsule.toolResult}
+                        onToolCall={(serverId, toolName, args) =>
+                          dispatchUiAction(
+                            { channel: 'tool_call', actionId: toolName, serverId, toolName, arguments: args },
+                            {
+                              onToolCall: (event) => callMcpAppTool(event.serverId, event.toolName, event.arguments),
+                              onContextUpdate: () => undefined,
+                              onMessage: () => undefined,
+                            },
+                          )}
+                        onMessage={(content) => {
+                          const text = typeof content === 'string' ? content : JSON.stringify(content);
+                          if (local.isLocal) void local.send(text);
+                          else sendMessage({ content: text, role: 'user' });
+                        }}
+                        onContextUpdate={(content) => {
+                          pendingUiContextRef.current =
+                            `[第三方应用上下文更新]\n${typeof content === 'string' ? content : JSON.stringify(content)}`;
+                        }}
+                      />
+                    );
+                  })()}
+                </div>
               ) : (
                 <div className="p-4">
                   <UIRenderer
                     uiKit={activeCapsule.uiKit}
                     onAction={(actionId, payload) => {
-                      if (actionId === 'view_logs') {
-                        console.log('[Capsule] View pipeline logs:', (payload as any).pipelineId);
-                      } else if (actionId === 'retry_pipeline') {
-                        sendMessage({ content: `Retry pipeline ${(payload as any).pipelineId}`, role: 'user' });
-                      }
+                      const event = cardActionToEvent(activeCapsule.uiKit?.uiType, actionId, payload);
+                      if (!event) return;
+                      void dispatchUiAction(event, {
+                        onToolCall: (e) => callMcpAppTool(e.serverId, e.toolName, e.arguments),
+                        onContextUpdate: (e) => {
+                          pendingUiContextRef.current =
+                            `[界面上下文更新]\n${typeof e.content === 'string' ? e.content : JSON.stringify(e.content)}`;
+                        },
+                        onMessage: (e) => {
+                          if (local.isLocal) void local.send(e.content);
+                          else sendMessage({ content: e.content, role: 'user' });
+                        },
+                      });
                     }}
                   />
                 </div>

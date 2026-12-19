@@ -1,4 +1,4 @@
-import { Terminal, CheckCircle2, XCircle, Copy, Check } from 'lucide-react';
+import { Terminal, CheckCircle2, XCircle, AlertTriangle, Copy, Check } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
@@ -38,6 +38,8 @@ export function CodeBlock({ command, output, status, language = 'bash' }: CodeBl
         <div className="flex items-center gap-2">
           {status === 'success' ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-status-success" />
+          ) : status === 'warning' ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-status-warning" />
           ) : (
             <XCircle className="w-3.5 h-3.5 text-status-danger" />
           )}

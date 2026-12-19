@@ -33,6 +33,9 @@ interface UseChatInputProps {
   setIsLocalThinking: (val: boolean) => void;
   userScrolledUpRef: React.MutableRefObject<boolean>;
   isLoading: boolean;
+  /** Overwrite-style generative-UI context (ui/update-model-context),
+   * consumed once and attached to the next outgoing message. */
+  consumePendingUiContext?: () => string | null;
 }
 
 export function useChatInput({
@@ -49,7 +52,7 @@ export function useChatInput({
   sessionIdRef,
   setIsLocalThinking,
   userScrolledUpRef,
-  isLoading, client = api
+  isLoading, client = api, consumePendingUiContext
 }: UseChatInputProps) {
   const [localInput, setLocalInput] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<{ name: string; provider: string; desc?: string; icon?: any } | null>(null);
@@ -224,6 +227,10 @@ export function useChatInput({
       }
       if (val.trim()) {
         parts.push({ type: 'text', text: val.trim() });
+      }
+      const pendingUiContext = consumePendingUiContext?.();
+      if (pendingUiContext) {
+        parts.push({ type: 'text', text: pendingUiContext });
       }
       
       const userMessage = { 

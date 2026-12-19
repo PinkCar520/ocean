@@ -5,6 +5,7 @@ import { beginGitObservation } from './gitOperationTracking.js';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../host.js';
+import { createUIKit } from '@ocean/contracts';
 import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { shellQuote, wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
@@ -162,7 +163,8 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
         return {
           data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0, ...(gitOperation ? { gitOperation } : {}) },
           audit,
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'code_block',
             props: {
               command: input.command,
@@ -170,7 +172,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
               status: result.stderr ? 'warning' : 'success',
               language: 'powershell',
             },
-          },
+          }),
         };
       } catch (error) {
         const failure = error as Error & { stdout?: string; stderr?: string; code?: number | string };
@@ -181,7 +183,8 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
           data: { stdout, stderr, exitCode: typeof failure.code === 'number' ? failure.code : null },
           error: failure.message,
           audit,
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'code_block',
             props: {
               command: input.command,
@@ -189,7 +192,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
               status: 'error',
               language: 'powershell',
             },
-          },
+          }),
         };
       }
     },

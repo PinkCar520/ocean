@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import * as path from 'node:path';
 import { checkReadableInternalPath, type InternalPathResource } from '@ocean/core';
+import { createUIKit } from '@ocean/contracts';
 import { internalDigest, privateDirectory, privateFile, storageRoot } from './internalStorage.js';
 import { projectToolResultValue, normalizeMessagesForAPI } from '../../llm/messageNormalization.js';
 import type { ModelMessage } from 'ai';
@@ -113,7 +114,7 @@ export async function maybePersistLargeToolResult(
     const persistedOutput: PersistedOutput = { filepath, digest: hash, originalSize, isJson: true };
     const message = buildLargeToolResultMessage(persistedOutput, modelContent);
     return { data: { message }, persistedOutput,
-      ui: { uiType: 'code_block', props: { output: message, status: 'success', language: 'text' } } };
+      ui: createUIKit({ version: 2, uiType: 'code_block', props: { output: message, status: 'success', language: 'text' } }) };
   } catch {
     // Reference fallback: persistence failure must not replay or lose a
     // completed side effect. The existing Core output bound still applies.

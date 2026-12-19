@@ -21,3 +21,6 @@ Architecture decisions: `docs/architecture/adr/` (ADR-010 Agent-first, ADR-011 M
 On handoff or context reset, identify the exact branch, commit and PR. Read the ledger, actual diffs, failing check logs, and remaining gaps. Continue the next authorized, active acceptance condition; do not repeat already evidenced work or replace implementation with a report. Do not commit generated analysis artifacts. No direct changes to main (branch protection enforces this).
 
 Product-specific AGENTS.md files may add local requirements. They cannot waive independent acceptance or the repository's quality checks.
+
+## Prompt prefix cache discipline
+Dynamic content (current time, memory recall, git status, session state) must never be injected at the head of the system prompt. Keep the system-prompt prefix byte-stable across turns so provider prefix caching hits; place dynamic content after the stable prefix (or in later messages) instead.

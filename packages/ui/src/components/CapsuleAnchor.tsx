@@ -2,19 +2,17 @@ import React from 'react';
 import { cn } from '../lib/utils';
 import type { UIComponentType } from '../types/ui-protocol';
 import {
-  GitBranch, ListTodo, ShieldCheck, CalendarDays, GitCompare, Printer, BarChart3, Code, Pill
+  ListTodo, GitCompare, Code, FileText, MessageCircleQuestion, Pill
 } from 'lucide-react';
 
 // Capsule 标签映射：uiType → 显示文案 + Lucide 图标组件
 const CAPSULE_META: Record<string, { label: string; icon: React.ElementType }> = {
-  pipeline_card:   { label: '流水线状态', icon: GitBranch },
-  task_plan:       { label: '任务计划',   icon: ListTodo },
-  approval_card:   { label: '审批请求',   icon: ShieldCheck },
-  leave_request_form: { label: '请假申请', icon: CalendarDays },
-  diff_viewer:     { label: '代码差异',   icon: GitCompare },
-  print_console:   { label: '打印控制台', icon: Printer },
-  stats_card:      { label: '统计数据',   icon: BarChart3 },
-  code_block:      { label: '代码片段',   icon: Code },
+  task_plan:    { label: '任务计划', icon: ListTodo },
+  diff_viewer:  { label: '代码差异', icon: GitCompare },
+  code_block:   { label: '代码片段', icon: Code },
+  file_preview: { label: '文件预览', icon: FileText },
+  inquiry_card: { label: '需要确认', icon: MessageCircleQuestion },
+  mcp_app:      { label: '第三方应用', icon: Pill },
 };
 
 interface CapsuleAnchorProps {

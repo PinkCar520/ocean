@@ -87,6 +87,48 @@ export interface MCPElicitationResponse {
 }
 
 // ──────────────────────────────────────────────
+// MCP Apps (SEP-1865) 类型
+// ──────────────────────────────────────────────
+
+/** MCP App 视图资源的 mimeType */
+export const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app';
+
+/** `_meta.ui.csp` 声明；省略的类别表示无外连 */
+export interface MCPAppCsp {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+  baseUriDomains?: string[];
+}
+
+/** `_meta.ui.permissions` 声明；键存在即申请该权限 */
+export interface MCPAppPermissions {
+  camera?: Record<string, unknown>;
+  microphone?: Record<string, unknown>;
+  geolocation?: Record<string, unknown>;
+  clipboardWrite?: Record<string, unknown>;
+}
+
+/** `_meta.ui.visibility`：工具对模型 / App 的可见性；未声明默认两者皆可 */
+export type MCPAppVisibility = 'model' | 'app';
+
+/** 工具定义上的 `_meta.ui`（解析校验后） */
+export interface MCPAppUiMeta {
+  resourceUri?: string;
+  visibility?: MCPAppVisibility[];
+  csp?: MCPAppCsp;
+  permissions?: MCPAppPermissions;
+}
+
+/** 随工具结果下发给 UI 的 App 描述（result.mcpApp） */
+export interface MCPAppDescriptor {
+  serverId: string;
+  resourceUri: string;
+  csp?: MCPAppCsp;
+  permissions?: MCPAppPermissions;
+}
+
+// ──────────────────────────────────────────────
 // MCP Server 配置类型
 // ──────────────────────────────────────────────
 

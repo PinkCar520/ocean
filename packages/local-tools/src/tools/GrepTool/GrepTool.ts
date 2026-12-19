@@ -6,6 +6,7 @@ import { z } from 'zod/v4'
 import * as fs from 'node:fs/promises'
 import * as nodePath from 'node:path'
 import type { ToolContext, ToolResult } from '../../host.js'
+import { createUIKit } from '@ocean/contracts'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { semanticBoolean } from '../../utils/semanticBoolean.js'
 import { semanticNumber } from '../../utils/semanticNumber.js'
@@ -432,14 +433,14 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
         return {
           data: { matches, count: matches.length, mode: data.mode,
             ...(data.appliedLimit !== undefined && { truncated: true, nextOffset: (parsed.offset ?? 0) + matches.length }) },
-          ui: { uiType: 'code_block', props: { command: 'grep ' + JSON.stringify(parsed.pattern),
-            output, status: matches.length ? 'success' : 'warning', language: 'text' } },
+          ui: createUIKit({ version: 2, uiType: 'code_block', props: { command: 'grep ' + JSON.stringify(parsed.pattern),
+            output, status: matches.length ? 'success' : 'warning', language: 'text' } }),
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        return { data: null, error: message, ui: { uiType: 'code_block', props: {
+        return { data: null, error: message, ui: createUIKit({ version: 2, uiType: 'code_block', props: {
           command: 'grep ' + JSON.stringify(input.pattern), output: message, status: 'error', language: 'text',
-        } } }
+        } }) }
       }
     },
   }

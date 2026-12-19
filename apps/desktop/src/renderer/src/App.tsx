@@ -18,7 +18,6 @@ import { ChatSession, useIdentityChatHost, resolveDesktopApiInput, redirectUnaut
 import { useTranslation } from 'react-i18next';
 import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
-import { UIGallery } from '@ocean/ui/components/UIGallery';
 import { SkillLibrary } from '@ocean/ui/components/SkillLibrary';
 import { KnowledgeBase } from '@ocean/ui/components/KnowledgeBase';
 import { Projects } from '@ocean/ui/components/Projects';
@@ -680,9 +679,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             ) : (
               <Projects onOpenProject={(project) => openProject(project.id)} />
             )
-          ) : (
-            <UIGallery />
-          )}
+          ) : null}
         </div>
 
       </main>

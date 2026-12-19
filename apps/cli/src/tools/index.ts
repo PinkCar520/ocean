@@ -1,5 +1,6 @@
 import '../observability/registerLocalToolDiagnostics.js';
 import { executeTool } from '@ocean/local-tools/tools/base.js';
+import { createUIKit } from '@ocean/contracts';
 import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from '@ocean/local-tools/tools/bash-approval.js';
 import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, referenceFiniteReadOperands, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
@@ -938,7 +939,7 @@ export async function toAgentToolSet(
                 canRead:target=>permissionPolicy.evaluateDecision('file_read',{path:target}).action==='allow' &&
                   !permissionPolicy.internalPathRestriction(target,false),
               });
-              return {data,ui:{uiType:'code_block',props:{command:input.command,output:data.stdout.trim(),status:'success',language:'bash'}}};
+              return {data,ui:createUIKit({version:2,uiType:'code_block',props:{command:input.command,output:data.stdout.trim(),status:'success',language:'bash'}})};
             }},input,{...execution,signal:options?.abortSignal});
           }
           return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, referenceDiscovery: name === 'glob' && options?.referenceDiscovery === true, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });

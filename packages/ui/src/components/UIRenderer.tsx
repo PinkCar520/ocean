@@ -1,26 +1,13 @@
-import type { UIKit, UIComponentType, UITaskPlanProps } from '../types/ui-protocol';
-import { PipelineCard } from '../components/PipelineCard';
+import type { UIKit, UIComponentType } from '../types/ui-protocol';
 import { TaskPlan } from '../components/TaskPlan';
-import { StatsCard } from '../components/StatsCard';
 import { CodeBlock } from '../components/CodeBlock';
-import { LeaveRequestForm } from '../components/LeaveRequestForm';
 import { DiffViewer } from '../components/DiffViewer';
-import { PrintConsole } from '../components/PrintConsole';
 import { registerUIRenderer, renderUIKit as renderFromRegistry } from '../lib/uiRegistry';
+import { AlertTriangle, FileText } from 'lucide-react';
 
 // ──────────────────────────────────────────────
-// 各类型的具体渲染器
+// 各类型的具体渲染器（仅活卡；系统组件不进生成式协议）
 // ──────────────────────────────────────────────
-
-function PipelineCardRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'pipeline_card' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  return (
-    <PipelineCard
-      {...uiKit.props}
-      onViewLogs={(id) => onAction?.('view_logs', { pipelineId: id })}
-      onRetry={(id) => onAction?.('retry_pipeline', { pipelineId: id })}
-    />
-  );
-}
 
 function TaskPlanRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'task_plan' }; onAction?: (actionId: string, payload: unknown) => void }) {
   return (
@@ -32,40 +19,43 @@ function TaskPlanRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'task_
   );
 }
 
-function StatsCardRenderer({ uiKit }: { uiKit: UIKit & { uiType: 'stats_card' } }) {
-  return <StatsCard {...uiKit.props} />;
-}
-
 function CodeBlockRenderer({ uiKit }: { uiKit: UIKit & { uiType: 'code_block' } }) {
   return <CodeBlock {...uiKit.props} />;
 }
 
-function LeaveRequestFormRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'leave_request_form' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  return (
-    <LeaveRequestForm
-      {...uiKit.props}
-      onSubmit={(data) => onAction?.('submit_leave_request', data)}
-      onQuickAction={(action) => onAction?.('leave_quick_action', { action })}
-    />
-  );
+function DiffViewerRenderer({ uiKit }: { uiKit: UIKit & { uiType: 'diff_viewer' } }) {
+  const { structuredDiff: _structuredDiff, ...props } = uiKit.props;
+  return <DiffViewer {...props} />;
 }
 
-function DiffViewerRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'diff_viewer' }; onAction?: (actionId: string, payload: unknown) => void }) {
+function FilePreviewRenderer({ uiKit }: { uiKit: UIKit & { uiType: 'file_preview' } }) {
+  const { path, content, status, action, error } = uiKit.props;
   return (
-    <DiffViewer
-      {...uiKit.props}
-      onApply={() => onAction?.('apply_diff', { fileName: uiKit.props.fileName })}
-    />
-  );
-}
-
-function PrintConsoleRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'print_console' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  return (
-    <PrintConsole
-      {...uiKit.props}
-      onConfirmPrint={() => onAction?.('confirm_print', {})}
-      onQuickAction={(action) => onAction?.('print_quick_action', { action })}
-    />
+    <div className="my-3 bg-card border border-border rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2.5 bg-muted border-b border-border">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+          <span className="text-[11px] font-mono text-muted-foreground font-bold truncate">
+            {path}
+          </span>
+        </div>
+        {action && (
+          <span className="text-[9px] uppercase font-bold text-muted-foreground shrink-0">
+            {action}
+          </span>
+        )}
+      </div>
+      {status === 'error' ? (
+        <div className="flex items-center gap-2 p-4 text-[12px] text-status-danger">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="font-mono whitespace-pre-wrap">{error ?? 'Failed to load file'}</span>
+        </div>
+      ) : (
+        <pre className="p-4 text-[12px] font-mono text-foreground bg-muted/50 overflow-x-auto max-h-64 whitespace-pre-wrap">
+          {content}
+        </pre>
+      )}
+    </div>
   );
 }
 
@@ -91,17 +81,12 @@ if (!(globalThis as Record<string, unknown>)[REGISTRATION_KEY]) {
   (globalThis as Record<string, unknown>)[REGISTRATION_KEY] = true;
 
   const renderers: Record<UIComponentType, React.ComponentType<any>> = {
-    pipeline_card: PipelineCardRenderer,
     task_plan: TaskPlanRenderer,
-    // Approval is a system component: generative UI can never render
-    // an approval card, whatever produced the uiKit.
-    approval_card: () => null,
     code_block: CodeBlockRenderer,
-    stats_card: StatsCardRenderer,
-    text: () => null,
-    leave_request_form: LeaveRequestFormRenderer,
     diff_viewer: DiffViewerRenderer,
-    print_console: PrintConsoleRenderer,
+    file_preview: FilePreviewRenderer,
+    // inquiry_card renders through its own host path (above the chat
+    // input), never inline from the generative registry.
     inquiry_card: () => null,
   };
 
