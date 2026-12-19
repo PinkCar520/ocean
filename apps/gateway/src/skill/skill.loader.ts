@@ -158,30 +158,18 @@ export class SkillLoader {
       dirs.push(path.resolve(gatewayRoot, 'agents/skills'));
     }
 
-    // 1. Built-in skills from the @ocean/skills package
-    // We try to resolve the package directory. If it fails, we fall back to a relative path
-    // that is standard for our new monorepo layout.
-    try {
-      // Use require.resolve to find the package entry, then get the directory
-      const skillsPkgPath = require.resolve('@ocean/skills/package.json');
-      const skillsDir = path.dirname(skillsPkgPath);
-      dirs.push(skillsDir);
-      this.logger.log(`Scanning built-in skills from package: ${skillsDir}`);
-    } catch (e) {
-      // Monorepo specific: search upwards from process.cwd() for agents/skills
-      let current = process.cwd();
-      for (let i = 0; i < 4; i++) {
-        // Max 4 levels up
-        const potential = path.resolve(current, 'agents/skills');
-        if (fs.existsSync(potential)) {
-          dirs.push(potential);
-          this.logger.debug(
-            `Found built-in skills in monorepo layout: ${potential}`,
-          );
-          break;
-        }
-        current = path.dirname(current);
+    // Find repository-provided skills when running outside the configured gateway root.
+    let current = process.cwd();
+    for (let i = 0; i < 4; i++) {
+      const potential = path.resolve(current, 'agents/skills');
+      if (fs.existsSync(potential)) {
+        dirs.push(potential);
+        this.logger.debug(
+          `Found skills in monorepo layout: ${potential}`,
+        );
+        break;
       }
+      current = path.dirname(current);
     }
 
     // 2. Enterprise-level skill injection via Environment Variable

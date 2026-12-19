@@ -696,7 +696,7 @@ model CapsuleSnapshot {
 // 技能注册表（兼容 Claude Code / OpenClaw Hub SKILL.md 标准）
 model Skill {
   id            String                       @id @default(uuid())
-  slug          String                       @unique // URL 友好标识，如 "fix-bug"
+  slug          String                       @unique // URL 友好标识，如 "review-code"
   name          String // 显示名称
   description   String?                      @db.Text
   category      String? // 'pm' | 'cicd' | 'vc' | 'communication' | 'data_science'

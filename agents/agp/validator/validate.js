@@ -5,7 +5,7 @@
  *
  * Usage:
  *   node agp/validator/validate.js <path-to-SKILL.md>
- *   node agp/validator/validate.js apps/gateway/skills/fix-bug/SKILL.md
+ *   node agp/validator/validate.js /path/to/SKILL.md
  *
  * @author pinkcar
  */
@@ -150,8 +150,8 @@ function main() {
     console.log(c.bold('\nAGP Manifest Validator v1.0'));
     console.log('Usage: node agp/validator/validate.js <path-to-SKILL.md>\n');
     console.log('Examples:');
-    console.log('  node agp/validator/validate.js apps/gateway/skills/fix-bug/SKILL.md');
-    console.log('  node agp/validator/validate.js agp/examples/fix-bug.agp.md\n');
+    console.log('  node agp/validator/validate.js /path/to/SKILL.md');
+    console.log('  node agp/validator/validate.js /path/to/example.agp.md\n');
     process.exit(0);
   }
 
