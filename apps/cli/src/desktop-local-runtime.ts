@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { LanguageModel, ModelMessage } from 'ai';
@@ -17,6 +18,7 @@ import { createCliClassifier } from './llm/auto-classifier.js';
 import { runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { preferencePath } from './llm/modelSelection.js';
 import { getAutoUserId } from './utils/auth.js';
+import { SessionStore } from './utils/session-store.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import {
   createDesktopLocalTools,
@@ -180,6 +182,13 @@ export interface DesktopLocalRuntimeDeps {
   router?: DesktopModelRouter;
   classify?: ClassifyFn;
   runEphemeral?: typeof runOceanCoreEphemeral;
+  /**
+   * Local-only history store (CLI SessionStore format under ~/.ocean).
+   * Defaults to the shared store in production; absent when a test
+   * injects runEphemeral without a store, so tests never touch home.
+   * History never leaves the device: no Gateway sync is implied.
+   */
+  sessionStore?: SessionStore;
   now?: () => Date;
 }
 
@@ -233,6 +242,55 @@ const denyAllAuthorization: ToolAuthorization = {
   evaluate: async () => 'deny',
 };
 
+/** Project stored messages to plain user/assistant text turns. Returns
+ * undefined when the stored transcript is richer (tool calls etc., e.g.
+ * a CLI-owned session): Desktop must never clobber that transcript. */
+function textTurns(messages: readonly ModelMessage[]): DesktopLocalChatMessage[] | undefined {
+  const turns: DesktopLocalChatMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== 'user' && message.role !== 'assistant') return undefined;
+    if (typeof message.content !== 'string') return undefined;
+    turns.push({ role: message.role, content: message.content });
+  }
+  return turns;
+}
+
+/**
+ * Local-only history persistence (parity batch A): reuse the CLI
+ * SessionStore so a Desktop local session survives panel close and app
+ * restart, in the same ~/.ocean/sessions format. Nothing is uploaded;
+ * Gateway sync stays an explicit, separate opt-in. Best-effort: a
+ * storage failure never fails the run.
+ */
+async function loadLocalHistory(
+  store: SessionStore | undefined, sessionId: string, workspace: string,
+): Promise<DesktopLocalChatMessage[] | undefined> {
+  if (!store) return undefined;
+  try {
+    const session = await store.loadPersisted(sessionId, workspace);
+    return textTurns(session.messages);
+  } catch {
+    return undefined;
+  }
+}
+
+async function saveLocalHistory(
+  store: SessionStore | undefined, sessionId: string, workspace: string,
+  turns: readonly DesktopLocalChatMessage[],
+): Promise<void> {
+  if (!store || turns.length === 0) return;
+  try {
+    try {
+      const existing = await store.loadPersisted(sessionId, workspace);
+      if (textTurns(existing.messages) === undefined) return;
+    } catch {
+      store.createDraft(workspace, 'New session', sessionId);
+    }
+    await store.save(sessionId, workspace,
+      turns.map(turn => ({ role: turn.role, content: turn.content })));
+  } catch { /* best-effort local persistence */ }
+}
+
 export async function createDesktopLocalRuntime(
   deps: DesktopLocalRuntimeDeps = {},
 ): Promise<DesktopLocalRuntime> {
@@ -258,6 +316,9 @@ export async function createDesktopLocalRuntime(
     };
   const classify = trackClassify(deps.classify ?? createCliClassifier(router));
   const runEphemeral = deps.runEphemeral ?? runOceanCoreEphemeral;
+  const sessionStore = deps.sessionStore
+    ?? (deps.runEphemeral ? undefined
+      : new SessionStore(path.join(deps.home ?? homedir(), '.ocean', 'sessions')));
   const defaultWorkspace = deps.workspace ?? process.cwd();
 
   const classifierStatus = (): DesktopLocalClassifierStatus => ({
@@ -316,6 +377,7 @@ export async function createDesktopLocalRuntime(
         let sandbox = statusSandbox();
         let permissionMode: PermissionMode | undefined;
         let worktree: DesktopWorktreeInfo | undefined;
+        let sessionWorkspace = defaultWorkspace;
 
         if (input.workspace !== undefined) {
           if (!path.isAbsolute(input.workspace)) {
@@ -326,6 +388,7 @@ export async function createDesktopLocalRuntime(
             throw new Error('Local workspace path does not exist or is not a directory.');
           }
           workspace = input.workspace;
+          sessionWorkspace = input.workspace;
           if (input.worktree) {
             worktree = await ensureDesktopWorktree({
               workspace, sessionId, env: deps.env,
@@ -386,11 +449,16 @@ export async function createDesktopLocalRuntime(
           ...(worktree ? { worktree } : {}),
         });
         const toolPaths = new Map<string, string>();
-        const history: ModelMessage[] = (input.history ?? []).map(message => ({
+        const storedTurns = await loadLocalHistory(sessionStore, sessionId, sessionWorkspace);
+        const priorTurns: DesktopLocalChatMessage[] = storedTurns?.length
+          ? storedTurns : [...(input.history ?? [])];
+        const history: ModelMessage[] = priorTurns.map(message => ({
           role: message.role,
           content: message.content,
         }));
-        const result = await runEphemeral({
+        let result;
+        try {
+          result = await runEphemeral({
           sessionId,
           prompt: input.prompt,
           history,
@@ -436,7 +504,16 @@ export async function createDesktopLocalRuntime(
             });
           },
           signal,
-        });
+          });
+        } catch (error) {
+          await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
+            [...priorTurns, { role: 'user', content: input.prompt }]);
+          throw error;
+        }
+        await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
+          [...priorTurns,
+            { role: 'user', content: input.prompt },
+            { role: 'assistant', content: result.text }]);
         emit({ type: 'completed', text: result.text, model, priceTier: tier });
         return { text: result.text, model, priceTier: tier };
       } catch (error) {

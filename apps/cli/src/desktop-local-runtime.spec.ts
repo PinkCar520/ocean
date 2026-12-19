@@ -10,6 +10,7 @@ import {
   type DesktopLocalRuntime,
   type DesktopModelRouter,
 } from './desktop-local-runtime.js';
+import { SessionStore } from './utils/session-store.js';
 
 const { createCliClassifier } = vi.hoisted(() => ({
   createCliClassifier: vi.fn(() => vi.fn(async () => 'allow')),
@@ -696,5 +697,47 @@ describe('desktop local host approval and branch protocol', () => {
         error: 'Invalid local branch request.',
       },
     ]);
+  });
+
+  test('history persists locally and is restored by a fresh runtime', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-history-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const store = () => new SessionStore(join(home, '.ocean', 'sessions'));
+      const first = await createDesktopLocalRuntime({
+        env: {}, router: fakeRouter(), classify: vi.fn(async () => 'allow'),
+        runEphemeral: fakeEphemeral('first answer') as never,
+        sessionStore: store(), workspace, now: () => OFF_PEAK,
+      });
+      await first.runChat(
+        { prompt: 'first question', sessionId: 'panel-1', workspace },
+        () => undefined,
+      );
+      const saved = await store().loadPersisted('panel-1', workspace);
+      expect(saved.messages).toEqual([
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'first answer' },
+      ]);
+
+      const runEphemeral = fakeEphemeral('second answer');
+      const second = await createDesktopLocalRuntime({
+        env: {}, router: fakeRouter(), classify: vi.fn(async () => 'allow'),
+        runEphemeral: runEphemeral as never,
+        sessionStore: store(), workspace, now: () => OFF_PEAK,
+      });
+      await second.runChat(
+        { prompt: 'second question', sessionId: 'panel-1', workspace },
+        () => undefined,
+      );
+      const options = runEphemeral.mock.calls[0][0] as Record<string, never>;
+      expect(options.history).toEqual([
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'first answer' },
+      ]);
+      expect((await store().loadPersisted('panel-1', workspace)).messages).toHaveLength(4);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
   });
 });

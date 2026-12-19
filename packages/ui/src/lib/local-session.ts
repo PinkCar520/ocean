@@ -3,9 +3,9 @@ import type { DiffCardData } from './diff-card';
 /**
  * Desktop local session wiring (unified entry phase two): types and pure
  * logic for running a conversation on the local Core runtime through the
- * Desktop bridge, plus the metadata-only audit batch reported back to
- * the Gateway when a run ends. Message text and tool input never enter
- * the audit batch.
+ * Desktop bridge, plus the metadata-only audit events reported back to
+ * the Gateway incrementally as they happen. Message text and tool input
+ * never enter the audit batch.
  */
 
 export interface LocalSandboxStatus {
@@ -242,37 +242,157 @@ export interface LocalAuditEvent {
   [key: string]: unknown;
 }
 
-/** Host events to the Gateway audit batch. Whitelist by construction:
- * prompt, reply text, tool input and file paths never leave Desktop. */
+/** One host event to its audit form, or undefined when not auditable.
+ * Whitelist by construction: prompt, reply text, tool input and file
+ * paths never leave Desktop. */
+export function localAuditEvent(event: LocalChatEvent): LocalAuditEvent | undefined {
+  if (event.type === 'started') {
+    return { kind: 'run-started', model: event.model.id,
+      priceTier: event.priceTier, permissionMode: event.permissionMode,
+      sandboxAvailable: event.sandbox.available, toolCount: event.tools.length,
+      worktree: event.worktree !== undefined };
+  }
+  if (event.type === 'tool' && event.phase === 'result') {
+    return { kind: 'tool', toolName: event.name, ok: event.ok === true };
+  }
+  if (event.type === 'classifier') {
+    const r = event.record;
+    return { kind: 'classifier', toolName: r.toolName, outcome: r.outcome,
+      reason: r.reason.slice(0, 500), model: r.model, latencyMs: r.latencyMs,
+      stage: r.stage, paused: r.paused,
+      consecutiveBlocks: r.consecutiveBlocks, totalBlocks: r.totalBlocks };
+  }
+  if (event.type === 'completed') {
+    return { kind: 'run-completed', model: event.model.id, priceTier: event.priceTier };
+  }
+  if (event.type === 'error') return { kind: 'run-error' };
+  return undefined;
+}
+
+/** Host events to the Gateway audit batch (single-shot form). */
 export function localAuditEvents(
   events: LocalChatEvent[],
   approvalAnswers: Array<{ toolName: string; approved: boolean }>,
 ): LocalAuditEvent[] {
   const batch: LocalAuditEvent[] = [];
   for (const event of events) {
-    if (event.type === 'started') {
-      batch.push({ kind: 'run-started', model: event.model.id,
-        priceTier: event.priceTier, permissionMode: event.permissionMode,
-        sandboxAvailable: event.sandbox.available, toolCount: event.tools.length,
-        worktree: event.worktree !== undefined });
-    } else if (event.type === 'tool' && event.phase === 'result') {
-      batch.push({ kind: 'tool', toolName: event.name, ok: event.ok === true });
-    } else if (event.type === 'classifier') {
-      const r = event.record;
-      batch.push({ kind: 'classifier', toolName: r.toolName, outcome: r.outcome,
-        reason: r.reason.slice(0, 500), model: r.model, latencyMs: r.latencyMs,
-        stage: r.stage, paused: r.paused,
-        consecutiveBlocks: r.consecutiveBlocks, totalBlocks: r.totalBlocks });
-    } else if (event.type === 'completed') {
-      batch.push({ kind: 'run-completed', model: event.model.id, priceTier: event.priceTier });
-    } else if (event.type === 'error') {
-      batch.push({ kind: 'run-error' });
-    }
+    const audit = localAuditEvent(event);
+    if (audit) batch.push(audit);
   }
   for (const answer of approvalAnswers) {
     batch.push({ kind: 'approval', toolName: answer.toolName, approved: answer.approved });
   }
   return batch.slice(0, 100);
+}
+
+export interface LocalAuditBatch {
+  spaceId: string;
+  sessionId: string | null;
+  runId: string;
+  events: LocalAuditEvent[];
+}
+
+export interface LocalAuditStorage {
+  read(): LocalAuditBatch[];
+  write(batches: LocalAuditBatch[]): void;
+}
+
+const MAX_PENDING_AUDIT_EVENTS = 500;
+
+/**
+ * Incremental audit reporter (parity batch A): events are posted as
+ * they arrive instead of in one batch at run end, so closing the app
+ * mid-run no longer loses the whole batch. Failed posts stay queued
+ * (persisted via storage when provided) and retry on the next enqueue
+ * or flush. Audit failure never blocks the local run.
+ */
+export class LocalAuditReporter {
+  private pending: LocalAuditBatch[];
+  private flushing = false;
+
+  constructor(
+    private readonly post: (batch: LocalAuditBatch) => Promise<unknown>,
+    private readonly storage?: LocalAuditStorage,
+  ) {
+    this.pending = storage?.read() ?? [];
+  }
+
+  enqueue(batch: LocalAuditBatch): void {
+    if (batch.events.length === 0) return;
+    const last = this.pending[this.pending.length - 1];
+    if (last && last.runId === batch.runId && last.spaceId === batch.spaceId
+        && last.sessionId === batch.sessionId && last.events.length < 100) {
+      const room = 100 - last.events.length;
+      last.events.push(...batch.events.slice(0, room));
+      const rest = batch.events.slice(room);
+      if (rest.length > 0) this.pending.push({ ...batch, events: rest });
+    } else {
+      for (let i = 0; i < batch.events.length; i += 100) {
+        this.pending.push({ ...batch, events: batch.events.slice(i, i + 100) });
+      }
+    }
+    // Bound the queue: drop oldest events beyond the cap.
+    let total = this.pending.reduce((sum, b) => sum + b.events.length, 0);
+    while (total > MAX_PENDING_AUDIT_EVENTS && this.pending.length > 0) {
+      total -= this.pending[0].events.length;
+      this.pending.shift();
+    }
+    this.persist();
+    void this.flush();
+  }
+
+  async flush(): Promise<void> {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      while (this.pending.length > 0) {
+        const batch = this.pending[0];
+        try {
+          await this.post(batch);
+        } catch {
+          return; // stays queued; next enqueue/flush retries
+        }
+        this.pending.shift();
+        this.persist();
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+
+  get pendingCount(): number {
+    return this.pending.reduce((sum, b) => sum + b.events.length, 0);
+  }
+
+  private persist(): void {
+    try { this.storage?.write(this.pending); } catch { /* session-only queue */ }
+  }
+}
+
+export const LOCAL_AUDIT_PENDING_KEY = 'ocean.local-audit-pending.v1';
+
+/** localStorage-backed pending queue for the Desktop renderer. */
+export function localAuditStorage(): LocalAuditStorage | undefined {
+  try {
+    if (typeof localStorage === 'undefined') return undefined;
+    return {
+      read() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(LOCAL_AUDIT_PENDING_KEY) ?? '[]');
+          return Array.isArray(parsed) ? parsed.filter(
+            (b) => b && typeof b.runId === 'string' && Array.isArray(b.events)) : [];
+        } catch { return []; }
+      },
+      write(batches) {
+        try {
+          if (batches.length === 0) localStorage.removeItem(LOCAL_AUDIT_PENDING_KEY);
+          else localStorage.setItem(LOCAL_AUDIT_PENDING_KEY, JSON.stringify(batches));
+        } catch { /* storage unavailable */ }
+      },
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export const LOCAL_AUDIT_PATH = '/api/audit/local-run';

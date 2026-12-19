@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import {
-  answerApproval, applyLocalEvent, initialLocalRunState, localAuditEvents,
-  LOCAL_AUDIT_PATH,
+  answerApproval, applyLocalEvent, initialLocalRunState, localAuditEvent,
+  localAuditStorage, LocalAuditReporter, LOCAL_AUDIT_PATH,
   type LocalChatEvent, type LocalRunState, type LocalSessionBridge,
   type LocalWorktreeEntry,
 } from '../../lib/local-session';
@@ -29,8 +29,9 @@ export interface LocalSessionPanelProps {
 /**
  * Desktop local session entry: runs one turn on the local Core runtime
  * through the bridge, streams events, answers approval asks, shows diff
- * cards, and reports the metadata-only audit batch to the Gateway when
- * the run ends. Audit failure never blocks the local run result.
+ * cards, and reports metadata-only audit events to the Gateway as they
+ * arrive (failed posts queue locally and retry). Audit failure never
+ * blocks the local run result.
  */
 export function LocalSessionPanel({
   bridge, workspacePaths, sessionId, spaceId, permissionMode, client, t,
@@ -71,41 +72,44 @@ export function LocalSessionPanel({
   const localSessionRef = useRef<string | null>(null);
   const [state, setState] = useState<LocalRunState>(initialLocalRunState);
   const requestRef = useRef<string | null>(null);
-  const eventsRef = useRef<LocalChatEvent[]>([]);
-  const answersRef = useRef<Array<{ toolName: string; approved: boolean }>>([]);
   const historyRef = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
 
   useEffect(() => {
     if (!workspace && workspacePaths.length > 0) setWorkspace(workspacePaths[0]);
   }, [workspace, workspacePaths]);
 
-  const reportAudit = useCallback((requestId: string) => {
-    const events = localAuditEvents(eventsRef.current, answersRef.current);
-    if (events.length === 0) return;
-    void client.post(LOCAL_AUDIT_PATH, {
-      spaceId: spaceId ?? 'work', sessionId, runId: requestId, events,
-    }).catch(() => undefined);
-  }, [client, sessionId, spaceId]);
+  const auditReporterRef = useRef<LocalAuditReporter | null>(null);
+  const auditReporter = useCallback(() => {
+    auditReporterRef.current ??= new LocalAuditReporter(
+      (batch) => client.post(LOCAL_AUDIT_PATH, batch),
+      localAuditStorage(),
+    );
+    return auditReporterRef.current;
+  }, [client]);
+  // Retry anything queued by a previous app session.
+  useEffect(() => { void auditReporter().flush(); }, [auditReporter]);
+  const reportAuditEvent = useCallback((requestId: string, event: LocalChatEvent) => {
+    const audit = localAuditEvent(event);
+    if (!audit) return;
+    auditReporter().enqueue({
+      spaceId: spaceId ?? 'work', sessionId, runId: requestId, events: [audit],
+    });
+  }, [auditReporter, sessionId, spaceId]);
 
   useEffect(() => bridge.onLocalChatEvent(({ requestId, event }) => {
     if (requestRef.current !== requestId) return;
-    eventsRef.current.push(event);
     setState((previous) => applyLocalEvent(previous, event));
+    reportAuditEvent(requestId, event);
     if (event.type === 'completed') {
       historyRef.current.push({ role: 'assistant', content: event.text });
-      reportAudit(requestId);
-    } else if (event.type === 'error') {
-      reportAudit(requestId);
     }
-  }), [bridge, reportAudit]);
+  }), [bridge, reportAuditEvent]);
 
   const run = useCallback(async () => {
     const text = prompt.trim();
     if (!text || state.status === 'running') return;
     const requestId = `local-${crypto.randomUUID()}`;
     requestRef.current = requestId;
-    eventsRef.current = [];
-    answersRef.current = [];
     setState({ ...initialLocalRunState, status: 'running' });
     setPrompt('');
     historyRef.current.push({ role: 'user', content: text });
@@ -153,10 +157,13 @@ export function LocalSessionPanel({
   const answer = useCallback((approvalId: string, toolName: string, approved: boolean) => {
     const requestId = requestRef.current;
     if (!requestId) return;
-    answersRef.current.push({ toolName, approved });
+    auditReporter().enqueue({
+      spaceId: spaceId ?? 'work', sessionId, runId: requestId,
+      events: [{ kind: 'approval', toolName, approved }],
+    });
     setState((previous) => answerApproval(previous, approvalId));
     void bridge.respondLocalApproval(requestId, approvalId, approved).catch(() => undefined);
-  }, [bridge]);
+  }, [auditReporter, bridge, sessionId, spaceId]);
 
   if (!open) {
     return (
