@@ -3,7 +3,7 @@
 # 默认：核心平台栈（gateway / worker / web / postgres / redis / inference）
 #   docker compose up -d
 #
-# Jenkins、GitLab 和禅道通过 .env 或工作区配置连接远程实例。
+# Additional tools can be configured as external MCP servers; Compose runs only the core platform services.
 x-logging: &service-logging
   driver: local
 
@@ -31,10 +31,6 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - GATEWAY_ROOT=/app
-      # 集成目标地址：在 .env 中配置真实 SaaS 地址；留空则相关能力自动 mock / 禁用。
-      - ZENTAO_BASE_URL=${ZENTAO_BASE_URL:-}
-      - JENKINS_BASE_URL=${JENKINS_BASE_URL:-}
-      - GITLAB_BASE_URL=${GITLAB_BASE_URL:-}
       - OCEAN_INFERENCE_URL=http://inference:8000
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/metrics').then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))"]

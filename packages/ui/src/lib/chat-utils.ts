@@ -88,10 +88,6 @@ export function getFriendlyToolName(
 
   // 常用工具名称映射
   const toolNameMap: Record<string, string> = {
-    'searchBugs': t('chat.tool.search_bugs', 'Search Bugs'),
-    'tool-searchBugs': t('chat.tool.search_bugs', 'Search Bugs'),
-    'resolveBug': t('chat.tool.resolve_bug', 'Resolve Bug'),
-    'tool-resolveBug': t('chat.tool.resolve_bug', 'Resolve Bug'),
     'local_git': t('chat.tool.local_git', 'Local Git'),
     'local_bash': t('chat.tool.local_bash', 'Local Bash'),
     'local_file_read': t('chat.tool.read_file', 'Read File'),
@@ -104,16 +100,8 @@ export function getFriendlyToolName(
 
   if (toolNameMap[rawToolName]) {
     const translated = toolNameMap[rawToolName];
-    // 特殊处理：如果运行的是 zentao 脚本等有 command 的工具
     if (args?.command) {
-      const cmdNames: Record<string, string> = {
-        'analyze': '分析问题',
-        'verify': '验证缺陷',
-        'resolve': '解决缺陷',
-        'trace': '链路追踪'
-      };
-      const cmdName = cmdNames[args.command] || args.command;
-      return `${translated} → ${cmdName}`;
+      return `${translated} → ${args.command}`;
     }
     return translated;
   }

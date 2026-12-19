@@ -31,7 +31,7 @@ const DEFAULT_SETTINGS: PermissionSettings = {
  * Workspace-local rules override project and user rules; deny matches always win.
  *
  * Rules are evaluated top-down, first match wins.
- * Supports wildcard patterns: `mcp__zentao:*`, `Bash(git:*)`, `Edit(src/**)`
+ * Supports wildcard patterns: `mcp__issues:*`, `Bash(git:*)`, `Edit(src/**)`
  */
 @Injectable()
 export class PermissionService {

@@ -8,11 +8,6 @@ jest.mock('../rag/rag.service', () => ({ RAGService: class {} }));
 describe('ToolRuntime (Agent Runtime 拆分)', () => {
   function create(overrides: Record<string, any> = {}) {
     const deps = {
-      zentaoService: {
-        getBugInfo: jest.fn(),
-        searchBugs: jest.fn(),
-        resolveBug: jest.fn(),
-      },
       rpcGateway: { sendWorkspaceTool: jest.fn(), sendToCli: jest.fn() },
       ragService: { searchSimilarity: jest.fn().mockResolvedValue([]) },
       tracingService: {
@@ -41,7 +36,6 @@ describe('ToolRuntime (Agent Runtime 拆分)', () => {
     };
     return {
       runtime: new ToolRuntime(
-        deps.zentaoService as never,
         deps.rpcGateway as never,
         deps.ragService as never,
         deps.tracingService as never,
@@ -61,7 +55,9 @@ describe('ToolRuntime (Agent Runtime 拆分)', () => {
       source: 'web',
       userMessage: 'hi',
     });
-    expect(tools.getBugInfo).toBeDefined();
+    expect(tools).not.toHaveProperty('getBugInfo');
+    expect(tools).not.toHaveProperty('searchBugs');
+    expect(tools).not.toHaveProperty('resolveBug');
     expect(tools.local_bash).toBeDefined();
     expect(tools.local_powershell).toBeDefined();
     expect(tools.agp_intent_clarify).toBe('clarify');

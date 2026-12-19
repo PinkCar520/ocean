@@ -1,11 +1,9 @@
 import type { UIKit, UIComponentType, UITaskPlanProps } from '../types/ui-protocol';
-import { BugCard } from '../components/BugCard';
 import { PipelineCard } from '../components/PipelineCard';
 import { TaskPlan } from '../components/TaskPlan';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { StatsCard } from '../components/StatsCard';
 import { CodeBlock } from '../components/CodeBlock';
-import { ZenTaoTaskCard } from '../components/ZenTaoTaskCard';
 import { LeaveRequestForm } from '../components/LeaveRequestForm';
 import { DiffViewer } from '../components/DiffViewer';
 import { PrintConsole } from '../components/PrintConsole';
@@ -14,34 +12,6 @@ import { registerUIRenderer, renderUIKit as renderFromRegistry } from '../lib/ui
 // ──────────────────────────────────────────────
 // 各类型的具体渲染器
 // ──────────────────────────────────────────────
-
-function BugCardRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'bug_card' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  return (
-    <BugCard
-      {...uiKit.props}
-      onClick={(id) => onAction?.('open_bug_detail', { id })}
-      onAction={(action, data) => onAction?.(action, data)}
-    />
-  );
-}
-
-function BugListRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'bug_list' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  const { items, title } = uiKit.props;
-  return (
-    <div className="my-3">
-      {title && <h4 className="text-sm font-bold text-foreground mb-3">{title}</h4>}
-      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
-        {items.map((bug: { id: string; title: string; status: 'active' | 'resolved' | 'closed'; assignee: string; severity: 'low' | 'medium' | 'high'; description?: string; createdAt?: string }, i: number) => (
-          <BugCard
-            key={bug.id ?? i}
-            {...bug}
-            onClick={(id) => onAction?.('open_bug_detail', { id })}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function PipelineCardRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'pipeline_card' }; onAction?: (actionId: string, payload: unknown) => void }) {
   return (
@@ -79,17 +49,6 @@ function StatsCardRenderer({ uiKit }: { uiKit: UIKit & { uiType: 'stats_card' } 
 
 function CodeBlockRenderer({ uiKit }: { uiKit: UIKit & { uiType: 'code_block' } }) {
   return <CodeBlock {...uiKit.props} />;
-}
-
-// ── Stitch Components ──
-
-function ZenTaoTaskCardRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'zentao_task_card' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  return (
-    <ZenTaoTaskCard
-      {...uiKit.props}
-      onCreateTask={(data) => onAction?.('create_zentao_task', data)}
-    />
-  );
 }
 
 function LeaveRequestFormRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'leave_request_form' }; onAction?: (actionId: string, payload: unknown) => void }) {
@@ -143,15 +102,12 @@ if (!(globalThis as Record<string, unknown>)[REGISTRATION_KEY]) {
   (globalThis as Record<string, unknown>)[REGISTRATION_KEY] = true;
 
   const renderers: Record<UIComponentType, React.ComponentType<any>> = {
-    bug_card: BugCardRenderer,
-    bug_list: BugListRenderer,
     pipeline_card: PipelineCardRenderer,
     task_plan: TaskPlanRenderer,
     approval_card: ApprovalCardRenderer,
     code_block: CodeBlockRenderer,
     stats_card: StatsCardRenderer,
     text: () => null,
-    zentao_task_card: ZenTaoTaskCardRenderer,
     leave_request_form: LeaveRequestFormRenderer,
     diff_viewer: DiffViewerRenderer,
     print_console: PrintConsoleRenderer,

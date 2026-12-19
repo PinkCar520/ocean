@@ -30,12 +30,6 @@
   ],
   
   "allow": [
-    "getBugInfo",
-    "searchBugs",
-    "getBugStats",
-    "listProducts",
-    "searchProductStories",
-    "getStoryInfo",
     "git_status",
     "read_file"
   ],
@@ -46,28 +40,15 @@
   ],
   
   "ask": [
-    "mcp__zentao:*",
     "Bash(git:*)",
     "Edit(**)"
   ],
   
   "mcp": {
     "servers": {
-      "zentao": {
-        "enabled": true,
-        "permissions": "ask"
-      },
       "local-fs": {
         "enabled": true,
         "permissions": "ask"
-      },
-      "jenkins": {
-        "enabled": false,
-        "permissions": "deny"
-      },
-      "gitlab": {
-        "enabled": false,
-        "permissions": "deny"
       }
     }
   }

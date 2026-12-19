@@ -18,18 +18,11 @@
     "role_user": "开发者",
     "empty_state": {
       "title": "部署效率已优化",
-      "desc": "基于当前的 GitLab PR 模式 and Jenkins 流水线历史数据，我已为您识别出预发环境中的性能瓶颈。",
+      "desc": "基于近期代码变更和工作流历史，我已为您识别出预发环境中的性能瓶颈。",
       "improvement_label": "预计提升",
       "improvement_value": "周期缩短 15%",
       "success_label": "成功概率",
       "success_value": "94%"
-    },
-    "integrations": {
-      "active_title": "活跃集成",
-      "manage": "管理",
-      "pending_mrs": "待处理 MR",
-      "pipeline_running": "正在运行的流水线",
-      "active_tasks": "活跃任务"
     },
     "meta": {
       "title": "对话元数据",
@@ -70,8 +63,6 @@
         "git_commit": "提交更改",
         "npm_build": "执行构建",
         "activate_skill": "专家技能",
-        "getBugInfo": "获取缺陷详情",
-        "searchBugs": "搜索缺陷库",
         "getPipelineStatus": "检查流水线状态",
         "proposePlan": "生成任务规划",
         "runLocalCommand": "执行环境检查"
@@ -121,18 +112,6 @@
       "standby": "待命"
     },
     "tools": {
-      "zentao": {
-        "name": "禅道 MCP 服务",
-        "desc": "连接禅道项目管理系统，支持缺陷自动流转、需求同步及工单管理。"
-      },
-      "gitlab": {
-        "name": "GitLab 连接器",
-        "desc": "深度集成 GitLab API，实现自动化代码评审、分支管理及 MR 追踪。"
-      },
-      "jenkins": {
-        "name": "Jenkins 大师",
-        "desc": "操控 Jenkins 流水线，支持远程构建触发、实时日志拉取及部署状态监控。"
-      },
       "local_fs": {
         "name": "本地文件系统 MCP",
         "desc": "授权 AI 访问受限的本地文件系统，支持日志分析、AST 代码重构及文件处理。"
@@ -338,18 +317,6 @@
       "button": "启用全集"
     },
     "cards": {
-      "zentao": {
-        "title": "禅道 PM 集成",
-        "desc": "将 Ocean 任务直接同步至禅道项目。通过自然语言自动化迭代计划和缺陷跟踪。"
-      },
-      "jenkins": {
-        "title": "Jenkins CI/CD",
-        "desc": "在聊天会话中直接监控流水线、触发构建并分析构建日志。"
-      },
-      "gitlab": {
-        "title": "GitLab 仓库",
-        "desc": "高级仓库分析。利用 AI 驱动的洞察进行代码审查并管理合并请求 (MR)。"
-      },
       "slack": {
         "title": "Slack 机器人集成",
         "desc": "将 Ocean 连接至您的 Slack 工作区。向团队通知 AI 里程碑并从频道查询 Ocean。"
@@ -406,11 +373,10 @@
   "user_center": {
     "member_center": "个人中心",
     "welcome": "欢迎回来，",
-    "welcome_desc": "管理您的企业身份、AI 模型偏好及生产力集成。",
+    "welcome_desc": "管理您的企业身份、AI 模型偏好及账户设置。",
     "tabs": {
       "general": "通用设置",
       "profile": "身份档案",
-      "integrations": "集成与密钥",
       "billing": "用量与配额",
       "instructions": "自定义指令",
       "permissions": "权限与安全"
@@ -437,14 +403,6 @@
       "department": "所属部门",
       "edit_avatar": "修改头像"
     },
-    "integrations": {
-      "title": "活跃连接器",
-      "add": "添加集成",
-      "empty": "尚未连接 any 系统",
-      "empty_desc": "连接 ZenTao 或 GitLab 以开启 AI 任务编排",
-      "active": "已激活",
-      "settings": "配置"
-    },
     "usage": {
       "storage": "存储用量",
       "tokens": "Token 消耗",
@@ -462,7 +420,6 @@
       "syncing": "正在同步用户资产...",
       "id_label": "ID: ",
       "user_label": "用户: ",
-      "prompt_zentao": "请输入您的禅道 API Token:",
       "search": "搜索",
       "settings": "设置"
     },
@@ -519,28 +476,16 @@
     "reject": "拒绝"
   },
   "tools": {
-    "getBugInfo": "获取缺陷详情",
-    "searchBugs": "搜索缺陷库",
-    "resolveBug": "解决缺陷",
-    "getBugStats": "缺陷统计",
     "getPipelineStatus": "流水线状态",
     "proposePlan": "生成任务规划",
     "runLocalCommand": "本地命令",
-    "activate_skill": "技能激活",
-    "zentao_mcp": "禅道 MCP",
-    "createProductStory": "创建需求",
-    "getStoryInfo": "获取需求详情",
-    "searchProductStories": "搜索需求",
-    "listProducts": "产品列表",
-    "createProduct": "创建产品",
-    "createProject": "创建项目"
+    "activate_skill": "技能激活"
   },
   "gallery": {
     "title": "Stitch 设计画廊",
     "description": "Stitch 设计组件的视觉回归测试。",
     "sections": {
       "thinking_pills": "思考过程指示器",
-      "zentao_task": "禅道任务集成",
       "leave_request": "请假申请表",
       "code_diff": "代码差异查看器",
       "print_console": "打印控制台"
@@ -558,24 +503,16 @@
     },
     "demo_data": {
       "thinking": {
-        "checking_zentao": "检查禅道项目看板",
         "fetching_member": "获取成员可用性",
         "optimizing_allocation": "优化资源分配",
         "locating_report": "定位 report.pdf",
         "checking_printer": "检查 Printer-03 状态",
-        "reading_gitlab": "读取 gitlab-api-v4.ts...",
+        "reading_api": "读取 api-client.ts...",
         "comparing_oauth": "对比 OAuth 2.1 最佳实践...",
         "identifying_leakage": "识别日志中潜在的令牌泄露..."
       },
-      "zentao": {
-        "title": "认证重构",
-        "assignee_1": "Sarah Chen",
-        "assignee_2": "Marcus Thorne",
-        "sprint_name": "迭代 24：Q3 安全 overhaul",
-        "sprint_starts": "12小时后开始"
-      },
       "diff_viewer": {
-        "file_name": "gitlab-api-v4.ts"
+        "file_name": "api-client.ts"
       },
       "print_console": {
         "printer_name": "OfficeJet X-900",
@@ -617,13 +554,13 @@
       "pattern": "模式",
       "comment": "备注（可选）",
       "comment_placeholder": "描述...",
-      "pattern_placeholder": "例如: mcp__zentao:*, Bash(git:*)",
+      "pattern_placeholder": "例如: mcp__issues:*, Bash(git:*)",
       "cancel": "取消"
     },
     "test": {
       "title": "测试工具评估",
       "label": "工具名称",
-      "placeholder": "例如: getBugInfo, mcp__zentao:createProduct",
+      "placeholder": "例如: listIssues, mcp__issues:listItems",
       "evaluate": "评估",
       "result": "工具 \"{tool}\" → {action}"
     },

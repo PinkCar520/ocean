@@ -76,7 +76,7 @@ describe('Permission Logic (Claude Code Style)', () => {
     it('should allow basic read-only tools', () => {
       expect(isReadOnlyTool('local_file_read')).toBe(true);
       expect(isReadOnlyTool('grep')).toBe(true);
-      expect(isReadOnlyTool('mcp__zentao:getBugInfo')).toBe(true);
+      expect(isReadOnlyTool('mcp__issues:listIssues')).toBe(false);
     });
 
     it('should allow safe git actions', () => {

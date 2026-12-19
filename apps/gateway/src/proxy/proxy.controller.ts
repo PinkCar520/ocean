@@ -1,11 +1,10 @@
-import { Controller, Get, Query, Res, Req, Headers } from '@nestjs/common';
-import { Response, Request } from 'express';
+import { Controller, Get, Query, Res } from '@nestjs/common';
+import { Response } from 'express';
 import * as path from 'path';
 
 /**
  * 通用文件代理控制器
- * 用于代理禅道等外部服务的文件资源（图片、文档等）
- * 解决跨域和认证问题
+ * 用于代理外部文件资源（图片、文档等），解决跨域问题
  */
 @Controller('proxy')
 export class ProxyController {
@@ -18,7 +17,6 @@ export class ProxyController {
   async proxyFile(
     @Query('url') fileUrl: string,
     @Query('filename') filename: string | undefined,
-    @Headers('x-zentao-token') zentaoToken: string | undefined,
     @Res() res: Response,
   ) {
     if (!fileUrl) {
@@ -26,12 +24,7 @@ export class ProxyController {
     }
 
     try {
-      const headers: Record<string, string> = {};
-      if (zentaoToken) {
-        headers['Token'] = zentaoToken;
-      }
-
-      const response = await fetch(fileUrl, { headers });
+      const response = await fetch(fileUrl);
 
       if (!response.ok) {
         return res
@@ -43,7 +36,7 @@ export class ProxyController {
       let contentType =
         response.headers.get('content-type') || 'application/octet-stream';
 
-      // 根据文件扩展名推断 Content-Type（禅道有时不返回正确的类型）
+      // Infer Content-Type when the upstream response does not provide a useful value.
       const urlPath = new URL(fileUrl, 'http://dummy').pathname;
       const ext = path.extname(urlPath).toLowerCase();
       const mimeMap: Record<string, string> = {
@@ -99,6 +92,6 @@ export class ProxyController {
    */
   @Get('image')
   async proxyImage(@Query('url') imageUrl: string, @Res() res: Response) {
-    return this.proxyFile(imageUrl, undefined, undefined, res);
+    return this.proxyFile(imageUrl, undefined, res);
   }
 }

@@ -15,7 +15,6 @@ import { SessionService } from '../session/session.service';
 import { InteractiveManager } from './interactive.manager';
 import { TracingService } from '../tracing/tracing.service';
 import { RAGService } from '../rag/rag.service';
-import { ZentaoService } from '../zentao/zentao.service';
 import type { SkillContext } from '@ocean/core';
 import { ModelRegistry } from '../runtime/model.registry';
 import { PromptComposer } from '../runtime/prompt.composer';
@@ -65,7 +64,6 @@ export class SkillOrchestrator {
     private interactiveManager: InteractiveManager,
     private tracingService: TracingService,
     private ragService: RAGService,
-    private zentaoService: ZentaoService,
     private modelRegistry: ModelRegistry,
     private promptComposer: PromptComposer,
     private contextAssembler: ContextAssembler,

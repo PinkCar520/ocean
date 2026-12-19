@@ -28,7 +28,6 @@ const graphs = [
   ['contracts','packages/contracts/src','packages/contracts/tsconfig.json'],
   ['core','packages/shared/core/src','packages/shared/core/tsconfig.json'],
   ['sandbox','packages/sandbox/src','packages/sandbox/tsconfig.json'],
-  ...['gitlab','jenkins','zentao'].map(n => ['tools-'+n,'packages/tools/'+n+'/src','packages/tools/'+n+'/tsconfig.json']),
 ];
 function graph(output) {
   mkdirSync(output,{recursive:true});

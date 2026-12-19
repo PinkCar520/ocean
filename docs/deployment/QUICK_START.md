@@ -29,16 +29,7 @@ cp .env.example .env
 # 编辑 .env 文件，填入以下内容
 ```
 
-设置 `DATABASE_URL`、`POSTGRES_PASSWORD` 和 `JWT_SECRET`。如需启用集成，在 `.env` 中填写 Gateway 可访问的远程服务地址和对应凭据。
-
-```dotenv
-ZENTAO_BASE_URL=https://zentao.example.com
-ZENTAO_API_TOKEN=your_token
-JENKINS_BASE_URL=https://jenkins.example.com
-JENKINS_TOKEN=your_token
-GITLAB_BASE_URL=https://gitlab.example.com
-GITLAB_TOKEN=your_token
-```
+设置 `DATABASE_URL`、`POSTGRES_PASSWORD` 和 `JWT_SECRET`。外部工具服务器可通过 MCP Server 管理界面单独配置；核心服务不需要平台专用的集成环境变量。
 
 ### 2. 执行部署
 
@@ -72,8 +63,8 @@ docker compose ps
 # 查看所有 MCP Servers
 curl http://localhost:3000/api/mcp-servers
 
-# 查看健康检查
-curl http://localhost:3000/api/mcp-servers/health/all
+# 检查所有 MCP Servers
+curl -X POST http://localhost:3000/api/mcp-servers/health/all
 
 # 查看 Resources
 curl http://localhost:3000/api/mcp/resources
@@ -149,11 +140,8 @@ docker compose run --rm --no-deps gateway ./node_modules/.bin/prisma migrate dep
 ### MCP Server 未连接
 
 ```bash
-# 检查环境变量
-docker compose exec gateway env | grep -E "JENKINS|GITLAB|ZENTAO"
-
-# 检查 mcp.config.json
-docker compose exec gateway cat /app/mcp.config.json
+# 查看已配置的 MCP Servers
+curl http://localhost:3000/api/mcp-servers
 
 # 手动重载配置
 curl -X POST http://localhost:3000/api/mcp/config/reload
@@ -216,7 +204,7 @@ docker compose run --rm --no-deps gateway ./node_modules/.bin/prisma migrate dep
 ## 💡 提示
 
 1. **首次部署较慢**：需要拉取镜像和构建，后续更新会快很多
-2. **定期备份**：重要数据请定期备份 PostgreSQL 和 GitLab
+2. **定期备份**：重要数据请定期备份 PostgreSQL 和持久化上传卷
 3. **生产环境**：请修改所有默认密码，并启用 HTTPS
 
 ---

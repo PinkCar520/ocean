@@ -23,7 +23,6 @@ import { ProxyModule } from './proxy/proxy.module';
 import { SsoAuthGuard } from './auth/sso.guard';
 import { TracingModule } from './tracing/tracing.module';
 import { RAGModule } from './rag/rag.module';
-import { ZentaoModule } from './zentao/zentao.module';
 import { SkillModule } from './skill/skill.module';
 import { RunModule } from './run/run.module';
 import { WorkspaceModule } from './workspace/workspace.module';
@@ -41,7 +40,6 @@ import { WorkspaceModule } from './workspace/workspace.module';
     MetricsModule, // ← 全局运行指标（Phase 7）
     TracingModule, // ← 全局链路追踪模块
     RAGModule, // ← 全局知识库/向量检索模块
-    ZentaoModule, // ← 禅道集成模块
     AuthModule, // 内部包含 UserService
     ChatModule,
     UserModule, // 对外暴露用户中心接口

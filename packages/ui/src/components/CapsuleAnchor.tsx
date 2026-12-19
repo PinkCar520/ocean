@@ -2,18 +2,14 @@ import React from 'react';
 import { cn } from '../lib/utils';
 import type { UIComponentType } from '../types/ui-protocol';
 import {
-  Bug, ListChecks, GitBranch, ListTodo, ShieldCheck,
-  ClipboardList, CalendarDays, GitCompare, Printer, BarChart3, Code, Pill
+  GitBranch, ListTodo, ShieldCheck, CalendarDays, GitCompare, Printer, BarChart3, Code, Pill
 } from 'lucide-react';
 
 // Capsule 标签映射：uiType → 显示文案 + Lucide 图标组件
 const CAPSULE_META: Record<string, { label: string; icon: React.ElementType }> = {
-  bug_card:        { label: '缺陷详情',   icon: Bug },
-  bug_list:        { label: '缺陷列表',   icon: ListChecks },
   pipeline_card:   { label: '流水线状态', icon: GitBranch },
   task_plan:       { label: '任务计划',   icon: ListTodo },
   approval_card:   { label: '审批请求',   icon: ShieldCheck },
-  zentao_task_card:{ label: '禅道任务',   icon: ClipboardList },
   leave_request_form: { label: '请假申请', icon: CalendarDays },
   diff_viewer:     { label: '代码差异',   icon: GitCompare },
   print_console:   { label: '打印控制台', icon: Printer },

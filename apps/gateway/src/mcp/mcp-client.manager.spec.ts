@@ -10,7 +10,7 @@ class TestManager extends MCPClientManager {
 
 describe('MCP tool naming', () => {
   it('uses the permission policy MCP namespace', () => {
-    expect(mcpToolName('zentao', 'getBugInfo')).toBe('mcp__zentao:getBugInfo');
+    expect(mcpToolName('issues', 'listIssues')).toBe('mcp__issues:listIssues');
   });
 });
 

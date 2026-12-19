@@ -144,7 +144,7 @@ export function DiffViewer({
           >
             <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000" />
             <GitPullRequest className="w-4 h-4 mr-1" />
-            Apply Fix to GitLab
+            Apply Fix
           </button>
         </div>
       )}

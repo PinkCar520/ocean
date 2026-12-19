@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  ChevronRight, CircleUserRound, CreditCard, Key,
+  ChevronRight, CircleUserRound, CreditCard,
   MonitorSmartphone, Shield, Sparkles, X, Search,
   ShieldCheck, RefreshCw
 } from 'lucide-react';
@@ -17,7 +17,6 @@ import { GeneralTab } from './tabs/GeneralTab';
 import { InstructionsTab } from './tabs/InstructionsTab';
 import { PermissionsTab } from './tabs/PermissionsTab';
 import { AccountTab } from './tabs/AccountTab';
-import { IntegrationsTab } from './tabs/IntegrationsTab';
 import { BillingTab } from './tabs/BillingTab';
 
 function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut'>) {
@@ -30,7 +29,6 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
     { id: 'account', label: t('user_center.tabs.account'), icon: CircleUserRound },
     { id: 'instructions', label: t('user_center.tabs.instructions', 'Custom Instructions'), icon: Sparkles },
     { id: 'permissions', label: t('user_center.tabs.permissions', 'Permissions'), icon: Shield },
-    { id: 'integrations', label: t('user_center.tabs.integrations'), icon: Key },
     { id: 'billing', label: t('user_center.tabs.billing'), icon: CreditCard },
   ];
 
@@ -105,7 +103,6 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
                 {activeTab === 'account' && <AccountTab onSignOut={onSignOut} />}
                 {activeTab === 'instructions' && <InstructionsTab />}
                 {activeTab === 'permissions' && <PermissionsTab />}
-                {activeTab === 'integrations' && <IntegrationsTab />}
                 {activeTab === 'billing' && <BillingTab onConversationsCleared={onConversationsCleared} />}
               </motion.div>
             </AnimatePresence>
