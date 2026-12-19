@@ -101,6 +101,10 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-chat', request),
   cancelLocalChat: (requestId: string): Promise<void> =>
     ipcRenderer.invoke('workspace-host-local-chat-cancel', requestId),
+  loadLocalHistory: (
+    sessionId: string, workspace?: string
+  ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> =>
+    ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
   getLocalRuntimeStatus: (): Promise<LocalRuntimeStatus> =>
     ipcRenderer.invoke('workspace-host-local-status'),
   // Answer an approval-request event; no answer within the host budget

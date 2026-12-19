@@ -90,6 +90,10 @@ export interface LocalSessionBridge {
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void,
   ) => () => void;
+  /** Stored local turns for a session (~/.ocean/sessions); never synced. */
+  loadLocalHistory?: (
+    sessionId: string, workspace?: string,
+  ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
   /** Manual worktree cleanup; absent on hosts without worktree support. */
   listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
   removeLocalWorktree?: (
@@ -396,3 +400,106 @@ export function localAuditStorage(): LocalAuditStorage | undefined {
 }
 
 export const LOCAL_AUDIT_PATH = '/api/audit/local-run';
+
+/**
+ * Session environment (parity batch B): chosen before the first message
+ * of a new conversation and sticky for that session, mirroring Claude
+ * Desktop's Local/Cloud choice. Switching environment means a new
+ * conversation; a session never migrates mid-flight. The choice is a
+ * Desktop-renderer record only — local turns and history never sync to
+ * the Gateway, so the server neither knows nor needs it.
+ */
+export type SessionEnvironment = 'local' | 'cloud';
+
+export const SESSION_ENVIRONMENT_KEY = 'ocean_session_environments.v1';
+
+export function parseSessionEnvironments(
+  raw: string | null,
+): Record<string, SessionEnvironment> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, SessionEnvironment> = {};
+    for (const [id, env] of Object.entries(parsed)) {
+      if (env === 'local' || env === 'cloud') result[id] = env;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function loadSessionEnvironments(): Record<string, SessionEnvironment> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    return parseSessionEnvironments(localStorage.getItem(SESSION_ENVIRONMENT_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function recordSessionEnvironment(
+  sessionId: string, environment: SessionEnvironment,
+): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const all = loadSessionEnvironments();
+    all[sessionId] = environment;
+    localStorage.setItem(SESSION_ENVIRONMENT_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable; environment stays session-scoped */ }
+}
+
+export interface LocalTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** One message in the shared ChatSession message model. Local turns use
+ * the exact same shape as Gateway turns — one model, no parallel panel
+ * transcript. */
+export interface LocalFlowMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  parts: Array<Record<string, unknown>>;
+}
+
+export function localTurnsToMessages(
+  sessionId: string, turns: readonly LocalTurn[],
+): LocalFlowMessage[] {
+  return turns.map((turn, index) => ({
+    id: `local-${sessionId}-${index}`,
+    role: turn.role,
+    content: turn.content,
+    parts: [{ type: 'text', text: turn.content }],
+  }));
+}
+
+export function localUserMessage(id: string, text: string): LocalFlowMessage {
+  return { id, role: 'user', content: text, parts: [{ type: 'text', text }] };
+}
+
+/**
+ * Fold the in-flight (or finished) local run into one assistant message
+ * for the main flow: streamed text plus one tool-invocation part per
+ * tool activity. A diff card rides as the tool result's `diff` field so
+ * the shared ToolInvocationRenderer renders the same inline DiffCard as
+ * cloud write tools — no local-only rendering path.
+ */
+export function localRunAssistantMessage(
+  id: string, state: LocalRunState,
+): LocalFlowMessage {
+  const parts: Array<Record<string, unknown>> = state.tools.map((tool) => ({
+    type: 'tool-invocation',
+    toolCallId: tool.toolCallId,
+    toolName: tool.name,
+    state: tool.ok === undefined ? 'input-available'
+      : tool.ok ? 'output-available' : 'output-error',
+    input: tool.path ? { path: tool.path } : {},
+    ...(tool.ok !== undefined
+      ? { output: tool.card ? { diff: tool.card } : { ok: tool.ok } }
+      : {}),
+  }));
+  if (state.text) parts.push({ type: 'text', text: state.text });
+  return { id, role: 'assistant', content: state.text, parts };
+}

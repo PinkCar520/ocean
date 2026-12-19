@@ -131,6 +131,9 @@ function getWorkspaceHostBridge() {
         worktree?: boolean;
       }) => Promise<void>;
       cancelLocalChat?: (requestId: string) => Promise<void>;
+      loadLocalHistory?: (
+        sessionId: string, workspace?: string
+      ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
       getLocalRuntimeStatus?: () => Promise<LocalRuntimeStatus>;
       respondLocalApproval?: (
         requestId: string,
@@ -628,6 +631,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                     ? {
                         localChat: bridge.localChat,
                         cancelLocalChat: bridge.cancelLocalChat,
+                        loadLocalHistory: bridge.loadLocalHistory,
                         respondLocalApproval: bridge.respondLocalApproval,
                         onLocalChatEvent: bridge.onLocalChatEvent,
                         listLocalWorktrees: bridge.listLocalWorktrees,

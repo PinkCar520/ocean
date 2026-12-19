@@ -343,14 +343,7 @@
       "revert": "退回"
     },
     "local": {
-      "open": "本地运行",
       "title": "本地会话",
-      "close": "关闭",
-      "workspace": "本地工作区",
-      "no_workspace": "不绑定工作区（仅对话）",
-      "placeholder": "让本地 agent 做点什么…",
-      "run": "运行",
-      "stop": "停止",
       "failed": "本地运行失败。",
       "no_sandbox": "Shell 未经 OS 沙箱运行",
       "tool_running": "执行中",
@@ -387,7 +380,13 @@
           "completed": "已完成",
           "error": "出错"
         }
-      }
+      },
+      "environment": {
+        "label": "运行环境",
+        "cloud": "云端",
+        "local": "本地"
+      },
+      "attachments_unsupported": "本地会话暂不支持附件"
     }
   },
   "dashboard": {

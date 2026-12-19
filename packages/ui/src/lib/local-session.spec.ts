@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
-  localAuditEvents, LocalAuditReporter, type LocalAuditBatch, type LocalChatEvent,
+  localAuditEvents, LocalAuditReporter, localRunAssistantMessage,
+  localTurnsToMessages, parseSessionEnvironments,
+  type LocalAuditBatch, type LocalChatEvent,
 } from './local-session';
 
 const started: LocalChatEvent = {
@@ -107,5 +109,42 @@ describe('local session state', () => {
       .toEqual(['run-started', 'run-completed']);
     expect(reporter.pendingCount).toBe(0);
     expect(stored).toEqual([]);
+  });
+
+  it('parses sticky session environments and drops junk', () => {
+    expect(parseSessionEnvironments('{"a":"local","b":"cloud","c":"ssh"}'))
+      .toEqual({ a: 'local', b: 'cloud' });
+    expect(parseSessionEnvironments('not json')).toEqual({});
+    expect(parseSessionEnvironments(null)).toEqual({});
+  });
+
+  it('maps stored turns and a finished run into the shared message model', () => {
+    const history = localTurnsToMessages('s1', [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' },
+    ]);
+    expect(history.map((m) => [m.id, m.role, m.content])).toEqual([
+      ['local-s1-0', 'user', 'hi'],
+      ['local-s1-1', 'assistant', 'hello'],
+    ]);
+
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, { type: 'tool', name: 'file_edit', phase: 'call', toolCallId: 'c1' });
+    state = applyLocalEvent(state, {
+      type: 'tool', name: 'file_edit', phase: 'result', toolCallId: 'c1', ok: true,
+      path: 'src/a.ts',
+      structuredDiff: { status: 'ready', added: 1, removed: 0, omitted: 0, rows: [
+        { kind: 'addition', newLine: 1, text: 'new' },
+      ] },
+    });
+    state = applyLocalEvent(state, { type: 'text', delta: 'done' });
+    const message = localRunAssistantMessage('m1', state);
+    expect(message.role).toBe('assistant');
+    expect(message.content).toBe('done');
+    const tool = message.parts.find((part) => part.type === 'tool-invocation');
+    expect(tool).toMatchObject({ toolName: 'file_edit', state: 'output-available' });
+    // Diff rides as the tool result diff field for the shared inline card.
+    expect((tool?.output as any).diff.files[0].path).toBe('src/a.ts');
+    expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'done' });
   });
 });

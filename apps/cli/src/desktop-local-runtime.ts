@@ -154,6 +154,11 @@ export interface DesktopLocalRuntimeStatus {
 
 export interface DesktopLocalRuntime {
   status(): DesktopLocalRuntimeStatus;
+  /** Stored local turns for reopening a session in the main flow.
+   * Local-only: reads ~/.ocean/sessions, never the Gateway. */
+  loadHistory(
+    sessionId: string, workspace?: string,
+  ): Promise<DesktopLocalChatMessage[]>;
   runChat(
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
@@ -360,6 +365,17 @@ export async function createDesktopLocalRuntime(
         };
       }
     },
+    async loadHistory(sessionId, workspace) {
+      const turns = await loadLocalHistory(
+        sessionStore, sessionId, workspace ?? defaultWorkspace);
+      if (turns?.length) return turns;
+      // Panel-era turns without a bound workspace were stored under the
+      // default workspace; fall back so reopening still restores them.
+      if (workspace !== undefined && workspace !== defaultWorkspace) {
+        return await loadLocalHistory(sessionStore, sessionId, defaultWorkspace) ?? [];
+      }
+      return turns ?? [];
+    },
     async runChat(input, onEvent, signal) {
       const emit = (event: DesktopLocalChatEvent) => {
         try { onEvent(event); } catch { /* a broken event sink must not fail the run */ }
@@ -554,7 +570,8 @@ export type DesktopLocalHostMessage =
       approvalId: string;
       approved: boolean;
     }
-  | { type: 'local-branch'; requestId: string; workspacePath: string };
+  | { type: 'local-branch'; requestId: string; workspacePath: string }
+  | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string };
 
 const MAX_PROMPT_CHARS = 200_000;
 const MAX_HISTORY_MESSAGES = 200;
@@ -583,7 +600,8 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
   const type = (data as { type?: unknown }).type;
   return type === 'local-chat' || type === 'local-chat-cancel' || type === 'local-status'
     || type === 'local-approval-response' || type === 'local-branch'
-    || type === 'local-worktrees' || type === 'local-worktree-remove';
+    || type === 'local-worktrees' || type === 'local-worktree-remove'
+    || type === 'local-history';
 }
 
 export function createDesktopLocalHostHandler(deps: {
@@ -678,6 +696,26 @@ export function createDesktopLocalHostHandler(deps: {
           type: resultType, requestId,
           error: error instanceof Error ? error.message : 'Worktree request failed.',
         });
+      }
+      return true;
+    }
+    if (message.type === 'local-history') {
+      const { sessionId, workspace } = data as {
+        sessionId?: unknown; workspace?: unknown;
+      };
+      if (!validRequestId(sessionId)
+          || (workspace !== undefined && (typeof workspace !== 'string'
+            || !workspace || workspace.length > MAX_WORKSPACE_CHARS
+            || !path.isAbsolute(workspace)))) {
+        deps.post({ type: 'local-history-result', requestId, turns: [] });
+        return true;
+      }
+      try {
+        const turns = await (await runtime()).loadHistory(
+          sessionId, workspace as string | undefined);
+        deps.post({ type: 'local-history-result', requestId, turns });
+      } catch {
+        deps.post({ type: 'local-history-result', requestId, turns: [] });
       }
       return true;
     }

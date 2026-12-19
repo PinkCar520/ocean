@@ -252,6 +252,7 @@ describe('desktop local host message dispatch', () => {
         return { text: 'hi', model: { id: 'routed-model', provider: 'deepseek' }, priceTier: 'offPeak' as const };
       }),
       classify: vi.fn(async () => 'allow'),
+      loadHistory: vi.fn(async () => []),
       ...overrides,
     };
   }
@@ -605,6 +606,7 @@ describe('desktop local host approval and branch protocol', () => {
         return { text: 'ok', model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak' as const };
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
+      loadHistory: vi.fn(async () => []),
     };
     const handle = createDesktopLocalHostHandler({
       createRuntime: async () => runtime,
@@ -647,6 +649,7 @@ describe('desktop local host approval and branch protocol', () => {
         return { text: 'ok', model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak' as const };
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
+      loadHistory: vi.fn(async () => []),
     };
     const handle = createDesktopLocalHostHandler({
       createRuntime: async () => runtime,
@@ -735,6 +738,14 @@ describe('desktop local host approval and branch protocol', () => {
         { role: 'assistant', content: 'first answer' },
       ]);
       expect((await store().loadPersisted('panel-1', workspace)).messages).toHaveLength(4);
+      // Reopening restores the same turns for the main message flow.
+      await expect(second.loadHistory('panel-1', workspace)).resolves.toEqual([
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'first answer' },
+        { role: 'user', content: 'second question' },
+        { role: 'assistant', content: 'second answer' },
+      ]);
+      await expect(second.loadHistory('missing', workspace)).resolves.toEqual([]);
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });
