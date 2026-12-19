@@ -8,15 +8,16 @@
 // single source of truth; eval entry points already require a build.
 // Fail closed when the build is missing rather than guessing.
 //
-// Two consumption modes, deliberately different:
+// Two consumption modes, deliberately different, one decision layer:
 // - assertOffPeak (local/manual entry points): peak is a hard exit 3,
 //   so a person cannot spend peak money by accident.
-// - CI gate (`node offPeakGuard.mjs --ci-gate`): peak is a neutral
-//   skip. It always exits 0 and writes peak=true/false to
-//   $GITHUB_OUTPUT; the workflow then skips the eval steps without
-//   failing the job or uploading a result artifact (so the same SHA
-//   can still be evaluated once off-peak). A missing build still
-//   exits 2: silently skipping on a broken build would hide CI rot.
+// - CI gate (`node offPeakGuard.mjs --ci-gate`): reports the verdict
+//   only. It always exits 0 on a verdict and writes peak=true/false to
+//   $GITHUB_OUTPUT. harborOfflineSuite.py consumes it at its --real
+//   entry point: in CI a peak window becomes a neutral skip there
+//   (exit 0, skipped report, no failure artifact), locally a hard
+//   exit 3. No workflow step needs its own gate. A missing build
+//   still exits 2: silently skipping on a broken build would hide rot.
 //
 // Any NEW paid real-model entry point (classifier eval, dogfooding
 // batches, ...) MUST call assertOffPeak before spending.
@@ -60,13 +61,12 @@ export async function assertOffPeak(label) {
 }
 
 // CI gate: never fails on peak. Returns the peak flag; writes it to
-// $GITHUB_OUTPUT when present so workflow steps can condition on it.
+// $GITHUB_OUTPUT when present so the harbor entry point can read it.
 export async function runCiGate({ now = new Date(), outputPath = process.env.GITHUB_OUTPUT, log = console.log } = {}) {
   const status = await offPeakStatus(now);
   if (status.peak) {
     log('::notice::Real-model eval skipped: peak pricing window ' +
-      `(next off-peak ${status.nextOffPeakStart.toISOString()}, Beijing 12:00/18:00). ` +
-      'No result artifact is uploaded, so this revision can be evaluated off-peak.');
+      `(next off-peak ${status.nextOffPeakStart.toISOString()}, Beijing 12:00/18:00).`);
   } else {
     log('Off-peak window: real-model eval will run.');
   }
