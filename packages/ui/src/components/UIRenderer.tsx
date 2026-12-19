@@ -1,7 +1,6 @@
 import type { UIKit, UIComponentType, UITaskPlanProps } from '../types/ui-protocol';
 import { PipelineCard } from '../components/PipelineCard';
 import { TaskPlan } from '../components/TaskPlan';
-import { ApprovalCard } from '../components/ApprovalCard';
 import { StatsCard } from '../components/StatsCard';
 import { CodeBlock } from '../components/CodeBlock';
 import { LeaveRequestForm } from '../components/LeaveRequestForm';
@@ -29,16 +28,6 @@ function TaskPlanRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'task_
       {...uiKit.props}
       onConfirm={() => onAction?.(uiKit.props.actionId, { confirmed: true })}
       onCancel={() => onAction?.(uiKit.props.actionId, { confirmed: false })}
-    />
-  );
-}
-
-function ApprovalCardRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'approval_card' }; onAction?: (actionId: string, payload: unknown) => void }) {
-  return (
-    <ApprovalCard
-      {...uiKit.props}
-      onApprove={() => onAction?.('approve_request', { requestId: uiKit.props.requestId })}
-      onReject={() => onAction?.('reject_request', { requestId: uiKit.props.requestId })}
     />
   );
 }
@@ -104,7 +93,9 @@ if (!(globalThis as Record<string, unknown>)[REGISTRATION_KEY]) {
   const renderers: Record<UIComponentType, React.ComponentType<any>> = {
     pipeline_card: PipelineCardRenderer,
     task_plan: TaskPlanRenderer,
-    approval_card: ApprovalCardRenderer,
+    // Approval is a system component: generative UI can never render
+    // an approval card, whatever produced the uiKit.
+    approval_card: () => null,
     code_block: CodeBlockRenderer,
     stats_card: StatsCardRenderer,
     text: () => null,

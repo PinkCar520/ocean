@@ -24,6 +24,11 @@ describe('ClassifierActivityView', () => {
     expect(html).toContain('shadow（仅观察）');
     expect(html).toContain('Auto 已暂停');
   });
+  it('renders load failure distinct from empty state', () => {
+    const html = renderToStaticMarkup(<ClassifierActivityView t={t} events={[]} loadFailed />);
+    expect(html).toContain('分类器动态加载失败');
+    expect(html).not.toContain('暂无分类器审查记录');
+  });
   it('renders empty state', () => {
     const html = renderToStaticMarkup(<ClassifierActivityView t={t} events={[]} />);
     expect(html).toContain('暂无分类器审查记录');

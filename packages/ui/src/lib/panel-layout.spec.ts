@@ -11,11 +11,11 @@ describe('panel layout', () => {
 
   it('sanitizes persisted order, visibility and ratio', () => {
     const layout = parsePanelLayout(JSON.stringify({
-      order: ['plan', 'bogus', 'diff', 'plan'],
+      order: ['file', 'bogus', 'diff', 'file', 'plan'],
       visible: ['file', 'nope'],
       chatPercent: 95,
     }));
-    expect(layout.order).toEqual(['plan', 'diff', 'terminal', 'file']);
+    expect(layout.order).toEqual(['file', 'diff', 'terminal']);
     expect(layout.visible).toEqual(['file']);
     expect(layout.chatPercent).toBe(80);
   });
@@ -27,14 +27,15 @@ describe('panel layout', () => {
   });
 
   it('toggles pane visibility', () => {
-    const off = togglePane(DEFAULT_PANEL_LAYOUT, 'diff');
-    expect(off.visible).toEqual(['plan']);
-    expect(togglePane(off, 'terminal').visible).toEqual(['plan', 'terminal']);
+    expect(DEFAULT_PANEL_LAYOUT.visible).toEqual([]);
+    const on = togglePane(DEFAULT_PANEL_LAYOUT, 'diff');
+    expect(on.visible).toEqual(['diff']);
+    expect(togglePane(on, 'terminal').visible).toEqual(['diff', 'terminal']);
   });
 
   it('reorders side panes by drag target', () => {
-    const moved = movePane(DEFAULT_PANEL_LAYOUT, 'plan', 'diff');
-    expect(moved.order).toEqual(['plan', 'diff', 'terminal', 'file']);
+    const moved = movePane(DEFAULT_PANEL_LAYOUT, 'file', 'diff');
+    expect(moved.order).toEqual(['file', 'diff', 'terminal']);
     expect(movePane(DEFAULT_PANEL_LAYOUT, 'diff', 'diff')).toBe(DEFAULT_PANEL_LAYOUT);
   });
 });

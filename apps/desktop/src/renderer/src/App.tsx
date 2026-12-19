@@ -83,7 +83,11 @@ type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
     }
-  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
+  | {
+      type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
+      expiresAt?: number;
+      planReview?: { text: string; digest: string };
+    }
   | {
       type: 'classifier';
       record: {
@@ -138,7 +142,8 @@ function getWorkspaceHostBridge() {
       respondLocalApproval?: (
         requestId: string,
         approvalId: string,
-        approved: boolean
+        approved: boolean,
+        options?: { feedback?: string; mode?: 'manual' | 'auto' }
       ) => Promise<boolean>;
       getLocalBranch?: (workspacePath: string) => Promise<LocalBranchResult>;
       listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;

@@ -128,12 +128,19 @@ function createWindow(): void {
     if (!trusted(event)) return false
     const reply = response as {
       requestId?: unknown; approvalId?: unknown; approved?: unknown
+      feedback?: unknown; mode?: unknown
     } | null
     if (!reply || typeof reply.requestId !== 'string' || !reply.requestId ||
         reply.requestId.length > 128 || typeof reply.approvalId !== 'string' ||
         !reply.approvalId || reply.approvalId.length > 128 ||
-        typeof reply.approved !== 'boolean') return false
-    return workspaceHost.respondLocalApproval(reply.requestId, reply.approvalId, reply.approved)
+        typeof reply.approved !== 'boolean' ||
+        (reply.feedback !== undefined &&
+          (typeof reply.feedback !== 'string' || reply.feedback.length > 2000)) ||
+        (reply.mode !== undefined && reply.mode !== 'manual' && reply.mode !== 'auto')) return false
+    return workspaceHost.respondLocalApproval(reply.requestId, reply.approvalId, reply.approved, {
+      feedback: reply.feedback as string | undefined,
+      mode: reply.mode as 'manual' | 'auto' | undefined
+    })
   })
   ipcMain.handle('workspace-host-local-branch', (event, workspacePath: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted local branch request.')

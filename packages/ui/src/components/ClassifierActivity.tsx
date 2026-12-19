@@ -14,8 +14,10 @@ import {
  * visible as observe-only, and a tripped circuit breaker is explicit.
  * Shared by Web and Desktop via packages/ui.
  */
-export function ClassifierActivityView({ events, t }: {
+export function ClassifierActivityView({ events, loadFailed, t }: {
   events: ClassifierEvent[];
+  /** Request failed: distinct from a genuinely empty activity log. */
+  loadFailed?: boolean;
   t: (key: string) => string;
 }) {
   const paused = classifierPaused(events);
@@ -31,7 +33,9 @@ export function ClassifierActivityView({ events, t }: {
           {t('permissions.classifier_activity.paused')}
         </div>
       )}
-      {events.length === 0 ? (
+      {loadFailed ? (
+        <p role="alert" className="text-sm text-destructive">{t('permissions.classifier_activity.load_failed')}</p>
+      ) : events.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('permissions.classifier_activity.empty')}</p>
       ) : (
         <ul className="space-y-2">
@@ -74,12 +78,13 @@ export function ClassifierActivityView({ events, t }: {
 export function ClassifierActivity() {
   const { t } = useTranslation();
   const [events, setEvents] = useState<ClassifierEvent[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     let active = true;
     api.get(CLASSIFIER_AUDIT_PATH)
       .then((payload) => { if (active) setEvents(parseClassifierEvents(payload)); })
-      .catch(() => { if (active) setEvents([]); });
+      .catch(() => { if (active) setLoadFailed(true); });
     return () => { active = false; };
   }, []);
-  return <ClassifierActivityView events={events} t={t} />;
+  return <ClassifierActivityView events={events} loadFailed={loadFailed} t={t} />;
 }

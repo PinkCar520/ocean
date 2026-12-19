@@ -24,7 +24,8 @@ describe('LocalSidePanes', () => {
     );
     expect(html).toContain('本地会话');
     expect(html).toContain('改动');
-    expect(html).toContain('计划');
+    expect(html).not.toContain('计划');
+    expect(html).toContain('max-h-64');
     expect(html).not.toContain('批准工具调用');
     expect(html).not.toContain('<textarea');
   });

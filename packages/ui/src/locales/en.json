@@ -97,7 +97,9 @@
       "feedback": "Describe the changes you want",
       "approve": "Approve plan",
       "revise": "Request changes",
-      "cancel": "Cancel task"
+      "cancel": "Cancel task",
+      "approve_auto": "Approve and run automatically",
+      "approve_manual": "Approve, ask for each action"
     },
     "run_inquiry": {
       "title": "Input needed",
@@ -342,27 +344,26 @@
         "diff": "Diff",
         "terminal": "Terminal",
         "file": "Files",
-        "plan": "Plan",
         "resize": "Resize panels",
         "empty_diff": "No changes yet",
         "empty_terminal": "No tool activity yet",
-        "empty_file": "No files yet",
-        "plan_status": "Status",
-        "plan_permission": "Permission",
-        "status": {
-          "idle": "idle",
-          "running": "running",
-          "completed": "completed",
-          "error": "error"
-        }
+        "empty_file": "No files yet"
       },
       "environment": {
         "label": "Environment",
         "cloud": "Cloud",
         "local": "Local"
       },
-      "attachments_unsupported": "Attachments are not supported in local sessions yet"
-    }
+      "attachments_unsupported": "Attachments are not supported in local sessions yet",
+      "unavailable": "Not available in local sessions",
+      "approval_once": "Allow once",
+      "approval_session": "Allow for this session",
+      "approval_feedback": "Reason for denying (optional, sent to the model)",
+      "approval_expired": "Auto-denied (timed out)",
+      "approval_countdown": "Auto-denies in {{seconds}}s"
+    },
+    "cli_sync_readonly": "This session is synced from the CLI and is read-only here; continue in the CLI or start a new chat.",
+    "cli_sync_readonly_placeholder": "Synced CLI sessions are read-only here"
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -924,7 +925,8 @@
         "shadow-allow": "Would allow",
         "shadow-block": "Would block",
         "shadow-fallback": "Would ask you"
-      }
+      },
+      "load_failed": "Could not load classifier activity. Try again later."
     }
   },
   "space": {

@@ -54,7 +54,11 @@ export type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
     }
-  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
+  | {
+      type: 'approval-request'; approvalId: string; toolName: string; input: unknown
+      expiresAt?: number
+      planReview?: { text: string; digest: string }
+    }
   | {
       type: 'classifier';
       record: {
@@ -166,9 +170,16 @@ export class WorkspaceHost {
   }
 
   /** Answer one approval ask from the host. No host means no approval. */
-  respondLocalApproval(requestId: string, approvalId: string, approved: boolean): boolean {
+  respondLocalApproval(
+    requestId: string, approvalId: string, approved: boolean,
+    options?: { feedback?: string; mode?: 'manual' | 'auto' }
+  ): boolean {
     if (!this.child || !this.childReady) return false
-    this.child.postMessage({ type: 'local-approval-response', requestId, approvalId, approved })
+    this.child.postMessage({
+      type: 'local-approval-response', requestId, approvalId, approved,
+      ...(options?.feedback ? { feedback: options.feedback } : {}),
+      ...(options?.mode ? { mode: options.mode } : {})
+    })
     return true
   }
 
@@ -380,6 +391,7 @@ export class WorkspaceHost {
           status?: LocalRuntimeStatus; result?: unknown; error?: unknown
           turns?: Array<{ role: 'user' | 'assistant'; content: string }>
           approvalId?: unknown; toolName?: unknown; input?: unknown
+          expiresAt?: unknown; planReview?: { text: string; digest: string }
         }
         if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
           this.pendingChats.get(local.requestId)?.(local.event)
@@ -391,7 +403,10 @@ export class WorkspaceHost {
               type: 'approval-request',
               approvalId: local.approvalId,
               toolName: local.toolName,
-              input: local.input
+              input: local.input,
+              ...(typeof local.expiresAt === 'number'
+                ? { expiresAt: local.expiresAt } : {}),
+              ...(local.planReview ? { planReview: local.planReview } : {})
             })
           } else {
             // Nobody is listening for this run; deny instead of hanging.

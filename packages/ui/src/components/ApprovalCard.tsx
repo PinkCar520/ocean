@@ -1,5 +1,5 @@
 import { Shield, Check, X, Clock, AlertTriangle, ShieldCheck } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
 import type { UIApprovalCardProps } from '../types/ui-protocol';
@@ -13,7 +13,16 @@ export interface ApprovalCardProps {
   args?: UIApprovalCardProps['args'];
   status: UIApprovalCardProps['status'];
   onApprove?: () => void;
-  onReject?: () => void;
+  /** Allow this tool for the rest of the session (system-component scope). */
+  onApproveSession?: () => void;
+  approveSessionLabel?: string;
+  onReject?: (feedback?: string) => void;
+  /** When set, a deny-feedback field is shown and passed to onReject. */
+  rejectFeedbackLabel?: string;
+  /** Epoch ms when the host auto-denies; renders a countdown, then expired. */
+  expiresAt?: number;
+  expiredLabel?: string;
+  countdownLabel?: (seconds: number) => string;
   submitting?: boolean;
   responseError?: boolean;
   approveLabel?: string;
@@ -27,7 +36,13 @@ export function ApprovalCard({
   args,
   status,
   onApprove,
+  onApproveSession,
+  approveSessionLabel,
   onReject,
+  rejectFeedbackLabel,
+  expiresAt,
+  expiredLabel,
+  countdownLabel,
   submitting,
   responseError,
   approveLabel,
@@ -85,8 +100,17 @@ export function ApprovalCard({
     },
   };
 
-  const config = statusConfig[status] ?? statusConfig.pending;
-  const isPending = status === 'pending';
+  const [feedback, setFeedback] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  const expired = status === 'pending' && expiresAt !== undefined && now >= expiresAt;
+  useEffect(() => {
+    if (status !== 'pending' || expiresAt === undefined || expired) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [status, expiresAt, expired]);
+  const config = expired ? statusConfig.expired
+    : statusConfig[status] ?? statusConfig.pending;
+  const isPending = status === 'pending' && !expired;
 
   const path = typeof args?.path === 'string' && toolName.startsWith('local_file_') ? args.path : undefined;
   const proposedEdits = path && toolName === 'local_file_patch' && Array.isArray(args?.edits)
@@ -119,7 +143,7 @@ export function ApprovalCard({
             config.bg, config.border, config.text
           )}>
             {config.icon}
-            {config.label}
+            {expired && expiredLabel ? expiredLabel : config.label}
           </div>
         </div>
       </div>
@@ -174,11 +198,27 @@ export function ApprovalCard({
             </span>
           </div>
           {responseError && <p role="alert" className="mb-3 text-xs text-destructive">{t('chat.run_approval.error')}</p>}
+          {expiresAt !== undefined && countdownLabel && (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {countdownLabel(Math.max(0, Math.ceil((expiresAt - now) / 1000)))}
+            </p>
+          )}
+          {rejectFeedbackLabel && (
+            <textarea
+              aria-label={rejectFeedbackLabel}
+              placeholder={rejectFeedbackLabel}
+              maxLength={2000}
+              rows={2}
+              value={feedback}
+              onChange={(event) => setFeedback(event.target.value)}
+              className="mb-3 w-full rounded-md border border-border bg-transparent p-2 text-xs"
+            />
+          )}
           <div className="flex gap-3">
             <button
               type="button"
               disabled={submitting}
-              onClick={onReject}
+              onClick={() => onReject?.(feedback.trim() || undefined)}
               className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-muted hover:bg-border text-muted-foreground text-[12px] font-bold transition-all border border-border flex items-center justify-center gap-2"
             >
               <X className="w-3.5 h-3.5" />
@@ -193,6 +233,17 @@ export function ApprovalCard({
               <ShieldCheck className="w-3.5 h-3.5" />
               {approveLabel ?? t('approval.approve', 'Approve')}
             </button>
+            {onApproveSession && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={onApproveSession}
+                className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border flex items-center justify-center gap-2"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {approveSessionLabel ?? t('approval.approve_session', 'Allow for this session')}
+              </button>
+            )}
           </div>
         </div>
       )}
