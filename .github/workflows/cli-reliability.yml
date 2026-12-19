@@ -29,4 +29,16 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - run: pnpm --filter '@ocean/cli...' build
       - name: Bounded concurrent multi-turn soak
-        run: node apps/cli/scripts/reliabilityCli.mjs soak
+        shell: bash
+        run: |
+          set -o pipefail
+          node apps/cli/scripts/reliabilityCli.mjs soak | tee "$RUNNER_TEMP/cli-reliability-soak.json"
+      # EH-07: scheduled-run evidence must outlive the Actions log.
+      # Archive the soak result JSON as an artifact (90 days).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cli-reliability-soak-${{ github.run_id }}
+          path: ${{ runner.temp }}/cli-reliability-soak.json
+          if-no-files-found: warn
+          retention-days: 90
