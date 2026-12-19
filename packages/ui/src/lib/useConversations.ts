@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { api } from './api-client';
+import { NEW_SESSION_SPACE_ID } from './space-filter';
 
 export interface ConversationSummary {
   id: string;
@@ -48,8 +49,6 @@ interface UseConversationsArgs {
     rename: (id: string, title: string) => Promise<any>;
     delete: (id: string) => Promise<any>;
   };
-  /** 当前 Space（Phase 6：新会话归属 Space） */
-  spaceId?: string;
   /** 当前应用中新对话/删除当前会话后的首页路由 */
   homePath?: string;
 }
@@ -66,7 +65,6 @@ export function useConversations({
   initialMessages = [],
   isServerBootstrapped = false,
   sessionActions,
-  spaceId,
   homePath = '/app',
 }: UseConversationsArgs) {
   const [isInitialized, setIsInitialized] = useState(isServerBootstrapped);
@@ -108,7 +106,7 @@ export function useConversations({
     init();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, isServerBootstrapped, spaceId, client]);
+  }, [token, isServerBootstrapped, client]);
 
   const justCreatedSessionIdRef = useRef<string | null>(null);
   const hasConsumedServerMessagesRef = useRef(
@@ -118,20 +116,18 @@ export function useConversations({
   // ── 刷新会话列表 ──────────────────────────────────────────────
   const refreshConversations = useCallback(async () => {
     try {
-      const scope = spaceId ?? 'work';
+      // Unified entry: one list across every space the user belongs to.
+      // The server scopes 'all' by membership; isolation stays server-side.
       const data = await client.get<{ success: boolean; data: ConversationSummary[] }>(
-        `/api/sessions?spaceId=${encodeURIComponent(scope)}`,
+        '/api/sessions?spaceId=all',
       );
       if (data.success && Array.isArray(data.data)) {
-        setConversations(previous => [
-          ...data.data,
-          ...previous.filter(chat => (chat.spaceId === 'code' ? 'work' : chat.spaceId ?? 'work') !== scope),
-        ]);
+        setConversations(data.data);
       }
     } catch (err) {
       console.error('[useConversations] Failed to refresh conversations:', err);
     }
-  }, [spaceId, client]);
+  }, [client]);
 
   // ── 路由变化：拉取当前会话消息（刷新恢复的关键）────────────────
   useEffect(() => {
@@ -196,8 +192,8 @@ export function useConversations({
     try {
       const title = t('sidebar.new_chat');
       const data = sessionActions
-        ? await sessionActions.create(title, spaceId, workspacePath, workspaceSnapshot)
-        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId, workspacePath, workspaceSnapshot });
+        ? await sessionActions.create(title, NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot)
+        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId: NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot });
       if (data.success && data.data?.id) {
         const newId = data.data.id;
         justCreatedSessionIdRef.current = newId; // 标记刚创建的会话
@@ -208,7 +204,7 @@ export function useConversations({
           title: t('sidebar.new_chat'),
           channel: 'web',
           status: 'active',
-          spaceId,
+          spaceId: NEW_SESSION_SPACE_ID,
           workspacePath: workspacePath ?? null,
           workspaceSnapshot: workspaceSnapshot ?? null,
           messageCount: 0,
@@ -221,7 +217,7 @@ export function useConversations({
       console.error('[useConversations] Failed to create session:', err);
     }
     return null;
-  }, [t, sessionActions, spaceId, client]);
+  }, [t, sessionActions, client]);
 
   /**
    * 导航到新对话（空白）

@@ -209,18 +209,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     setActiveProjectId(id);
     setActiveTab('projects');
   }, [setActiveProjectId]);
-  const [activeSpaceId, setActiveSpaceId] = useState(() => {
-    const saved = localStorage.getItem('ocean_active_space');
-    return saved?.startsWith('life-') ? saved : 'work';
-  });
-
   useEffect(() => {
     localStorage.setItem('ocean_active_tab', activeTab);
   }, [activeTab]);
-
-  useEffect(() => {
-    localStorage.setItem('ocean_active_space', activeSpaceId);
-  }, [activeSpaceId]);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false); // Used for UserMenu Popover
   const accountMenuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -441,7 +432,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     onAuthExpired: handleLogout,
     onUserProfile: setUser,
     t,
-    spaceId: activeSpaceId,
     homePath: '/',
   });
 
@@ -457,46 +447,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     ),
   ));
 
-  const spaceConversations = conversations.filter((conversation) => {
-    const conversationSpaceId = conversation.spaceId === 'code'
-      ? 'work'
-      : conversation.spaceId ?? 'work';
-    return conversationSpaceId === activeSpaceId;
-  });
-
-  useEffect(() => {
-    if (!sessionIdFromUrl) return;
-    const conversation = conversations.find((item) => item.id === sessionIdFromUrl);
-    if (conversation?.spaceId) {
-      setActiveSpaceId(conversation.spaceId === 'code' ? 'work' : conversation.spaceId);
-    }
-  }, [sessionIdFromUrl, conversations]);
-
-  const handleSpaceTabChange = async (space: string) => {
-    if (space === 'work') {
-      setActiveSpaceId('work');
-      setActiveTab('chat');
-      navigate('/');
-      return;
-    }
-    if (activeSpaceId.startsWith('life-')) return;
-
-    try {
-      const response = await api.post<any>('/api/spaces/life', {});
-      const lifeSpaceId = response?.data?.id;
-      if (!lifeSpaceId) throw new Error('Life Space was not returned by the API.');
-      setActiveSpaceId(lifeSpaceId);
-      setActiveTab('chat');
-      navigate('/');
-    } catch (error) {
-      console.error('[Space] failed to switch to Life:', error);
-    }
-  };
-
-  const spaceTabs = [
-    { id: 'work', label: t('space.tabs.work', '工作') },
-    { id: 'life', label: t('space.tabs.life', '生活') },
-  ];
+  // Unified entry: one conversation list across spaces; the sidebar
+  // filter narrows it. Existing sessions keep their spaceId server-side.
+  const currentSpaceId = conversations.find((c) => c.id === sessionIdFromUrl)?.spaceId ?? 'work';
 
   // Apply the same appearance preferences in both hosts after hydration.
   useEffect(() => {
@@ -521,10 +474,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
   };
 
   const loadConversationAndActivate = (id: string) => {
-    const conversation = conversations.find((item) => item.id === id);
-    if (conversation?.spaceId) {
-      setActiveSpaceId(conversation.spaceId === 'code' ? 'work' : conversation.spaceId);
-    }
     loadConversation(id);
     setActiveTab('chat');
   };
@@ -608,7 +557,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         onAccountMenuEnter={openAccountMenu}
         onAccountMenuLeave={scheduleAccountMenuClose}
         onNewChat={handleNewChatAndActivate}
-        conversations={spaceConversations}
+        conversations={conversations}
         currentChatId={sessionIdFromUrl ?? null}
         onLoadConversation={loadConversationAndActivate}
         onRenameConversation={handleRenameChat}
@@ -666,7 +615,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 setSelectedModelId={setSelectedModelId}
                 token={token}
                 user={user}
-                spaceId={activeSpaceId}
+                spaceId={currentSpaceId}
                 workspacePaths={workspacePaths}
                 workspaceSnapshots={workspaceSnapshots}
                 workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth }}
@@ -686,8 +635,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                       }
                     : undefined;
                 })()}
-                spaceTabs={spaceTabs}
-                onSpaceTabChange={handleSpaceTabChange}
                 createSession={createSession}
                 onStreamFinished={onStreamFinished}
                 onRenameConversation={(id, title) => handleRenameChat(id, title, true)}
@@ -705,7 +652,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             </div>
           ) : activeTab === 'all_chats' ? (
             <AllChatsManager
-              conversations={spaceConversations}
+              conversations={conversations}
               onLoadConversation={loadConversationAndActivate}
               onDeleteConversations={handleDeleteConversations}
             />

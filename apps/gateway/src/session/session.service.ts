@@ -51,7 +51,22 @@ export class SessionService {
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
     options: { includeUnsyncedCli?: boolean } = {},
   ) {
-    await this.spaceService.assertAccess(userId, spaceId);
+    // Unified entry: 'all' lists every space the caller belongs to.
+    // Membership still scopes the result; isolation semantics unchanged.
+    const spaceScope =
+      spaceId === 'all'
+        ? {
+            in: (
+              await this.prisma.membership.findMany({
+                where: { userId },
+                select: { spaceId: true },
+              })
+            ).map((membership) => membership.spaceId),
+          }
+        : spaceId;
+    if (spaceId !== 'all') {
+      await this.spaceService.assertAccess(userId, spaceId);
+    }
     const sessions = await this.prisma.session.findMany({
       // 2.7: CLI sessions stay out of the unified list by default; only
       // a session whose per-session sync is explicitly on appears, and
@@ -60,7 +75,7 @@ export class SessionService {
       where: {
         userId,
         status: 'active',
-        spaceId,
+        spaceId: spaceScope,
         ...(options.includeUnsyncedCli
           ? {}
           : { NOT: { channel: 'cli', cliSyncEnabled: false } }),

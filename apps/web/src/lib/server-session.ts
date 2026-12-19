@@ -58,7 +58,7 @@ export async function getOceanServerBootstrap(options: {
   try {
     const [user, conversationsResponse, messagesResponse, modelsResponse, projectsResponse, skillsResponse, skillStatsResponse, projectResponse, documentsResponse, knowledgeStatsResponse] = await Promise.all([
       getOceanServerUser(),
-      request('/api/sessions'),
+      request('/api/sessions?spaceId=all'),
       options.sessionId ? request(`/api/sessions/${encodeURIComponent(options.sessionId)}/messages`) : null,
       options.includeModels ? request('/api/chat/models') : null,
       options.includeProjects ? request('/api/knowledge-projects') : null,

@@ -1000,7 +1000,9 @@
     }
   },
   "space": {
-    "tabs": {
+    "filter": {
+      "label": "Filter conversations",
+      "all": "All",
       "work": "Work",
       "life": "Life"
     }

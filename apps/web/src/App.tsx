@@ -2,7 +2,7 @@
 
 import { TooltipProvider, cn } from "@ocean/ui";
 import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkspaceNavigation } from './features/workspace/useWorkspaceNavigation';
 import { workspaceTabPath, workspaceProjectPath } from './features/workspace/routes';
 import dynamic from 'next/dynamic';
@@ -21,7 +21,6 @@ import { createProject, deleteProject } from './app/actions/projects';
 import { installSkill, uninstallSkill } from './app/actions/skills';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
-import { useWorkspaceSpaces, type SpaceView } from './features/workspace/useWorkspaceSpaces';
 import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
 
@@ -191,12 +190,6 @@ function AppInternal({
     await logout();
   };
 
-  const { activeSpaceId, handleSpaceViewChange } = useWorkspaceSpaces({ client: webChatHost.transport.api, token, navigate });
-  const SPACE_TABS: Array<{ id: SpaceView; label: string }> = [
-    { id: 'work', label: t('space.tabs.work', '工作') },
-    { id: 'life', label: t('space.tabs.life', '生活') },
-  ];
-
   // ── Server-First 会话管理 ──
   const {
     isInitialized,
@@ -224,14 +217,11 @@ function AppInternal({
     initialMessages,
     isServerBootstrapped,
     sessionActions: WEB_SESSION_ACTIONS,
-    spaceId: activeSpaceId,
   });
 
-  // 当前 Space 的会话（Work 无 spaceId 的历史会话视作 Work）
-  const spaceConversations = useMemo(
-    () => conversations.filter((c: any) => (c.spaceId === 'code' ? 'work' : c.spaceId ?? 'work') === activeSpaceId),
-    [conversations, activeSpaceId],
-  );
+  // Unified entry: one conversation list across spaces; the sidebar
+  // filter narrows it. Existing sessions keep their spaceId server-side.
+  const currentSpaceId = conversations.find((c: any) => c.id === activeSessionId)?.spaceId ?? 'work';
 
   // Apply the same appearance preferences in both hosts after hydration.
   useEffect(() => {
@@ -288,7 +278,7 @@ function AppInternal({
         onAccountMenuEnter={openAccountMenu}
         onAccountMenuLeave={scheduleAccountMenuClose}
         onNewChat={handleNewChatAndActivate}
-        conversations={spaceConversations}
+        conversations={conversations}
         currentChatId={activeSessionId ?? null}
         onLoadConversation={loadConversationAndActivate}
         onRenameConversation={handleRenameChat}
@@ -330,9 +320,7 @@ function AppInternal({
                 setSelectedModelId={setSelectedModelId}
                 token={token}
                 user={user}
-                spaceId={activeSpaceId}
-                spaceTabs={SPACE_TABS}
-                onSpaceTabChange={(id) => handleSpaceViewChange(id as SpaceView)}
+                spaceId={currentSpaceId}
                 createSession={createSession}
                 onStreamFinished={onStreamFinished}
                 onRenameConversation={(id, title) => handleRenameChat(id, title, true)}
@@ -349,7 +337,7 @@ function AppInternal({
             </div>
           ) : activeTab === 'all_chats' ? (
             <AllChatsManager
-              conversations={spaceConversations}
+              conversations={conversations}
               onLoadConversation={loadConversationAndActivate}
               onDeleteConversations={handleDeleteConversations}
             />

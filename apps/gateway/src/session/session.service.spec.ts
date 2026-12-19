@@ -33,6 +33,12 @@ function createService() {
         name: 'Project Workspace',
       }),
     },
+    membership: {
+      findMany: jest.fn().mockResolvedValue([
+        { spaceId: 'work' },
+        { spaceId: 'life-user-1' },
+      ]),
+    },
     auditLog: {
       create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
       findFirst: jest.fn().mockResolvedValue(null),
@@ -488,6 +494,26 @@ describe('SessionService CLI sync visibility (2.7)', () => {
     });
     await expect(service.getMessages('gw-1', 'user-1')).rejects.toThrow(
       'not found',
+    );
+  });
+});
+
+describe('SessionService unified list (spaceId=all)', () => {
+  it('scopes the unified list to spaces the caller belongs to', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findMany.mockResolvedValue([]);
+    await service.getSessions('user-1', 'all');
+    expect(prisma.membership.findMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      select: { spaceId: true },
+    });
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: 'user-1',
+          spaceId: { in: ['work', 'life-user-1'] },
+        }),
+      }),
     );
   });
 });
