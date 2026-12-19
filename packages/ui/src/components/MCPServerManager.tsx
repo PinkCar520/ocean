@@ -468,7 +468,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                         value={formData.name}
                         onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                         className="h-10 rounded-xl text-sm"
-                        placeholder="e.g., ZenTao Bug Management"
+                        placeholder="e.g., Issue Tracker"
                       />
                     </div>
 
@@ -536,7 +536,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                         onChange={(e) => setFormData({ ...formData, env: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                         rows={3}
-                        placeholder='{"ZENTAO_BASE_URL": "${ZENTAO_BASE_URL}"}'
+                        placeholder='{"SERVICE_BASE_URL": "${SERVICE_BASE_URL}"}'
                       />
                     </div>
                   </div>

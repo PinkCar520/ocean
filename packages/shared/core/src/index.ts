@@ -163,10 +163,6 @@ export interface SkillExecutionReport {
 export type {
   UIComponentType,
   UIBase,
-  UIBugCardProps,
-  UIBugCard,
-  UIBugListProps,
-  UIBugList,
   UIStep,
   UIPipelineCardProps,
   UIPipelineCard,

@@ -23,19 +23,9 @@ interface NodeTelemetry {
   lastAction?: string;
 }
 
-interface MCPMetric {
-  id: string;
-  name: string;
-  label: string;
-  count: number;
-  status: 'online' | 'offline' | 'error';
-  iconType: 'git' | 'cpu' | 'database';
-}
-
 interface WorkspaceState {
   activeProject: ProjectInfo | null;
   node: NodeTelemetry;
-  mcpMetrics: MCPMetric[];
   suggestedActions: string[];
   isLoading: boolean;
   refresh: () => Promise<void>;
@@ -102,7 +92,6 @@ export function WorkspaceProvider({
     }
   }, [activeProjectId, projectPreferenceHydrated]);
   const [isLoading, setIsLoading] = useState(false);
-  const [mcpMetrics, setMcpMetrics] = useState<MCPMetric[]>([]);
   const [node, setNode] = useState<NodeTelemetry>({
     isOnline: false,
     currentPath: '等待节点连接...',
@@ -148,29 +137,15 @@ export function WorkspaceProvider({
     }
   }, [token, client]);
 
-  // 3. 获取 MCP 实时指标
-  const fetchMCPMetrics = useCallback(async () => {
-    try {
-      const metrics: MCPMetric[] = [
-        { id: 'gitlab', name: 'GitLab', label: '待处理 MR', count: 2, status: 'online', iconType: 'git' },
-        { id: 'jenkins', name: 'Jenkins', label: '运行中流水线', count: 1, status: 'online', iconType: 'cpu' },
-        { id: 'zentao', name: 'ZenTao', label: '活跃任务', count: 4, status: 'online', iconType: 'database' },
-      ];
-      setMcpMetrics(metrics);
-    } catch (err) {
-      console.error('Failed to fetch MCP metrics:', err);
-    }
-  }, []);
-
   const refresh = useCallback(async () => {
     setIsLoading(true);
-    const tasks = [fetchNodeStatus(), fetchMCPMetrics()];
+    const tasks = [fetchNodeStatus()];
     if (activeProjectId) {
       tasks.push(fetchProjectDetails(activeProjectId));
     }
     await Promise.all(tasks);
     setIsLoading(false);
-  }, [activeProjectId, fetchProjectDetails, fetchNodeStatus, fetchMCPMetrics]);
+  }, [activeProjectId, fetchProjectDetails, fetchNodeStatus]);
 
   // 监听项目 ID 变化并立即刷新
   useEffect(() => {
@@ -186,22 +161,19 @@ export function WorkspaceProvider({
     return () => { requestVersion.current++; };
   }, [activeProjectId, fetchProjectDetails, initialActiveProject?.id]);
 
-  // 定期刷新节点和指标状态
+  // 定期刷新节点状态
   useEffect(() => {
     fetchNodeStatus();
-    fetchMCPMetrics();
     const interval = setInterval(() => {
       fetchNodeStatus();
-      fetchMCPMetrics();
     }, 15000);
     return () => clearInterval(interval);
-  }, [fetchNodeStatus, fetchMCPMetrics]);
+  }, [fetchNodeStatus]);
 
   return (
     <WorkspaceContext.Provider value={{ 
       activeProject, 
       node, 
-      mcpMetrics, 
       suggestedActions,
       isLoading, 
       refresh,

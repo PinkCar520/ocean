@@ -2,7 +2,6 @@ import React from 'react';
 import { Terminal } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getFriendlyToolName } from '../../lib/chat-utils';
-import { BugCard } from '../BugCard';
 import { PipelineCard } from '../PipelineCard';
 import { TaskPlan } from '../TaskPlan';
 import { DiffViewer } from '../DiffViewer';
@@ -49,39 +48,6 @@ export function ToolInvocationRenderer({
   }
 
   // ── Gen 1: Backwards Compatibility ──
-
-  // Stitch BugCard
-  if (toolName === 'getBugInfo' || toolName === 'tool-getBugInfo') {
-    if (result) {
-      return (
-        <BugCard
-          key={part.toolCallId}
-          id={result.id || ''}
-          title={result.title || ''}
-          status={result.status || 'active'}
-          assignee={result.assignee || ''}
-          severity={result.severity || 'medium'}
-          description={result.description || ''}
-          createdAt={result.createdAt || ''}
-          attachments={result.attachments}
-          onAction={(action, data) => {
-            if (action === 'create_zentao_task') {
-              sendMessage({ content: `Create ZenTao task for ${data.bugId}: priority=${data.priority}, assignee=${data.assignee}`, role: 'user' });
-            }
-          }}
-        />
-      );
-    }
-  }
-
-  if (toolName === 'searchBugs' || toolName === 'tool-searchBugs') {
-    const bugs = Array.isArray(result) ? result : [];
-    return (
-      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 mt-2" key={part.toolCallId}>
-        {bugs.map((b: any) => <BugCard key={b.id} {...b} />)}
-      </div>
-    );
-  }
 
   if (toolName === 'getPipelineStatus' || toolName === 'tool-getPipelineStatus') {
     if (result) return <PipelineCard key={part.toolCallId} {...result} />;

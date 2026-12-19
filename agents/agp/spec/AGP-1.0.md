@@ -95,9 +95,8 @@ protocol: AGP/1.0
 ```yaml
 # 仅允许模型使用这 3 个工具
 allowed-tools:
-  - zentao__getBugInfo
+  - local_file_read
   - local_git
-  - zentao__resolveBug
 ```
 
 #### `requires-approval` (高危操作字段 / 按需填写)
@@ -110,7 +109,6 @@ allowed-tools:
 # 以下操作在执行前必须经过人工确认
 requires-approval:
   - local_git
-  - zentao__resolveBug
 ```
 
 #### 其他元数据字段（推荐）
@@ -132,42 +130,37 @@ protocol: AGP/1.0
 name: fix-core-bug
 
 description: >
-  修复禅道缺陷的完整全链路工作流。当用户提到修复、fix bug、
-  解决缺陷、处理 BUG-xxx 时激活。
+  修复代码缺陷的本地工作流。当用户要求调查和修复仓库中的问题时激活。
 
 # 沙盒：大模型本次会话只能看到以下 3 个工具
 allowed-tools:
-  - zentao__getBugInfo
+  - local_file_read
   - local_git
-  - zentao__resolveBug
 
 # 拦截：以下工具调用前必须等待人工确认
 requires-approval:
   - local_git
-  - zentao__resolveBug
 
 metadata:
   author: pinkcar/ocean-team
   version: "1.0"
-  target-system: ZenTao + GitLab
+  target-system: Local Repository
 ---
 
 # Bug 修复工作流 (SOP Body)
 
 ## 前置条件
-从用户消息中提取缺陷 ID（如：BUG-123）。如无法提取则先询问。
+从用户消息中提取问题描述。如上下文不足则先询问。
 
 ## 执行流程（必须按顺序执行）
 
-- [ ] 步骤 1：调用 `zentao__getBugInfo` 拉取缺陷详情，向用户汇报缺陷摘要
+- [ ] 步骤 1：读取相关代码并向用户汇报问题摘要
 - [ ] 步骤 2：调用 `local_git` 的 `status` 操作读取当前工作区代码变更
-- [ ] 步骤 3：展示即将提交的 commit message，等待用户 Y/N 确认
-- [ ] 步骤 4：确认后调用 `local_git` 的 `commit` 操作提交代码（网关自动触发拦截确认）
-- [ ] 步骤 5：调用 `zentao__resolveBug` 关闭缺陷（网关自动触发拦截确认）
-- [ ] 步骤 6：向用户汇报完整结果：commit hash、关闭的 Bug ID
+- [ ] 步骤 3：运行相关测试并汇报验证结果
+- [ ] 步骤 4：如用户要求提交，展示 commit message 并等待确认
+- [ ] 步骤 5：确认后调用 `local_git` 的 `commit` 操作提交代码
 
 ## Gotchas
-- commit message 必须以 `fix:` 开头并附带缺陷 ID，格式：`fix: <标题> [BUG-xxx]`
 - 若工作区有未提交变动，需告知用户并询问是否继续
 ```
 

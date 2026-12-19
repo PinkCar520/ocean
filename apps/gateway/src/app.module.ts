@@ -19,11 +19,9 @@ import { UploadModule } from './upload/upload.module';
 import { SessionModule } from './session/session.module';
 import { SkillRegistryModule } from './skill-registry/skill-registry.module';
 import { MCPServerModule } from './mcp-server/mcp-server.module';
-import { ProxyModule } from './proxy/proxy.module';
 import { SsoAuthGuard } from './auth/sso.guard';
 import { TracingModule } from './tracing/tracing.module';
 import { RAGModule } from './rag/rag.module';
-import { ZentaoModule } from './zentao/zentao.module';
 import { SkillModule } from './skill/skill.module';
 import { RunModule } from './run/run.module';
 import { WorkspaceModule } from './workspace/workspace.module';
@@ -41,7 +39,6 @@ import { WorkspaceModule } from './workspace/workspace.module';
     MetricsModule, // ← 全局运行指标（Phase 7）
     TracingModule, // ← 全局链路追踪模块
     RAGModule, // ← 全局知识库/向量检索模块
-    ZentaoModule, // ← 禅道集成模块
     AuthModule, // 内部包含 UserService
     ChatModule,
     UserModule, // 对外暴露用户中心接口
@@ -57,7 +54,6 @@ import { WorkspaceModule } from './workspace/workspace.module';
     CodeModule, // Phase 6 6c：Code 投影（仓库/Diff/Review）
     WorkModule, // Phase 6 6d：Work 投影（项目/任务）
     LifeModule, // Phase 6 6e：Life 投影（个人记忆/隐私）
-    ProxyModule, // 图片代理
   ],
   controllers: [],
   providers: [

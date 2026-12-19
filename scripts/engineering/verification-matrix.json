@@ -54,44 +54,6 @@
       ]
     },
     {
-      "name": "@ocean/tools-gitlab",
-      "checks": [
-        [
-          "build"
-        ],
-        [
-          "test"
-        ]
-      ],
-      "external": [],
-      "gaps": []
-    },
-    {
-      "name": "@ocean/tools-jenkins",
-      "checks": [
-        [
-          "build"
-        ],
-        [
-          "test"
-        ]
-      ],
-      "external": [],
-      "gaps": []
-    },
-    {
-      "name": "@ocean/tools-zentao",
-      "checks": [
-        [
-          "build"
-        ]
-      ],
-      "external": [],
-      "gaps": [
-        "No dedicated workspace test script"
-      ]
-    },
-    {
       "name": "@ocean/core",
       "checks": [
         [

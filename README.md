@@ -10,7 +10,7 @@ Ocean 是一个持续演进中的智能体平台，目标是用统一的运行�
 - **运行治理**：工具权限策略、审批流程、可恢复的任务运行，以及 Gateway 执行链路中的审计和幂等处理。
 - **统一服务端**：NestJS Gateway 提供 API、模型与工具运行能力；独立 Worker 负责后台任务处理。
 - **多端界面**：Next.js Web 与 Electron Desktop 客户端，复用共享 UI 和接口契约。
-- **可选外部集成**：通过 MCP 对接 ZenTao、Jenkins、GitLab 等系统；这些目标系统不是 Ocean 核心运行的必需依赖。
+- **可选外部工具**：通过 MCP 配置外部服务器；Ocean 核心仓库不再包含早期平台专用工具包。
 - **推理服务**：独立 Python Inference Service（FastAPI）承载音频转写、Embedding 等模型能力，不作为另一套产品 API。
 
 ## 架构与目录
@@ -29,9 +29,7 @@ packages/
   contracts/           跨端接口与数据契约
   shared/              共享核心逻辑
   ui/                  Web/Desktop 共享 UI
-  tools/               工具集成包
 agents/
-  mcp/                 MCP Server 集成
   skills/              Skill 定义
   prompts/             智能体提示词
 docker-compose.yml     本地核心服务编排
@@ -60,7 +58,7 @@ docker-compose.yml     本地核心服务编排
    - 为所选模型提供商配置 API Key 和模型名称。
    - 设置强随机 `POSTGRES_PASSWORD` 和 `JWT_SECRET`。
    - 确保 `DATABASE_URL` 中的密码与 `POSTGRES_PASSWORD` 一致；如密码含特殊字符，需进行 URL 编码。
-   - 若需连接已有的 ZenTao、Jenkins 或 GitLab，填写对应地址和凭证；未配置时相关集成会禁用或使用 mock。
+   - 如需外部工具，可在 MCP Server 管理界面配置自有服务器及其连接参数。
 
 3. 构建镜像。首次建库或有待应用的迁移时，先执行数据库迁移，再启动核心服务：
 

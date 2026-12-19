@@ -51,16 +51,7 @@
     ],
 
     "mcp": {
-      "servers": {
-        "zentao": {
-          "enabled": true,
-          "permissions": "ask"
-        },
-        "jenkins": {
-          "enabled": true,
-          "permissions": "ask"
-        }
-      }
+      "servers": {}
     }
   }
 }

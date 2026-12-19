@@ -23,7 +23,6 @@ import { PermissionController } from './permission.controller';
  */
 import { TracingModule } from '../tracing/tracing.module';
 import { RAGModule } from '../rag/rag.module';
-import { ZentaoModule } from '../zentao/zentao.module';
 import { InteractiveManager } from './interactive.manager';
 import { ModelRegistry } from '../runtime/model.registry';
 import { PromptComposer } from '../runtime/prompt.composer';
@@ -40,7 +39,6 @@ import { SkillResolver } from '../runtime/skill.resolver';
     PermissionModule,
     TracingModule,
     RAGModule,
-    ZentaoModule,
   ],
   controllers: [SkillController, PermissionController],
   providers: [

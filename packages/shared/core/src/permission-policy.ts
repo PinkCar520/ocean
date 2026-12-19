@@ -606,10 +606,9 @@ function isFileEditTool(toolName: string): boolean {
 
 export function isReadOnlyTool(toolName: string, args?: any): boolean {
   if ([
-    'echo', 'web.get', 'artifact.load', 'rag_search', 'getBugInfo', 'searchBugs',
+    'echo', 'web.get', 'artifact.load', 'rag_search',
     'local_file_read', 'file_read', 'NotebookRead', 'AskUserQuestion', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
     'code.read', 'code.grep', 'code.glob', 'code.diff',
-    'mcp__zentao:getBugInfo', 'mcp__zentao:searchBugs', 'mcp__zentao:getStoryInfo',
   ].includes(toolName)) return true;
 
   if (toolName === 'project_memory') return args?.action === 'list';

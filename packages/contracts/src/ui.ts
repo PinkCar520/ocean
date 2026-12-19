@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
 export const uiComponentTypeSchema = z.enum([
-  'bug_card', 'bug_list', 'pipeline_card', 'task_plan', 'approval_card', 'code_block',
-  'stats_card', 'text', 'zentao_task_card', 'leave_request_form', 'diff_viewer',
+  'pipeline_card', 'task_plan', 'approval_card', 'code_block',
+  'stats_card', 'text', 'leave_request_form', 'diff_viewer',
   'print_console', 'inquiry_card',
 ]);
 export type UIComponentType = z.infer<typeof uiComponentTypeSchema>;
@@ -11,27 +11,6 @@ const uiBaseShape = {
   uiId: z.string().min(1).optional(),
   uiMeta: z.record(z.string(), z.unknown()).optional(),
 };
-
-export const uiAttachmentSchema = z.object({
-  url: z.string().min(1), name: z.string().optional(), contentType: z.string().optional(),
-  size: z.number().nonnegative().optional(), extension: z.string().optional(),
-});
-export type UIAttachment = z.infer<typeof uiAttachmentSchema>;
-
-export const uiBugCardPropsSchema = z.object({
-  id: z.string(), title: z.string(), status: z.enum(['active', 'resolved', 'closed']),
-  assignee: z.string(), severity: z.enum(['low', 'medium', 'high']),
-  description: z.string().optional(), createdAt: z.string().optional(),
-  attachments: z.array(uiAttachmentSchema).optional(),
-});
-export type UIBugCardProps = z.infer<typeof uiBugCardPropsSchema>;
-export const uiBugCardSchema = z.object({ ...uiBaseShape, uiType: z.literal('bug_card'), props: uiBugCardPropsSchema });
-export type UIBugCard = z.infer<typeof uiBugCardSchema>;
-
-export const uiBugListPropsSchema = z.object({ items: z.array(uiBugCardPropsSchema), title: z.string().optional() });
-export type UIBugListProps = z.infer<typeof uiBugListPropsSchema>;
-export const uiBugListSchema = z.object({ ...uiBaseShape, uiType: z.literal('bug_list'), props: uiBugListPropsSchema });
-export type UIBugList = z.infer<typeof uiBugListSchema>;
 
 export const uiStepSchema = z.object({
   name: z.string(), status: z.enum(['success', 'running', 'waiting', 'failed']), duration: z.string().optional(),
@@ -96,17 +75,6 @@ export type UIInquiryCardProps = z.infer<typeof uiInquiryCardPropsSchema>;
 export const uiInquiryCardSchema = z.object({ ...uiBaseShape, uiType: z.literal('inquiry_card'), props: uiInquiryCardPropsSchema });
 export type UIInquiryCard = z.infer<typeof uiInquiryCardSchema>;
 
-export const zenTaoAssigneeSchema = z.object({ name: z.string(), avatar: z.string().optional() });
-export type ZenTaoAssignee = z.infer<typeof zenTaoAssigneeSchema>;
-export const uiZenTaoTaskCardPropsSchema = z.object({
-  title: z.string(), assignees: z.array(zenTaoAssigneeSchema).optional(), assigneeCount: z.number().int().nonnegative().optional(),
-  priority: z.enum(['High', 'Medium', 'Low']).optional(), assignee: z.string().optional(),
-  sprintName: z.string().optional(), sprintStartsIn: z.string().optional(),
-});
-export type UIZenTaoTaskCardProps = z.infer<typeof uiZenTaoTaskCardPropsSchema>;
-export const uiZenTaoTaskCardSchema = z.object({ ...uiBaseShape, uiType: z.literal('zentao_task_card'), props: uiZenTaoTaskCardPropsSchema });
-export type UIZenTaoTaskCard = z.infer<typeof uiZenTaoTaskCardSchema>;
-
 export const uiLeaveRequestFormPropsSchema = z.object({
   remainingDays: z.number().optional(), leaveType: z.string().optional(), defaultDates: z.string().optional(),
   quickActions: z.array(z.string()).optional(),
@@ -139,8 +107,8 @@ export const uiPrintConsoleSchema = z.object({ ...uiBaseShape, uiType: z.literal
 export type UIPrintConsole = z.infer<typeof uiPrintConsoleSchema>;
 
 export const uiKitSchema = z.discriminatedUnion('uiType', [
-  uiBugCardSchema, uiBugListSchema, uiPipelineCardSchema, uiTaskPlanSchema, uiApprovalCardSchema,
-  uiCodeBlockSchema, uiStatsCardSchema, uiTextSchema, uiZenTaoTaskCardSchema, uiLeaveRequestFormSchema,
+  uiPipelineCardSchema, uiTaskPlanSchema, uiApprovalCardSchema,
+  uiCodeBlockSchema, uiStatsCardSchema, uiTextSchema, uiLeaveRequestFormSchema,
   uiDiffViewerSchema, uiPrintConsoleSchema, uiInquiryCardSchema,
 ]);
 export type UIKit = z.infer<typeof uiKitSchema>;

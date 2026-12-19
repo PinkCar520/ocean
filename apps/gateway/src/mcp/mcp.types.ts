@@ -8,7 +8,7 @@
 
 /** MCP 资源定义 */
 export interface MCPResource {
-  /** 资源 URI，例如 zentao://bugs/123 */
+  /** 资源 URI，例如 issues://items/123 */
   uri: string;
   /** 资源名称 */
   name: string;
@@ -22,7 +22,7 @@ export interface MCPResource {
 
 /** MCP 资源模板，支持 URI 参数 */
 export interface MCPResourceTemplate {
-  /** 模板 URI，例如 zentao://bugs/{bugId} */
+  /** 模板 URI，例如 issues://items/{itemId} */
   uriTemplate: string;
   /** 模板名称 */
   name: string;

@@ -1,8 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { BugCard } from './BugCard';
 import { PipelineCard } from './PipelineCard';
 import { TaskPlan } from './TaskPlan';
-import { ZenTaoTaskCard } from './ZenTaoTaskCard';
 import { LeaveRequestForm } from './LeaveRequestForm';
 import { DiffViewer } from './DiffViewer';
 import { PrintConsole } from './PrintConsole';
@@ -28,7 +26,6 @@ export function UIGallery() {
             <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-[0.15em]">{t('gallery.labels.pills_active')}</span>
             <ThinkingPills
               steps={[
-                { label: t('gallery.demo_data.thinking.checking_zentao'), status: 'done' },
                 { label: t('gallery.demo_data.thinking.fetching_member'), status: 'active' },
                 { label: t('gallery.demo_data.thinking.optimizing_allocation'), status: 'pending' },
               ]}
@@ -51,7 +48,7 @@ export function UIGallery() {
             <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-[0.15em] mb-2 block">{t('gallery.labels.list_variant')}</span>
             <ThinkingList
               steps={[
-                { label: t('gallery.demo_data.thinking.reading_gitlab'), status: 'done' },
+                { label: t('gallery.demo_data.thinking.reading_api'), status: 'done' },
                 { label: t('gallery.demo_data.thinking.comparing_oauth'), status: 'done' },
                 { label: t('gallery.demo_data.thinking.identifying_leakage'), status: 'active' },
               ]}
@@ -60,29 +57,9 @@ export function UIGallery() {
         </div>
       </section>
 
-      {/* 1. ZenTao Task Integration Card */}
+      {/* 1. Leave Request Form */}
       <section className="space-y-6">
-        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">1. {t('gallery.sections.zentao_task')} ({t('gallery.stitch_labels.image_1')})</h3>
-        <div className="space-y-6">
-          <ZenTaoTaskCard
-            title={t('gallery.demo_data.zentao.title')}
-            assignees={[
-              { name: t('gallery.demo_data.zentao.assignee_1'), avatar: '' },
-              { name: t('gallery.demo_data.zentao.assignee_2'), avatar: '' },
-            ]}
-            assigneeCount={4}
-            priority="High"
-            assignee={t('gallery.demo_data.zentao.assignee_1')}
-            sprintName={t('gallery.demo_data.zentao.sprint_name')}
-            sprintStartsIn={t('gallery.demo_data.zentao.sprint_starts')}
-            onCreateTask={(data) => alert(`Created: ${JSON.stringify(data)}`)}
-          />
-        </div>
-      </section>
-
-      {/* 2. Leave Request Form */}
-      <section className="space-y-6">
-        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">2. {t('gallery.sections.leave_request')} ({t('gallery.stitch_labels.image_2')})</h3>
+        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">1. {t('gallery.sections.leave_request')} ({t('gallery.stitch_labels.image_2')})</h3>
         <LeaveRequestForm
           remainingDays={18}
           defaultDates="2023-10-23"
@@ -91,9 +68,9 @@ export function UIGallery() {
         />
       </section>
 
-      {/* 3. Code Diff Viewer */}
+      {/* 2. Code Diff Viewer */}
       <section className="space-y-6">
-        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">3. {t('gallery.sections.code_diff')} ({t('gallery.stitch_labels.image_3')})</h3>
+        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">2. {t('gallery.sections.code_diff')} ({t('gallery.stitch_labels.image_3')})</h3>
         <DiffViewer
           fileName={t('gallery.demo_data.diff_viewer.file_name')}
           draft
@@ -103,13 +80,13 @@ export function UIGallery() {
             { lineNumber: 25, type: 'addition', content: "logger.debug('Request sent', { correlationId }); // Redact tokens" },
             { lineNumber: 26, type: 'context', content: "return await fetch(url, { headers: { authHeader } });" },
           ]}
-          onApply={() => alert('Applying fix to GitLab...')}
+          onApply={() => alert('Applying fix...')}
         />
       </section>
 
-      {/* 4. Print Console */}
+      {/* 3. Print Console */}
       <section className="space-y-6">
-        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">4. {t('gallery.sections.print_console')} ({t('gallery.stitch_labels.image_4')})</h3>
+        <h3 className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary border-b border-border pb-2">3. {t('gallery.sections.print_console')} ({t('gallery.stitch_labels.image_4')})</h3>
         <PrintConsole
           printerName={t('gallery.demo_data.print_console.printer_name')}
           location={t('gallery.demo_data.print_console.location')}

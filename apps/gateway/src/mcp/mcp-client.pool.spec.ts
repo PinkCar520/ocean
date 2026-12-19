@@ -106,8 +106,8 @@ describe('MCPClientPool tenant isolation', () => {
       const home = join(root, 'home');
       await mkdir(join(home, '.ocean'), { recursive: true });
       const file = join(home, '.ocean', 'mcp.env.json');
-      await writeFile(file, JSON.stringify({ ZENTAO_API_TOKEN: 'scoped-token' }), { mode: 0o600 });
-      await expect(readMCPUserEnv(home)).resolves.toEqual({ ZENTAO_API_TOKEN: 'scoped-token' });
+      await writeFile(file, JSON.stringify({ SERVICE_API_TOKEN: 'scoped-token' }), { mode: 0o600 });
+      await expect(readMCPUserEnv(home)).resolves.toEqual({ SERVICE_API_TOKEN: 'scoped-token' });
       await writeFile(file, JSON.stringify({ 'bad-key': 'x' }), { mode: 0o600 });
       await expect(readMCPUserEnv(home)).rejects.toThrow('environment');
     } finally { await rm(root, { recursive: true, force: true }); }

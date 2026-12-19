@@ -81,15 +81,6 @@
         "src/**/*.ts"
       ]
     },
-    "packages/tools/*": {
-      "entry": [
-        "src/index.ts",
-        "src/**/*.spec.ts"
-      ],
-      "project": [
-        "src/**/*.ts"
-      ]
-    },
     "packages/local-tools": {
       "entry": [
         "src/index.ts",

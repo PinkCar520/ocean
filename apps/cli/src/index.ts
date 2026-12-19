@@ -408,19 +408,19 @@ async function enterCliSession() {
 // ─── Legacy: Start Command ───────────────────────────────────
 program
   .command('start')
-  .description('Start Ocean interaction pointing to a task/bug')
-  .argument('[task_id]', 'ID of the ZenTao or GitLab task')
+  .description('Start Ocean interaction with optional issue or task context')
+  .argument('[task_id]', 'Optional issue or task identifier')
   .action(async (taskId) => {
     const userId = await getAutoUserId();
     const workspace = process.cwd();
 
     if (taskId) {
-      console.log(chalk.cyan(`[Ocean] Fetching ZenTao context for: ${taskId}...`));
+      console.log(chalk.cyan(`[Ocean] Starting with task context: ${taskId}...`));
       console.log(chalk.cyan(`[Ocean] User: ${userId}\n`));
       await runRepl({
         userId,
         workspace,
-        singleQuery: `帮我查看禅道缺陷 ${taskId} 的详情并分析如何修复`
+        singleQuery: `请帮我调查并修复问题 ${taskId}`
       });
     } else {
       console.log(chalk.cyan('[Ocean] Initializing general analysis...\n'));

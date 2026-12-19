@@ -169,7 +169,7 @@ test('approved chat design contracts are wired into production components',()=>{
 
 test('migrated business state styles cannot reintroduce hardcoded status colors or host thinking overrides',()=>{
  const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
- for(const name of ['ApprovalCard','PipelineCard','BugCard']){
+ for(const name of ['ApprovalCard','PipelineCard']){
   const source=read('packages/ui/src/components/'+name+'.tsx');
   assert.doesNotMatch(source,/(?:text|bg|border)-\[#(?:F59E0B|D97706|10B981|059669|F43F5E|DC2626|3B82F6|6B7280|4B5563|716B67)\]/i);
   assert.match(source,/text-status-(?:success|warning|danger|info)/);
