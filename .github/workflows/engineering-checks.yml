@@ -36,7 +36,7 @@ jobs:
           name: engineering-analysis
           path: ${{ runner.temp }}/engineering
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
   codemod:
     if: inputs.check == 'codemod'
     runs-on: ubuntu-latest
@@ -70,7 +70,7 @@ jobs:
           name: workspace-verification
           path: ${{ runner.temp }}/workspace-verification
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
   governance:
     if: inputs.check == ''
     runs-on: ubuntu-latest
@@ -92,4 +92,4 @@ jobs:
           name: engineering-governance
           path: ${{ runner.temp }}/governance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
