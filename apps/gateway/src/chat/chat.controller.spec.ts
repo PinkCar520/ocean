@@ -3,15 +3,12 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
 
-jest.mock('@ocean/mcp-im', () => ({ UpChatHandler: class {} }));
 jest.mock('../skill/skill.orchestrator', () => ({
   SkillOrchestrator: class {},
 }));
 jest.mock('../skill/skill.loader', () => ({ SkillLoader: class {} }));
 jest.mock('./rpc.gateway', () => ({ RpcGateway: class {} }));
 jest.mock('../session/session.service', () => ({ SessionService: class {} }));
-jest.mock('../auth/user.service', () => ({ UserService: class {} }));
-jest.mock('../space/space.service', () => ({ SpaceService: class {} }));
 jest.mock('./chat.service', () => ({ ChatService: class {} }));
 jest.mock('ai', () => ({
   createUIMessageStream: ({ execute }: any) =>
@@ -54,8 +51,6 @@ describe('ChatController contract boundaries', () => {
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
-    {} as never,
   );
 
   it('rejects an empty streaming chat request before writing a response', async () => {
@@ -80,7 +75,7 @@ describe('ChatController contract boundaries', () => {
     const sessionService = { getSessionById: jest.fn().mockRejectedValue(new ForbiddenException()) };
     const chatService = { isRunMode: jest.fn().mockReturnValue(runMode), runChatStream: jest.fn() };
     const controller = new ChatController({} as never, {} as never, {} as never,
-      sessionService as never, chatService as never, {} as never, {} as never);
+      sessionService as never, chatService as never);
     const response = { writeHead: jest.fn(), setHeaders: jest.fn() };
     const body = { sessionId: 'session-1', messages: [{ role: 'user', content: 'continue' }] };
     await expect(controller.handleChatStream(body, {}, response as never)).rejects.toBeInstanceOf(UnauthorizedException);
@@ -142,8 +137,6 @@ describe('ChatController contract boundaries', () => {
       {} as never,
       sessionService as never,
       chatService as never,
-      {} as never,
-      {} as never,
     );
     const responseChunks: Uint8Array[] = [];
     const response = {
@@ -205,7 +198,7 @@ describe('ChatController contract boundaries', () => {
 
 describe('ElevenLabs speech provider boundary', () => {
   const controller = new ChatController({} as never, {} as never, {} as never, {} as never,
-    {} as never, {} as never, {} as never);
+    {} as never);
   const audio = { buffer: Buffer.from('fixture audio'), originalname: 'recording.wav', mimetype: 'audio/wav' } as Express.Multer.File;
   const originalEnv = process.env;
   beforeEach(() => {
@@ -271,7 +264,7 @@ describe('ElevenLabs speech provider boundary', () => {
 
 
 describe('Eleven v4 HTTP dialogue audio', () => {
-  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never);
   const originalEnv = process.env;
   beforeEach(() => {
     process.env = { ...originalEnv, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice' };
@@ -337,7 +330,7 @@ describe('Eleven v4 HTTP dialogue audio', () => {
 
 
 describe('realtime STT HTTP boundary', () => {
-  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never);
   const originalEnv = process.env;
   beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_API_KEY; });
   afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
@@ -357,7 +350,7 @@ describe('browser realtime speech token boundary', () => {
   beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED; delete process.env.ELEVENLABS_REALTIME_CLI_ENABLED; });
   afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
   const fixture = () => ({
-    controller: new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never),
+    controller: new ChatController({} as never, {} as never, {} as never, {} as never, {} as never),
     response: Object.assign(new EventEmitter(), { setHeader: jest.fn(), destroyed: false, writableFinished: false }),
   });
   it('requires identity and does not mint a token in recorded mode', async () => {
@@ -401,7 +394,7 @@ describe('browser realtime speech token boundary', () => {
 
 
 describe('Eleven v4 Turbo Gateway mode', () => {
-  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never);
   const originalEnv = process.env;
   const previous = globalThis.WebSocket;
   beforeEach(() => { process.env = { ...originalEnv, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' }; });
@@ -438,7 +431,7 @@ describe('owned Run realtime narration HTTP boundary', () => {
   afterEach(() => { process.env = env; globalThis.WebSocket = previous; jest.restoreAllMocks(); });
   it('checks identity and owner before socket creation; disabled mode cannot spend', async () => {
     const chat = { openRunSpeechText: jest.fn().mockRejectedValue(new Error('forbidden')) };
-    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never, {} as never, {} as never);
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never);
     const ws = jest.fn(); globalThis.WebSocket = ws as unknown as typeof WebSocket;
     const response = new PassThrough() as never;
     await expect(controller.readRunAudio({runId:'r1'}, {}, response)).rejects.toBeInstanceOf(UnauthorizedException);
@@ -451,7 +444,7 @@ describe('owned Run realtime narration HTTP boundary', () => {
   });
   it('connects real Run source to Turbo and returns binary speech', async () => {
     const chat = { openRunSpeechText: jest.fn().mockResolvedValue(async function* () { yield 'First.'; yield ' Second.'; }) };
-    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never, {} as never, {} as never);
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never);
     const sent: any[] = [];
     const socket = Object.assign(new EventTarget(), {
       readyState: 1, bufferedAmount: 0, close: jest.fn(),
@@ -490,8 +483,6 @@ describe('ChatController tool context loading (2.2 判定点)', () => {
       {} as never,
       sessionService as never,
       chatService as never,
-      {} as never,
-      {} as never,
     );
     const response = {
       setHeaders: jest.fn(),

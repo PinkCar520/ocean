@@ -11,15 +11,5 @@
     "untrusted-server"
   ],
 
-  "forcedServers": {
-    "zentao": {
-      "enabled": true,
-      "command": "node",
-      "args": ["${GATEWAY_ROOT}/agents/mcp/mcp-zentao/dist/server.js"],
-      "env": {
-        "ZENTAO_BASE_URL": "${ZENTAO_BASE_URL}",
-        "ZENTAO_API_TOKEN": "${ZENTAO_API_TOKEN}"
-      }
-    }
-  }
+  "forcedServers": {}
 }

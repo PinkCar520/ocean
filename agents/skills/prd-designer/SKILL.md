@@ -11,7 +11,7 @@ requires-approval:
   - createProductStory
   - createProduct
   - createProject
-compatibility: "需要 mcp-zentao MCP Server"
+compatibility: "需要配置禅道工具"
 locales:
   zh:
     displayName: "PRD 需求助手"

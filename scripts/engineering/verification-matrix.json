@@ -92,54 +92,6 @@
       ]
     },
     {
-      "name": "@ocean/mcp-gitlab",
-      "checks": [
-        [
-          "build"
-        ]
-      ],
-      "external": [],
-      "gaps": [
-        "No dedicated workspace test script"
-      ]
-    },
-    {
-      "name": "@ocean/mcp-im",
-      "checks": [
-        [
-          "build"
-        ]
-      ],
-      "external": [],
-      "gaps": [
-        "No dedicated workspace test script"
-      ]
-    },
-    {
-      "name": "@ocean/mcp-jenkins",
-      "checks": [
-        [
-          "build"
-        ]
-      ],
-      "external": [],
-      "gaps": [
-        "No dedicated workspace test script"
-      ]
-    },
-    {
-      "name": "@ocean/mcp-zentao",
-      "checks": [
-        [
-          "build"
-        ]
-      ],
-      "external": [],
-      "gaps": [
-        "No dedicated workspace test script"
-      ]
-    },
-    {
       "name": "@ocean/skills",
       "checks": [],
       "external": [],
