@@ -226,6 +226,24 @@ jobs:
           export OCEAN_E2E_OLO_PYTHON="$RUNNER_TEMP/olo-live-venv/bin/python"
           test -x "$OCEAN_E2E_OLO_PYTHON"
           bash apps/gateway/scripts/verify-postgres.sh --ci
+      - name: Gateway boot smoke
+        run: |
+          set -euo pipefail
+          container="ocean-gateway-smoke-$$-$(date +%s)"
+          cleanup() { docker rm -f "$container" >/dev/null 2>&1; }
+          trap cleanup EXIT
+          docker run --name "$container" --rm -d -e POSTGRES_PASSWORD=ocean_verify -p 127.0.0.1::5432 pgvector/pgvector:pg16 >/dev/null
+          ready=0
+          for _ in {1..60}; do
+            if docker exec "$container" pg_isready -U postgres >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then docker logs "$container"; exit 1; fi
+          port=$(docker port "$container" 5432/tcp | sed -n 's/127\.0\.0\.1://p')
+          export DATABASE_URL="postgresql://postgres:ocean_verify@127.0.0.1:${port}/postgres"
+          pnpm --filter gateway exec prisma migrate deploy
+          pnpm --filter gateway build
+          bash apps/gateway/scripts/smoke-start.sh
 
   engineering-governance:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
