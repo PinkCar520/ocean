@@ -601,7 +601,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                           value={importUrl}
                           onChange={(e) => setImportUrl(e.target.value)}
                           className="text-sm"
-                          placeholder={importSource === 'openclaw-hub' ? 'e.g., fix-bug' : importSource === 'git' ? 'https://github.com/user/skill-repo' : '/path/to/skill'}
+                          placeholder={importSource === 'openclaw-hub' ? 'e.g., summarize-issue' : importSource === 'git' ? 'https://github.com/user/skill-repo' : '/path/to/skill'}
                         />
                       )}
                     </div>

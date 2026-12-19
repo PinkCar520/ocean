@@ -104,7 +104,7 @@ export interface SkillStep {
 
 /** Skill 定义 */
 export interface Skill {
-  /** 技能唯一名称，如 'fix-bug', 'deploy' */
+  /** 技能唯一名称，如 'review-code', 'deploy' */
   name: string;
   /** 展示描述 */
   description: string;
