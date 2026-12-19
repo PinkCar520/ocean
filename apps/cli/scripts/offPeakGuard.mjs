@@ -8,25 +8,83 @@
 // single source of truth; eval entry points already require a build.
 // Fail closed when the build is missing rather than guessing.
 //
+// Two consumption modes, deliberately different:
+// - assertOffPeak (local/manual entry points): peak is a hard exit 3,
+//   so a person cannot spend peak money by accident.
+// - CI gate (`node offPeakGuard.mjs --ci-gate`): peak is a neutral
+//   skip. It always exits 0 and writes peak=true/false to
+//   $GITHUB_OUTPUT; the workflow then skips the eval steps without
+//   failing the job or uploading a result artifact (so the same SHA
+//   can still be evaluated once off-peak). A missing build still
+//   exits 2: silently skipping on a broken build would hide CI rot.
+//
 // Any NEW paid real-model entry point (classifier eval, dogfooding
 // batches, ...) MUST call assertOffPeak before spending.
+import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+async function loadPricing() {
+  return import(new URL(
+    '../../../packages/shared/core/dist/model-pricing.js', import.meta.url).href);
+}
+
+// Returns { peak, nextOffPeakStart } for the given instant.
+// Throws when the core build is missing (callers decide the exit).
+export async function offPeakStatus(now = new Date()) {
+  if (process.env.OCEAN_EVAL_ALLOW_PEAK === '1') {
+    return { peak: false, nextOffPeakStart: null };
+  }
+  const pricing = await loadPricing();
+  const routing = pricing.parseModelRoutingConfig(process.env.OCEAN_MODEL_ROUTING);
+  const decision = pricing.resolveRoutedModel(routing, now, 'test');
+  return decision.action === 'defer'
+    ? { peak: true, nextOffPeakStart: decision.nextOffPeakStart }
+    : { peak: false, nextOffPeakStart: null };
+}
+
 export async function assertOffPeak(label) {
-  if (process.env.OCEAN_EVAL_ALLOW_PEAK === '1') return;
-  let pricing;
+  let status;
   try {
-    pricing = await import(new URL(
-      '../../../packages/shared/core/dist/model-pricing.js', import.meta.url).href);
+    status = await offPeakStatus();
   } catch {
     console.error(`${label}: @ocean/core build not found; build first ` +
       '(pnpm --filter @ocean/core build) or set OCEAN_EVAL_ALLOW_PEAK=1.');
     process.exit(2);
   }
-  const routing = pricing.parseModelRoutingConfig(process.env.OCEAN_MODEL_ROUTING);
-  const decision = pricing.resolveRoutedModel(routing, new Date(), 'test');
-  if (decision.action === 'defer') {
+  if (status.peak) {
     console.error(`${label}: peak pricing window; real-model tests run off-peak only. ` +
-      `Next off-peak window starts ${decision.nextOffPeakStart.toISOString()} ` +
+      `Next off-peak window starts ${status.nextOffPeakStart.toISOString()} ` +
       '(Beijing 12:00/18:00). Set OCEAN_EVAL_ALLOW_PEAK=1 to force.');
     process.exit(3);
+  }
+}
+
+// CI gate: never fails on peak. Returns the peak flag; writes it to
+// $GITHUB_OUTPUT when present so workflow steps can condition on it.
+export async function runCiGate({ now = new Date(), outputPath = process.env.GITHUB_OUTPUT, log = console.log } = {}) {
+  const status = await offPeakStatus(now);
+  if (status.peak) {
+    log('::notice::Real-model eval skipped: peak pricing window ' +
+      `(next off-peak ${status.nextOffPeakStart.toISOString()}, Beijing 12:00/18:00). ` +
+      'No result artifact is uploaded, so this revision can be evaluated off-peak.');
+  } else {
+    log('Off-peak window: real-model eval will run.');
+  }
+  if (outputPath) appendFileSync(outputPath, `peak=${status.peak}\n`);
+  return status.peak;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === '--ci-gate') {
+    try {
+      await runCiGate();
+    } catch {
+      console.error('offPeakGuard: @ocean/core build not found; build first ' +
+        '(pnpm --filter @ocean/core build).');
+      process.exit(2);
+    }
+  } else {
+    console.error('Usage: node offPeakGuard.mjs --ci-gate');
+    process.exit(2);
   }
 }
