@@ -21,7 +21,6 @@ import { browserChatHost, type ChatHost } from '../lib/chat-host';
 import { ActiveContextPanel, type WorkspaceHostHealth } from './chat/ActiveContext';
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
-import { SegmentedControl } from './ui/segmented-control';
 import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
 import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
 
@@ -80,7 +79,7 @@ export interface ChatSessionProps {
   isLoadingHistory?: boolean;
   onMainTabChange?: (id: string) => void;
   onOpenProject?: (id: string) => void;
-  /** Phase 6 6b：当前 Space（新建会话归属） */
+  /** 当前会话所属 Space（已有会话归属不变；新会话默认 work） */
   spaceId?: string;
   /** 当前 Session 绑定的本机目录（仅 Desktop Work 使用） */
   workspacePath?: string | null;
@@ -94,9 +93,6 @@ export interface ChatSessionProps {
   canSelectWorkspaceFolder?: boolean;
   /** Desktop only: bridge to the local Core runtime; absent on Web. */
   localBridge?: LocalSessionBridge;
-  /** 空间 Tab（工作|生活）——空状态独立顶部切换区 */
-  spaceTabs?: Array<{ id: string; label: string }>;
-  onSpaceTabChange?: (id: string) => void;
   t: (key: string, options?: any) => string;
   /** 权限模式初值（宿主传入） */
   initialPermissionMode?: string;
@@ -140,8 +136,6 @@ export function ChatSession({
   onWorkspacePathChange,
   canSelectWorkspaceFolder = false,
   localBridge,
-  spaceTabs,
-  onSpaceTabChange,
   t,
   navigation,
   initialPermissionMode = 'auto',
@@ -487,17 +481,6 @@ export function ChatSession({
           )}
         </AnimatePresence>
 
-        {isEmptyConversation && spaceTabs && spaceTabs.length > 0 && (
-          <div data-chat-space-switcher className="flex min-h-14 shrink-0 items-center justify-center px-14 py-2">
-            <SegmentedControl
-              variant="pill"
-              aria-label={t('chat.space_switcher', 'Switch workspace')}
-              value={(spaceId ?? '').startsWith('life-') ? 'life' : 'work'}
-              options={spaceTabs.map(tab => ({ value: tab.id, label: tab.label }))}
-              onValueChange={id => onSpaceTabChange?.(id)}
-            />
-          </div>
-        )}
         {/* Auto margins center the welcome/composer pair when it fits, and
             collapse to zero in short windows so the whole region can scroll. */}
         <div data-chat-body className={cn(
@@ -755,8 +738,8 @@ export function ChatSession({
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}
-          showWorkspaceFolder={canSelectWorkspaceFolder && spaceId === 'work'}
-          workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder && spaceId === 'work'}
+          showWorkspaceFolder={canSelectWorkspaceFolder}
+          workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
         />
         </div>
       </div>

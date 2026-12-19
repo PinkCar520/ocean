@@ -50,6 +50,7 @@ import {
 } from './ui/dropdown-menu';
 import type { ConversationSummary } from '../lib/useConversations';
 import { cliSyncBadge } from '../lib/cli-sync';
+import { filterConversationsBySpace, isLifeConversation, type SpaceFilter } from '../lib/space-filter';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -175,6 +176,11 @@ function ChatRow({
           <Pin className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="truncate flex-1">{chat.title}</span>
+        {isLifeConversation(chat) && (
+          <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {t('space.filter.life', '生活')}
+          </span>
+        )}
         {cliSyncBadge(chat) && (
           <span
             title={t('sidebar.cli_synced_hint')}
@@ -556,10 +562,17 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
-  const recentChats = conversations.slice(0, 12);
+  // Unified entry: one list across spaces; this filter only narrows it.
+  const [spaceFilter, setSpaceFilter] = useState<SpaceFilter>('all');
+  const visibleConversations = filterConversationsBySpace(
+    conversations as ConversationSummary[],
+    spaceFilter,
+  );
 
-  const pinnedChats = (conversations as ConversationSummary[]).filter(chat => chat.pinned);
+  // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
+  const recentChats = visibleConversations.slice(0, 12);
+
+  const pinnedChats = visibleConversations.filter(chat => chat.pinned);
   const [pinnedExpanded, setPinnedExpanded] = useState(true);
   const [visiblePinTipKey, setVisiblePinTipKey] = useState<string | null>(null);
   const tipShownRef = useRef<string | null>(null);
@@ -607,7 +620,7 @@ export function Sidebar({
       older: [],
     };
 
-    conversations.forEach((chat: ConversationSummary) => {
+    visibleConversations.forEach((chat: ConversationSummary) => {
       if (chat.pinned) return;
       const updatedAt = new Date(chat.updatedAt).getTime();
       if (updatedAt >= todayStart) groups.today.push(chat);
@@ -792,7 +805,26 @@ export function Sidebar({
               <span>{t('sidebar.all_chats')}</span>
             </button>
 
-            {conversations.length > 0 && (
+            <div className="flex items-center gap-1 px-1 mb-2" role="group" aria-label={t('space.filter.label', '会话筛选')}>
+              {(['all', 'work', 'life'] as SpaceFilter[]).map(filter => (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={spaceFilter === filter}
+                  onClick={() => setSpaceFilter(filter)}
+                  className={cn(
+                    'px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors',
+                    spaceFilter === filter
+                      ? 'bg-foreground/[0.08] text-foreground'
+                      : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
+                  )}
+                >
+                  {t(`space.filter.${filter}`, filter === 'all' ? '全部' : filter === 'work' ? '工作' : '生活')}
+                </button>
+              ))}
+            </div>
+
+            {visibleConversations.length > 0 && (
               <section
                 className="mb-3 rounded-lg"
                 onDragOver={event => {
@@ -805,7 +837,7 @@ export function Sidebar({
                   event.preventDefault();
                   event.stopPropagation();
                   const id = event.dataTransfer.getData(chatDragType);
-                  if ((conversations as ConversationSummary[]).some(chat => chat.id === id && !chat.pinned)) {
+                  if (visibleConversations.some(chat => chat.id === id && !chat.pinned)) {
                     setPinnedExpanded(true);
                     onPinConversation?.(id, true);
                   }
@@ -835,7 +867,7 @@ export function Sidebar({
 
             {/* Grouped conversation list */}
             <div className="space-y-3 mt-3">
-              {conversations.length === 0 ? (
+              {visibleConversations.length === 0 ? (
                 <p className="px-2 text-[11px] text-muted-foreground/60 italic">{t('sidebar.no_conversations')}</p>
               ) : (
                 groupOrder.map(groupKey => {

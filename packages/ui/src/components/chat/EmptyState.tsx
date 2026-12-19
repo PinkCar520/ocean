@@ -1,17 +1,11 @@
 import React from 'react';
-import { SegmentedControl } from '../ui/segmented-control';
 import { Sparkles, Search, Wrench, ClipboardList, Rocket } from 'lucide-react';
 
 interface EmptyStateProps {
   t: any;
   setLocalInput: (val: string) => void;
   onFormSubmit: () => void;
-  /** 生活空间等不展示建议卡片时置 false */
   showSuggestions?: boolean;
-  /** 空间 Tab（工作|生活），渲染于标题上方 */
-  spaceTabs?: Array<{ id: string; label: string }>;
-  activeSpaceId?: string;
-  onSpaceTabChange?: (id: string) => void;
 }
 
 export function EmptyState({
@@ -19,9 +13,6 @@ export function EmptyState({
   setLocalInput,
   onFormSubmit,
   showSuggestions = true,
-  spaceTabs,
-  activeSpaceId,
-  onSpaceTabChange,
 }: EmptyStateProps) {
   const suggestions = [
     { icon: Search, label: t('chat.suggestions.bug_query', '查询缺陷详情'), prompt: '帮我查询缺陷 BUG-1 的详细信息' },
@@ -34,17 +25,11 @@ export function EmptyState({
     <div data-chat-welcome className="flex flex-col w-full min-w-0 gap-6">
       {/* Center Title */}
       <div className="flex flex-col items-center justify-center text-center animate-in fade-in slide-in-from-bottom-4 duration-500">
-        {spaceTabs && spaceTabs.length > 0 && (
-          <SegmentedControl variant="pill" className="mb-6" aria-label={t('chat.space_switcher', 'Switch workspace')}
-            value={activeSpaceId ?? ''}
-            options={spaceTabs.map(tab => ({ value: tab.id, label: tab.label }))}
-            onValueChange={id => onSpaceTabChange?.(id)} />
-        )}
         <h1 className="text-4xl font-display font-black text-foreground tracking-tight mb-2">Ocean</h1>
         <p className="text-muted-foreground font-medium text-lg">What can I help you with today?</p>
       </div>
 
-      {/* Suggested Prompts（生活空间不展示） */}
+      {/* Suggested Prompts */}
       {showSuggestions && (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {suggestions.map((s, i) => (

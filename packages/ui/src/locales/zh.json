@@ -955,7 +955,9 @@
     }
   },
   "space": {
-    "tabs": {
+    "filter": {
+      "label": "会话筛选",
+      "all": "全部",
       "work": "工作",
       "life": "生活"
     }

@@ -4,6 +4,7 @@ import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListCh
 import { motion, AnimatePresence } from 'framer-motion';
 import { ConfirmDialog } from './ui/confirm-dialog';
 import type { ConversationSummary } from '../lib/useConversations';
+import { isLifeConversation } from '../lib/space-filter';
 
 interface AllChatsManagerProps {
   conversations: ConversationSummary[];
@@ -148,8 +149,13 @@ export function AllChatsManager({
                     )}
                   </div>
                   <div className="flex-1 py-4 px-2 min-w-0">
-                    <h3 className="text-sm font-medium text-foreground truncate pr-4">
-                      {chat.title}
+                    <h3 className="text-sm font-medium text-foreground truncate pr-4 flex items-center gap-2">
+                      <span className="truncate">{chat.title}</span>
+                      {isLifeConversation(chat) && (
+                        <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {t('space.filter.life', '生活')}
+                        </span>
+                      )}
                     </h3>
                     <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1.5">
