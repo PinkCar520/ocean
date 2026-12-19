@@ -1,4 +1,4 @@
-# MCP 工具参数参考
+# GitLab 工具参数参考
 
 本文件描述 GitLab Skill 使用的工具及其参数规范。所有工具由已配置的 GitLab 集成提供。
 
@@ -118,23 +118,3 @@ https://gitlab.example.com/ocean/frontend/-/merge_requests/43
 ```
 ✅ MR !42 已成功合并
 ```
-
----
-
-## 资源 (Resources)
-
-除了上述工具，GitLab MCP Server 还提供了以下可通过 URI 直接访问的资源：
-
-| 资源 URI 模板 | 说明 |
-|---------------|------|
-| `gitlab://projects/{projectId}` | 项目详情 |
-| `gitlab://projects/{projectId}/merge_requests/{mrIid}` | MR 详情 |
-| `gitlab://projects/{projectId}/merge_requests/{mrIid}/changes` | MR 变更文件 |
-
----
-
-## 提示词 (Prompts)
-
-| 名称 | 说明 | 参数 |
-|------|------|------|
-| `mr-code-review` | 对指定 MR 进行 Code Review | `projectId`, `mrIid` |

@@ -1,7 +1,7 @@
 import { createToolAliases } from './tool-aliases';
 describe('provider tool aliases', () => {
   it('preserves legal names and round trips dotted, unicode and long names', () => {
-    const names = ['read_file', 'mcp.gitlab.search', '工具', 'x'.repeat(100)];
+    const names = ['read_file', 'provider.search', '工具', 'x'.repeat(100)];
     const { forward, reverse } = createToolAliases(names);
     expect(forward.get('read_file')).toBe('read_file');
     for (const name of names) {

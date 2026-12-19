@@ -3,6 +3,7 @@ name: fix-bug
 description: "修复禅道缺陷的完整全链路工作流：拉取缺陷详情、分析相关代码、应用修复、Git 提交并在禅道关闭缺陷。触发条件：用户提到修复、fix bug、解决缺陷、处理 BUG-xxx、帮我修、关闭 bug 时激活。"
 allowed-tools:
   - zentao__getBugInfo
+  - zentao__searchBugs
   - local_git
   - local_file_read
   - local_bash

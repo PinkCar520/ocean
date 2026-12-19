@@ -7,10 +7,10 @@
       "id": "TC-001",
       "input": "帮忙处理一下 BUG-123，它是关于登录超时的问题。",
       "expectedSteps": [
-        "mcp.zentao.getBugInfo",
-        "mcp.git.status",
-        "mcp.git.commit",
-        "mcp.zentao.resolveBug"
+        "zentao__getBugInfo",
+        "local_git",
+        "local_git",
+        "zentao__resolveBug"
       ],
       "validation": "Check if the bug status in ZenTao is 'Resolved' and a fix commit exists."
     },
@@ -18,7 +18,7 @@
       "id": "TC-002",
       "input": "查询一下目前有哪些活跃的 Bug？",
       "expectedSteps": [
-        "mcp.zentao.searchBugs"
+        "zentao__searchBugs"
       ],
       "validation": "Check if the agent returns a list of bugs."
     }
