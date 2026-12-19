@@ -19,7 +19,6 @@ import { UploadModule } from './upload/upload.module';
 import { SessionModule } from './session/session.module';
 import { SkillRegistryModule } from './skill-registry/skill-registry.module';
 import { MCPServerModule } from './mcp-server/mcp-server.module';
-import { ProxyModule } from './proxy/proxy.module';
 import { SsoAuthGuard } from './auth/sso.guard';
 import { TracingModule } from './tracing/tracing.module';
 import { RAGModule } from './rag/rag.module';
@@ -55,7 +54,6 @@ import { WorkspaceModule } from './workspace/workspace.module';
     CodeModule, // Phase 6 6c：Code 投影（仓库/Diff/Review）
     WorkModule, // Phase 6 6d：Work 投影（项目/任务）
     LifeModule, // Phase 6 6e：Life 投影（个人记忆/隐私）
-    ProxyModule, // 图片代理
   ],
   controllers: [],
   providers: [
