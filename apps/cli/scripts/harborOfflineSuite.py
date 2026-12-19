@@ -6,6 +6,7 @@ import uuid
 import sys
 import os
 import shutil
+import subprocess
 import tempfile
 import re
 from urllib.parse import urlsplit
@@ -329,6 +330,83 @@ def configuration_issues(config):
     return issues
 
 
+def in_ci(environ=None):
+    environ = os.environ if environ is None else environ
+    return environ.get("GITHUB_ACTIONS") == "true" or environ.get("CI") == "true"
+
+
+def peak_pricing_window(environ=None):
+    # Single peak decision layer: offPeakGuard.mjs owns the tier logic
+    # (via @ocean/core model-pricing). This entry point only consumes its
+    # verdict, so no workflow step needs a separate gate. The guard runs
+    # with a minimal environment: never the provider credential.
+    environ = os.environ if environ is None else environ
+    with tempfile.TemporaryDirectory(prefix="ocean-peak-") as directory:
+        output = Path(directory) / "github-output"
+        env = {"PATH": environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "GITHUB_OUTPUT": str(output)}
+        for key in ("OCEAN_EVAL_ALLOW_PEAK", "OCEAN_MODEL_ROUTING"):
+            if key in environ:
+                env[key] = environ[key]
+        try:
+            completed = subprocess.run(
+                ["node", str(Path(__file__).with_name("offPeakGuard.mjs")), "--ci-gate"],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RuntimeError("PEAK_GUARD_FAILED") from error
+        # Forward the guard notice (a GitHub annotation in CI).
+        for line in completed.stdout.splitlines():
+            print(line, flush=True)
+        verdict = output.read_text().strip() if output.exists() else ""
+        if completed.returncode != 0 or verdict not in ("peak=true", "peak=false"):
+            raise RuntimeError("PEAK_GUARD_FAILED")
+        return verdict == "peak=true"
+
+
+def real_entry(root, output, real_config, *, environ=None, peak_check=None, run=None):
+    # Peak is decided once, here, before configuration, journal, Docker or
+    # any paid call. In CI a peak window is a neutral skip (exit 0, skipped
+    # report, no failure artifact); a local/manual run hard-fails with
+    # exit 3 so peak money cannot be spent by accident. The host-side
+    # assertOffPeak in agentEvalHarborHost.mjs remains as a backstop if a
+    # run crosses into a peak window mid-flight.
+    environ = os.environ if environ is None else environ
+    try:
+        peak = (peak_check or (lambda: peak_pricing_window(environ)))()
+    except RuntimeError:
+        try:
+            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "failed", "stage": "peak_guard", "issues": ["PEAK_GUARD_FAILED"], "total": 2, "passed": 0, "results": []}, initial=True)
+        except FileExistsError:
+            print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
+            return 1
+        print("Real-model evaluation blocked [PEAK_GUARD_FAILED]: build @ocean/core first.", file=sys.stderr)
+        return 1
+    if peak:
+        if not in_ci(environ):
+            print("Real-model evaluation blocked: peak pricing window; real-model tests run off-peak only. "
+                  "Set OCEAN_EVAL_ALLOW_PEAK=1 to force.", file=sys.stderr)
+            return 3
+        try:
+            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "skipped", "stage": "peak_pricing_window", "total": 2, "passed": 0, "results": []}, initial=True)
+        except FileExistsError:
+            print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
+            return 1
+        return 0
+    issues = configuration_issues(real_config)
+    try:
+        if issues:
+            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, initial=True)
+            print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
+            return 1
+        journal = RealJournal(output)
+    except FileExistsError:
+        print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
+        return 1
+    if run is not None:
+        return run(journal)
+    return asyncio.run(supervise_real(journal, lambda: main(root, real_config, journal)))
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
     if len(sys.argv) == 2:
@@ -339,14 +417,4 @@ if __name__ == "__main__":
     # Strip credentials from the coordinator's environment before starting any
     # Docker, Harbor or verifier subprocess. Only model_socket receives them.
     real_config = {key: os.environ.pop(key, "") for key in ("OCEAN_EVAL_API_KEY", "OCEAN_EVAL_MODEL", "OCEAN_EVAL_BASE_URL")}
-    issues = configuration_issues(real_config)
-    try:
-        if issues:
-            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, initial=True)
-            print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
-            sys.exit(1)
-        journal = RealJournal(output)
-    except FileExistsError:
-        print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
-        sys.exit(1)
-    sys.exit(asyncio.run(supervise_real(journal, lambda: main(root, real_config, journal))))
+    sys.exit(real_entry(root, output, real_config))
