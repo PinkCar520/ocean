@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
-  localAuditEvents, type LocalChatEvent,
+  localAuditEvents, LocalAuditReporter, type LocalAuditBatch, type LocalChatEvent,
 } from './local-session';
 
 const started: LocalChatEvent = {
@@ -84,5 +84,28 @@ describe('local session state', () => {
     const serialized = JSON.stringify(batch);
     expect(serialized).not.toContain('secret');
     expect(serialized).not.toContain('/home/user');
+  });
+
+  it('reports audit incrementally and retries failed posts from the queue', async () => {
+    const sent: LocalAuditBatch[] = [];
+    let failNext = true;
+    let stored: LocalAuditBatch[] = [];
+    const reporter = new LocalAuditReporter(async (batch) => {
+      if (failNext) { failNext = false; throw new Error('offline'); }
+      sent.push(structuredClone(batch));
+    }, { read: () => stored, write: (b) => { stored = structuredClone(b); } });
+    reporter.enqueue({ spaceId: 'work', sessionId: 's1', runId: 'r1',
+      events: [{ kind: 'run-started' }] });
+    await reporter.flush();
+    expect(sent).toEqual([]);
+    expect(reporter.pendingCount).toBe(1);
+    expect(stored).toHaveLength(1);
+    reporter.enqueue({ spaceId: 'work', sessionId: 's1', runId: 'r1',
+      events: [{ kind: 'run-completed' }] });
+    await reporter.flush();
+    expect(sent.flatMap((b) => b.events.map((e) => e.kind)))
+      .toEqual(['run-started', 'run-completed']);
+    expect(reporter.pendingCount).toBe(0);
+    expect(stored).toEqual([]);
   });
 });
