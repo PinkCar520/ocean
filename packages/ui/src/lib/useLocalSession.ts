@@ -45,6 +45,8 @@ export function useLocalSession({
   const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const requestRef = useRef<string | null>(null);
+  // Tools the user allowed for this session (approval card scope).
+  const sessionAllowedRef = useRef<Set<string>>(new Set());
   const runMessageIdRef = useRef<string | null>(null);
   const turnsRef = useRef<LocalTurn[]>([]);
 
@@ -59,6 +61,16 @@ export function useLocalSession({
       : draftEnvironment;
   const isLocal = environment === 'local';
   const running = runState.status === 'running';
+
+  // A new conversation starts cloud with worktree off; the previous
+  // session's environment choice must not leak into it (#6/#7).
+  useEffect(() => {
+    if (!sessionId) {
+      setDraftEnvironment('cloud');
+      setWorktree(false);
+    }
+    sessionAllowedRef.current = new Set();
+  }, [sessionId]);
 
   // Reset per-session state and restore local history into the flow.
   useEffect(() => {
@@ -112,6 +124,12 @@ export function useLocalSession({
     if (!bridge) return;
     return bridge.onLocalChatEvent(({ requestId, event }) => {
       if (requestRef.current !== requestId) return;
+      if (event.type === 'approval-request'
+          && sessionAllowedRef.current.has(event.toolName)) {
+        void bridge.respondLocalApproval(requestId, event.approvalId, true)
+          .catch(() => undefined);
+        return;
+      }
       setRunState((previous) => applyLocalEvent(previous, event));
       reportAuditEvent(requestId, event);
       if (event.type === 'completed') {
@@ -179,16 +197,23 @@ export function useLocalSession({
     }
   }, [bridge]);
 
-  const answer = useCallback((approvalId: string, toolName: string, approved: boolean) => {
+  const answer = useCallback((
+    approvalId: string, toolName: string, approved: boolean,
+    options?: { feedback?: string; mode?: 'manual' | 'auto'; sessionScope?: boolean },
+  ) => {
     const requestId = requestRef.current;
     if (!bridge || !requestId) return;
+    if (approved && options?.sessionScope) {
+      sessionAllowedRef.current.add(toolName);
+    }
     auditReporter().enqueue({
       spaceId: spaceId ?? 'work', sessionId, runId: requestId,
       events: [{ kind: 'approval', toolName, approved }],
     });
     setRunState((previous) => answerApproval(previous, approvalId));
-    void bridge.respondLocalApproval(requestId, approvalId, approved)
-      .catch(() => undefined);
+    void bridge.respondLocalApproval(requestId, approvalId, approved, {
+      feedback: options?.feedback, mode: options?.mode,
+    }).catch(() => undefined);
   }, [auditReporter, bridge, sessionId, spaceId]);
 
   const refreshWorktrees = useCallback(async () => {

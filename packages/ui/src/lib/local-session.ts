@@ -54,7 +54,13 @@ export type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
     }
-  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
+  | {
+      type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
+      /** Host auto-denial deadline (epoch ms); absent = no countdown shown. */
+      expiresAt?: number;
+      /** ExitPlanMode only: host-read plan text for PlanReviewCard. */
+      planReview?: { text: string; digest: string };
+    }
   | {
       type: 'classifier';
       record: {
@@ -86,6 +92,7 @@ export interface LocalSessionBridge {
   cancelLocalChat: (requestId: string) => Promise<void>;
   respondLocalApproval: (
     requestId: string, approvalId: string, approved: boolean,
+    options?: { feedback?: string; mode?: 'manual' | 'auto' },
   ) => Promise<boolean>;
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void,
@@ -113,7 +120,12 @@ export interface LocalApprovalAsk {
   approvalId: string;
   toolName: string;
   input: unknown;
+  expiresAt?: number;
+  planReview?: { text: string; digest: string };
 }
+
+/** Host approval budget; mirrors DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS. */
+export const LOCAL_APPROVAL_TIMEOUT_MS = 300_000;
 
 export interface LocalRunState {
   status: 'idle' | 'running' | 'completed' | 'error';
@@ -175,6 +187,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
     case 'approval-request':
       return { ...state, approvals: [...state.approvals, {
         approvalId: event.approvalId, toolName: event.toolName, input: event.input,
+        expiresAt: event.expiresAt, planReview: event.planReview,
       }] };
     case 'classifier':
       return { ...state, classifierOutcomes: [...state.classifierOutcomes, {

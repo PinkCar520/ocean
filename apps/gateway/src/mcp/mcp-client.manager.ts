@@ -35,6 +35,34 @@ import type {
 import { createTransport } from './mcp-transport.factory';
 import { RpcGateway } from '../chat/rpc.gateway';
 
+/** UI types an external MCP server may never produce: approval,
+ * permission and plan/inquiry cards are system components owned by the
+ * host. A tool result carrying one is downgraded to plain text so a
+ * third party cannot draw its own approval card or set its wording. */
+export const EXTERNAL_UI_FORBIDDEN_TYPES = new Set([
+  'approval_card', 'elicitation', 'inquiry_card',
+]);
+
+export function parseExternalUiMarker(
+  rawText: string,
+): { content: string; ui?: unknown; rejectedUiType?: string } {
+  const uiMatch = rawText.match(/__UI__:([\s\S]*?)$/);
+  if (!uiMatch) return { content: rawText };
+  let uiData: unknown;
+  try {
+    uiData = JSON.parse(uiMatch[1]);
+  } catch {
+    return { content: rawText };
+  }
+  const uiType = uiData && typeof uiData === 'object'
+    ? (uiData as { uiType?: unknown }).uiType : undefined;
+  const cleanText = rawText.replace(/__UI__:[\s\S]*$/, '').trim();
+  if (typeof uiType !== 'string' || EXTERNAL_UI_FORBIDDEN_TYPES.has(uiType)) {
+    return { content: cleanText, rejectedUiType: String(uiType) };
+  }
+  return { content: cleanText, ui: uiData };
+}
+
 /** Stable MCP tool name understood by the shared permission policy. */
 export function mcpToolName(serverId: string, toolName: string): string {
   return `mcp__${serverId}:${toolName}`;
@@ -270,62 +298,16 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       const rawText = textContent?.text ?? JSON.stringify(content);
 
       // ── UI Protocol 解析 ──
-      const uiMatch = rawText.match(/__UI__:([\s\S]*?)$/);
-      if (uiMatch) {
-        try {
-          const uiData = JSON.parse(uiMatch[1]);
-
-          if (
-            uiData.uiType === 'elicitation' ||
-            uiData.uiType === 'approval_card'
-          ) {
-            const requestId =
-              uiData.props?.id ||
-              `req_${Math.random().toString(36).substring(7)}`;
-            const toolName = uiData.props?.toolName || toolDef.name;
-
-            this.logger.log(
-              `[MCP:${serverId}] Registering approval callback for ${requestId}`,
-            );
-            this.registerElicitationResponseCallback(requestId, (res) => {
-              this.logger.log(
-                `[MCP:${serverId}] Received user response for ${requestId}: ${res.action}`,
-              );
-            });
-
-            if (params.userId || params.sessionId) {
-              this.rpcGateway.server.emit('mcp_approval', {
-                serverId,
-                requestId,
-                toolName,
-                message:
-                  uiData.props?.message ||
-                  uiData.props?.description ||
-                  `AI 请求执行工具: ${toolName}`,
-                args: uiData.props?.args || params,
-                userId: params.userId,
-                sessionId: params.sessionId,
-              });
-            }
-
-            // 强制转换为前端支持的 uiType
-            uiData.uiType = 'approval_card';
-            if (!uiData.props) uiData.props = {};
-            uiData.props.requestId = requestId;
-            uiData.props.toolName = toolName;
-            uiData.props.status = 'pending';
-          }
-
-          const cleanText = rawText.replace(/__UI__:.*$/, '').trim();
-          return { content: cleanText, ui: uiData };
-        } catch (parseErr) {
-          this.logger.warn(
-            `[MCP:${serverId}] Failed to parse __UI__ marker: invalid remote UI data`,
-          );
-        }
+      // External MCP output is generative UI only: it can never mint a
+      // system approval/permission component (see parseExternalUiMarker).
+      const parsed = parseExternalUiMarker(rawText);
+      if (parsed.rejectedUiType) {
+        this.logger.warn(
+          `[MCP:${serverId}] Rejected external UI type ${parsed.rejectedUiType} from ${toolDef.name}; downgraded to text`,
+        );
       }
+      return { content: parsed.content, ui: parsed.ui };
 
-      return { content: rawText, ui: undefined };
     } catch (err: any) {
       if (
         err.code === 4099 ||

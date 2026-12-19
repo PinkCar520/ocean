@@ -30,7 +30,7 @@ export interface ToolPolicyContext {
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
   evaluate(context: ToolPolicyContext): Promise<'allow' | 'deny' | 'ask'>;
-  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' } | { readonly kind: 'skill_activation_allow' } | { readonly kind: 'permission_update_allow'; readonly apply: () => Promise<void> }>;
+  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial'; readonly feedback?: string } | { readonly kind: 'command_allow' } | { readonly kind: 'skill_activation_allow' } | { readonly kind: 'permission_update_allow'; readonly apply: () => Promise<void> }>;
   /** Only default approval gates may be satisfied by a previously confirmed command grant. */
   canReuseCommandGrant?(context: ToolPolicyContext): Promise<boolean>;
   /** Host matches authorized rules against real execution arguments and root. */
@@ -68,7 +68,11 @@ export class PolicyToolDenial extends Error {
 
 /** A confirmed denial from the approval host may be recorded as a tool result. */
 export class ExplicitToolDenial extends Error {
-  constructor() { super('Permission denied by host.'); }
+  constructor(feedback?: string) {
+    super(feedback
+      ? `Permission denied by user. User feedback: ${feedback.slice(0, 2000)}`
+      : 'Permission denied by host.');
+  }
 }
 
 /**
@@ -115,7 +119,7 @@ export class ToolRuntime {
       const verdict = approve ? await traceApprovalWait<Awaited<ReturnType<NonNullable<ToolAuthorization['approve']>>>>(
         { runId, invocationId }, () => approve.call(this.authorization, context)) : undefined;
       if (verdict && typeof verdict === 'object' && verdict.kind === 'explicit_denial') {
-        throw new ExplicitToolDenial();
+        throw new ExplicitToolDenial(verdict.feedback);
       }
       const update = verdict && typeof verdict === 'object' && verdict.kind === 'permission_update_allow' ? verdict : undefined;
       if (verdict !== true && !update) {

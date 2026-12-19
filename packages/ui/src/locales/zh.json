@@ -93,7 +93,9 @@
       "feedback": "填写修改意见，重新生成计划",
       "approve": "批准计划",
       "revise": "要求修改",
-      "cancel": "取消任务"
+      "cancel": "取消任务",
+      "approve_auto": "批准并自动执行",
+      "approve_manual": "批准，逐个审批"
     },
     "run_inquiry": {
       "title": "需要你补充信息",
@@ -278,8 +280,8 @@
       "binding": "绑定中…",
       "picker_title": "绑定仓库或 Workspace",
       "environment": {
-        "cloud": "Cloud 仓库",
-        "local": "Local Workspace"
+        "cloud": "云端仓库",
+        "local": "本地 Workspace"
       },
       "loading": "加载中…",
       "load_failed": "加载失败，请重试",
@@ -357,27 +359,26 @@
         "diff": "改动",
         "terminal": "终端",
         "file": "文件",
-        "plan": "计划",
         "resize": "调整面板宽度",
         "empty_diff": "暂无改动",
         "empty_terminal": "暂无工具活动",
-        "empty_file": "暂无文件",
-        "plan_status": "状态",
-        "plan_permission": "权限",
-        "status": {
-          "idle": "空闲",
-          "running": "运行中",
-          "completed": "已完成",
-          "error": "出错"
-        }
+        "empty_file": "暂无文件"
       },
       "environment": {
         "label": "运行环境",
         "cloud": "云端",
         "local": "本地"
       },
-      "attachments_unsupported": "本地会话暂不支持附件"
-    }
+      "attachments_unsupported": "本地会话暂不支持附件",
+      "unavailable": "本地会话不可用",
+      "approval_once": "允许一次",
+      "approval_session": "本会话内允许",
+      "approval_feedback": "拒绝理由（可选，会告知模型）",
+      "approval_expired": "已自动拒绝（超时）",
+      "approval_countdown": "{{seconds}} 秒后自动拒绝"
+    },
+    "cli_sync_readonly": "这是从 CLI 同步的会话，在此为只读镜像；请回到 CLI 继续，或新建对话。",
+    "cli_sync_readonly_placeholder": "CLI 同步会话只读，无法在此发送"
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -940,7 +941,8 @@
         "shadow-allow": "本会放行",
         "shadow-block": "本会拦截",
         "shadow-fallback": "本会交回确认"
-      }
+      },
+      "load_failed": "分类器动态加载失败，请稍后重试。"
     }
   },
   "space": {

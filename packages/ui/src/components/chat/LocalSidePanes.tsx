@@ -24,7 +24,7 @@ export interface LocalSidePanesProps {
 /**
  * Side panes for a local-environment conversation (parity batch B):
  * the conversation itself lives in the main message flow; what remains
- * panel-shaped is run status plus the diff/terminal/file/plan panes,
+ * panel-shaped is run status plus the diff/terminal/file panes,
  * keeping the phase-two drag reorder, visibility toggles and persisted
  * split width. No input, history or approval UI lives here anymore.
  */
@@ -62,7 +62,7 @@ export function LocalSidePanes({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-      <div className="rounded-lg border p-3">
+      <div className="max-h-64 overflow-y-auto rounded-lg border p-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium">
             <Cpu className="size-3.5" />
@@ -126,7 +126,6 @@ export function LocalSidePanes({
         <div ref={splitRef} className="mt-2 flex items-stretch">
           <div className="min-w-0 pr-2 text-xs text-muted-foreground"
             style={{ width: `${layout.chatPercent}%` }}>
-            <div>{t('chat.local.panes.plan_status')}: {t(`chat.local.panes.status.${state.status}`)}</div>
             {workspacePath && <div className="mt-1 break-all font-mono">{workspacePath}</div>}
             {state.status === 'error' && (
               <div className="mt-2 text-status-warning">
@@ -180,32 +179,6 @@ export function LocalSidePanes({
                       <li>{t('chat.local.panes.empty_file')}</li>
                     )}
                   </ul>
-                )}
-                {pane === 'plan' && (
-                  <div className="mt-1 space-y-1 text-xs text-muted-foreground">
-                    <div>{t('chat.local.panes.plan_status')}: {t(`chat.local.panes.status.${state.status}`)}</div>
-                    {state.permissionMode && (
-                      <div>{t('chat.local.panes.plan_permission')}: {state.permissionMode}</div>
-                    )}
-                    {state.worktree && (
-                      <div className="font-mono">{state.worktree.branch}</div>
-                    )}
-                    <ol className="list-decimal space-y-0.5 pl-4">
-                      {state.tools.map((tool) => (
-                        <li key={tool.toolCallId}>
-                          <span className="font-mono">{tool.name}</span>
-                          {tool.ok === undefined ? ` · ${t('chat.local.tool_running')}`
-                            : tool.ok ? ` · ${t('chat.local.tool_ok')}` : ` · ${t('chat.local.tool_failed')}`}
-                        </li>
-                      ))}
-                    </ol>
-                    {state.classifierOutcomes.map((item, index) => (
-                      <div key={index}>
-                        {t('chat.local.classifier')} <span className="font-mono">{item.toolName}</span>
-                        {' · '}{item.outcome}
-                      </div>
-                    ))}
-                  </div>
                 )}
               </section>
             ))}

@@ -95,6 +95,10 @@ interface ChatInputProps {
   ) => void | Promise<unknown>;
   showWorkspaceFolder?: boolean;
   workspaceFolderEditable?: boolean;
+  /** Read-only conversation (CLI sync mirror): composer fully disabled. */
+  composerDisabled?: boolean;
+  /** Local environment: cloud-only controls disabled with a reason. */
+  localEnvironment?: boolean;
 }
 
 export const ChatInput = React.memo(({
@@ -138,6 +142,8 @@ export const ChatInput = React.memo(({
   onWorkspacePathChange,
   showWorkspaceFolder = false,
   workspaceFolderEditable = false,
+  composerDisabled = false,
+  localEnvironment = false,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
   const activeDisplayName = beautifyModelName(activeModel.name);
@@ -297,9 +303,11 @@ export const ChatInput = React.memo(({
   // Keep the ProseMirror document/selection alive across asynchronous Skill
   // catalog, locale and autocomplete updates. Extension callbacks need the
   // current render's values without recreating the editor during input/IME.
-  const placeholder = ghostText ? '' : isEmpty
-    ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
-    : t('chat.placeholder_reply', 'Write a message...');
+  const placeholder = composerDisabled
+    ? t('chat.cli_sync_readonly_placeholder')
+    : ghostText ? '' : isEmpty
+      ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
+      : t('chat.placeholder_reply', 'Write a message...');
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
     setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit,
@@ -404,6 +412,10 @@ export const ChatInput = React.memo(({
       }
     }
   }, []);
+
+  React.useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.setEditable(!composerDisabled);
+  }, [editor, composerDisabled]);
 
   React.useLayoutEffect(() => {
     voiceEditorRef.current = editor;
@@ -736,7 +748,7 @@ export const ChatInput = React.memo(({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" side="top" className="w-56 p-1 mb-2">
-                  <DropdownMenuItem onClick={() => {
+                  <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => {
                     const input = document.createElement('input');
                     input.type = 'file';
                     input.multiple = true;
@@ -748,6 +760,7 @@ export const ChatInput = React.memo(({
                     <div className="flex items-center gap-3">
                       <Paperclip className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium text-foreground">Add files or photos</span>
+                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuSub>
@@ -792,9 +805,10 @@ export const ChatInput = React.memo(({
                   <DropdownMenuSeparator className="bg-border my-1" />
 
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
+                    <DropdownMenuSubTrigger disabled={composerDisabled || localEnvironment} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <Wrench className="w-4 h-4 text-muted-foreground shrink-0" />
                       <span className="text-sm font-medium text-foreground flex-1">Skills</span>
+                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
                       <DropdownMenuSubContent className="w-60 p-1">
@@ -827,17 +841,19 @@ export const ChatInput = React.memo(({
 
                   <DropdownMenuSeparator className="bg-border my-1" />
 
-                  <DropdownMenuItem onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
+                  <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Globe className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium text-foreground">Web search</span>
+                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                     {isSearchMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
+                  <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Database className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium text-foreground">Knowledge base</span>
+                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                     {isKnowledgeMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
@@ -880,9 +896,11 @@ export const ChatInput = React.memo(({
             </div>
 
             <div ref={composerRightRef} data-composer-right className={cn("flex shrink-0 items-center gap-1 sm:gap-1.5", compactComposer && "col-start-3 row-start-1")}>
-              <DropdownMenu open={isModelDropdownOpen} onOpenChange={setIsModelDropdownOpen}>
+              <DropdownMenu open={isModelDropdownOpen && !localEnvironment && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
               <DropdownMenuTrigger asChild>
-                <button className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0">
+                <button disabled={localEnvironment || composerDisabled}
+                  title={localEnvironment ? t('chat.local.unavailable') : undefined}
+                  className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0 disabled:opacity-50">
                   <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
                   <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
                 </button>
@@ -971,7 +989,9 @@ export const ChatInput = React.memo(({
                 </button>
               ) : (
                 <button
+                  disabled={composerDisabled}
                   onClick={() => {
+                    if (composerDisabled) return;
                     if (isLoading) {
                       handleStop();
                     } else {

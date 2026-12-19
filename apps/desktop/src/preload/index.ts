@@ -43,7 +43,11 @@ export type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
     }
-  | { type: 'approval-request'; approvalId: string; toolName: string; input: unknown }
+  | {
+      type: 'approval-request'; approvalId: string; toolName: string; input: unknown
+      expiresAt?: number
+      planReview?: { text: string; digest: string }
+    }
   | {
       type: 'classifier';
       record: {
@@ -112,12 +116,15 @@ const api = {
   respondLocalApproval: (
     requestId: string,
     approvalId: string,
-    approved: boolean
+    approved: boolean,
+    options?: { feedback?: string; mode?: 'manual' | 'auto' }
   ): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-approval-response', {
       requestId,
       approvalId,
-      approved
+      approved,
+      feedback: options?.feedback,
+      mode: options?.mode
     }),
   getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>
     ipcRenderer.invoke('workspace-host-local-branch', workspacePath),

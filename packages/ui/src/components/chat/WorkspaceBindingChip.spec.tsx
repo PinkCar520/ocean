@@ -56,8 +56,8 @@ describe('BindingPickerView', () => {
           { id: 'b', name: 'remote-only', defaultBranch: 'dev', available: false },
         ]}
         workspaces={[{ id: 'w1', name: 'desk' }]} />);
-    expect(html).toContain('Cloud 仓库');
-    expect(html).toContain('Local Workspace');
+    expect(html).toContain('云端仓库');
+    expect(html).toContain('本地 Workspace');
     expect(html).toContain('ocean');
     expect(html).toContain('desk');
     expect(html).toContain('不可用');

@@ -56,7 +56,21 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
       if (pendingApproval && approvalKey) await scope.gate.submit(approvalKey, () => decideApproval(client, pendingApproval, status), changed);
     },
     submitInquiry: async (answers?: Record<string, string | string[]>) => {
-      if (pendingInquiry && inquiryKey && !scope.modePending.has(inquiryKey)) await scope.gate.submit(inquiryKey, () => answerInquiry(client, pendingInquiry, answers), changed);
+      if (!pendingInquiry || !inquiryKey || scope.modePending.has(inquiryKey)) return;
+      // Plan approval three-way choice carries the execution mode; the
+      // mode endpoint must settle before the approval answer.
+      const mode = answers?.mode;
+      const rest = answers ? { ...answers } : undefined;
+      if (rest) delete rest.mode;
+      if (pendingInquiry.planReview && (mode === 'auto' || mode === 'manual')
+          && pendingInquiry.interactionMode && mode !== reviewMode) {
+        scope.modePending.add(inquiryKey); changed();
+        try {
+          const result = await selectPlanReviewMode(client, pendingInquiry, mode);
+          scope.modes.set(pendingInquiry.runId, result.interactionMode);
+        } finally { scope.modePending.delete(inquiryKey); changed(); }
+      }
+      await scope.gate.submit(inquiryKey, () => answerInquiry(client, pendingInquiry, rest), changed);
     },
   };
 }

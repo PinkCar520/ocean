@@ -385,6 +385,7 @@ describe('desktop local runtime with a bound workspace', () => {
   function workspaceRuntime(runEphemeral: unknown, classify?: unknown) {
     return createDesktopLocalRuntime({
       env: {},
+      home: mkdtempSync(join(tmpdir(), 'ocean-desktop-home-')),
       router: fakeRouter(),
       classify: (classify ?? vi.fn(async () => ({ verdict: 'allow', reason: 'ok' }))) as never,
       runEphemeral: runEphemeral as never,
@@ -419,7 +420,7 @@ describe('desktop local runtime with a bound workspace', () => {
       });
       const runtime = await workspaceRuntime(runEphemeral);
       const events: DesktopLocalChatEvent[] = [];
-      const approve = vi.fn(async () => true);
+      const approve = vi.fn(async () => ({ approved: true }));
       await runtime.runChat(
         { prompt: 'write out.txt', workspace, permissionMode: 'manual', approve },
         event => events.push(event),
@@ -428,6 +429,7 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(seen.tools).toEqual([
         'bash', 'powershell', 'file_read', 'NotebookRead', 'file_write',
         'file_edit', 'file_patch', 'NotebookEdit', 'grep', 'glob', 'local_git',
+        'EnterPlanMode', 'ExitPlanMode',
       ]);
       expect(seen.decision).toBe('ask');
       expect(seen.approved).toBe(true);
@@ -506,6 +508,44 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('local plan review carries plan text and approval mode choice', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const seen: Record<string, any> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        const enter = { runId: 'run-1', invocationId: 'enter-1', toolName: 'EnterPlanMode', input: {} };
+        seen.enterApproved = await options.authorization.approve(enter);
+        const entered = await options.tools.EnterPlanMode.execute({}, { toolCallId: 'enter-1' });
+        seen.planPath = entered.data.filePath;
+        await options.tools.file_write.execute(
+          { path: seen.planPath, content: 'Inspect, then update tests.' },
+          { toolCallId: 'write-1' });
+        const exit = { runId: 'run-1', invocationId: 'exit-1', toolName: 'ExitPlanMode', input: {} };
+        seen.exitApproved = await options.authorization.approve(exit);
+        seen.exited = await options.tools.ExitPlanMode.execute({}, { toolCallId: 'exit-1' });
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const requests: any[] = [];
+      await runtime.runChat(
+        { prompt: 'plan it', workspace, permissionMode: 'manual',
+          approve: async (request: any) => {
+            requests.push(request);
+            return request.toolName === 'ExitPlanMode'
+              ? { approved: true, mode: 'auto' as const } : { approved: true };
+          } },
+        () => {},
+      );
+      expect(seen.enterApproved).toBe(true);
+      expect(seen.exitApproved).toBe(true);
+      expect(requests.at(-1).planReview.text).toContain('Inspect, then update tests.');
+      expect(requests.at(-1).planReview.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(seen.exited.data.message).toContain('User has approved your plan');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('manual denial and missing approver both deny', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     try {
@@ -519,7 +559,7 @@ describe('desktop local runtime with a bound workspace', () => {
       });
       const runtime = await workspaceRuntime(runEphemeral);
       await runtime.runChat(
-        { prompt: 'clean', workspace, permissionMode: 'manual', approve: async () => false },
+        { prompt: 'clean', workspace, permissionMode: 'manual', approve: async () => ({ approved: false }) },
         () => {},
       );
       await runtime.runChat(
@@ -625,7 +665,7 @@ describe('desktop local host approval and branch protocol', () => {
       type: 'local-approval-response', requestId: 'r1', approvalId: 'a1', approved: true,
     });
     await chat;
-    expect(approved).toBe(true);
+    expect(approved).toEqual({ approved: true });
   });
 
   test('approval timeout denies', async () => {
@@ -657,7 +697,7 @@ describe('desktop local host approval and branch protocol', () => {
       approvalTimeoutMs: 20,
     });
     await handle({ type: 'local-chat', requestId: 'r1', prompt: 'hi', workspace: '/tmp' });
-    expect(approved).toBe(false);
+    expect(approved).toEqual({ approved: false });
     expect(posted).toContainEqual(expect.objectContaining({
       type: 'local-approval-request', approvalId: 'a1',
     }));

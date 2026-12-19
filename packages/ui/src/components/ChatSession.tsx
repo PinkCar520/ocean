@@ -34,6 +34,8 @@ import { UIRenderer } from './UIRenderer';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { LocalSidePanes } from './chat/LocalSidePanes';
+import { ApprovalCard } from './ApprovalCard';
+import { PlanReviewCard } from './chat/PlanReviewCard';
 import type { LocalSessionBridge } from '../lib/local-session';
 import { useLocalSession } from '../lib/useLocalSession';
 import {
@@ -248,6 +250,9 @@ export function ChatSession({
     client: host.transport.api,
   });
   const messages = local.isLocal ? local.messages : cloudMessages;
+  // CLI-synced sessions are a read-only mirror (#1): gate in UI instead
+  // of letting the Gateway 400 surface as an English error.
+  const cliSyncReadOnly = Boolean(sessionId && conversation?.cliSync?.enabled);
   const isLoading = cloudIsLoading || local.running;
   const handleStop = useCallback(() => {
     if (local.isLocal) local.cancel();
@@ -422,15 +427,19 @@ export function ChatSession({
   }, []);
 
 
-  const handleDragOver = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); }, []);
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    if (!local.isLocal && !cliSyncReadOnly) setIsDragging(true);
+  }, [cliSyncReadOnly, local.isLocal]);
   const handleDragLeave = useCallback(() => { setIsDragging(false); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
+    if (local.isLocal || cliSyncReadOnly) return;
     if (e.dataTransfer.files) {
       addFiles(Array.from(e.dataTransfer.files));
     }
-  }, [addFiles]);
+  }, [addFiles, cliSyncReadOnly, local.isLocal]);
 
   const lastMessage = messages[messages.length - 1];
   const lastToolInvocations = lastMessage?.parts?.filter((part: any) =>
@@ -618,24 +627,48 @@ export function ChatSession({
             )}
 
             {local.isLocal && local.runState.approvals.map((ask) => (
-              <div key={ask.approvalId} className="w-full rounded-md border p-3 text-xs">
-                <div>{t('chat.local.approval')} <span className="font-mono">{ask.toolName}</span></div>
-                <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-muted-foreground">
-                  {JSON.stringify(ask.input, null, 2)?.slice(0, 2000)}
-                </pre>
-                <div className="mt-2 flex gap-2">
-                  <button type="button"
-                    onClick={() => local.answerApproval(ask.approvalId, ask.toolName, true)}
-                    className="rounded-md border px-2.5 py-1 hover:bg-muted">
-                    {t('chat.local.approve')}
-                  </button>
-                  <button type="button"
-                    onClick={() => local.answerApproval(ask.approvalId, ask.toolName, false)}
-                    className="rounded-md border px-2.5 py-1 hover:bg-muted">
-                    {t('chat.local.deny')}
-                  </button>
-                </div>
-              </div>
+              ask.planReview ? (
+                <PlanReviewCard
+                  key={ask.approvalId}
+                  plan={ask.planReview}
+                  t={t}
+                  submit={async (answers) => {
+                    if (!answers) {
+                      local.answerApproval(ask.approvalId, ask.toolName, false);
+                    } else if (answers.decision === 'revise') {
+                      local.answerApproval(ask.approvalId, ask.toolName, true, {
+                        feedback: answers.feedback,
+                      });
+                    } else {
+                      local.answerApproval(ask.approvalId, ask.toolName, true, {
+                        mode: answers.mode === 'manual' ? 'manual' : 'auto',
+                      });
+                    }
+                  }}
+                />
+              ) : (
+                <ApprovalCard
+                  key={ask.approvalId}
+                  requestId={ask.approvalId}
+                  toolName={ask.toolName}
+                  description={t('chat.local.approval')}
+                  args={ask.input && typeof ask.input === 'object'
+                    ? ask.input as Record<string, unknown> : undefined}
+                  status="pending"
+                  approveLabel={t('chat.local.approval_once')}
+                  approveSessionLabel={t('chat.local.approval_session')}
+                  rejectFeedbackLabel={t('chat.local.approval_feedback')}
+                  expiresAt={ask.expiresAt}
+                  expiredLabel={t('chat.local.approval_expired')}
+                  countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
+                  onApprove={() => local.answerApproval(ask.approvalId, ask.toolName, true)}
+                  onApproveSession={() => local.answerApproval(
+                    ask.approvalId, ask.toolName, true, { sessionScope: true })}
+                  onReject={(feedback) => local.answerApproval(
+                    ask.approvalId, ask.toolName, false, { feedback })}
+                  className="mt-0 max-w-none shadow-none"
+                />
+              )
             ))}
           </div>
         </div>
@@ -699,6 +732,14 @@ export function ChatSession({
           </div>
         )}
 
+        {cliSyncReadOnly && (
+          <div role="note" className="mx-auto w-full max-w-3xl px-4 pb-2">
+            <p className="rounded-md border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              {t('chat.cli_sync_readonly')}
+            </p>
+          </div>
+        )}
+
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
         {!local.isLocal && (
@@ -728,6 +769,13 @@ export function ChatSession({
                 {t(`chat.local.environment.${env}`)}
               </button>
             ))}
+            {local.draftEnvironment === 'local' && localWorkspacePath && (
+              <label className="ml-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <input type="checkbox" checked={local.worktree}
+                  onChange={(event) => local.setWorktree(event.target.checked)} />
+                {t('chat.local.worktree_toggle')}
+              </label>
+            )}
           </div>
         )}
 
@@ -746,7 +794,9 @@ export function ChatSession({
 
         <ChatInput
           client={host.transport.api}
-          tokenUsage={tokenUsage}
+          composerDisabled={cliSyncReadOnly}
+          localEnvironment={local.isLocal}
+          tokenUsage={local.isLocal ? undefined : tokenUsage}
           isEmpty={isEmptyConversation}
           localInput={localInput}
           setLocalInput={setLocalInput}
@@ -852,11 +902,7 @@ export function ChatSession({
                   <UIRenderer
                     uiKit={activeCapsule.uiKit}
                     onAction={(actionId, payload) => {
-                      if (actionId === 'approve_request') {
-                        sendMessage({ content: `APPROVE:${(payload as any).requestId}`, role: 'user' });
-                      } else if (actionId === 'reject_request') {
-                        sendMessage({ content: `REJECT:${(payload as any).requestId}`, role: 'user' });
-                      } else if (actionId === 'view_logs') {
+                      if (actionId === 'view_logs') {
                         console.log('[Capsule] View pipeline logs:', (payload as any).pipelineId);
                       } else if (actionId === 'retry_pipeline') {
                         sendMessage({ content: `Retry pipeline ${(payload as any).pipelineId}`, role: 'user' });

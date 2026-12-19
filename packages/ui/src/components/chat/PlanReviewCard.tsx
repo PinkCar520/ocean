@@ -18,7 +18,9 @@ export function PlanReviewCard({ plan, submit, t }: {
       value={feedback} onChange={event => setFeedback(event.target.value)} />
     <div className="flex flex-wrap items-center gap-3">
       <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40"
-        disabled={!!feedback.trim()} onClick={() => void submit({ decision: 'approve', digest: plan.digest })}>{label('approve')}</button>
+        disabled={!!feedback.trim()} onClick={() => void submit({ decision: 'approve', digest: plan.digest, mode: 'auto' })}>{label('approve_auto')}</button>
+      <button type="button" className="rounded-md border border-border px-3 py-2 disabled:opacity-40"
+        disabled={!!feedback.trim()} onClick={() => void submit({ decision: 'approve', digest: plan.digest, mode: 'manual' })}>{label('approve_manual')}</button>
       <button type="button" className="rounded-md border border-border px-3 py-2 disabled:opacity-40"
         disabled={!feedback.trim()} onClick={() => void submit({ decision: 'revise', digest: plan.digest, feedback: feedback.trim() })}>{label('revise')}</button>
       <button type="button" className="text-muted-foreground" onClick={() => void submit()}>{label('cancel')}</button>

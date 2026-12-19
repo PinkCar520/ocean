@@ -1,14 +1,13 @@
 /**
  * Local session panel layout (unified entry phase two, panels):
  * pure layout state for the Desktop local session split view.
- * Chat stays the primary pane; diff, terminal activity, files and
- * plan steps live in a reorderable side column. Layout persists in
+ * Chat stays the primary pane; diff, terminal activity and files live in a reorderable side column. Layout persists in
  * localStorage on the Desktop renderer; Web never mounts the panel.
  */
 
-export type SidePaneId = 'diff' | 'terminal' | 'file' | 'plan';
+export type SidePaneId = 'diff' | 'terminal' | 'file';
 
-export const SIDE_PANE_IDS: SidePaneId[] = ['diff', 'terminal', 'file', 'plan'];
+export const SIDE_PANE_IDS: SidePaneId[] = ['diff', 'terminal', 'file'];
 
 export interface PanelLayout {
   /** Side panes in display order. */
@@ -21,7 +20,7 @@ export interface PanelLayout {
 
 export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
   order: [...SIDE_PANE_IDS],
-  visible: ['diff', 'plan'],
+  visible: [],
   chatPercent: 58,
 };
 

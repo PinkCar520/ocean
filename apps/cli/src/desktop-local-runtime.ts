@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { stat } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { LanguageModel, ModelMessage } from 'ai';
 import {
+  bindPlanFileTools,
+  createInteractivePlanModeTools,
+  isPlanModeTool,
   parseModelRoutingConfig,
+  PlanFile,
   priceTierAt,
+  reviewDigest,
   type PermissionMode,
   type PriceTier,
   type ToolAuthorization,
@@ -77,6 +82,18 @@ export interface DesktopLocalApprovalRequest {
   toolName: string;
   /** Tool arguments as proposed, size-capped for transport. */
   input: unknown;
+  /** Host auto-denial deadline (epoch ms), set by the host handler. */
+  expiresAt?: number;
+  /** ExitPlanMode only: host-read plan text for the review card. */
+  planReview?: { text: string; digest: string };
+}
+
+export interface DesktopLocalApprovalResponse {
+  approved: boolean;
+  /** Deny reason, or plan-revision feedback; reaches the model. */
+  feedback?: string;
+  /** Plan approval execution mode choice. */
+  mode?: PermissionMode;
 }
 
 export type DesktopLocalChatEvent =
@@ -138,7 +155,7 @@ export interface DesktopLocalChatInput {
    * Ask the user to approve one tool call. Absent or returning false
    * denies; the host handler supplies the protocol-backed version.
    */
-  approve?: (request: DesktopLocalApprovalRequest) => Promise<boolean>;
+  approve?: (request: DesktopLocalApprovalRequest) => Promise<DesktopLocalApprovalResponse>;
 }
 
 export interface DesktopLocalRuntimeStatus {
@@ -418,13 +435,51 @@ export async function createDesktopLocalRuntime(
           });
           permissionMode = policy.getSelectedMode();
           sandbox = desktopSandboxStatus(policy, workspace);
-          tools = await createDesktopLocalTools({
+          const localTools = await createDesktopLocalTools({
             workspace,
             sessionId,
             userId: await resolveUserId(),
             policy,
             signal,
           });
+          // Plan lifecycle (batch C): same Core host the CLI spec binds,
+          // so local Plan review renders PlanReviewCard in the message
+          // flow instead of the old side-pane plan status.
+          const planSignal = signal ?? new AbortController().signal;
+          const planRoot = path.join(deps.home ?? homedir(), '.ocean');
+          await mkdir(planRoot, { recursive: true, mode: 0o700 });
+          const planFile = new PlanFile(planRoot, sessionId, workspace);
+          const planHost = createInteractivePlanModeTools({
+            planFile, policy, sessionId,
+            currentSessionId: () => sessionId, signal: planSignal,
+          });
+          let pendingPlanMode: PermissionMode | undefined;
+          const exitPlan = planHost.tools.ExitPlanMode;
+          tools = {
+            ...bindPlanFileTools(localTools, {
+              file: planFile, policy, sessionId,
+              currentSessionId: () => sessionId, signal: planSignal,
+            }),
+            EnterPlanMode: planHost.tools.EnterPlanMode,
+            ExitPlanMode: {
+              ...exitPlan,
+              execute: async (toolInput: unknown, call: { toolCallId?: string }) => {
+                const result = await exitPlan.execute(toolInput, call);
+                // Apply the approval card's execution-mode choice only
+                // after the transition settles (version checks above).
+                if (pendingPlanMode && result && typeof result === 'object'
+                    && 'data' in result) {
+                  try {
+                    policy.applySessionUpdates([{
+                      type: 'setMode', mode: pendingPlanMode, destination: 'session',
+                    }]);
+                  } catch { /* mode choice is best-effort after approval */ }
+                }
+                pendingPlanMode = undefined;
+                return result;
+              },
+            },
+          };
           authorization = createCliToolAuthorization(
             policy,
             async context => {
@@ -434,12 +489,46 @@ export async function createDesktopLocalRuntime(
                 toolName: context.toolName,
                 input: transportInput(context.input),
               };
+              const review = context.toolName === 'ExitPlanMode'
+                ? planHost.reviewPlan() : undefined;
+              if (review) {
+                request.planReview = {
+                  text: review.content,
+                  digest: reviewDigest(context.runId, context.invocationId, review.content),
+                };
+              }
               emit({ type: 'approval-request', ...request });
+              let response: DesktopLocalApprovalResponse;
               try {
-                return await input.approve(request) === true;
+                response = await input.approve(request);
               } catch {
                 return false;
               }
+              if (!response.approved) {
+                return response.feedback
+                  ? { kind: 'explicit_denial' as const, feedback: response.feedback }
+                  : false;
+              }
+              if (isPlanModeTool(context.toolName)) {
+                const recorded = context.toolName === 'ExitPlanMode'
+                  ? planHost.recordApproval(
+                      context, policy.getPolicyVersion(context.toolName), review,
+                      response.feedback ? {
+                        status: 'answered',
+                        answers: {
+                          decision: 'revise',
+                          digest: request.planReview?.digest,
+                          feedback: response.feedback,
+                        },
+                      } : undefined)
+                  : planHost.recordApproval(
+                      context, policy.getPolicyVersion(context.toolName));
+                if (!recorded) return false;
+                if (context.toolName === 'ExitPlanMode' && !response.feedback) {
+                  pendingPlanMode = response.mode;
+                }
+              }
+              return true;
             },
             tools,
             undefined,
@@ -569,6 +658,8 @@ export type DesktopLocalHostMessage =
       requestId: string;
       approvalId: string;
       approved: boolean;
+      feedback?: string;
+      mode?: PermissionMode;
     }
   | { type: 'local-branch'; requestId: string; workspacePath: string }
   | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string };
@@ -616,7 +707,7 @@ export function createDesktopLocalHostHandler(deps: {
 }): (data: unknown) => Promise<boolean> {
   let runtimePromise: Promise<DesktopLocalRuntime> | undefined;
   const active = new Map<string, AbortController>();
-  const pendingApprovals = new Map<string, (approved: boolean) => void>();
+  const pendingApprovals = new Map<string, (response: DesktopLocalApprovalResponse) => void>();
   const runtime = () => runtimePromise ??= deps.createRuntime().catch(error => {
     // A failed construction (e.g. identity lookup) must not poison the
     // host for the rest of its lifetime; the next request retries.
@@ -640,11 +731,19 @@ export function createDesktopLocalHostHandler(deps: {
       return true;
     }
     if (message.type === 'local-approval-response') {
-      const { approvalId, approved } = data as {
+      const { approvalId, approved, feedback, mode } = data as {
         approvalId?: unknown; approved?: unknown;
+        feedback?: unknown; mode?: unknown;
       };
-      if (validRequestId(approvalId) && typeof approved === 'boolean') {
-        pendingApprovals.get(`${requestId}:${approvalId}`)?.(approved);
+      if (validRequestId(approvalId) && typeof approved === 'boolean'
+          && (feedback === undefined
+            || (typeof feedback === 'string' && feedback.length <= 2000))
+          && (mode === undefined || mode === 'manual' || mode === 'auto')) {
+        pendingApprovals.get(`${requestId}:${approvalId}`)?.({
+          approved,
+          feedback: feedback as string | undefined,
+          mode: mode as PermissionMode | undefined,
+        });
       }
       return true;
     }
@@ -761,25 +860,30 @@ export function createDesktopLocalHostHandler(deps: {
     // Approval asks go out as their own host message; the matching
     // local-approval-response (or timeout/abort) settles them, and
     // anything else denies.
-    const approve = (request: DesktopLocalApprovalRequest): Promise<boolean> =>
-      new Promise<boolean>(resolve => {
+    const approve = (
+      request: DesktopLocalApprovalRequest,
+    ): Promise<DesktopLocalApprovalResponse> =>
+      new Promise<DesktopLocalApprovalResponse>(resolve => {
         const key = `${requestId}:${request.approvalId}`;
-        const settle = (approved: boolean) => {
+        const settle = (response: DesktopLocalApprovalResponse) => {
           clearTimeout(timer);
           controller.signal.removeEventListener('abort', onAbort);
           pendingApprovals.delete(key);
-          resolve(approved);
+          resolve(response);
         };
-        const onAbort = () => settle(false);
-        const timer = setTimeout(() => settle(false), approvalTimeoutMs);
+        const onAbort = () => settle({ approved: false });
+        const timer = setTimeout(() => settle({ approved: false }), approvalTimeoutMs);
         timer.unref?.();
         if (controller.signal.aborted) {
-          settle(false);
+          settle({ approved: false });
           return;
         }
         controller.signal.addEventListener('abort', onAbort, { once: true });
         pendingApprovals.set(key, settle);
-        deps.post({ type: 'local-approval-request', requestId, ...request });
+        deps.post({
+          type: 'local-approval-request', requestId, ...request,
+          expiresAt: Date.now() + approvalTimeoutMs,
+        });
       });
     let terminal = false;
     try {
@@ -811,7 +915,7 @@ export function createDesktopLocalHostHandler(deps: {
     } finally {
       active.delete(requestId);
       for (const [key, settle] of [...pendingApprovals]) {
-        if (key.startsWith(`${requestId}:`)) settle(false);
+        if (key.startsWith(`${requestId}:`)) settle({ approved: false });
       }
     }
     return true;
