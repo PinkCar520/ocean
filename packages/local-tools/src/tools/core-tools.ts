@@ -7,6 +7,7 @@ import { Checkpoints } from '../utils/checkpoints.js';
 
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../host.js';
+import { createUIKit } from '@ocean/contracts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { exec } from 'node:child_process';
@@ -113,7 +114,8 @@ export function createBashTool() {
         
         return {
           data: { stdout, stderr, exitCode: 0, ...(gitOperation ? { gitOperation } : {}) },
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'code_block',
             props: {
               command: input.command,
@@ -121,7 +123,7 @@ export function createBashTool() {
               status: stderr ? 'warning' as const : 'success' as const,
               language: 'bash',
             },
-          },
+          }),
         };
       } catch (err: any) {
         recordShellSettlement(diagnosticToken, 'bash', ctx.toolCallId, err?.code, { stdout: err?.stdout, stderr: err?.stderr });
@@ -129,7 +131,8 @@ export function createBashTool() {
         return {
           data: null,
           error,
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'code_block',
             props: {
               command: input.command,
@@ -137,7 +140,7 @@ export function createBashTool() {
               status: 'error' as const,
               language: 'bash',
             },
-          },
+          }),
         };
       }
     },
@@ -174,7 +177,8 @@ export function createFileWriteTool(stateFor: ReadFileStateFor = createReadFileS
         
         return {
           data: { checkpointId, path: filePath, bytesWritten: input.content.length },
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'file_preview',
             props: {
               path: filePath,
@@ -182,13 +186,14 @@ export function createFileWriteTool(stateFor: ReadFileStateFor = createReadFileS
               status: 'success' as const,
               action: 'created' as const,
             },
-          },
+          }),
         };
       } catch (err: any) {
         return {
           data: null,
           error: err.message,
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'file_preview',
             props: {
               path: filePath,
@@ -196,7 +201,7 @@ export function createFileWriteTool(stateFor: ReadFileStateFor = createReadFileS
               status: 'error' as const,
               error: err.message,
             },
-          },
+          }),
         };
       }
     },
@@ -235,7 +240,8 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
           return {
             data: null,
             error: `String not found in ${filePath}`,
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'file_preview',
               props: {
                 path: filePath,
@@ -243,7 +249,7 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
                 status: 'error' as const,
                 error: `The exact string to replace was not found in the file.`,
               },
-            },
+            }),
           };
         }
         if (!input.replace_all && occurrences > 1) {
@@ -261,7 +267,8 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
 
         return {
           data: { checkpointId, path: filePath, replaced: true },
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'file_preview',
             props: {
               path: filePath,
@@ -270,13 +277,14 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
               action: 'edited' as const,
               structuredDiff: buildStructuredToolDiff(content, newContent),
             },
-          },
+          }),
         };
       } catch (err: any) {
         return {
           data: null,
           error: err.message,
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'file_preview',
             props: {
               path: filePath,
@@ -284,7 +292,7 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
               status: 'error' as const,
               error: err.message,
             },
-          },
+          }),
         };
       }
     },
@@ -346,18 +354,18 @@ export function createFilePatchTool(stateFor: ReadFileStateFor = createReadFileS
         await refreshWrittenFileState(state, filePath, updated);
         return {
           data: { checkpointId, path: filePath, appliedEdits: matches.length },
-          ui: {
+          ui: createUIKit({
+            version: 2,
             uiType: 'diff_viewer',
             props: {
-              path: filePath,
+              fileName: filePath,
               structuredDiff: buildStructuredToolDiff(original, updated),
-              diff: input.edits.flatMap(({ old_string, new_string }) => [
-                { type: 'deletion', content: old_string },
-                { type: 'addition', content: new_string },
+              diff: input.edits.flatMap(({ old_string, new_string }, index) => [
+                { lineNumber: index + 1, type: 'deletion' as const, content: old_string },
+                { lineNumber: index + 1, type: 'addition' as const, content: new_string },
               ]),
-              status: 'success',
             },
-          },
+          }),
         };
       } catch (error) {
         return { data: null, error: (error as Error).message };

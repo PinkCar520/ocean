@@ -158,26 +158,20 @@ export interface SkillExecutionReport {
 }
 
 // ──────────────────────────────────────────────
-// Generative UI Protocol v1
+// Generative UI Protocol v2
 // ──────────────────────────────────────────────
 export type {
   UIComponentType,
   UIBase,
-  UIStep,
-  UIPipelineCardProps,
-  UIPipelineCard,
   UITaskStep,
   UITaskPlanProps,
   UITaskPlan,
-  UIApprovalCardProps,
-  UIApprovalCard,
   UICodeBlockProps,
   UICodeBlock,
-  UIStatsMetric,
-  UIStatsCardProps,
-  UIStatsCard,
-  UITextProps,
-  UIText,
+  UIDiffViewerProps,
+  UIDiffViewer,
+  UIFilePreviewProps,
+  UIFilePreview,
   UIKit,
   ToolResult,
 } from './ui-protocol.js';

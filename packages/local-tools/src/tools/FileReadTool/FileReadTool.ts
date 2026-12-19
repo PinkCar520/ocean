@@ -11,6 +11,7 @@ import { memoryFreshnessNote } from '../../memdir/memoryAge.js'
 import { projectMemoryFilePath } from '../../utils/project-context.js'
 import { PDF_MAX_PAGES_PER_READ } from '../../constants/apiLimits.js'
 import type { ToolContext, ToolResult } from '../../host.js'
+import { createUIKit } from '@ocean/contracts'
 import { SecurityEngine } from '../../utils/security.js'
 import { createReadFileStateScope, type ReadFileStateFor } from '../../utils/fileStateScope.js'
 import type { FileStateCache } from '../../utils/fileStateCache.js'
@@ -244,7 +245,7 @@ async function callInner(
 /** The Host receipt is a durable Ocean contract. Project the reference
  * discriminated result at this boundary; never run a second Read executor. */
 function mapToolResult(data: Output, filePath: string): ToolResult {
-  const preview = (content: string) => ({ uiType: 'file_preview' as const, props: { path: filePath, content, status: 'success' as const } })
+  const preview = (content: string) => createUIKit({ version: 2, uiType: 'file_preview', props: { path: filePath, content, status: 'success' } })
   switch (data.type) {
     case 'text': {
       const file = data.file
@@ -322,7 +323,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         } finally { await handle.close() }
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err)
-        return { data: null, error, ui: { uiType: 'file_preview', props: { path: filePath, content: '', status: 'error', error } } }
+        return { data: null, error, ui: createUIKit({ version: 2, uiType: 'file_preview', props: { path: filePath, content: '', status: 'error', error } }) }
       }
     },
   }

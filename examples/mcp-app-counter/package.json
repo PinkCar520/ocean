@@ -1,0 +1,1 @@
+{"dependencies":{"@modelcontextprotocol/sdk":"^1.32.2"},"description":"Minimal MCP App (SEP-1865) example server for Ocean: show_counter + app-only increment + ui://counter view","name":"mcp-app-counter-example","private":true,"scripts":{"start":"node server.mjs"},"type":"module","version":"1.0.0"}

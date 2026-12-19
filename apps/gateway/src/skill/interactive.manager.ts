@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { PermissionService } from './permission.service';
+import { createUIKit } from '@ocean/contracts';
 
 /**
  * InteractiveManager
@@ -72,14 +73,15 @@ export class InteractiveManager {
           return {
             status: 'WaitingForUser',
             message: '已向用户推送表单，等待用户填写。',
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'inquiry_card',
               props: {
                 skillName,
                 description,
                 inquiries,
               },
-            },
+            }),
           };
         },
       }),

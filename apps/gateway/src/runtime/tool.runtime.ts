@@ -9,6 +9,15 @@ import { SkillLoader } from '../skill/skill.loader';
 import { InteractiveManager } from '../skill/interactive.manager';
 import { TracingService } from '../tracing/tracing.service';
 import { PolicyEvaluator } from './policy.evaluator';
+import { createUIKit } from '@ocean/contracts';
+
+/** code_block output is text; coerce RPC results instead of emitting an invalid card. */
+function uiOutputText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value == null) return '';
+  const content = (value as { content?: unknown }).content;
+  return typeof content === 'string' ? content : JSON.stringify(value, null, 2);
+}
 
 /**
  * ToolRuntime —— 工具装配与执行入口（Agent Runtime 第 4/6 模块）。
@@ -52,15 +61,16 @@ export class ToolRuntime {
             status: 'Success',
             path,
             content: result,
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'code_block',
               props: {
                 command: `read_file ${path}`,
-                output: typeof result === 'string' ? result : result?.content,
+                output: uiOutputText(result),
                 status: 'success',
                 language: path.split('.').pop() || 'text',
               },
-            },
+            }),
             activeContext: {
               type: 'file',
               name: path.split('/').pop() || path,
@@ -149,16 +159,17 @@ export class ToolRuntime {
           return {
             status: 'Success',
             path,
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'diff_viewer',
               props: {
                 fileName: path,
                 diff: [
-                  { type: 'deletion', content: oldString },
-                  { type: 'addition', content: newString },
+                  { lineNumber: 1, type: 'deletion', content: oldString },
+                  { lineNumber: 1, type: 'addition', content: newString },
                 ],
               },
-            },
+            }),
             activeContext: {
               type: 'file',
               name: path.split('/').pop() || path,
@@ -208,18 +219,20 @@ export class ToolRuntime {
           const response: any = {
             status: 'Success',
             ...result,
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'code_block',
               props: {
                 command: `git ${action} ${args || ''}`.trim(),
-                output:
+                output: uiOutputText(
                   result.raw ||
-                  (typeof result === 'string'
-                    ? result
-                    : JSON.stringify(result, null, 2)),
+                    (typeof result === 'string'
+                      ? result
+                      : JSON.stringify(result, null, 2)),
+                ),
                 status: 'success',
               },
-            },
+            }),
           };
 
           if (action === 'status' && result.branch) {
@@ -252,10 +265,11 @@ export class ToolRuntime {
           return {
             status: 'Success',
             output: result,
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'code_block',
-              props: { command, output: result, status: 'success' },
-            },
+              props: { command, output: uiOutputText(result), status: 'success' },
+            }),
           };
         },
       }),
@@ -279,10 +293,11 @@ export class ToolRuntime {
           return {
             status: 'Success',
             output: result,
-            ui: {
+            ui: createUIKit({
+              version: 2,
               uiType: 'code_block',
-              props: { command, output: result, status: 'success', language: 'powershell' },
-            },
+              props: { command, output: uiOutputText(result), status: 'success', language: 'powershell' },
+            }),
           };
         },
       } as any),
@@ -304,10 +319,24 @@ export class ToolRuntime {
             'local_plan',
             { ...params, sessionId },
           );
+          const tasks: Array<{ subject?: unknown; status?: unknown; description?: unknown }> =
+            Array.isArray(result?.tasks) ? result.tasks : [];
           return {
             status: 'Success',
             ...result,
-            ui: { uiType: 'task_plan', props: result },
+            ui: createUIKit({
+              version: 2,
+              uiType: 'task_plan',
+              props: {
+                title: '任务计划',
+                steps: tasks.map((task) => ({
+                  label: String(task.subject ?? ''),
+                  tool: 'local_plan',
+                  description: String(task.description ?? task.status ?? ''),
+                })),
+                actionId: 'local_plan',
+              },
+            }),
           };
         },
       }),

@@ -10,6 +10,10 @@ import {
   HttpCode,
   HttpStatus,
   SetMetadata,
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  BadGatewayException,
 } from '@nestjs/common';
 import { MCPClientManager } from '../mcp/mcp-client.manager';
 import { MCPConfigWatcher } from '../mcp/mcp-config.watcher';
@@ -153,6 +157,85 @@ export class MCPResourcesController {
       ...body,
     });
     return { success: true };
+  }
+
+  // ──────────────────────────────────────────────
+  // MCP Apps API (SEP-1865)
+  //
+  // Deliberately NOT @Public(): app views run third-party HTML, so
+  // fetching their document and calling tools on their behalf goes
+  // through the normal authenticated session. Server binding and
+  // app-visibility are enforced in MCPClientManager.callAppTool.
+  // ──────────────────────────────────────────────
+
+  /**
+   * GET /api/mcp/apps/resource?serverId&uri
+   * 读取 ui:// App 视图资源（校验 mimeType 为 text/html;profile=mcp-app）
+   */
+  @Get('apps/resource')
+  async readAppResource(
+    @Query('serverId') serverId?: string,
+    @Query('uri') uri?: string,
+  ): Promise<{ success: boolean; data: unknown }> {
+    if (!serverId || !uri) {
+      throw new BadRequestException('serverId and uri query parameters are required');
+    }
+    if (!uri.startsWith('ui://')) {
+      throw new BadRequestException('MCP App resource URI must use ui:// scheme');
+    }
+    try {
+      const data = await this.mcpManager.readAppResource(serverId, uri);
+      return { success: true, data };
+    } catch (error) {
+      throw this.mapAppError(error);
+    }
+  }
+
+  /**
+   * POST /api/mcp/apps/tool-call
+   * App 视图的 tools/call 转发。Body: { serverId, name, arguments }
+   * 只能调用该 server 自己、且对 App 可见的工具。
+   */
+  @Post('apps/tool-call')
+  @HttpCode(HttpStatus.OK)
+  async callAppTool(
+    @Body()
+    body: {
+      serverId?: string;
+      name?: string;
+      toolName?: string;
+      arguments?: Record<string, unknown>;
+      args?: Record<string, unknown>;
+    },
+  ): Promise<{ success: boolean; data: unknown }> {
+    const name = body?.name ?? body?.toolName;
+    if (!body?.serverId || !name) {
+      throw new BadRequestException('serverId and name are required');
+    }
+    try {
+      const data = await this.mcpManager.callAppTool(
+        body.serverId,
+        name,
+        body.arguments ?? body.args ?? {},
+      );
+      return { success: true, data };
+    } catch (error) {
+      throw this.mapAppError(error);
+    }
+  }
+
+  private mapAppError(error: unknown): Error {
+    const message = error instanceof Error ? error.message : 'MCP App request failed';
+    if (message.includes('not visible to MCP Apps')) return new ForbiddenException(message);
+    if (message.includes('not found')) return new NotFoundException(message);
+    if (
+      message.includes('Invalid MCP tool arguments') ||
+      message.includes('must use ui://') ||
+      message.includes('mimeType')
+    ) {
+      return new BadRequestException(message);
+    }
+    return new BadGatewayException(message);
   }
 
   // ──────────────────────────────────────────────

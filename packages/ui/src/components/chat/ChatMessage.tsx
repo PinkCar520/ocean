@@ -293,6 +293,16 @@ export const ChatMessage = React.memo(({
                     {isStreaming && <TypingCursor />}
                     {completedTools.map((part: any, index: number) => {
                       const result = part.output || part.result;
+                      if (result?.mcpApp) {
+                        return (
+                          <CapsuleAnchor
+                            key={part.toolCallId ?? `completed-tool:${index}`}
+                            uiType="mcp_app"
+                            isActive={activeCapsule?.toolCallId === part.toolCallId}
+                            onClick={() => setActiveCapsule({ toolCallId: part.toolCallId, mcpApp: result.mcpApp, toolInput: part.input ?? part.args, toolResult: result })}
+                          />
+                        );
+                      }
                       if (result?.ui && result.ui.uiType !== 'inquiry_card') {
                         return (
                           <CapsuleAnchor

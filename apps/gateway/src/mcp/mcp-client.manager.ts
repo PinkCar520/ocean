@@ -21,27 +21,32 @@ import { tool, jsonSchema } from 'ai';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import type {
-  MCPServerConfig,
-  MCPServerFileConfig,
-  MCPResource,
-  MCPResourceContents,
-  MCPResourceTemplate,
-  MCPPrompt,
-  MCPElicitationRequest,
-  MCPElicitationResponse,
-  MCPTransportType,
+import {
+  MCP_APP_MIME_TYPE,
+  type MCPServerConfig,
+  type MCPServerFileConfig,
+  type MCPResource,
+  type MCPResourceContents,
+  type MCPResourceTemplate,
+  type MCPPrompt,
+  type MCPElicitationRequest,
+  type MCPElicitationResponse,
+  type MCPTransportType,
+  type MCPAppCsp,
+  type MCPAppDescriptor,
+  type MCPAppPermissions,
+  type MCPAppUiMeta,
+  type MCPAppVisibility,
 } from './mcp.types';
 import { createTransport } from './mcp-transport.factory';
 import { RpcGateway } from '../chat/rpc.gateway';
+import { uiKitSchema, EXTERNAL_UI_FORBIDDEN_TYPES as CONTRACT_FORBIDDEN } from '@ocean/contracts';
 
 /** UI types an external MCP server may never produce: approval,
  * permission and plan/inquiry cards are system components owned by the
  * host. A tool result carrying one is downgraded to plain text so a
  * third party cannot draw its own approval card or set its wording. */
-export const EXTERNAL_UI_FORBIDDEN_TYPES = new Set([
-  'approval_card', 'elicitation', 'inquiry_card',
-]);
+export const EXTERNAL_UI_FORBIDDEN_TYPES = new Set<string>(CONTRACT_FORBIDDEN);
 
 export function parseExternalUiMarker(
   rawText: string,
@@ -60,12 +65,101 @@ export function parseExternalUiMarker(
   if (typeof uiType !== 'string' || EXTERNAL_UI_FORBIDDEN_TYPES.has(uiType)) {
     return { content: cleanText, rejectedUiType: String(uiType) };
   }
-  return { content: cleanText, ui: uiData };
+  // External generative UI must satisfy the versioned Gen2 protocol;
+  // anything else (dead types, missing version, bad props) downgrades
+  // to plain text instead of reaching the renderer unvalidated.
+  const validated = uiKitSchema.safeParse(uiData);
+  if (!validated.success) {
+    return { content: cleanText, rejectedUiType: uiType };
+  }
+  return { content: cleanText, ui: validated.data };
 }
 
 /** Stable MCP tool name understood by the shared permission policy. */
 export function mcpToolName(serverId: string, toolName: string): string {
   return `mcp__${serverId}:${toolName}`;
+}
+
+// ──────────────────────────────────────────────
+// MCP Apps (SEP-1865): `_meta.ui` parsing
+// ──────────────────────────────────────────────
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function stringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.filter((v): v is string => typeof v === 'string');
+  return items.length ? items : undefined;
+}
+
+export function parseMcpAppCsp(value: unknown): MCPAppCsp | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const csp: MCPAppCsp = {};
+  const connect = stringArray(record.connectDomains);
+  const resource = stringArray(record.resourceDomains);
+  const frame = stringArray(record.frameDomains);
+  const baseUri = stringArray(record.baseUriDomains);
+  if (connect) csp.connectDomains = connect;
+  if (resource) csp.resourceDomains = resource;
+  if (frame) csp.frameDomains = frame;
+  if (baseUri) csp.baseUriDomains = baseUri;
+  return Object.keys(csp).length ? csp : undefined;
+}
+
+export function parseMcpAppPermissions(
+  value: unknown,
+): MCPAppPermissions | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const permissions: MCPAppPermissions = {};
+  for (const key of ['camera', 'microphone', 'geolocation', 'clipboardWrite'] as const) {
+    if (asRecord(record[key])) permissions[key] = {};
+  }
+  return Object.keys(permissions).length ? permissions : undefined;
+}
+
+/**
+ * Parse and validate `_meta.ui` from a tool definition (or resource
+ * contents). Untrusted server data: only known fields survive,
+ * `resourceUri` must be a `ui://` URI, and `visibility` keeps only
+ * `model`/`app`. A declared-but-empty visibility stays `[]` (visible
+ * to nobody) rather than falling back to the undeclared default.
+ */
+export function parseMcpAppUiMeta(source: unknown): MCPAppUiMeta | null {
+  const ui = asRecord(asRecord(source)?._meta)?.ui;
+  const record = asRecord(ui);
+  if (!record) return null;
+  const meta: MCPAppUiMeta = {};
+  if (typeof record.resourceUri === 'string' && record.resourceUri.startsWith('ui://')) {
+    meta.resourceUri = record.resourceUri;
+  }
+  if (Array.isArray(record.visibility)) {
+    meta.visibility = record.visibility.filter(
+      (v): v is MCPAppVisibility => v === 'model' || v === 'app',
+    );
+  }
+  const csp = parseMcpAppCsp(record.csp);
+  const permissions = parseMcpAppPermissions(record.permissions);
+  if (csp) meta.csp = csp;
+  if (permissions) meta.permissions = permissions;
+  return Object.keys(meta).length ? meta : null;
+}
+
+/** Descriptor attached to tool results / aggregated tool metadata. */
+export function mcpAppDescriptor(
+  serverId: string,
+  meta: MCPAppUiMeta | null,
+): MCPAppDescriptor | undefined {
+  if (!meta?.resourceUri) return undefined;
+  const descriptor: MCPAppDescriptor = { serverId, resourceUri: meta.resourceUri };
+  if (meta.csp) descriptor.csp = meta.csp;
+  if (meta.permissions) descriptor.permissions = meta.permissions;
+  return descriptor;
 }
 
 interface ManagedMCPClient {
@@ -243,8 +337,13 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
         const tools = await collectMcpTools(cursor => traceMcpOperation('gateway', 'list_tools', () => managed.client.listTools({ cursor }, { timeout: 10_000 })));
 
         for (const toolDef of tools) {
+          const uiMeta = parseMcpAppUiMeta(toolDef);
+          // MCP Apps visibility: a tool that declares visibility
+          // without "model" (e.g. ["app"]) is callable only from its
+          // app view and must not be offered to the model.
+          if (uiMeta?.visibility && !uiMeta.visibility.includes('model')) continue;
           const namespacedName = mcpToolName(serverId, toolDef.name);
-          aggregated[namespacedName] = tool({
+          const aggregatedTool: Record<string, any> = tool({
             description: `[${serverId}] ${toolDef.description || toolDef.name}`,
             inputSchema: jsonSchema(
               (toolDef.inputSchema ?? {
@@ -262,6 +361,15 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
               );
             },
           });
+          // Pass `_meta.ui` through on the aggregated tool metadata so
+          // hosts can tell an app-backed tool before it runs. The AI
+          // SDK ignores unknown fields on a tool definition.
+          if (uiMeta) {
+            aggregatedTool.mcpUi = uiMeta;
+            const descriptor = mcpAppDescriptor(serverId, uiMeta);
+            if (descriptor) aggregatedTool.mcpApp = descriptor;
+          }
+          aggregated[namespacedName] = aggregatedTool;
         }
       } catch (err) {
         discoveryFailed = true;
@@ -306,7 +414,18 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
           `[MCP:${serverId}] Rejected external UI type ${parsed.rejectedUiType} from ${toolDef.name}; downgraded to text`,
         );
       }
-      return { content: parsed.content, ui: parsed.ui };
+      const output: Record<string, any> = { content: parsed.content, ui: parsed.ui };
+      // MCP Apps: a tool declaring `_meta.ui.resourceUri` gets its app
+      // descriptor on the result so the UI can mount the sandboxed
+      // view and forward this result as tool-result. structuredContent
+      // / isError ride along for the view (additive for the model).
+      const descriptor = mcpAppDescriptor(serverId, parseMcpAppUiMeta(toolDef));
+      if (descriptor) output.mcpApp = descriptor;
+      if ((result as any).structuredContent !== undefined) {
+        output.structuredContent = (result as any).structuredContent;
+      }
+      if ((result as any).isError) output.isError = true;
+      return output;
 
     } catch (err: any) {
       if (
@@ -371,22 +490,95 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
   }
 
   async callServerTool(serverId: string, name: string, args: Record<string, unknown>) {
+    const { managed, definition } = await this.lookupServerTool(serverId, name);
+    return this.callValidatedTool(managed, definition, name, args);
+  }
+
+  /**
+   * MCP Apps `tools/call` from a sandboxed view. The view is bound to
+   * one server: only that server's own catalog is searched, so a view
+   * can never reach another server's tools. The tool must be visible
+   * to apps — undeclared visibility defaults to model+app (SEP-1865),
+   * a declared visibility without "app" is rejected.
+   */
+  async callAppTool(serverId: string, name: string, args: Record<string, unknown>) {
+    const { managed, definition } = await this.lookupServerTool(serverId, name);
+    const uiMeta = parseMcpAppUiMeta(definition);
+    if (uiMeta?.visibility && !uiMeta.visibility.includes('app')) {
+      throw new Error(`MCP tool ${name} is not visible to MCP Apps on server ${serverId}.`);
+    }
+    return this.callValidatedTool(managed, definition, name, args);
+  }
+
+  private async lookupServerTool(serverId: string, name: string) {
     const managed = this.clients.get(serverId);
     if (!managed?.client.getServerCapabilities()?.tools) throw new Error('MCP server does not expose tools.');
     for await (const tools of mcpToolPages(cursor => this.listServerTools(serverId, cursor))) {
       const definition = tools.find(tool => tool.name === name);
-      if (definition) {
-        const validator = new AjvJsonSchemaValidator().getValidator(definition.inputSchema);
-        const check = validator(args);
-        if (!check.valid) throw new Error(`Invalid MCP tool arguments: ${check.errorMessage}`);
-        try {
-          return await traceMcpOperation('gateway', 'call_tool', () => managed.client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 }));
-        } catch {
-          throw new Error('MCP execution outcome unknown; automatic replay prohibited.');
-        }
-      }
+      if (definition) return { managed, definition };
     }
     throw new Error('MCP tool not found on this server.');
+  }
+
+  private async callValidatedTool(
+    managed: ManagedMCPClient,
+    definition: { inputSchema: unknown },
+    name: string,
+    args: Record<string, unknown>,
+  ) {
+    const validator = new AjvJsonSchemaValidator().getValidator(definition.inputSchema as any);
+    const check = validator(args);
+    if (!check.valid) throw new Error(`Invalid MCP tool arguments: ${check.errorMessage}`);
+    try {
+      return await traceMcpOperation('gateway', 'call_tool', () => managed.client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 }));
+    } catch {
+      throw new Error('MCP execution outcome unknown; automatic replay prohibited.');
+    }
+  }
+
+  /**
+   * Read an MCP App view resource (`ui://…`) from its owning server.
+   * The contents must declare the MCP Apps mimeType; anything else is
+   * rejected so a server cannot feed arbitrary documents to the host
+   * iframe through the app channel. CSP/permissions declared on the
+   * resource contents (`_meta.ui`) ride along for the host.
+   */
+  async readAppResource(serverId: string, uri: string): Promise<{
+    uri: string;
+    mimeType: string;
+    text: string;
+    csp?: MCPAppCsp;
+    permissions?: MCPAppPermissions;
+  }> {
+    if (!uri.startsWith('ui://')) {
+      throw new Error(`MCP App resource URI must use ui:// scheme: ${uri}`);
+    }
+    const result = await this.readServerResource(serverId, uri);
+    const contents = (result.contents ?? []).find((c: any) => c.uri === uri)
+      ?? result.contents?.[0];
+    if (!contents) throw new Error(`MCP App resource not found: ${uri}`);
+    const mimeType = typeof contents.mimeType === 'string'
+      ? contents.mimeType.replace(/\s+/g, '')
+      : '';
+    if (mimeType !== MCP_APP_MIME_TYPE) {
+      throw new Error(
+        `MCP App resource ${uri} must have mimeType ${MCP_APP_MIME_TYPE}, got ${contents.mimeType ?? '(none)'}.`,
+      );
+    }
+    const text = typeof (contents as any).text === 'string'
+      ? (contents as any).text
+      : typeof (contents as any).blob === 'string'
+        ? Buffer.from((contents as any).blob, 'base64').toString('utf-8')
+        : null;
+    if (text === null) throw new Error(`MCP App resource ${uri} has no text content.`);
+    const uiMeta = parseMcpAppUiMeta(contents);
+    return {
+      uri,
+      mimeType: MCP_APP_MIME_TYPE,
+      text,
+      ...(uiMeta?.csp ? { csp: uiMeta.csp } : {}),
+      ...(uiMeta?.permissions ? { permissions: uiMeta.permissions } : {}),
+    };
   }
 
   async listServerPrompts(serverId: string, cursor?: string) {
@@ -589,8 +781,16 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       client = new Client(
         { name: 'ocean-gateway', version: '1.0.0' },
         // Match the reference MCP client: no sampling capability until a
-        // parent Run-bound, authorized model callback exists.
-        { capabilities: {} },
+        // parent Run-bound, authorized model callback exists. The MCP
+        // Apps extension (SEP-1865) is declared so servers may attach
+        // `_meta.ui` app views to their tools.
+        {
+          capabilities: {
+            extensions: {
+              'io.modelcontextprotocol/ui': { mimeTypes: [MCP_APP_MIME_TYPE] },
+            },
+          },
+        },
       );
 
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {

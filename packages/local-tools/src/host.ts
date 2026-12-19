@@ -63,7 +63,10 @@ export interface ToolContext {
 export interface ToolResult<T = any> {
   data: T;
   audit?: SecurityAuditResult;
+  // Generative UI protocol v2 payload; producers build it via
+  // createUIKit (@ocean/contracts) so it is validated at the source.
   ui?: {
+    version: 2;
     uiType: string;
     props: Record<string, any>;
   };

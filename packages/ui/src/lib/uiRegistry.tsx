@@ -1,7 +1,7 @@
 import type { UIKit, UIComponentType } from '../types/ui-protocol';
 import type { ComponentType, ReactElement } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { parseUIKit } from './parseUIKit';
+import { parseUIKit, type ParsedUIKit } from './parseUIKit';
 
 // ──────────────────────────────────────────────
 // UI Registry — 运行时注册中心
@@ -34,36 +34,44 @@ export function renderUIKit(
   onAction?: (actionId: string, payload: unknown) => void,
 ): ReactElement | null {
   const parsed = parseUIKit(input);
-  if (parsed.status === 'unknown') {
-    return <UnknownUIFallback value={parsed.value} />;
+  if (parsed.status !== 'known') {
+    return <UnknownUIFallback parsed={parsed} />;
   }
   const uiKit = parsed.value;
   const Renderer = registry.get(uiKit.uiType);
   if (!Renderer) {
-    return <UnknownUIFallback value={uiKit} />;
+    return (
+      <UnknownUIFallback parsed={{ status: 'unknown_type', uiType: uiKit.uiType }} />
+    );
   }
   return <Renderer uiKit={uiKit as any} onAction={onAction} />;
 }
 
 // ──────────────────────────────────────────────
-// 未知类型降级渲染
+// 降级渲染：只显示类型与原因，不回显原始 payload（可能含敏感工具输出）
 // ──────────────────────────────────────────────
 
-function UnknownUIFallback({ value }: { value: unknown }) {
-  const uiType =
-    typeof value === 'object' && value !== null && 'uiType' in value
-      ? String(value.uiType)
-      : 'invalid_payload';
+const FALLBACK_REASON: Record<Exclude<ParsedUIKit['status'], 'known'>, string> = {
+  unknown_type: '未知的 UI 组件类型',
+  unsupported_version: '不支持的 UI 协议版本',
+  invalid_payload: 'UI 组件数据无效',
+};
+
+function UnknownUIFallback({ parsed }: { parsed: Exclude<ParsedUIKit, { status: 'known' }> }) {
+  const uiType = 'uiType' in parsed && parsed.uiType ? parsed.uiType : 'invalid_payload';
+  const detail =
+    parsed.status === 'unsupported_version'
+      ? `${FALLBACK_REASON[parsed.status]}: ${String(parsed.version ?? 'missing')}`
+      : FALLBACK_REASON[parsed.status];
 
   return (
     <div className="my-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-[12px] text-amber-700">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2">
         <AlertTriangle className="w-4 h-4" />
-        <p className="font-bold">未知的 UI 组件类型: {uiType}</p>
+        <p className="font-bold">
+          {detail}（{uiType}）
+        </p>
       </div>
-      <pre className="text-[10px] font-mono overflow-auto max-h-32 mt-2 opacity-70">
-        {JSON.stringify(value, null, 2)}
-      </pre>
     </div>
   );
 }

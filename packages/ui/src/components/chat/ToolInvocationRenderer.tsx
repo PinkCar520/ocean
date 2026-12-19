@@ -2,7 +2,6 @@ import React from 'react';
 import { Terminal } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getFriendlyToolName } from '../../lib/chat-utils';
-import { PipelineCard } from '../PipelineCard';
 import { TaskPlan } from '../TaskPlan';
 import { DiffViewer } from '../DiffViewer';
 import { InquiryWizardCard } from '../InquiryWizardCard';
@@ -48,10 +47,6 @@ export function ToolInvocationRenderer({
   }
 
   // ── Gen 1: Backwards Compatibility ──
-
-  if (toolName === 'getPipelineStatus' || toolName === 'tool-getPipelineStatus') {
-    if (result) return <PipelineCard key={part.toolCallId} {...result} />;
-  }
 
   if (toolName === 'proposePlan' || toolName === 'tool-proposePlan') {
     if (result) return (

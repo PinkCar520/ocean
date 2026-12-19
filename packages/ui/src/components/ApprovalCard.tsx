@@ -2,9 +2,18 @@ import { Shield, Check, X, Clock, AlertTriangle, ShieldCheck } from 'lucide-reac
 import { useEffect, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
-import type { UIApprovalCardProps } from '../types/ui-protocol';
-
-export type { UIApprovalCardProps };
+/**
+ * Approval is a system component owned by the host. Its props are defined
+ * locally here, deliberately outside the generative UI protocol, so no
+ * tool/MCP payload can produce an approval card.
+ */
+export interface UIApprovalCardProps {
+  requestId: string;
+  toolName: string;
+  description: string;
+  args?: Record<string, unknown>;
+  status: 'pending' | 'approved' | 'rejected';
+}
 
 export interface ApprovalCardProps {
   requestId: UIApprovalCardProps['requestId'];

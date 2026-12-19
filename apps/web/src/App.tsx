@@ -34,7 +34,6 @@ const KnowledgeBase = dynamic(() => import('@ocean/ui/components/KnowledgeBase')
 const Projects = dynamic(() => import('@ocean/ui/components/Projects').then(module => module.Projects));
 const SkillLibrary = dynamic(() => import('@ocean/ui/components/SkillLibrary').then(module => module.SkillLibrary));
 const SkillManager = dynamic(() => import('@ocean/ui/components/SkillManager').then(module => module.SkillManager));
-const UIGallery = dynamic(() => import('@ocean/ui/components/UIGallery').then(module => module.UIGallery));
 const SettingsDialog = dynamic(() => import('@ocean/ui/components/Settings/SettingsDialog').then(module => module.SettingsDialog));
 const SettingsModal = dynamic(() => import('@ocean/ui/components/SettingsModal').then(module => module.SettingsModal));
 const UpgradeModal = dynamic(() => import('@ocean/ui/components/UpgradeModal').then(module => module.UpgradeModal));
@@ -372,9 +371,7 @@ function AppInternal({
             )
           ) : activeTab === 'workflows' ? (
             <WorkProjection token={token} />
-          ) : (
-            <UIGallery />
-          )}
+          ) : null}
         </div>
 
       </main>

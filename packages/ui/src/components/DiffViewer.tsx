@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Code2, GitPullRequest, Maximize2 } from 'lucide-react';
+import { Code2, Maximize2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useShiki } from '../lib/shiki';
 import { CopyCodeButton } from './chat/MarkdownConfig';
@@ -15,7 +15,6 @@ export interface DiffViewerProps {
   language?: string;
   draft?: boolean;
   diff: DiffLine[];
-  onApply?: () => void;
   onExtract?: (data: { title: string; content: string; language: string }) => void;
 }
 
@@ -27,7 +26,6 @@ export function DiffViewer({
   language = 'typescript',
   draft = true,
   diff,
-  onApply,
   onExtract,
 }: DiffViewerProps) {
   const { highlighter, isReady } = useShiki();
@@ -135,19 +133,6 @@ export function DiffViewer({
         </table>
       </div>
 
-      {/* Footer / Apply Button */}
-      {onApply && (
-        <div className="px-6 py-8 flex justify-center items-center bg-gradient-to-t from-black/20 to-transparent border-t border-white/5">
-          <button
-            onClick={onApply}
-            className="group relative bg-primary hover:bg-diff-action-hover text-white font-bold text-[15px] px-10 py-3.5 rounded-[20px] shadow-[0_12px_32px_rgba(236,91,20,0.35)] hover:shadow-[0_16px_40px_rgba(236,91,20,0.45)] active:scale-[0.97] transition-all duration-300 flex items-center gap-3 overflow-hidden"
-          >
-            <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000" />
-            <GitPullRequest className="w-4 h-4 mr-1" />
-            Apply Fix
-          </button>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { createUIKit } from '@ocean/contracts';
 import type { PlanningPermissionPort } from '../planMode.js';
 import type { PlanFile } from './planFile.js';
 import { replacePlanText } from './planDocument.js';
@@ -53,7 +54,7 @@ export function bindPlanFileTools(tools:Record<string,any>,options:{
             authorize();call?.abortSignal?.throwIfAborted();
             if(options.policy.getPolicyVersion()!==version)throw new Error('Permission policy changed during plan write.');
           });
-          return {data:{path:saved.path,bytesWritten:Buffer.byteLength(saved.content),...(name==='file_edit'&&{replaced:true})},ui:{uiType:'file_preview',props:{path:saved.path,content:saved.content,status:'success',action:name==='file_edit'?'edited':'created'}}};
+          return {data:{path:saved.path,bytesWritten:Buffer.byteLength(saved.content),...(name==='file_edit'&&{replaced:true})},ui:createUIKit({version:2,uiType:'file_preview',props:{path:saved.path,content:saved.content,status:'success',action:name==='file_edit'?'edited':'created'}})};
         }catch(error){return {error:error instanceof Error?error.message:String(error)};}
       },
     };
