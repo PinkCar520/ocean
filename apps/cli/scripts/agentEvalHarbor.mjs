@@ -46,7 +46,7 @@ try {
   const text = stderr + '\n' + stdout;
   // Fixed enums only: classify the CLI failure without emitting raw output.
   const subtype = stage !== 'cli_process' ? 'unspecified'
-    : /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(text) ? 'module_missing'
+    : /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find module/.test(text) ? 'module_missing'
     : /EACCES|EPERM/.test(text) ? 'permission'
     : error?.killed ? 'timeout'
     : /Maximum model turns reached|max-turns|turn limit/i.test(text) ? 'max_turns'
