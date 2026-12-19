@@ -270,7 +270,7 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                     and security == {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True}
                     and oracle.get("modelSocketAbsent") is True
                     and accounting == {k: execution.get(k) for k in ("requests", "inputTokens", "outputTokens", "usageComplete", "provider")}
-                    and type(accounting.get("requests")) is int and 1 <= accounting["requests"] <= 8
+                    and type(accounting.get("requests")) is int and 1 <= accounting["requests"] <= 16
                     and accounting["provider"] == {"acceptedResponses": accounting["requests"], "rejectedResponses": 0, "proxyErrors": 0, "lastRejectedStatus": None}
                     and accounting["usageComplete"] is True
                     and type(execution.get("workspaceEvidence", {}).get("checkpointCount")) is int

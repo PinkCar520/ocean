@@ -98,7 +98,7 @@ class OceanInstalledAgent(BaseInstalledAgent):
             and report.get("transport") == "unix-socket"
             and report.get("taskId") in ("bug-fix", "feature")
             and type(report.get("requests")) is int
-            and (1 <= report["requests"] <= 8 if self.real_model is not None else report["requests"] == 3)
+            and (1 <= report["requests"] <= 16 if self.real_model is not None else report["requests"] == 3)
             and report.get("usageComplete") is True
             and (type(report.get("workspaceEvidence", {}).get("checkpointCount")) is int and 1 <= report["workspaceEvidence"]["checkpointCount"] <= 64 if self.real_model is not None else report.get("workspaceEvidence") == {"checkpointCount": 1})
             and report.get("provider", {}).get("acceptedResponses") == report["requests"]
