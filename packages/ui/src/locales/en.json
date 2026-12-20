@@ -226,17 +226,18 @@
     "workspace_clear": "No workspace",
     "workspace_create": "Create workspace",
     "workspace_manage": "Manage workspaces",
-    "workspace_folder_select": "Choose workspace",
+    "workspace_folder_select": "Choose folder",
     "workspace_folder_none": "No folder selected",
-    "workspace_folder_bound": "Session folder",
+    "workspace_folder_bound": "Session folder (locked)",
     "workspace_picker_failed": "Unable to select a folder",
-    "workspace_picker_title": "Choose a workspace",
+    "workspace_picker_title": "Choose a folder",
     "workspace_picker_description": "Choose a workspace for this session, or continue without one.",
-    "workspace_search_placeholder": "Search workspaces",
-    "workspace_search_empty": "No matching workspaces",
-    "workspace_recent": "Recent workspaces",
-    "workspace_browse": "Add workspace",
-    "workspace_none": "Don't use a workspace",
+    "workspace_search_placeholder": "Search folders",
+    "workspace_search_empty": "No matching folders",
+    "workspace_recent": "Recent folders",
+    "workspace_browse": "Add folder",
+    "workspace_none": "No folder",
+    "folder_label": "Folder",
     "thinking": "Thinking",
     "thinking_done": "Completed",
     "reasoning": "Reasoning Process",
@@ -268,10 +269,10 @@
     "binding": {
       "bind": "Bind repository",
       "binding": "Binding…",
-      "picker_title": "Bind a repository or workspace",
+      "picker_title": "Bind a folder (cloud repository)",
       "environment": {
         "cloud": "Cloud repositories",
-        "local": "Local workspaces"
+        "local": "Local folders"
       },
       "loading": "Loading…",
       "load_failed": "Failed to load, please retry",
@@ -357,7 +358,10 @@
       "environment": {
         "label": "Environment",
         "cloud": "Cloud",
-        "local": "Local"
+        "local": "Local",
+        "cloud_desc": "Runs in the cloud; the folder is the bound cloud repository",
+        "local_desc": "Runs on this computer; the folder is a local directory and history stays off-cloud",
+        "locked": "Environment is chosen before the first message and locked after; start a new session to change it"
       },
       "attachments_unsupported": "Attachments are not supported in local sessions yet",
       "unavailable": "Not available in local sessions",

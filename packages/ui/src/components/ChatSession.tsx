@@ -851,44 +851,6 @@ export function ChatSession({
 
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
-        {!local.isLocal && (
-          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 pb-2">
-            <WorkspaceBindingChip
-              key={sessionId ?? 'new'}
-              sessionId={sessionId}
-              client={host.transport.api}
-              t={t}
-              initialBinding={bindingInit?.sessionId === sessionId ? bindingInit.binding : null}
-              initialBindingLoaded={!sessionId || bindingInit?.sessionId === sessionId}
-              branchNotFoundCount={countBranchNotFound(data)}
-            />
-          </div>
-        )}
-
-        {localBridge && !sessionId && (
-          <div className="mx-auto flex w-full max-w-3xl items-center gap-1 px-4 pb-2"
-            role="group" aria-label={t('chat.local.environment.label')}>
-            {(['cloud', 'local'] as const).map((env) => (
-              <button key={env} type="button"
-                aria-pressed={local.draftEnvironment === env}
-                onClick={() => local.setDraftEnvironment(env)}
-                className={local.draftEnvironment === env
-                  ? 'rounded-md border bg-muted px-2.5 py-1 text-xs'
-                  : 'rounded-md border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted'}>
-                {t(`chat.local.environment.${env}`)}
-              </button>
-            ))}
-            {local.draftEnvironment === 'local' && localWorkspacePath && (
-              <label className="ml-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <input type="checkbox" checked={local.worktree}
-                  onChange={(event) => local.setWorktree(event.target.checked)} />
-                {t('chat.local.worktree_toggle')}
-              </label>
-            )}
-          </div>
-        )}
-
-
         {permissionNextTurn && (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {t('chat.permission_next_turn')}
@@ -956,11 +918,34 @@ export function ChatSession({
               });
             }
           }}
-          workspacePath={selectedWorkspacePath}
+          workspacePath={localWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}
-          showWorkspaceFolder={canSelectWorkspaceFolder}
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
+          environment={sessionId
+            ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
+            : local.draftEnvironment}
+          onEnvironmentChange={localBridge && !sessionId
+            ? local.setDraftEnvironment : undefined}
+          cloudFolderControl={(
+            <WorkspaceBindingChip
+              key={sessionId ?? 'new'}
+              sessionId={sessionId}
+              client={host.transport.api}
+              t={t}
+              initialBinding={bindingInit?.sessionId === sessionId ? bindingInit.binding : null}
+              initialBindingLoaded={!sessionId || bindingInit?.sessionId === sessionId}
+              branchNotFoundCount={countBranchNotFound(data)}
+            />
+          )}
+          environmentExtra={localBridge && !sessionId
+            && local.draftEnvironment === 'local' && localWorkspacePath ? (
+              <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <input type="checkbox" checked={local.worktree}
+                  onChange={(event) => local.setWorktree(event.target.checked)} />
+                {t('chat.local.worktree_toggle')}
+              </label>
+            ) : undefined}
         />
         </div>
       </div>
