@@ -114,7 +114,8 @@ function FileRow({ file, expanded, visibleLines, t, onToggle, onLoadMore, onReve
 
 /** Pure card face; the container below owns expansion and review state. */
 export function DiffCardView({ card, t, expandedPaths, visibleLinesByPath,
-  reviewState, onToggleFile, onLoadMore, onReview, onRevert }: {
+  reviewState, onToggleFile, onLoadMore, onReview, onRevert,
+  revertUnavailable }: {
   card: DiffCardData;
   t: Translate;
   expandedPaths: ReadonlySet<string>;
@@ -124,6 +125,8 @@ export function DiffCardView({ card, t, expandedPaths, visibleLinesByPath,
   onLoadMore: (path: string) => void;
   onReview?: (decision: DiffReviewDecision) => void;
   onRevert?: (path: string) => void;
+  /** Cloud session: no local file surface, say so instead of faking it. */
+  revertUnavailable?: boolean;
 }) {
   const reviewable = canReviewDiff(card) && onReview !== undefined;
   const decided = reviewState === 'approved' || reviewState === 'rejected';
@@ -168,6 +171,11 @@ export function DiffCardView({ card, t, expandedPaths, visibleLinesByPath,
           />
         ))}
       </div>
+      {revertUnavailable && !onRevert && (
+        <p className="border-t border-border/60 px-3 py-2 text-[11px] text-muted-foreground">
+          {t('chat.diff_card.revert_cloud_unavailable')}
+        </p>
+      )}
       {reviewable && (
         <div className="flex flex-wrap items-center gap-3 border-t border-border/60 px-3 py-2.5">
           <button
@@ -220,15 +228,16 @@ export interface DiffCardProps {
   t: Translate;
   /** Transport for the review record; without it the card is display-only. */
   client?: typeof api;
-  /** Reserved for per-file revert once the local write surface lands. */
+  /** Local checkpoint revert (#5); opens the rewind confirm dialog. */
   onRevert?: (path: string) => void;
+  revertUnavailable?: boolean;
 }
 
 /**
  * Diff 卡片：渲染一次工具调用的改动。批准/驳回是执行后的审阅记录
  * （写 CodeReview），不是工具权限，不阻塞 run；无 diffId 时只展示。
  */
-export function DiffCard({ card, t, client, onRevert }: DiffCardProps) {
+export function DiffCard({ card, t, client, onRevert, revertUnavailable }: DiffCardProps) {
   const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(new Set());
   const [visibleLinesByPath, setVisibleLinesByPath] =
     useState<Readonly<Record<string, number>>>({});
@@ -273,6 +282,7 @@ export function DiffCard({ card, t, client, onRevert }: DiffCardProps) {
       onLoadMore={loadMore}
       onReview={client && card.diffId ? (decision) => void review(decision) : undefined}
       onRevert={onRevert}
+      revertUnavailable={revertUnavailable}
     />
   );
 }

@@ -88,7 +88,6 @@
     "add_context": "添加上下文",
     "permission_mode": {"manual": "手动", "auto": "自动", "bypass": "全部允许", "unknown": "未知"},
     "planning_marker": "规划中，只读探索 — 批准计划后开始执行",
-    "bypass_warning": "已跳过全部审批——全部允许模式下操作不再逐项确认。",
     "permission_next_turn": "权限将在下一条消息生效",
     "menu_add_files": "添加文件或照片", "menu_add_project": "加入项目", "menu_local_project": "本地项目",
     "menu_new_project": "新建项目", "menu_moved_project": "对话已移至 {{name}}", "menu_skills": "技能",
@@ -318,6 +317,27 @@
         "branch_not_found": "分支不存在"
       }
     },
+    "rewind": {
+      "entry": "回滚到此回合前",
+      "title_turn": "回滚到第 {{turn}} 回合前",
+      "title_checkpoint": "撤销这次文件改动",
+      "desc_turn": "文件将恢复到该回合开始前的状态，该回合及之后的对话消息会被截断，此处成为分叉点，之后的新消息从这里继续。",
+      "desc_checkpoint": "只撤销这一次写工具改动，恢复到改动前的内容；对话消息不受影响。",
+      "loading": "正在核对检查点…",
+      "restore": "恢复文件",
+      "remove": "删除文件（该回合后由写工具新建）",
+      "conflicts": "冲突文件（快照外被改过）",
+      "conflict_hint": "冲突文件在快照之外被修改过，为避免覆盖这些改动，本次回滚已阻止。先处理这些文件，或回滚到更早的回合。",
+      "nothing": "没有需要恢复或删除的文件。",
+      "outside_kept": "快照之外的新文件（例如 shell 命令或手动创建）不会被删除；shell 或外部工具造成的改动不在快照内，无法回滚。",
+      "limits": "快照上限：单个文件 {{fileMb}} MB、单次改动 {{files}} 个文件、保留最近 {{turns}} 个回合的检查点。",
+      "confirm": "确认回滚",
+      "applying": "回滚中…",
+      "done": "已回滚，文件已恢复到检查点状态。",
+      "failed": "回滚失败：{{message}}",
+      "fork_marker": "已回滚到第 {{turn}} 回合前 · 分叉点（后续消息已截断）",
+      "cloud_unavailable": "云端会话没有本地文件面，检查点回滚不可用；本地会话可用。"
+    },
     "diff_card": {
       "title": "改动",
       "files_changed": "{{{count}}} 个文件变更",
@@ -340,7 +360,8 @@
       "review_hint": "仅为审阅记录，不改变工具权限。",
       "review_recorded": "审阅已记录。",
       "review_failed": "审阅记录失败，请重试",
-      "revert": "退回"
+      "revert": "退回",
+      "revert_cloud_unavailable": "云端会话无本地文件，无法退回；本地会话的 diff 卡可退回。"
     },
     "local": {
       "title": "本地会话",

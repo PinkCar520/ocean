@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LanguageModel } from 'ai';
@@ -253,6 +253,13 @@ describe('desktop local host message dispatch', () => {
       }),
       classify: vi.fn(async () => 'allow'),
       loadHistory: vi.fn(async () => []),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+      previewRewind: vi.fn(async () => ({
+        restore: [], remove: [], conflicts: [], checkpointIds: [],
+      })),
+      applyRewind: vi.fn(async () => ({
+        restore: [], remove: [], conflicts: [], checkpointIds: [],
+      })),
       ...overrides,
     };
   }
@@ -647,6 +654,13 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+      previewRewind: vi.fn(async () => ({
+        restore: [], remove: [], conflicts: [], checkpointIds: [],
+      })),
+      applyRewind: vi.fn(async () => ({
+        restore: [], remove: [], conflicts: [], checkpointIds: [],
+      })),
     };
     const handle = createDesktopLocalHostHandler({
       createRuntime: async () => runtime,
@@ -691,6 +705,13 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+      previewRewind: vi.fn(async () => ({
+        restore: [], remove: [], conflicts: [], checkpointIds: [],
+      })),
+      applyRewind: vi.fn(async () => ({
+        restore: [], remove: [], conflicts: [], checkpointIds: [],
+      })),
     };
     const handle = createDesktopLocalHostHandler({
       createRuntime: async () => runtime,
@@ -791,5 +812,130 @@ describe('desktop local host approval and branch protocol', () => {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });
     }
+  });
+});
+
+describe('desktop local rewind (#5)', () => {
+  test('turn checkpoints roll back files and truncate history at the fork', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rewind-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rewind-ws-'));
+    // Write tools journal under homedir(); point it at the test home so
+    // the rewind manifest and the checkpoints share one ~/.ocean.
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    try {
+      writeFileSync(join(workspace, 'a.txt'), 'original');
+      let writeCount = 0;
+      const runEphemeral = vi.fn(async (options: any) => {
+        writeCount++;
+        const input = { path: 'a.txt', content: `edit ${writeCount}` };
+        options.onToolCall('file_write', input, `call-${writeCount}`);
+        const result = await options.tools.file_write.execute(
+          input, { toolCallId: `call-${writeCount}` });
+        options.onToolResult('file_write', result, `call-${writeCount}`);
+        options.onText(`done ${writeCount}`);
+        return { text: `done ${writeCount}`, snapshot: { state: 'completed' } };
+      });
+      const runtime = await createDesktopLocalRuntime({
+        env: {},
+        home,
+        router: fakeRouter(),
+        classify: vi.fn(async () => ({ verdict: 'allow', reason: 'ok' })) as never,
+        runEphemeral: runEphemeral as never,
+        now: () => OFF_PEAK,
+        userId: 'tester',
+        sessionStore: new SessionStore(join(home, '.ocean', 'sessions')),
+      });
+      const events: DesktopLocalChatEvent[] = [];
+      const approve = vi.fn(async () => ({ approved: true }));
+      await runtime.runChat(
+        { prompt: 'first edit', workspace, sessionId: 's-rewind', approve },
+        event => events.push(event),
+      );
+      await runtime.runChat(
+        { prompt: 'second edit', workspace, sessionId: 's-rewind', approve },
+        event => events.push(event),
+      );
+      expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('edit 2');
+      // Diff-card revert target rides the tool result event.
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'tool', phase: 'result',
+        checkpointId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      }));
+
+      const list = await runtime.listRewind('s-rewind', workspace);
+      expect(list.turns.map(turn => turn.turnIndex)).toEqual([0, 1]);
+      expect(list.turns[1].files).toEqual(['a.txt']);
+
+      const preview = await runtime.previewRewind(
+        's-rewind', workspace, { turnIndex: 1 });
+      expect(preview).toMatchObject({ restore: ['a.txt'], remove: [], conflicts: [] });
+
+      const applied = await runtime.applyRewind(
+        's-rewind', workspace, { turnIndex: 1 });
+      expect(applied.retainedTurns).toBe(2);
+      expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('edit 1');
+      await expect(runtime.loadHistory('s-rewind', workspace)).resolves.toEqual([
+        { role: 'user', content: 'first edit' },
+        { role: 'assistant', content: 'done 1' },
+      ]);
+      const after = await runtime.listRewind('s-rewind', workspace);
+      expect(after.turns.map(turn => turn.turnIndex)).toEqual([0]);
+      expect(after.fork).toMatchObject({ turnIndex: 1, retainedTurns: 2 });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('host handler validates and dispatches rewind messages', async () => {
+    const posted: any[] = [];
+    const previewRewind = vi.fn(async () => ({
+      restore: ['a.txt'], remove: [], conflicts: [], checkpointIds: [],
+    }));
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: async () => ({
+        status: () => ({
+          priceTier: 'offPeak' as const,
+          classifier: { wired: true as const, triggered: false },
+          tools: [],
+          sandbox: { enabled: false, platform: 'linux' as const, available: false },
+        }),
+        runChat: vi.fn() as never,
+        classify: vi.fn(async () => 'allow') as never,
+        loadHistory: vi.fn(async () => []),
+        listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+        previewRewind,
+        applyRewind: vi.fn(async () => ({
+          restore: [], remove: [], conflicts: [], checkpointIds: [],
+        })),
+      }),
+      post: message => posted.push(message),
+    });
+    await handle({
+      type: 'local-rewind-preview', requestId: 'w1',
+      sessionId: 's1', workspace: '/tmp', turnIndex: 0,
+    });
+    expect(previewRewind).toHaveBeenCalledWith('s1', '/tmp', { turnIndex: 0 });
+    expect(posted.at(-1)).toMatchObject({
+      type: 'local-rewind-result', requestId: 'w1',
+      result: { restore: ['a.txt'] },
+    });
+    // Both targets at once, and a relative workspace, are refused.
+    await handle({
+      type: 'local-rewind-apply', requestId: 'w2', sessionId: 's1',
+      workspace: '/tmp', turnIndex: 0,
+      checkpointId: '123e4567-e89b-12d3-a456-426614174000',
+    });
+    expect(posted.at(-1)).toMatchObject({
+      type: 'local-rewind-result', requestId: 'w2',
+      error: 'Invalid rewind request.',
+    });
+    await handle({
+      type: 'local-rewind-list', requestId: 'w3',
+      sessionId: 's1', workspace: 'relative/path',
+    });
+    expect(posted.at(-1)).toMatchObject({ error: 'Invalid rewind request.' });
   });
 });

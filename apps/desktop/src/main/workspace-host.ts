@@ -53,6 +53,7 @@ export type LocalChatEvent =
       ok?: boolean
       structuredDiff?: unknown;
       path?: string;
+      checkpointId?: string;
     }
   | {
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown
@@ -96,6 +97,34 @@ export interface LocalRuntimeStatus {
   error?: string
 }
 
+export interface LocalRewindTurn {
+  turnIndex: number
+  promptPreview: string
+  createdAt: string
+  workspace: string
+  checkpointIds: string[]
+  files: string[]
+}
+
+export interface LocalRewindList {
+  turns: LocalRewindTurn[]
+  fork?: { turnIndex: number; retainedTurns: number; at: string }
+  limits: {
+    maxFileBytes: number
+    maxFilesPerChange: number
+    maxCheckpointBytes: number
+    maxTurnsRetained: number
+  }
+}
+
+export interface LocalRewindPreview {
+  restore: string[]
+  remove: string[]
+  conflicts: string[]
+  checkpointIds: string[]
+  retainedTurns?: number
+}
+
 export type LocalBranchResult =
   | { status: 'branch'; branch: string; verified: true }
   | { status: 'detached'; branch: null; verified: false }
@@ -127,6 +156,10 @@ export class WorkspaceHost {
     reject: (error: Error) => void
   }>()
   private pendingWorktrees = new Map<string, {
+    resolve: (result: never) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingRewind = new Map<string, {
     resolve: (result: never) => void
     reject: (error: Error) => void
   }>()
@@ -223,6 +256,44 @@ export class WorkspaceHost {
     })
   }
 
+  /** Turn checkpoint rewind (#5); snapshots stay in the host process. */
+  listLocalRewind(sessionId: string, workspace: string): Promise<LocalRewindList> {
+    return this.rewindRequest('local-rewind-list', { sessionId, workspace })
+  }
+
+  previewLocalRewind(
+    sessionId: string, workspace: string,
+    target: { turnIndex: number } | { checkpointId: string }
+  ): Promise<LocalRewindPreview> {
+    return this.rewindRequest('local-rewind-preview', { sessionId, workspace, ...target })
+  }
+
+  applyLocalRewind(
+    sessionId: string, workspace: string,
+    target: { turnIndex: number } | { checkpointId: string }
+  ): Promise<LocalRewindPreview> {
+    return this.rewindRequest('local-rewind-apply', { sessionId, workspace, ...target })
+  }
+
+  private rewindRequest<T>(
+    type: 'local-rewind-list' | 'local-rewind-preview' | 'local-rewind-apply',
+    fields: {
+      sessionId: string; workspace: string
+      turnIndex?: number; checkpointId?: string
+    }
+  ): Promise<T> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before rewinding.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<T>((resolve, reject) => {
+      this.pendingRewind.set(requestId, {
+        resolve: resolve as (result: never) => void, reject
+      })
+      child.postMessage({ type, requestId, ...fields })
+    })
+  }
+
   /** Stored local turns for reopening a session; local-only. */
   localHistory(
     sessionId: string, workspace?: string
@@ -269,6 +340,10 @@ export class WorkspaceHost {
     for (const [requestId, pending] of [...this.pendingHistory]) {
       this.pendingHistory.delete(requestId)
       pending.resolve([])
+    }
+    for (const [requestId, pending] of [...this.pendingRewind]) {
+      this.pendingRewind.delete(requestId)
+      pending.reject(new Error(message))
     }
   }
 
@@ -439,6 +514,13 @@ export class WorkspaceHost {
           if (pending) {
             this.pendingHistory.delete(local.requestId)
             pending.resolve(Array.isArray(local.turns) ? local.turns : [])
+          }
+        } else if (local.type === 'local-rewind-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingRewind.get(local.requestId)
+          if (pending) {
+            this.pendingRewind.delete(local.requestId)
+            if (local.result !== undefined) pending.resolve(local.result as never)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Rewind failed.'))
           }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)

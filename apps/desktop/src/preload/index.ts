@@ -42,6 +42,7 @@ export type LocalChatEvent =
       ok?: boolean
       structuredDiff?: unknown;
       path?: string;
+      checkpointId?: string;
     }
   | {
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown
@@ -83,6 +84,34 @@ export interface LocalRuntimeStatus {
   tools: string[]
   sandbox: LocalSandboxStatus
   error?: string
+}
+
+export interface LocalRewindTurn {
+  turnIndex: number
+  promptPreview: string
+  createdAt: string
+  workspace: string
+  checkpointIds: string[]
+  files: string[]
+}
+
+export interface LocalRewindList {
+  turns: LocalRewindTurn[]
+  fork?: { turnIndex: number; retainedTurns: number; at: string }
+  limits: {
+    maxFileBytes: number
+    maxFilesPerChange: number
+    maxCheckpointBytes: number
+    maxTurnsRetained: number
+  }
+}
+
+export interface LocalRewindPreview {
+  restore: string[]
+  remove: string[]
+  conflicts: string[]
+  checkpointIds: string[]
+  retainedTurns?: number
 }
 
 export type LocalBranchResult =
@@ -127,6 +156,20 @@ const api = {
       mode: options?.mode,
       ruleScope: options?.ruleScope
     }),
+  // Turn checkpoint rewind (#5): preview lists restore/remove/conflicts
+  // before apply touches any file.
+  listLocalRewind: (sessionId: string, workspace: string): Promise<LocalRewindList> =>
+    ipcRenderer.invoke('workspace-host-local-rewind-list', { sessionId, workspace }),
+  previewLocalRewind: (
+    sessionId: string, workspace: string,
+    target: { turnIndex: number } | { checkpointId: string }
+  ): Promise<LocalRewindPreview> =>
+    ipcRenderer.invoke('workspace-host-local-rewind-preview', { sessionId, workspace, ...target }),
+  applyLocalRewind: (
+    sessionId: string, workspace: string,
+    target: { turnIndex: number } | { checkpointId: string }
+  ): Promise<LocalRewindPreview> =>
+    ipcRenderer.invoke('workspace-host-local-rewind-apply', { sessionId, workspace, ...target }),
   getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>
     ipcRenderer.invoke('workspace-host-local-branch', workspacePath),
   listLocalWorktrees: (workspacePath: string): Promise<LocalWorktreeEntry[]> =>

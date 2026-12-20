@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
-  localAuditEvents, LocalAuditReporter, localRunAssistantMessage,
-  localTurnsToMessages, parseSessionEnvironments,
+  insertForkMarker, localAuditEvents, LocalAuditReporter,
+  localRunAssistantMessage, localTurnIndexOf, localTurnsToMessages,
+  parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
   resolveSessionEnvironment,
   type LocalAuditBatch, type LocalChatEvent,
@@ -194,5 +195,47 @@ describe('local environment authority + title overlay (#3)', () => {
     expect(parseLocalTitles('{"__proto__":{"polluted":true},"constructor":"x"}'))
       .toEqual({});
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('carries the checkpoint id from tool event to diff-card output', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, {
+      type: 'tool', name: 'file_edit', phase: 'call', toolCallId: 'c1',
+    });
+    state = applyLocalEvent(state, {
+      type: 'tool', name: 'file_edit', phase: 'result', toolCallId: 'c1',
+      ok: true, path: 'src/a.ts',
+      checkpointId: '123e4567-e89b-12d3-a456-426614174000',
+      structuredDiff: { status: 'ready', added: 1, removed: 0, omitted: 0, rows: [] },
+    });
+    expect(state.tools[0].checkpointId)
+      .toBe('123e4567-e89b-12d3-a456-426614174000');
+    const message = localRunAssistantMessage('m1', state);
+    expect(message.parts[0]).toMatchObject({
+      output: { checkpointId: '123e4567-e89b-12d3-a456-426614174000' },
+    });
+    // Checkpoint ids never enter the metadata-only audit batch.
+    expect(JSON.stringify(localAuditEvents([
+      { type: 'tool', name: 'file_edit', phase: 'result', ok: true,
+        checkpointId: '123e4567-e89b-12d3-a456-426614174000' },
+    ], []))).not.toContain('123e4567');
+  });
+
+  it('inserts the fork marker at the retained position and counts turns', () => {
+    const history = localTurnsToMessages('s1', [
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: 'reply one' },
+      { role: 'user', content: 'two (new branch)' },
+    ]);
+    const marked = insertForkMarker('s1', history, {
+      turnIndex: 1, retainedTurns: 2, at: '2026-12-20T00:00:00Z',
+    });
+    expect(marked.map((m) => m.forkMarker ? 'fork' : m.content))
+      .toEqual(['one', 'reply one', 'fork', 'two (new branch)']);
+    expect(localTurnIndexOf(marked, history[0].id)).toBe(0);
+    expect(localTurnIndexOf(marked, history[2].id)).toBe(1);
+    expect(localTurnIndexOf(marked, marked[2].id)).toBe(-1);
+    expect(localTurnIndexOf(marked, 'missing')).toBe(-1);
+    expect(insertForkMarker('s1', history, undefined)).toEqual(history);
   });
 });

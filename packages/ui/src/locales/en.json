@@ -92,7 +92,6 @@
     "add_context": "Add context",
     "permission_mode": {"manual": "Manual", "auto": "Auto", "bypass": "Bypass", "unknown": "Unknown"},
     "planning_marker": "Planning — read-only exploration; execution starts after you approve the plan",
-    "bypass_warning": "All approvals skipped — Allow everything mode runs operations without asking.",
     "permission_next_turn": "Permission mode applies from your next message",
     "menu_add_files": "Add files or photos", "menu_add_project": "Add to project", "menu_local_project": "Local Project",
     "menu_new_project": "Start a new project", "menu_moved_project": "Chat moved to {{name}}", "menu_skills": "Skills",
@@ -303,6 +302,27 @@
         "branch_not_found": "Branch not found"
       }
     },
+    "rewind": {
+      "entry": "Rewind to before this turn",
+      "title_turn": "Rewind to before turn {{turn}}",
+      "title_checkpoint": "Undo this file change",
+      "desc_turn": "Files return to their state before this turn, this and later messages are truncated, and this point becomes the fork where new messages continue.",
+      "desc_checkpoint": "Only this one write-tool change is undone, restoring the previous content; conversation messages are untouched.",
+      "loading": "Checking checkpoints…",
+      "restore": "Restore files",
+      "remove": "Delete files (created by write tools since)",
+      "conflicts": "Conflicting files (changed outside the snapshot)",
+      "conflict_hint": "These files changed outside the snapshot. Rewind is blocked rather than overwriting those edits; resolve them first or rewind to an earlier turn.",
+      "nothing": "No files need restoring or deleting.",
+      "outside_kept": "New files outside the snapshots (for example created by shell commands or by hand) are not deleted; changes made by shell or external tools are not captured and cannot be rewound.",
+      "limits": "Snapshot limits: {{fileMb}} MB per file, {{files}} files per change, checkpoints kept for the newest {{turns}} turns.",
+      "confirm": "Confirm rewind",
+      "applying": "Rewinding…",
+      "done": "Rewound; files restored to the checkpoint state.",
+      "failed": "Rewind failed: {{message}}",
+      "fork_marker": "Rewound to before turn {{turn}} · fork point (later messages truncated)",
+      "cloud_unavailable": "Cloud sessions have no local file surface, so checkpoint rewind is unavailable; it works in local sessions."
+    },
     "diff_card": {
       "title": "Changes",
       "files_changed": "{{{count}}} files changed",
@@ -325,7 +345,8 @@
       "review_hint": "Review record only; it does not change tool permissions.",
       "review_recorded": "Review recorded.",
       "review_failed": "Failed to record the review, please retry",
-      "revert": "Revert"
+      "revert": "Revert",
+      "revert_cloud_unavailable": "Cloud sessions have no local files to revert; local-session diff cards can revert."
     },
     "local": {
       "title": "Local session",

@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  answerApproval, applyLocalEvent, initialLocalRunState, localAuditEvent,
-  localAuditStorage, LocalAuditReporter, loadSessionEnvironments,
-  localRunAssistantMessage, localTurnsToMessages, localUserMessage,
+  answerApproval, applyLocalEvent, initialLocalRunState, insertForkMarker,
+  localAuditEvent, localAuditStorage, LocalAuditReporter,
+  loadSessionEnvironments, localRunAssistantMessage, localTurnIndexOf,
+  localTurnsToMessages, localUserMessage,
   recordSessionEnvironment, resolveSessionEnvironment,
   deriveLocalTitle, recordLocalTitle, LOCAL_AUDIT_PATH,
-  type LocalChatEvent, type LocalFlowMessage, type LocalRunState,
+  type LocalChatEvent, type LocalFlowMessage, type LocalRewindList,
+  type LocalRewindPreview, type LocalRewindTarget, type LocalRunState,
   type LocalSessionBridge, type LocalTurn, type LocalWorktreeEntry,
   type SessionEnvironment,
 } from './local-session';
@@ -17,7 +19,7 @@ interface UseLocalSessionProps {
   bridge?: LocalSessionBridge;
   sessionId: string | null;
   spaceId?: string;
-  permissionMode: 'manual' | 'auto' | 'bypass';
+  permissionMode: 'manual' | 'auto';
   /** Workspace bound to this conversation, when one is selected. */
   workspacePath?: string;
   client: { post: <T>(url: string, data?: any) => Promise<T> };
@@ -50,6 +52,7 @@ export function useLocalSession({
   const [worktree, setWorktree] = useState(false);
   const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
+  const [rewindList, setRewindList] = useState<LocalRewindList | null>(null);
   const requestRef = useRef<string | null>(null);
   // Tools the user allowed for this session (approval card scope).
   const runMessageIdRef = useRef<string | null>(null);
@@ -83,6 +86,7 @@ export function useLocalSession({
   useEffect(() => {
     setTurnMessages([]);
     setRunState(initialLocalRunState);
+    setRewindList(null);
     setHistoryTurns([]);
     setHistoryLoadedFor(null);
     turnsRef.current = [];
@@ -106,6 +110,34 @@ export function useLocalSession({
     // must not reload (and clobber) the flow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, sessionId]);
+
+  // The bridge object identity is not stable across renders; refresh
+  // only when the session/workspace/run-status key actually changes.
+  const rewindRefreshKeyRef = useRef<string | null>(null);
+  const refreshRewind = useCallback(async (force = false) => {
+    if (!bridge?.listLocalRewind || !sessionId || !workspacePath) {
+      setRewindList(null);
+      return;
+    }
+    const key = `${sessionId}|${workspacePath}`;
+    if (!force && rewindRefreshKeyRef.current === key) return;
+    rewindRefreshKeyRef.current = key;
+    try {
+      setRewindList(await bridge.listLocalRewind(sessionId, workspacePath));
+    } catch {
+      setRewindList(null);
+    }
+  }, [bridge, sessionId, workspacePath]);
+
+  useEffect(() => {
+    if (isLocal) void refreshRewind();
+  }, [isLocal, refreshRewind]);
+  useEffect(() => {
+    if (runState.status === 'completed' || runState.status === 'error') {
+      void refreshRewind(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runState.status]);
 
   const auditReporterRef = useRef<LocalAuditReporter | null>(null);
   const auditReporter = useCallback(() => {
@@ -251,14 +283,52 @@ export function useLocalSession({
     void refreshWorktrees();
   }, [bridge, refreshWorktrees, workspacePath]);
 
+  const previewRewind = useCallback(async (
+    target: LocalRewindTarget,
+  ): Promise<LocalRewindPreview> => {
+    if (!bridge?.previewLocalRewind || !sessionId || !workspacePath) {
+      throw new Error('Rewind is unavailable for this session.');
+    }
+    return bridge.previewLocalRewind(sessionId, workspacePath, target);
+  }, [bridge, sessionId, workspacePath]);
+
+  /** Apply a previewed rewind. A turn target truncates stored history
+   * host-side; reload it so the flow, fork marker and model context
+   * all agree. A checkpoint target only rolls back that one write. */
+  const applyRewind = useCallback(async (
+    target: LocalRewindTarget,
+  ): Promise<LocalRewindPreview> => {
+    if (!bridge?.applyLocalRewind || !sessionId || !workspacePath) {
+      throw new Error('Rewind is unavailable for this session.');
+    }
+    const result = await bridge.applyLocalRewind(sessionId, workspacePath, target);
+    if ('turnIndex' in target) {
+      const turns = bridge.loadLocalHistory
+        ? await bridge.loadLocalHistory(sessionId, workspacePath).catch(() => [])
+        : [];
+      const clean = (Array.isArray(turns) ? turns : []).filter((turn) =>
+        (turn?.role === 'user' || turn?.role === 'assistant')
+        && typeof turn.content === 'string');
+      setHistoryTurns(clean);
+      turnsRef.current = clean;
+      setTurnMessages([]);
+      setRunState(initialLocalRunState);
+      runMessageIdRef.current = null;
+    }
+    await refreshRewind(true);
+    return result;
+  }, [bridge, refreshRewind, sessionId, workspacePath]);
+
   const messages = useMemo<LocalFlowMessage[]>(() => {
     if (!isLocal || !sessionId) return [];
-    const history = localTurnsToMessages(sessionId, historyTurns);
+    const history = insertForkMarker(
+      sessionId, localTurnsToMessages(sessionId, historyTurns),
+      rewindList?.fork);
     const live = running && runMessageIdRef.current
       ? [localRunAssistantMessage(runMessageIdRef.current, runState)]
       : [];
     return [...history, ...turnMessages, ...live];
-  }, [historyTurns, isLocal, runState, running, sessionId, turnMessages]);
+  }, [historyTurns, isLocal, rewindList, runState, running, sessionId, turnMessages]);
 
   return {
     environment,
@@ -277,5 +347,10 @@ export function useLocalSession({
     worktrees,
     worktreeError,
     removeWorktree,
+    rewindList,
+    previewRewind,
+    applyRewind,
+    /** Turn index for a flow user message; -1 when not a local turn. */
+    turnIndexOf: (messageId: string) => localTurnIndexOf(messages, messageId),
   };
 }

@@ -171,6 +171,49 @@ function createWindow(): void {
     return workspaceHost.removeLocalWorktree(removal.workspacePath, removal.name)
   })
 
+  const rewindRequest = (request: unknown, needsTarget: boolean) => {
+    const query = request as {
+      sessionId?: unknown; workspace?: unknown
+      turnIndex?: unknown; checkpointId?: unknown
+    } | null
+    if (!query || typeof query.sessionId !== 'string' || !query.sessionId ||
+        query.sessionId.length > 128 ||
+        typeof query.workspace !== 'string' || !query.workspace ||
+        query.workspace.length > 4096 || !isAbsolute(query.workspace)) return null
+    if (!needsTarget) return { sessionId: query.sessionId, workspace: query.workspace }
+    const turnValid = Number.isInteger(query.turnIndex) &&
+      (query.turnIndex as number) >= 0 && (query.turnIndex as number) <= 100_000 &&
+      query.checkpointId === undefined
+    const checkpointValid = typeof query.checkpointId === 'string' &&
+      /^[a-f0-9-]{36}$/.test(query.checkpointId) && query.turnIndex === undefined
+    if (!turnValid && !checkpointValid) return null
+    return {
+      sessionId: query.sessionId,
+      workspace: query.workspace,
+      target: turnValid
+        ? { turnIndex: query.turnIndex as number }
+        : { checkpointId: query.checkpointId as string }
+    }
+  }
+  ipcMain.handle('workspace-host-local-rewind-list', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted rewind request.')
+    const query = rewindRequest(request, false)
+    if (!query) throw new Error('Invalid rewind request.')
+    return workspaceHost.listLocalRewind(query.sessionId, query.workspace)
+  })
+  ipcMain.handle('workspace-host-local-rewind-preview', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted rewind request.')
+    const query = rewindRequest(request, true)
+    if (!query?.target) throw new Error('Invalid rewind request.')
+    return workspaceHost.previewLocalRewind(query.sessionId, query.workspace, query.target)
+  })
+  ipcMain.handle('workspace-host-local-rewind-apply', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted rewind request.')
+    const query = rewindRequest(request, true)
+    if (!query?.target) throw new Error('Invalid rewind request.')
+    return workspaceHost.applyLocalRewind(query.sessionId, query.workspace, query.target)
+  })
+
   mainWindow.webContents.on('render-process-gone', () => void workspaceHost.stop())
   mainWindow.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) void workspaceHost.stop()
@@ -186,6 +229,9 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-branch')
     ipcMain.removeHandler('workspace-host-local-worktrees')
     ipcMain.removeHandler('workspace-host-local-worktree-remove')
+    ipcMain.removeHandler('workspace-host-local-rewind-list')
+    ipcMain.removeHandler('workspace-host-local-rewind-preview')
+    ipcMain.removeHandler('workspace-host-local-rewind-apply')
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
