@@ -128,8 +128,10 @@ async function additionalScenarios(page, host, port, errors) {
   }
   // Shared composer must dispatch the same navigation action in both real Gateway sessions.
   await page.getByRole('button', { name: 'chat.add_context', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Skills', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'Manage skills', exact: true }).click();
+  // Fixture renders i18n keys (see chat.add_context above); #244 localized
+  // the formerly hardcoded Skills labels.
+  await page.getByRole('menuitem', { name: 'chat.menu_skills', exact: true }).hover();
+  await page.getByRole('menuitem', { name: 'chat.menu_manage_skills', exact: true }).click();
   await expect(page.getByLabel('Selected host tab')).toHaveText('library');
   expect(errors).toEqual([]);
 }
