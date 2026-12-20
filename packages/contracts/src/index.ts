@@ -10,3 +10,4 @@ export * from './interactionMode.js';
 export * from './planning.js';
 export * from './diff.js';
 export * from './cli-sync.js';
+export * from './todo.js';

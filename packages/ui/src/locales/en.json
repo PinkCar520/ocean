@@ -44,15 +44,15 @@
       "open_diffs": "Recent open diffs",
       "approve": "Approve",
       "request_changes": "Request changes",
-      "command_count_one": "{{count}} command",
-      "command_count_other": "{{count}} commands",
-      "diff_count_one": "{{count}} diff",
-      "diff_count_other": "{{count}} diffs",
-      "review_count_one": "{{count}} review",
-      "review_count_other": "{{count}} reviews"
+      "command_count_one": "{{{count}}} command",
+      "command_count_other": "{{{count}}} commands",
+      "diff_count_one": "{{{count}}} diff",
+      "diff_count_other": "{{{count}}} diffs",
+      "review_count_one": "{{{count}}} review",
+      "review_count_other": "{{{count}}} reviews"
     },
-    "task_count_one": "{{count}} task",
-    "task_count_other": "{{count}} tasks"
+    "task_count_one": "{{{count}}} task",
+    "task_count_other": "{{{count}}} tasks"
   },
   "ui_management": {
     "delete_project": "Delete project",
@@ -194,10 +194,10 @@
       "show_context_usage": "View context usage",
       "show_session_usage": "View total session usage",
       "context_usage": "Context use (estimate)",
-      "last_prompt": "Latest prompt: {{count}} tokens",
+      "last_prompt": "Latest prompt: {{{count}}} tokens",
       "session_usage": "Session total",
       "token_split": "In {{input}} / Out {{output}}",
-      "unknown_calls": "Calls missing complete usage: {{count}}",
+      "unknown_calls": "Calls missing complete usage: {{{count}}}",
       "title": "Conversation Meta",
       "model": "Model",
       "tokens": "Token Usage",
@@ -297,7 +297,7 @@
     },
     "diff_card": {
       "title": "Changes",
-      "files_changed": "{{count}} files changed",
+      "files_changed": "{{{count}}} files changed",
       "expand": "Expand file diff",
       "collapse": "Collapse file diff",
       "status": {
@@ -363,7 +363,20 @@
       "approval_countdown": "Auto-denies in {{seconds}}s"
     },
     "cli_sync_readonly": "This session is synced from the CLI and is read-only here; continue in the CLI or start a new chat.",
-    "cli_sync_readonly_placeholder": "Synced CLI sessions are read-only here"
+    "cli_sync_readonly_placeholder": "Synced CLI sessions are read-only here",
+    "todo": {
+      "done": "All done",
+      "stale": "Stale snapshot ({{count}} tool calls since update)",
+      "confirm": "Confirm done",
+      "status": {
+        "pending": "Pending",
+        "in_progress": "In progress",
+        "completed": "Completed",
+        "failed": "Failed",
+        "interrupted": "Interrupted",
+        "pending_confirmation": "Pending confirmation"
+      }
+    }
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -528,7 +541,7 @@
     },
     "sidebar": {
       "insight_title": "Project Insight",
-      "insight_orphaned": "You have {{count}} orphaned documents in the Library that aren't linked to any project.",
+      "insight_orphaned": "You have {{{count}}} orphaned documents in the Library that aren't linked to any project.",
       "insight_organized": "All knowledge assets are properly organized. Great job!",
       "clean_button": "Organize Assets",
       "suggested": "Suggested Categories"
@@ -589,8 +602,8 @@
     "title": "Skill Library",
     "subtitle": "Extend Ocean's intelligence with curated Model Context Protocol connectors and specialized agent skills for your enterprise ecosystem.",
     "stats": {
-      "total_skills": "{{count}} Total Skills",
-      "new_this_week": "{{count}} New This Week"
+      "total_skills": "{{{count}}} Total Skills",
+      "new_this_week": "{{{count}}} New This Week"
     },
     "filters": {
       "all_skills": "All",
@@ -779,11 +792,11 @@
     "search_placeholder": "Search by chat title...",
     "select_all": "Select All",
     "deselect_all": "Deselect All",
-    "delete_selected": "Delete Selected ({{count}})",
+    "delete_selected": "Delete Selected ({{{count}}})",
     "cancel": "Cancel",
     "no_results": "No chats found containing this keyword",
     "confirm_delete_title": "Confirm Delete History",
-    "confirm_delete_desc": "You are about to permanently delete {{count}} selected chat(s). This will wipe their associated context and linked assets irrevocably. Continue?",
+    "confirm_delete_desc": "You are about to permanently delete {{{count}}} selected chat(s). This will wipe their associated context and linked assets irrevocably. Continue?",
     "table": {
       "title": "Chat Name",
       "date": "Last Active",

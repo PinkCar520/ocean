@@ -44,11 +44,11 @@
       "open_diffs": "最近的开放 Diff",
       "approve": "通过",
       "request_changes": "需修改",
-      "command_count": "{{count}} 条命令",
-      "diff_count": "{{count}} 个 Diff",
-      "review_count": "{{count}} 条 Review"
+      "command_count": "{{{count}}} 条命令",
+      "diff_count": "{{{count}}} 个 Diff",
+      "review_count": "{{{count}}} 条 Review"
     },
-    "task_count": "{{count}} 任务"
+    "task_count": "{{{count}}} 任务"
   },
   "ui_management": {
     "delete_project": "删除项目",
@@ -190,10 +190,10 @@
       "show_context_usage": "查看上下文占用",
       "show_session_usage": "查看会话累计用量",
       "context_usage": "上下文占用（估算）",
-      "last_prompt": "最近一次请求输入 {{count}} token",
+      "last_prompt": "最近一次请求输入 {{{count}}} token",
       "session_usage": "会话累计用量",
       "token_split": "输入 {{input}} / 输出 {{output}}",
-      "unknown_calls": "用量不完整的调用：{{count}} 次",
+      "unknown_calls": "用量不完整的调用：{{{count}}} 次",
       "title": "对话元数据",
       "model": "模型",
       "tokens": "Token 使用量",
@@ -312,7 +312,7 @@
     },
     "diff_card": {
       "title": "改动",
-      "files_changed": "{{count}} 个文件变更",
+      "files_changed": "{{{count}}} 个文件变更",
       "expand": "展开文件 diff",
       "collapse": "折叠文件 diff",
       "status": {
@@ -378,7 +378,20 @@
       "approval_countdown": "{{seconds}} 秒后自动拒绝"
     },
     "cli_sync_readonly": "这是从 CLI 同步的会话，在此为只读镜像；请回到 CLI 继续，或新建对话。",
-    "cli_sync_readonly_placeholder": "CLI 同步会话只读，无法在此发送"
+    "cli_sync_readonly_placeholder": "CLI 同步会话只读，无法在此发送",
+    "todo": {
+      "done": "全部完成",
+      "stale": "快照已过期（{{count}} 次工具调用未更新）",
+      "confirm": "确认完成",
+      "status": {
+        "pending": "待办",
+        "in_progress": "进行中",
+        "completed": "已完成",
+        "failed": "失败",
+        "interrupted": "已中断",
+        "pending_confirmation": "待确认"
+      }
+    }
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -544,7 +557,7 @@
     },
     "sidebar": {
       "insight_title": "项目洞察",
-      "insight_orphaned": "您的库中有 {{count}} 个孤立文档未链接到任何项目。",
+      "insight_orphaned": "您的库中有 {{{count}}} 个孤立文档未链接到任何项目。",
       "insight_organized": "所有知识资产均已归类。干得漂亮！",
       "clean_button": "整理资产",
       "suggested": "建议分类"
@@ -605,8 +618,8 @@
     "title": "插件与 MCP 库",
     "subtitle": "通过精选的模型上下文协议 (MCP) 连接器和专为您的企业生态系统定制的代理技能，扩展 Ocean 的智能。",
     "stats": {
-      "total_skills": "共 {{count}} 个技能",
-      "new_this_week": "本周新增 {{count}} 个"
+      "total_skills": "共 {{{count}}} 个技能",
+      "new_this_week": "本周新增 {{{count}}} 个"
     },
     "filters": {
       "all_skills": "全部",
@@ -795,11 +808,11 @@
     "search_placeholder": "搜索会话标题...",
     "select_all": "选择所有",
     "deselect_all": "取消选择",
-    "delete_selected": "删除选中的会话 ({{count}})",
+    "delete_selected": "删除选中的会话 ({{{count}}})",
     "cancel": "取消",
     "no_results": "暂未找到包含该关键词的对话",
     "confirm_delete_title": "确认清除历史记录",
-    "confirm_delete_desc": "您将彻底清除选中的 {{count}} 个对话。这将一并销毁其关联上下文与附带资产记录且不可恢复。是否继续？",
+    "confirm_delete_desc": "您将彻底清除选中的 {{{count}}} 个对话。这将一并销毁其关联上下文与附带资产记录且不可恢复。是否继续？",
     "table": {
       "title": "会话名称",
       "date": "最后活跃",
