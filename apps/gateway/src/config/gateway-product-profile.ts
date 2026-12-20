@@ -30,5 +30,18 @@ export function intersectGatewayToolNames(requested: string[] | undefined, ceili
   return requested.filter(name => allowed.has(name));
 }
 
+/**
+ * Planning is unrestricted when there is no tool ceiling, or when the
+ * ceiling explicitly carries the system planning tools (chat context
+ * groups append them; see tool-groups SYSTEM_GROUP_TOOL_NAMES).
+ * A bare non-empty ceiling from an explicit API toolNames selection
+ * without EnterPlanMode remains a restriction.
+ */
+export function planningUnrestricted(
+  ceiling: string[] | undefined,
+): boolean {
+  return ceiling === undefined || ceiling.includes('EnterPlanMode');
+}
+
 // The host supplies the deployment ceiling; Core defines the planning restriction.
 export { planningToolScope } from '@ocean/core';

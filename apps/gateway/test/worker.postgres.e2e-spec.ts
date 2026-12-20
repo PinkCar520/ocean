@@ -535,7 +535,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   try {
    await db.workspace.create({ data: { id: workspaceId, userId, ...config } });
    const source = await server.post('/api/sessions').auth(auth(), { type: 'bearer' })
-    .send({ channel: 'cli', title: 'Bound fork', workspaceId }).expect(201);
+    // Desktop-bound session: unsynced CLI sessions stay out of the unified
+    // list by design (2.7), so the list assertion needs a listed channel.
+    .send({ channel: 'desktop', title: 'Bound fork', workspaceId }).expect(201);
    const sourceId = source.body.data.id;
    await db.message.create({ data: { sessionId: sourceId, role: 'user', content: 'Bound history' } });
    const endpoint = '/api/sessions/' + sourceId + '/fork';

@@ -1,4 +1,4 @@
-import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
+import { intersectGatewayToolNames, planningToolScope, planningUnrestricted } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { AskUserQuestionTool, canAskUserQuestion, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
@@ -239,7 +239,7 @@ export class RunRunner {
           // Explicit user review has already authorized entering read-only
           // planning. Persist its document before the first model call.
           hostedPlan = initializeExplicitHostedPlan({
-            runId, context: { metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined },
+            runId, context: { metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: planningUnrestricted(ceiling) },
             policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
             decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
           });
@@ -250,7 +250,7 @@ export class RunRunner {
           }
         }
         if (hostedPlan) {
-          const block = hostedPlanningStateBlock({ metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined }, 'exit');
+          const block = hostedPlanningStateBlock({ metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: planningUnrestricted(ceiling) }, 'exit');
           if (block) throw new Error(block);
         }
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
@@ -261,7 +261,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          hostedPlan, unrestrictedPlanning: ceiling === undefined,
+          hostedPlan, unrestrictedPlanning: planningUnrestricted(ceiling),
           toolNames: planningToolScope(ceiling, metadata?.planOnly || metadata?.reviewBeforeExecution),
         };
       });
@@ -1315,7 +1315,7 @@ export class RunRunner {
         const current = await tx.agentRun.findUnique({ where: { id: runId }, select: { metadata: true, parentRunId: true } });
         const metadata = current?.metadata as Prisma.JsonObject | null;
         const context = { metadata, isSubagent: Boolean(current?.parentRunId),
-          unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
+          unrestricted: planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))) };
         const stateBlock = hostedPlanningStateBlock(context, 'exit');
         if (stateBlock || !metadata) throw new Error(stateBlock ?? 'Private planning is no longer authorized.');
         const plan = readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
