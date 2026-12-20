@@ -57,7 +57,7 @@ describe('BindingPickerView', () => {
         ]}
         workspaces={[{ id: 'w1', name: 'desk' }]} />);
     expect(html).toContain('云端仓库');
-    expect(html).toContain('本地 Workspace');
+    expect(html).toContain('本地文件夹');
     expect(html).toContain('ocean');
     expect(html).toContain('desk');
     expect(html).toContain('不可用');

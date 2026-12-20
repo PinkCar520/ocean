@@ -222,17 +222,18 @@
     "workspace_clear": "不关联工作区",
     "workspace_create": "创建工作区",
     "workspace_manage": "管理工作区",
-    "workspace_folder_select": "选择工作区",
-    "workspace_folder_none": "未选择目录",
-    "workspace_folder_bound": "会话目录",
+    "workspace_folder_select": "选择文件夹",
+    "workspace_folder_none": "未选择文件夹",
+    "workspace_folder_bound": "会话文件夹（已锁定）",
     "workspace_picker_failed": "选择目录失败",
-    "workspace_picker_title": "选择工作区",
+    "workspace_picker_title": "选择文件夹",
     "workspace_picker_description": "为此会话选择一个工作区，也可以不使用工作区。",
-    "workspace_search_placeholder": "搜索工作区",
-    "workspace_search_empty": "没有匹配的工作区",
-    "workspace_recent": "最近使用的工作区",
-    "workspace_browse": "添加工作区",
-    "workspace_none": "不使用工作区",
+    "workspace_search_placeholder": "搜索文件夹",
+    "workspace_search_empty": "没有匹配的文件夹",
+    "workspace_recent": "最近使用的文件夹",
+    "workspace_browse": "添加文件夹",
+    "workspace_none": "不使用文件夹",
+    "folder_label": "文件夹",
     "thinking": "思考中",
     "thinking_done": "已完成",
     "reasoning": "思考过程",
@@ -283,10 +284,10 @@
     "binding": {
       "bind": "绑定仓库",
       "binding": "绑定中…",
-      "picker_title": "绑定仓库或 Workspace",
+      "picker_title": "绑定文件夹（云端仓库）",
       "environment": {
         "cloud": "云端仓库",
-        "local": "本地 Workspace"
+        "local": "本地文件夹"
       },
       "loading": "加载中…",
       "load_failed": "加载失败，请重试",
@@ -372,7 +373,10 @@
       "environment": {
         "label": "运行环境",
         "cloud": "云端",
-        "local": "本地"
+        "local": "本地",
+        "cloud_desc": "在云端运行，文件夹为绑定的云端仓库",
+        "local_desc": "在本机运行，文件夹为本机目录，历史不上云",
+        "locked": "环境在首条消息前选定，发出后锁定；新建会话可重新选择"
       },
       "attachments_unsupported": "本地会话暂不支持附件",
       "unavailable": "本地会话不可用",
