@@ -226,17 +226,27 @@ export class DesktopLocalRewind {
   /** Current content digest, or 'conflict' when it cannot be verified
    * (binary, oversized, symlink): unverifiable is never overwritten. */
   private async currentDigest(file: string): Promise<string | null | 'conflict'> {
+    let handle: fs.FileHandle | undefined;
     try {
       const info = await fs.lstat(file);
       if (!info.isFile() || info.isSymbolicLink()
         || info.size > REWIND_LIMITS.maxFileBytes) return 'conflict';
+      // Read through the opened handle and verify it is the same file
+      // the lstat checked, so a swapped path cannot race the digest.
+      handle = await fs.open(file, 'r');
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== info.dev
+        || opened.ino !== info.ino
+        || opened.size > REWIND_LIMITS.maxFileBytes) return 'conflict';
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-        .decode(await fs.readFile(file));
+        .decode(await handle.readFile());
       if (text.includes('\0')) return 'conflict';
       return digest(text);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       return 'conflict';
+    } finally {
+      await handle?.close().catch(() => undefined);
     }
   }
 
