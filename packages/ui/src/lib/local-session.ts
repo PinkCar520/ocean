@@ -53,6 +53,7 @@ export type LocalChatEvent =
       ok?: boolean;
       structuredDiff?: unknown;
       path?: string;
+      checkpointId?: string;
     }
   | {
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
@@ -101,6 +102,16 @@ export interface LocalSessionBridge {
   loadLocalHistory?: (
     sessionId: string, workspace?: string,
   ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
+  /** Turn checkpoint rewind (#5); absent on hosts without rewind. */
+  listLocalRewind?: (
+    sessionId: string, workspace: string,
+  ) => Promise<LocalRewindList>;
+  previewLocalRewind?: (
+    sessionId: string, workspace: string, target: LocalRewindTarget,
+  ) => Promise<LocalRewindPreview>;
+  applyLocalRewind?: (
+    sessionId: string, workspace: string, target: LocalRewindTarget,
+  ) => Promise<LocalRewindPreview>;
   /** Manual worktree cleanup; absent on hosts without worktree support. */
   listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
   removeLocalWorktree?: (
@@ -114,6 +125,46 @@ export interface LocalToolActivity {
   ok?: boolean;
   path?: string;
   card?: DiffCardData;
+  /** Write-tool checkpoint id; the diff-card revert target. */
+  checkpointId?: string;
+}
+
+export type LocalRewindTarget =
+  | { turnIndex: number }
+  | { checkpointId: string };
+
+export interface LocalRewindTurn {
+  turnIndex: number;
+  promptPreview: string;
+  createdAt: string;
+  workspace: string;
+  checkpointIds: string[];
+  files: string[];
+}
+
+export interface LocalRewindFork {
+  turnIndex: number;
+  retainedTurns: number;
+  at: string;
+}
+
+export interface LocalRewindList {
+  turns: LocalRewindTurn[];
+  fork?: LocalRewindFork;
+  limits: {
+    maxFileBytes: number;
+    maxFilesPerChange: number;
+    maxCheckpointBytes: number;
+    maxTurnsRetained: number;
+  };
+}
+
+export interface LocalRewindPreview {
+  restore: string[];
+  remove: string[];
+  conflicts: string[];
+  checkpointIds: string[];
+  retainedTurns?: number;
 }
 
 export interface LocalApprovalAsk {
@@ -174,14 +225,17 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         if (!matched && tool.ok === undefined
           && (event.toolCallId ? tool.toolCallId === event.toolCallId : tool.name === event.name)) {
           matched = true;
-          return { ...tool, ok: event.ok === true, path: event.path, card: card ?? undefined };
+          return {
+            ...tool, ok: event.ok === true, path: event.path,
+            card: card ?? undefined, checkpointId: event.checkpointId,
+          };
         }
         return tool;
       });
       return { ...state, tools: matched ? tools : [...tools, {
         toolCallId: event.toolCallId ?? `${event.name}-${tools.length}`,
         name: event.name, ok: event.ok === true, path: event.path,
-        card: card ?? undefined,
+        card: card ?? undefined, checkpointId: event.checkpointId,
       }] };
     }
     case 'approval-request':
@@ -213,7 +267,8 @@ interface StructuredDiffRow {
 }
 
 /** Local write-tool structured diff rows to the shared diff-card shape.
- * No diffId: local cards are review display only, revert is not wired. */
+ * No diffId (no Gateway review record); revert rides the checkpoint id
+ * carried beside the card, not the card data itself. */
 export function diffCardFromStructuredDiff(
   path: string | undefined, structuredDiff: unknown,
 ): DiffCardData | null {
@@ -475,6 +530,8 @@ export interface LocalFlowMessage {
   role: 'user' | 'assistant';
   content: string;
   parts: Array<Record<string, unknown>>;
+  /** Fork divider after a rewind truncation (#5), not a real turn. */
+  forkMarker?: { turnIndex: number };
 }
 
 export function localTurnsToMessages(
@@ -510,7 +567,12 @@ export function localRunAssistantMessage(
       : tool.ok ? 'output-available' : 'output-error',
     input: tool.path ? { path: tool.path } : {},
     ...(tool.ok !== undefined
-      ? { output: tool.card ? { diff: tool.card } : { ok: tool.ok } }
+      ? {
+          output: {
+            ...(tool.card ? { diff: tool.card } : { ok: tool.ok }),
+            ...(tool.checkpointId ? { checkpointId: tool.checkpointId } : {}),
+          },
+        }
       : {}),
   }));
   if (state.text) parts.push({ type: 'text', text: state.text });
@@ -610,4 +672,42 @@ export function applyLocalTitleOverlay<T extends {
     }
     return { ...chat, title: overlay };
   });
+}
+
+/**
+ * Insert the fork divider at the retained-turns position of the
+ * restored history (#5). Rewind truncates later turns, so the marker
+ * sits where the conversation forked; new turns append after it.
+ */
+export function insertForkMarker(
+  sessionId: string,
+  history: readonly LocalFlowMessage[],
+  fork: LocalRewindFork | undefined,
+): LocalFlowMessage[] {
+  if (!fork) return [...history];
+  const at = Math.min(Math.max(fork.retainedTurns, 0), history.length);
+  const marker: LocalFlowMessage = {
+    id: `local-fork-${sessionId}-${fork.turnIndex}`,
+    role: 'assistant',
+    content: '',
+    parts: [],
+    forkMarker: { turnIndex: fork.turnIndex },
+  };
+  return [...history.slice(0, at), marker, ...history.slice(at)];
+}
+
+/** Turn index of a user message in the local flow (0-based), or -1.
+ * Fork markers are not turns and never counted. */
+export function localTurnIndexOf(
+  messages: readonly LocalFlowMessage[], messageId: string,
+): number {
+  let turnIndex = -1;
+  for (const message of messages) {
+    if (message.forkMarker) continue;
+    if (message.role === 'user') turnIndex++;
+    if (message.id === messageId) {
+      return message.role === 'user' ? turnIndex : -1;
+    }
+  }
+  return -1;
 }

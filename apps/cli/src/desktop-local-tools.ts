@@ -23,11 +23,10 @@ import type { ToolContext } from './types.js';
  * runtime also hands to the authorization chain, so mode, classifier
  * model and sandbox settings stay consistent within a run.
  *
- * Worktree tools stay out until the worktree batch, and checkpoint is
- * not exposed. The diff-card revert callback is deliberately not
- * filled here either: the chat session UI is not wired to this runtime
- * yet, so a revert callback would have nowhere to attach. It lands
- * with the UI wiring batch rather than as a half-finished hook.
+ * Worktree tools stay out until the worktree batch, and the checkpoint
+ * tool is not exposed to the model: checkpoint journals are written by
+ * the file tools themselves and consumed host-side by turn rewind (#5),
+ * whose diff-card revert callback the chat UI now fills in.
  */
 export const DESKTOP_LOCAL_TOOL_NAMES = [
   'bash',

@@ -18,6 +18,8 @@ export interface LocalSidePanesProps {
   worktrees: LocalWorktreeEntry[];
   worktreeError: string | null;
   onRemoveWorktree: (name: string) => void;
+  /** Diff-card checkpoint revert (#5), same dialog as the flow. */
+  onRevertCheckpoint?: (checkpointId: string) => void;
   t: Translate;
 }
 
@@ -30,7 +32,7 @@ export interface LocalSidePanesProps {
  */
 export function LocalSidePanes({
   state, workspacePath, worktree, onWorktreeChange, worktrees,
-  worktreeError, onRemoveWorktree, t,
+  worktreeError, onRemoveWorktree, onRevertCheckpoint, t,
 }: LocalSidePanesProps) {
   const [layout, setLayout] = useState<PanelLayout>(DEFAULT_PANEL_LAYOUT);
   const [dragPane, setDragPane] = useState<SidePaneId | null>(null);
@@ -129,7 +131,14 @@ export function LocalSidePanes({
                 {pane === 'diff' && (
                   state.tools.some((tool) => tool.card)
                     ? state.tools.filter((tool) => tool.card).map((tool) => (
-                      <DiffCard key={tool.toolCallId} card={tool.card!} t={t} />
+                      <DiffCard
+                        key={tool.toolCallId}
+                        card={tool.card!}
+                        t={t}
+                        onRevert={tool.checkpointId && onRevertCheckpoint
+                          ? () => onRevertCheckpoint(tool.checkpointId!)
+                          : undefined}
+                      />
                     ))
                     : <div className="mt-1 text-xs text-muted-foreground">{t('chat.local.panes.empty_diff')}</div>
                 )}

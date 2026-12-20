@@ -17,6 +17,10 @@ interface ToolInvocationRendererProps {
   setPreviewAttachment: (attachment: any) => void;
   onExtract?: (data: { title: string; content: string; language: string }) => void;
   client?: typeof api;
+  /** Local checkpoint revert by checkpoint id (#5). */
+  onRevertCheckpoint?: (checkpointId: string) => void;
+  /** Cloud session: diff cards state rewind is unavailable. */
+  revertUnavailable?: boolean;
 }
 
 export function ToolInvocationRenderer({
@@ -26,7 +30,9 @@ export function ToolInvocationRenderer({
   sendMessage,
   setPreviewAttachment,
   onExtract,
-  client
+  client,
+  onRevertCheckpoint,
+  revertUnavailable
 }: ToolInvocationRendererProps) {
   const result = part.output ?? part.result;
   const toolName = part.toolName || part.type?.replace('tool-', '') || '';
@@ -34,7 +40,20 @@ export function ToolInvocationRenderer({
   // Diff 卡片：code.diff 结果即卡片数据，带 diff 字段的写工具结果同构。
   const diffCard = diffCardFromToolResult(toolName, result);
   if (diffCard) {
-    return <DiffCard key={part.toolCallId} card={diffCard} t={t} client={client} />;
+    const checkpointId = typeof result?.checkpointId === 'string'
+      ? result.checkpointId : undefined;
+    return (
+      <DiffCard
+        key={part.toolCallId}
+        card={diffCard}
+        t={t}
+        client={client}
+        onRevert={checkpointId && onRevertCheckpoint
+          ? () => onRevertCheckpoint(checkpointId)
+          : undefined}
+        revertUnavailable={revertUnavailable}
+      />
+    );
   }
 
   // ── Gen 2: UI Protocol (ui 字段) → CapsuleAnchor handles this inline

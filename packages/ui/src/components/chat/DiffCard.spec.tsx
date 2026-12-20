@@ -53,6 +53,7 @@ function render(overrides: {
   reviewState?: DiffReviewState;
   onReview?: (decision: 'approved' | 'rejected') => void;
   onRevert?: (path: string) => void;
+  revertUnavailable?: boolean;
 } = {}) {
   return renderToStaticMarkup(
     <DiffCardView
@@ -65,6 +66,7 @@ function render(overrides: {
       onLoadMore={noop}
       onReview={overrides.onReview}
       onRevert={overrides.onRevert}
+      revertUnavailable={overrides.revertUnavailable}
     />);
 }
 
@@ -157,14 +159,22 @@ describe('DiffCardView', () => {
     expect(html).not.toContain(`line-${DIFF_CARD_FILE_LINE_LIMIT}`);
   });
 
-  it('onRevert 预留位：传入才渲染退回按钮', () => {
+  it('onRevert 接线：传入才渲染退回按钮，云端只展示不可用说明', () => {
     expect(render()).not.toContain('退回');
     expect(render({ onRevert: noop })).toContain('退回');
+    const cloud = render({ revertUnavailable: true });
+    expect(cloud).toContain('云端会话无本地文件，无法退回');
+    expect(cloud).not.toContain('>退回<');
+    // A wired local revert wins over the unavailable note.
+    expect(render({ onRevert: noop, revertUnavailable: true }))
+      .not.toContain('云端会话无本地文件');
   });
 
-  it('en/zh diff_card 文案键齐全对齐', () => {
+  it('en/zh diff_card 与 rewind 文案键齐全对齐', () => {
     const keys = (locale: any) => Object.keys(locale.chat.diff_card).sort();
     expect(keys(en)).toEqual(keys(zh));
+    expect(Object.keys((en as any).chat.rewind).sort())
+      .toEqual(Object.keys((zh as any).chat.rewind).sort());
     expect(Object.keys((en as any).chat.diff_card.status).sort())
       .toEqual(Object.keys((zh as any).chat.diff_card.status).sort());
   });

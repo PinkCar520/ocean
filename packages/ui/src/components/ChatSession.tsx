@@ -44,7 +44,10 @@ import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
 import { TodoBar } from './chat/TodoBar';
 import { logTodoMeasurement, projectTodo } from '../lib/todo-projection';
-import type { LocalSessionBridge } from '../lib/local-session';
+import type {
+  LocalRewindPreview, LocalRewindTarget, LocalSessionBridge,
+} from '../lib/local-session';
+import { RewindDialog } from './chat/RewindDialog';
 import { useLocalSession } from '../lib/useLocalSession';
 import {
   countBranchNotFound, parseSessionBindingInit, sessionPath,
@@ -274,6 +277,43 @@ export function ChatSession({
       permissionMode, localBridge, local.draftEnvironment],
   );
   const messages = local.isLocal ? local.messages : cloudMessages;
+
+  // Checkpoint rewind (#5): local sessions only. The entry points are
+  // the user-message action and the diff-card revert button; both open
+  // the same confirm dialog listing restore/remove/conflicts first.
+  const [rewindTarget, setRewindTarget] = useState<LocalRewindTarget | null>(null);
+  const [rewindPreview, setRewindPreview] = useState<LocalRewindPreview | null>(null);
+  const [rewindBusy, setRewindBusy] = useState(false);
+  const [rewindError, setRewindError] = useState<string | null>(null);
+  const rewindAvailable = local.isLocal && Boolean(localWorkspacePath)
+    && !local.running;
+  const openRewind = useCallback((target: LocalRewindTarget) => {
+    setRewindTarget(target);
+    setRewindPreview(null);
+    setRewindError(null);
+    void local.previewRewind(target)
+      .then(setRewindPreview)
+      .catch((error: unknown) => setRewindError(
+        error instanceof Error ? error.message : String(error)));
+    // local.previewRewind is stable per session/workspace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local.previewRewind]);
+  const confirmRewind = useCallback(async () => {
+    if (!rewindTarget || rewindBusy) return;
+    setRewindBusy(true);
+    setRewindError(null);
+    try {
+      await local.applyRewind(rewindTarget);
+      setRewindTarget(null);
+      setRewindPreview(null);
+      globalToast(t('chat.rewind.done'));
+    } catch (error) {
+      setRewindError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRewindBusy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local.applyRewind, rewindBusy, rewindTarget, t]);
   // CLI-synced sessions are a read-only mirror (#1): gate in UI instead
   // of letting the Gateway 400 surface as an English error.
   const cliSyncReadOnly = Boolean(sessionId && conversation?.cliSync?.enabled);
@@ -690,6 +730,16 @@ export function ChatSession({
                     sendMessage, branchIndex: branchMetadata.branchIndex,
                     totalBranches: branchMetadata.totalBranches, onBranchChange, isStopped,
                     onExtract: onExtractArtifact,
+                    onRewindMessage: rewindAvailable
+                      ? (message: { id: string }) => {
+                          const turnIndex = local.turnIndexOf(message.id);
+                          if (turnIndex >= 0) openRewind({ turnIndex });
+                        }
+                      : undefined,
+                    onRevertCheckpoint: rewindAvailable
+                      ? (checkpointId: string) => openRewind({ checkpointId })
+                      : undefined,
+                    revertUnavailable: !local.isLocal,
                   }}
                 />
               )}
@@ -962,6 +1012,26 @@ export function ChatSession({
         </div>
       </div>
 
+      <RewindDialog
+        open={rewindTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !rewindBusy) {
+            setRewindTarget(null);
+            setRewindPreview(null);
+            setRewindError(null);
+          }
+        }}
+        t={t}
+        preview={rewindPreview}
+        limits={local.rewindList?.limits}
+        turnIndex={rewindTarget && 'turnIndex' in rewindTarget
+          ? rewindTarget.turnIndex : undefined}
+        busy={rewindBusy}
+        error={rewindError
+          ? t('chat.rewind.failed', { message: rewindError }) : null}
+        onConfirm={() => void confirmRewind()}
+      />
+
       {local.isLocal && sessionId && (
         <LocalSidePanes
           state={local.runState}
@@ -971,6 +1041,9 @@ export function ChatSession({
           worktrees={local.worktrees}
           worktreeError={local.worktreeError}
           onRemoveWorktree={(name) => void local.removeWorktree(name)}
+          onRevertCheckpoint={rewindAvailable
+            ? (checkpointId) => openRewind({ checkpointId })
+            : undefined}
           t={t}
         />
       )}
