@@ -581,12 +581,16 @@ export function loadLocalTitles(): Record<string, string> {
 
 export function recordLocalTitle(sessionId: string, title: string): void {
   if (!title.trim()) return;
+  if (sessionId === '__proto__' || sessionId === 'constructor'
+      || sessionId === 'prototype') return;
   try {
     if (typeof localStorage === 'undefined') return;
     const all = loadLocalTitles();
     if (all[sessionId]) return; // first message wins; later turns keep it
-    all[sessionId] = title;
-    localStorage.setItem(LOCAL_TITLE_OVERLAY_KEY, JSON.stringify(all));
+    const next = Object.fromEntries(
+      [...Object.entries(all), [sessionId, title]],
+    );
+    localStorage.setItem(LOCAL_TITLE_OVERLAY_KEY, JSON.stringify(next));
   } catch { /* storage unavailable; title stays default */ }
 }
 
