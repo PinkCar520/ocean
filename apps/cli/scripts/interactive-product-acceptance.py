@@ -839,11 +839,12 @@ def run():
             query('DENY_CASE')
             wait(lambda s: 'Do you want to proceed?' in s and re.search(r'3\. No', s), 'deny prompt')
             send(b'3')
-            # Native denial currently interrupts the turn rather than submitting
-            # an explicit-denial receipt for a new model call. Preserve fail-closed behavior.
-            wait(lambda s: 'Tool invocation approval required' in s and 'Type your query' in s, 'deny interrupts turn')
+            # Explicit denial settles as a tool error receipt returned to the
+            # model (fail-closed: the tool never executes), and the model
+            # closes the turn. It does not interrupt the turn.
+            wait(lambda s: 'Permission denied by host.' in s and 'DENY_COMPLETE' in s and 'Type your query' in s, 'deny settles as tool receipt')
             assert not (workspace / 'denied.txt').exists()
-            assert len(requests) == 4, 'denied native turn must not call the model again'
+            assert len(requests) == 5, 'denial receipt must reach the model exactly once'
             query('/allowed-tools')
             wait(lambda s: 'Recently denied' in s and 'Tools recently denied by Ocean' in s and '✗' in s, 'real native denial in permissions')
             send(b'\r')
@@ -851,12 +852,11 @@ def run():
             send(b'\x1b')
             wait(lambda s: 'Tools recently denied by Ocean' in s, 'return to denials list')
             close_panel('permissions dismissed after denial review')
-            assert len(requests) == 4 and not (workspace / 'denied.txt').exists(), 'denial review must not grant or execute the tool'
-            # Denial intentionally leaves the interrupted turn recoverable.
+            assert len(requests) == 5 and not (workspace / 'denied.txt').exists(), 'denial review must not grant or execute the tool'
             # Both OAuth modes need a fresh session for subsequent execution.
             query('/new')
-            wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after interrupted denial')
-            assert len(requests) == 4, 'creating a session must not contact the provider'
+            wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after denial')
+            assert len(requests) == 5, 'creating a session must not contact the provider'
             if not BROWSER:
                 # /new reset the session to the default Auto mode; the
                 # DeepSeek segment verifies the Manual approval prompt.

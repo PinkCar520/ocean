@@ -95,7 +95,6 @@
       "title": "Review the plan",
       "scope": "Approval applies to this version. Tool permissions still apply.",
       "feedback": "Describe the changes you want",
-      "approve": "Approve plan",
       "revise": "Request changes",
       "cancel": "Cancel task",
       "approve_auto": "Approve and run automatically",

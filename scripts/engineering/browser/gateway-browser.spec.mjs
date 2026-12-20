@@ -69,7 +69,9 @@ async function additionalScenarios(page, host, port, errors) {
   await expect(draft).toBeVisible();
   const reviewed = page.waitForResponse(r => r.request().method() === 'POST' &&
     /\/api\/runs\/[^/]+\/inquiries\/provider-review\/answer$/.test(new URL(r.url()).pathname));
-  await review.getByRole('button', { name: 'chat.plan_review.approve' }).click();
+  // Plan approval is a three-way choice; keep each host fixture's mode
+  // (web manual, desktop auto) so no mode-selection request is needed.
+  await review.getByRole('button', { name: 'chat.plan_review.approve_' + (host === 'web' ? 'manual' : 'auto'), exact: true }).click();
   const receipt = await reviewed;
   expect(receipt.status()).toBe(201);
   expect(receipt.request().postDataJSON()).toEqual({ status: 'answered',
