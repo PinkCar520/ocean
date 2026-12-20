@@ -3,7 +3,7 @@ import { PermissionManager } from '../../PermissionManager';
 import { ClassifierActivity } from '../../ClassifierActivity';
 
 export function PermissionsTab({ onPermissionModeSaved }: {
-  onPermissionModeSaved?: (mode: 'manual' | 'auto') => void;
+  onPermissionModeSaved?: (mode: 'manual' | 'auto' | 'bypass') => void;
 }) {
   return (
     <div className="w-full space-y-8">

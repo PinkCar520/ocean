@@ -202,7 +202,7 @@ const printControlRequest = z.discriminatedUnion('subtype', [
   z.object({ subtype: z.literal('set_model'), model: z.string().min(1).max(200).optional() }).strict(),
   z.object({
     subtype: z.literal('set_permission_mode'),
-    mode: z.enum(['manual', 'auto']),
+    mode: z.enum(['manual', 'auto', 'bypass']),
   }).strict(),
 ]);
 
@@ -1185,7 +1185,11 @@ async function handleCommand(
         console.log(chalk.yellow(`Unknown mode: ${args}. Available: ${modes.join(', ')}`));
       } else {
         try {
-          await policy.setWorkspaceMode(choice);
+          // Bypass (and leaving it) goes through the session layer; a
+          // workspace-local write would be stripped as escalation.
+          if (choice === 'bypass' || policy.getSelectedMode() === 'bypass') {
+            policy.applySessionUpdates([{ type: 'setMode', mode: choice, destination: 'session' }]);
+          } else await policy.setWorkspaceMode(choice);
           console.log(chalk.green(`Permission mode set to ${policyLabel(policy.getSelectedMode())}`));
         } catch (error) {
           console.log(chalk.red(`Could not change permission mode: ${(error as Error).message}`));

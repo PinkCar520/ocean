@@ -86,7 +86,8 @@
   },
   "chat": {
     "add_context": "添加上下文",
-    "permission_mode": {"manual": "手动", "auto": "自动", "unknown": "未知"},
+    "permission_mode": {"manual": "手动", "auto": "自动", "bypass": "全部允许", "unknown": "未知"},
+    "bypass_warning": "已跳过全部审批——全部允许模式下操作不再逐项确认。",
     "permission_next_turn": "权限将在下一条消息生效",
     "menu_add_files": "添加文件或照片", "menu_add_project": "加入项目", "menu_local_project": "本地项目",
     "menu_new_project": "新建项目", "menu_moved_project": "对话已移至 {{name}}", "menu_skills": "技能",
@@ -1047,6 +1048,8 @@
     "mode_ask_desc": "已有授权内直接执行，新增权限由你确认。",
     "mode_ondemand_title": "自动",
     "mode_ondemand_desc": "按当前环境的授权自动处理，设备写入仍需确认。",
+    "mode_bypass_title": "全部允许",
+    "mode_bypass_desc": "跳过全部审批。拒绝规则与计划限制仍然生效。",
     "advanced_rules": "高级规则",
     "know_more": "了解更多"
   }

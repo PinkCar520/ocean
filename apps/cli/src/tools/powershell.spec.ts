@@ -192,7 +192,7 @@ describe('CLI PowerShell tool', () => {
     };
     expect(referencePowerShellMode(evidence, {mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('allow');
     for (const policy of [{mode:'manual'}, {mode:'auto'}, {mode:'manual',autoPolicies:{acceptEdits:true}},
-      {mode:'auto',autoPolicies:{dontAsk:true}}, {mode:'auto',autoPolicies:{bypass:true}}] as const) {
+      {mode:'auto',autoPolicies:{dontAsk:true}}, {mode:'bypass'}] as const) {
       expect(referencePowerShellMode(evidence, policy).behavior).toBe('passthrough');
     }
     expect(referencePowerShellMode({ ...evidence, flat: false }, {mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('passthrough');

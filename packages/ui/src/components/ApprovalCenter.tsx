@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Hand, Radar } from 'lucide-react';
+import { AlertTriangle, Check, Hand, Radar } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { CHAT_OVERLAY_ROW, OVERLAY_TITLE } from './ui/overlay-styles';
 
@@ -20,6 +20,7 @@ export interface PermissionTier {
 export const PERMISSION_TIERS: PermissionTier[] = [
   { mode: 'manual', key: 'ask', icon: Hand },
   { mode: 'auto', key: 'ondemand', icon: Radar },
+  { mode: 'bypass', key: 'bypass', warn: true, icon: AlertTriangle },
 ];
 
 export function ApprovalCenter({

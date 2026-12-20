@@ -90,7 +90,8 @@
   },
   "chat": {
     "add_context": "Add context",
-    "permission_mode": {"manual": "Manual", "auto": "Auto", "unknown": "Unknown"},
+    "permission_mode": {"manual": "Manual", "auto": "Auto", "bypass": "Allow everything", "unknown": "Unknown"},
+    "bypass_warning": "All approvals skipped — Allow everything mode runs operations without asking.",
     "permission_next_turn": "Permission mode applies from your next message",
     "menu_add_files": "Add files or photos", "menu_add_project": "Add to project", "menu_local_project": "Local Project",
     "menu_new_project": "Start a new project", "menu_moved_project": "Chat moved to {{name}}", "menu_skills": "Skills",
@@ -1031,6 +1032,8 @@
     "mode_ask_desc": "Confirm actions that need new permission.",
     "mode_ondemand_title": "Auto",
     "mode_ondemand_desc": "Use existing host permissions. Device writes still require confirmation.",
+    "mode_bypass_title": "Allow everything",
+    "mode_bypass_desc": "Skip all approvals. Deny rules and planning restrictions still apply.",
     "advanced_rules": "Advanced rules",
     "know_more": "Learn more"
   }

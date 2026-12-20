@@ -179,7 +179,7 @@ export class PermissionService {
 
   /**
    * Async Auto layer: a default ask in Auto mode is reviewed by the injected
-   * classifier model; Manual, explicit rules, planning, bypass/dontAsk and
+   * classifier model; Manual/Bypass, explicit rules, planning, dontAsk and
    * missing-model cases return the rule decision unchanged (ask).
    */
   async resolveAutoDecision(
@@ -394,7 +394,7 @@ export class PermissionService {
       deny: [...(source.deny || []), ...(target.deny || [])],
       ask: [...(source.ask || []), ...(target.ask || [])],
       // Per-key merge like CLI: each switch is a scalar, highest layer that
-      // sets it wins; managed retracts bypass by writing bypass: false.
+      // sets it wins; managed retracts a switch by writing it false.
       autoPolicies: target.autoPolicies || source.autoPolicies
         ? { ...target.autoPolicies, ...source.autoPolicies }
         : undefined,

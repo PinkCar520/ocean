@@ -111,7 +111,7 @@ program
   .option('--allow-tool <rule>', 'Add a permission allow rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
   .option('--deny-tool <rule>', 'Add a permission deny rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
   .option('--tools <names>', 'Tools exposed to the model (comma or space separated, default, or empty)')
-  .addOption(new Option('--permission-mode <mode>', 'Set the local print session permission mode').choices(['manual', 'auto']))
+  .addOption(new Option('--permission-mode <mode>', 'Set the local print session permission mode').choices(['manual', 'auto', 'bypass']))
   .addOption(new Option('--no-session-persistence', 'Run without saving a print session').conflicts(['continue', 'resume']))
   .option('-m, --model <model>', 'Model to use')
   .option('-w, --workspace <path>', 'Workspace directory', process.cwd())

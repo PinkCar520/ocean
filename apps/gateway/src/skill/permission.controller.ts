@@ -12,8 +12,8 @@ import { isPermissionSettings } from '@ocean/core';
 import { PermissionService } from './permission.service';
 import { PermissionSettings, PermissionMode } from './permission.types';
 
-const PERMISSION_MODES: PermissionMode[] = ['manual', 'auto'];
-const AUTO_POLICY_KEYS = ['acceptEdits', 'dontAsk', 'bypass'];
+const PERMISSION_MODES: PermissionMode[] = ['manual', 'auto', 'bypass'];
+const AUTO_POLICY_KEYS = ['acceptEdits', 'dontAsk'];
 
 @Controller('api/permissions')
 export class PermissionController {
@@ -106,7 +106,7 @@ export class PermissionController {
       if (!autoPolicies || typeof autoPolicies !== 'object' || Array.isArray(autoPolicies) ||
           Object.entries(autoPolicies).some(([key, value]) =>
             !AUTO_POLICY_KEYS.includes(key) || typeof value !== 'boolean')) {
-        throw new BadRequestException('Invalid autoPolicies: expected boolean acceptEdits/dontAsk/bypass flags.');
+        throw new BadRequestException('Invalid autoPolicies: expected boolean acceptEdits/dontAsk flags.');
       }
     }
     if (patch.planning !== undefined && typeof patch.planning !== 'boolean') {

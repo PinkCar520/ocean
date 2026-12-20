@@ -28,6 +28,7 @@ describe('derivePermissionMode (#2)', () => {
       selection: 'plan', conversationMode: 'yolo', initialMode: 'manual',
     })).toBe('manual');
     expect(derivePermissionMode({})).toBe('auto');
-    expect(parsePermissionMode('bypass')).toBeUndefined();
+    expect(parsePermissionMode('bypass')).toBe('bypass');
+    expect(derivePermissionMode({ selection: 'bypass', conversationMode: 'manual' })).toBe('bypass');
   });
 });

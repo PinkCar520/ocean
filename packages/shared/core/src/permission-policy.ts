@@ -10,13 +10,14 @@ import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
-export type PermissionMode = 'manual' | 'auto';
+export type PermissionMode = 'manual' | 'auto' | 'bypass';
 
-/** Auto-only policy switches. They have no effect in Manual mode. */
+/** Auto-only policy switches. They have no effect in Manual/Bypass mode.
+ * Bypass is its own permission tier (mode: 'bypass'), not an Auto switch;
+ * the retired autoPolicies.bypass key is rejected by settings validation. */
 export interface AutoPolicies {
   acceptEdits?: boolean;
   dontAsk?: boolean;
-  bypass?: boolean;
 }
 export type PermissionAction = 'allow' | 'deny' | 'ask';
 
@@ -81,7 +82,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const settings = value as Record<string, any>;
   const validActions = ['allow', 'deny', 'ask'];
-  const validModes = ['manual', 'auto'];
+  const validModes = ['manual', 'auto', 'bypass'];
   const validPatterns = (items: unknown) => items === undefined
     || (Array.isArray(items) && items.every(isValidPermissionRuleText));
   const validMcp = settings.mcp === undefined || (!!settings.mcp && typeof settings.mcp === 'object' && !Array.isArray(settings.mcp)
@@ -99,7 +100,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
       && !Array.isArray(permissions.autoPolicies)
       && (permissions.autoPolicies.acceptEdits === undefined || typeof permissions.autoPolicies.acceptEdits === 'boolean')
       && (permissions.autoPolicies.dontAsk === undefined || typeof permissions.autoPolicies.dontAsk === 'boolean')
-      && (permissions.autoPolicies.bypass === undefined || typeof permissions.autoPolicies.bypass === 'boolean')))
+      && !Object.hasOwn(permissions.autoPolicies, 'bypass')))
     && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny)
     && (permissions.additionalDirectories === undefined || (Array.isArray(permissions.additionalDirectories) && permissions.additionalDirectories.length <= 128 && permissions.additionalDirectories.every((directory: unknown) => typeof directory === 'string' && directory.trim().length > 0 && directory.length <= 4096 && !directory.includes('\0')))));
   const autoPolicies = settings.autoPolicies;
@@ -107,7 +108,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && !Array.isArray(autoPolicies)
     && (autoPolicies.acceptEdits === undefined || typeof autoPolicies.acceptEdits === 'boolean')
     && (autoPolicies.dontAsk === undefined || typeof autoPolicies.dontAsk === 'boolean')
-    && (autoPolicies.bypass === undefined || typeof autoPolicies.bypass === 'boolean'));
+    && !Object.hasOwn(autoPolicies, 'bypass'));
   const classifier = settings.classifier;
   const validClassifierList = (items: unknown) => items === undefined
     || (Array.isArray(items) && items.length <= 64 && items.every((item: unknown) =>
@@ -153,26 +154,17 @@ export function parsePermissionSettings(value: unknown): PermissionSettings | nu
 }
 
 /** Workspace-controlled settings (project/local layers, e.g. a cloned repo)
- * must not escalate privileges: like Claude Code, an auto mode or bypass
- * switch from those layers is ignored; only user/managed/session/command
+ * must not escalate privileges: like Claude Code, an auto or bypass mode
+ * from those layers is ignored; only user/managed/session/command
  * sources may grant them. Downgrading (manual, acceptEdits, dontAsk) stays. */
 export function stripWorkspaceEscalation(settings: PermissionSettings): PermissionSettings {
-  const stripPolicies = (policies?: AutoPolicies): AutoPolicies | undefined => {
-    if (!policies?.bypass) return policies;
-    const { bypass: _bypass, ...rest } = policies;
-    return Object.keys(rest).length ? rest : undefined;
-  };
-  const autoPolicies = stripPolicies(settings.autoPolicies);
-  const nestedPolicies = stripPolicies(settings.permissions?.autoPolicies);
-  const { mode, permissions, autoPolicies: _top, classifier: _classifier, ...rest } = settings;
-  const { defaultMode, autoPolicies: _nested, ...nestedRest } = permissions ?? {};
+  const { mode, permissions, classifier: _classifier, ...rest } = settings;
+  const { defaultMode, ...nestedRest } = permissions ?? {};
   return {
     ...rest,
-    ...(mode !== undefined && mode !== 'auto' ? { mode } : {}),
-    ...(autoPolicies !== undefined ? { autoPolicies } : {}),
+    ...(mode !== undefined && mode === 'manual' ? { mode } : {}),
     ...(permissions ? { permissions: { ...nestedRest,
-      ...(defaultMode !== undefined && defaultMode !== 'auto' ? { defaultMode } : {}),
-      ...(nestedPolicies !== undefined ? { autoPolicies: nestedPolicies } : {}) } } : {}),
+      ...(defaultMode !== undefined && defaultMode === 'manual' ? { defaultMode } : {}) } } : {}),
   };
 }
 
@@ -260,7 +252,6 @@ export function permissionPolicyVersion(settings: PermissionSettings, rules: Nor
     autoPolicies: {
       acceptEdits: settings?.autoPolicies?.acceptEdits === true,
       dontAsk: settings?.autoPolicies?.dontAsk === true,
-      bypass: settings?.autoPolicies?.bypass === true,
     },
     planning: settings?.planning === true,
     classifier: settings?.classifier ? {
@@ -356,7 +347,7 @@ export function evaluateToolDecision(
   const allow = matchingRules.find((rule) => rule.action === 'allow');
   if (allow) return matchingRuleDecision(allow, policyVersion);
 
-  if (autoPolicies?.bypass) return decision('allow', 'Auto bypass policy allows the tool.', policyVersion, 'mode', 'auto:bypass');
+  if (mode === 'bypass') return decision('allow', 'Bypass mode allows the tool.', policyVersion, 'mode', 'mode:bypass');
   if (autoPolicies?.acceptEdits && isFileEditTool(toolName)) return decision('allow', 'Auto edit policy permits file edits.', policyVersion, 'mode', 'auto:acceptEdits');
   if (isReadOnlyTool(toolName, args)) return decision('allow', `Read-only tool ${toolName}.`, policyVersion, 'read-only', 'read-only');
   if (dontAsk) return decision('deny', 'Auto non-interactive policy denies tools without an allow grant.', policyVersion, 'default', 'auto:dontAsk');
@@ -694,7 +685,7 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
     return { destination, type, mode: parsed.mode };
   }
   if (type === 'setAutoPolicy') {
-    if ((policy !== 'acceptEdits' && policy !== 'dontAsk' && policy !== 'bypass') ||
+    if ((policy !== 'acceptEdits' && policy !== 'dontAsk') ||
         typeof enabled !== 'boolean') throw new Error('Invalid hook Auto policy update.');
     return { destination, type, policy: policy as keyof AutoPolicies, enabled };
   }
@@ -782,8 +773,11 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
  * selected product policy directly with proven workspace scope. */
 export function restrictInteractionDecision(host:PermissionDecision,selection:unknown):PermissionDecision {
   if(selection===undefined)return host;
-  if(selection!=='manual'&&selection!=='auto')return {...host,action:'deny',source:'invalid',reason:'Invalid Run permission selection.'};
-  if(selection==='auto'&&host.ruleId!=='auto:bypass')return host;
+  if(selection!=='manual'&&selection!=='auto'&&selection!=='bypass')return {...host,action:'deny',source:'invalid',reason:'Invalid Run permission selection.'};
+  // A bypass selection keeps the host grant; manual/auto selections still
+  // restrict a host bypass grant (and manual restricts every mode grant).
+  if(selection==='bypass')return host;
+  if(selection==='auto'&&host.ruleId!=='mode:bypass')return host;
   if(host.action!=='allow'||host.source!=='mode'||!(host.ruleId?.startsWith('mode:')||host.ruleId?.startsWith('auto:')))return host;
   return {...host,action:'ask',source:'mode',ruleId:'mode:'+selection,reason:'This interaction requires confirmation for automatic Host grants.'};
 }

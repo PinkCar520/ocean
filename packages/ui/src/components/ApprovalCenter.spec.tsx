@@ -6,12 +6,15 @@ import zh from '../locales/zh.json';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-it('offers only Manual and Auto on the shared chat surface', () => {
-  expect(PERMISSION_TIERS.map(tier => tier.mode)).toEqual(['manual', 'auto']);
+it('offers Manual, Auto and warning Bypass on the shared chat surface', () => {
+  expect(PERMISSION_TIERS.map(tier => tier.mode)).toEqual(['manual', 'auto', 'bypass']);
+  expect(PERMISSION_TIERS.find(tier => tier.mode === 'bypass')?.warn).toBe(true);
   expect(en.approval_center.mode_ask_title).toBe('Manual');
   expect(en.approval_center.mode_ondemand_title).toBe('Auto');
+  expect(en.approval_center.mode_bypass_title).toBe('Allow everything');
   expect(zh.approval_center.mode_ask_title).toBe('手动');
   expect(zh.approval_center.mode_ondemand_title).toBe('自动');
+  expect(zh.approval_center.mode_bypass_title).toBe('全部允许');
 });
 
 it('labels an unknown mode as Unknown without indicating an editable selection', () => {

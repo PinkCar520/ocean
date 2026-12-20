@@ -6,10 +6,10 @@
  * stamped mode, then the host-provided default (settings value).
  * Plan-review mode is a separate transient and never writes back here.
  */
-export type PermissionMode = 'manual' | 'auto';
+export type PermissionMode = 'manual' | 'auto' | 'bypass';
 
 export function parsePermissionMode(value: unknown): PermissionMode | undefined {
-  return value === 'manual' || value === 'auto' ? value : undefined;
+  return value === 'manual' || value === 'auto' || value === 'bypass' ? value : undefined;
 }
 
 export function derivePermissionMode(input: {

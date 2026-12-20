@@ -9,7 +9,7 @@ export async function createSession(
   _workspacePath?: string,
   _workspaceSnapshot?: unknown,
   stamps?: {
-    permissionMode?: 'manual' | 'auto';
+    permissionMode?: 'manual' | 'auto' | 'bypass';
     executionEnvironment?: 'local' | 'cloud';
   },
 ) {

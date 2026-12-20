@@ -73,11 +73,11 @@ export function checkPermissionMode(
   input: { command: string },
   toolPermissionContext: ToolPermissionContext,
 ): PermissionResult {
-  // Skip under the Auto bypass policy (handled elsewhere)
-  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.bypass) {
+  // Skip under Bypass mode (handled elsewhere)
+  if (toolPermissionContext.mode === 'bypass') {
     return {
       behavior: 'passthrough',
-      message: 'Auto bypass policy is handled in main permission flow',
+      message: 'Bypass mode is handled in main permission flow',
     }
   }
 

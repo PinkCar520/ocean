@@ -173,7 +173,8 @@ function AppInternal({
   // Settings-page mode = new-session default (#2); saving in settings
   // updates it here so the next draft stamps the new value.
   const [defaultPermissionMode, setDefaultPermissionMode] = useState<string>(
-    initialPermissionMode === 'manual' ? 'manual' : 'auto',
+    initialPermissionMode === 'manual' || initialPermissionMode === 'bypass'
+      ? initialPermissionMode : 'auto',
   );
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
