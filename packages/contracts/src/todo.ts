@@ -212,7 +212,8 @@ export function reviseTodoSteps(snap: TodoSnapshot, next: TodoStep[]): TodoSnaps
 export function stepsFromPlanMarkdown(plan: string): TodoSnapshot | null {
   const titles: string[] = [];
   for (const line of plan.split('\n')) {
-    const m = line.match(/^\s*(?:[-*]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.{2,300})$/);
+    if (line.length > 320) continue;
+    const m = line.match(/^\s{0,8}(?:[-*]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s*)?(.{2,300})$/);
     if (!m) continue;
     const title = m[1].replace(/\*\*/g, '').trim();
     if (title && !titles.includes(title)) titles.push(title);
@@ -269,9 +270,10 @@ export function measurementRecord(snap: TodoSnapshot, at: number): TodoMeasureme
  * Only the step declaration uses AGP; no other AGP semantics are revived.
  */
 export function parseAgpStepDeclaration(markdown: string): AgpStepDeclaration | null {
-  const fm = markdown.match(/^---\n([\s\S]*?)\n---/);
-  if (!fm) return null;
-  const body = fm[1];
+  if (!markdown.startsWith('---\n')) return null;
+  const fmEnd = markdown.indexOf('\n---', 4);
+  if (fmEnd < 0 || fmEnd > 8192) return null;
+  const body = markdown.slice(4, fmEnd);
   if (!/^protocol:\s*AGP\/1\.0\s*$/m.test(body)) return null;
   const steps: Array<Record<string, unknown>> = [];
   let current: Record<string, unknown> | null = null;
