@@ -556,13 +556,15 @@ export function parseLocalTitles(
   try {
     const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const result: Record<string, string> = {};
-    for (const [id, title] of Object.entries(parsed)) {
-      // Keys come from stored JSON; never let them reach the prototype.
-      if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
-      if (typeof title === 'string' && title.trim()) result[id] = title;
-    }
-    return result;
+    // Keys come from stored JSON: drop prototype-reaching names and
+    // build via fromEntries (own-property definition, no assignment
+    // through a user-controlled key).
+    const entries = Object.entries(parsed).filter(
+      ([id, title]) => id !== '__proto__' && id !== 'constructor'
+        && id !== 'prototype'
+        && typeof title === 'string' && title.trim(),
+    ) as [string, string][];
+    return Object.fromEntries(entries);
   } catch {
     return {};
   }
