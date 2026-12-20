@@ -858,6 +858,7 @@ export function ChatSession({
             {t('chat.planning_marker')}
           </p>
         )}
+
         {permissionNextTurn && (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {t('chat.permission_next_turn')}
@@ -907,10 +908,14 @@ export function ChatSession({
           onOpenProject={onOpenProject}
           initialPermissionMode={reviewMode ? (reviewMode === 'auto' ? 'auto' : 'manual') : permissionMode}
           onPermissionModeChange={mode => {
-            const next = mode === 'auto' ? 'auto' : 'manual';
+            // Plan review approval only selects Manual/Auto; the session
+            // permission tier itself may also be Bypass.
+            const next = pendingInquiry?.planReview
+              ? (mode === 'auto' ? 'auto' : 'manual')
+              : (mode === 'auto' || mode === 'bypass' ? mode : 'manual');
             if (pendingInquiry?.planReview) {
               // Plan review: transient only, never PATCH the session (#2).
-              void runInteraction.changeReviewMode(next).catch(error => globalToast(String(error)));
+              void runInteraction.changeReviewMode(next === 'auto' ? 'auto' : 'manual').catch(error => globalToast(String(error)));
               return;
             }
             selectMode({ scope: modeScope, mode: next });

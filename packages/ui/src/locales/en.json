@@ -92,6 +92,7 @@
     "add_context": "Add context",
     "permission_mode": {"manual": "Manual", "auto": "Auto", "bypass": "Bypass", "unknown": "Unknown"},
     "planning_marker": "Planning — read-only exploration; execution starts after you approve the plan",
+    "bypass_warning": "All approvals skipped — Allow everything mode runs operations without asking.",
     "permission_next_turn": "Permission mode applies from your next message",
     "menu_add_files": "Add files or photos", "menu_add_project": "Add to project", "menu_local_project": "Local Project",
     "menu_new_project": "Start a new project", "menu_moved_project": "Chat moved to {{name}}", "menu_skills": "Skills",

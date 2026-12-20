@@ -1462,7 +1462,7 @@ function buildPendingClassifierCheck(
   // Skip in auto mode - auto mode classifier handles all permission decisions
   if (feature('TRANSCRIPT_CLASSIFIER') && toolPermissionContext.mode === 'auto')
     return undefined
-  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.bypass) return undefined
+  if (toolPermissionContext.mode === 'bypass') return undefined
 
   const allowDescriptions = getBashPromptAllowDescriptions(
     toolPermissionContext,
@@ -1500,7 +1500,7 @@ export function startSpeculativeClassifierCheck(
   if (!isClassifierPermissionsEnabled()) return false
   if (feature('TRANSCRIPT_CLASSIFIER') && toolPermissionContext.mode === 'auto')
     return false
-  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.bypass) return false
+  if (toolPermissionContext.mode === 'bypass') return false
   const allowDescriptions = getBashPromptAllowDescriptions(
     toolPermissionContext,
   )

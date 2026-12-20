@@ -35,7 +35,7 @@ export const COMMANDS = [
   { name: '/voice', desc: 'Toggle hold-to-talk voice mode' },
   { name: '/add-dir', desc: 'Add a session working directory', argumentHint: '<path>' },
   { name: '/remove-dir', desc: 'Remove a session working directory', argumentHint: '<path>' },
-  { name: '/mode', desc: 'Show or set the permission mode', argumentHint: '[manual|auto]' },
+  { name: '/mode', desc: 'Show or set the permission mode', argumentHint: '[manual|auto|bypass]' },
   { name: '/sync', desc: 'Sync this session to the Gateway unified list (off by default; on uploads message text and tool activity)', argumentHint: '[on|off|status]' },
   { name: '/exit', desc: 'Quit the application' },
   { name: '/quit', desc: 'Alias for /exit' },

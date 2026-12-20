@@ -16,7 +16,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 // ──────────────────────────────────────────────
 
 type PermissionAction = 'allow' | 'deny' | 'ask';
-type PermissionMode = 'manual' | 'auto';
+type PermissionMode = 'manual' | 'auto' | 'bypass';
 
 interface PermissionRule {
   action: PermissionAction;
@@ -90,7 +90,7 @@ export function PermissionManager({ token, onModeSaved }: {
     try {
       const data = await api.get<any>('/api/permissions/settings');
       setSettings({
-        mode: data.mode === 'auto' ? 'auto' : 'manual',
+        mode: data.mode === 'auto' || data.mode === 'bypass' ? data.mode : 'manual',
         maxMcpOutputTokens: data.maxMcpOutputTokens || 25000,
         rules: data.rules || [],
         allow: data.allow || [],
@@ -172,6 +172,12 @@ export function PermissionManager({ token, onModeSaved }: {
       color: 'text-status-success',
       description: t('approval_center.mode_ondemand_desc'),
     },
+    bypass: {
+      label: t('approval_center.mode_bypass_title'),
+      icon: <AlertCircle className="w-4 h-4" />,
+      color: 'text-destructive',
+      description: t('approval_center.mode_bypass_desc'),
+    },
   };
 
   // ──────────────────────────────────────────────
@@ -231,8 +237,8 @@ export function PermissionManager({ token, onModeSaved }: {
           <Settings2 className="w-4 h-4 text-primary" />
           <h4 className="font-medium text-foreground">{t('permissions.mode.title')}</h4>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {(['manual', 'auto'] as const).map((mode) => {
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {(['manual', 'auto', 'bypass'] as const).map((mode) => {
             const config = MODE_CONFIG[mode];
             const isActive = settings.mode === mode;
             return (

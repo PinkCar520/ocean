@@ -173,7 +173,7 @@ export function useChatSession({
       headers: Object.fromEntries(headers.entries()),
       body: {
         ...options.body,
-        ...(permissionMode && { interactionMode: permissionMode === 'auto' ? 'auto' : 'manual' }),
+        ...(permissionMode && { interactionMode: permissionMode === 'auto' || permissionMode === 'bypass' ? permissionMode : 'manual' }),
         modelId: selectedModelId,
         reasoningEffort,
         search: isSearchMode,

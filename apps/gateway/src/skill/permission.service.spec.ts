@@ -18,7 +18,7 @@ describe('unified decision contract', () => {
     ['local_file_read', {}, 'manual', [], 'allow', undefined],
     ['local_file_edit', {}, 'manual', [], 'deny', { planning: true }],
     ['unknown', {}, 'auto', [], 'deny', { autoPolicies: { dontAsk: true } }],
-    ['local_bash', {}, 'auto', [{ action: 'deny', pattern: '*' }], 'deny', { autoPolicies: { bypass: true } }],
+    ['local_bash', {}, 'bypass', [{ action: 'deny', pattern: '*' }], 'deny', undefined],
     ['unknown', {}, 'manual', [{ action: 'allow', pattern: '*' }, { action: 'deny', pattern: '*' }], 'deny', undefined],
   ] as const)('%s follows shared policy', (name, args, mode, rules, expected, options) => {
     expect(evaluateToolDecision(name, normalizeRules({ rules: [...rules] }), args, mode, undefined, undefined, options).action).toBe(expected);
@@ -147,18 +147,18 @@ describe('Permission Logic (Claude Code Style)', () => {
       expect(evaluateTool('local_file_read', rules)).toBe('deny');
     });
 
-    it('gives any matching deny precedence over allow and the auto bypass policy', () => {
+    it('gives any matching deny precedence over allow and Bypass mode', () => {
       const rules: NormalizedRule[] = [
         { action: 'allow', pattern: 'local_bash', regex: wildcardToRegex('local_bash') },
         { action: 'deny', pattern: '*', regex: wildcardToRegex('*') },
       ];
-      expect(evaluateToolDecision('local_bash', rules, { command: 'pwd' }, 'auto', undefined, undefined, { autoPolicies: { bypass: true } }).action).toBe('deny');
+      expect(evaluateToolDecision('local_bash', rules, { command: 'pwd' }, 'bypass').action).toBe('deny');
     });
 
-    it('keeps matching ask rules ahead of broad allow and the auto bypass policy', () => {
+    it('keeps matching ask rules ahead of broad allow and Bypass mode', () => {
       const rules = normalizeRules({ allow: ['Bash(*)'], ask: ['Bash(git push:*)'] });
       expect(evaluateTool('local_bash', rules, { command: 'git push origin main' })).toBe('ask');
-      expect(evaluateToolDecision('local_bash', rules, { command: 'git push origin main' }, 'auto', undefined, undefined, { autoPolicies: { bypass: true } }).action).toBe('ask');
+      expect(evaluateToolDecision('local_bash', rules, { command: 'git push origin main' }, 'bypass').action).toBe('ask');
     });
 
     it('applies the planning restriction and auto policies without weakening explicit rules', () => {
@@ -231,7 +231,7 @@ describe('Permission Logic (Claude Code Style)', () => {
     it('uses source priority for mode and checks deny and ask across sources', () => {
       const workspace = path.join(root, 'workspace');
       save(path.join(process.env.HOME!, '.ocean', 'settings.json'), {
-        mode: 'auto', autoPolicies: { bypass: true }, allow: ['local_git'],
+        mode: 'bypass', allow: ['local_git'],
       });
       save(path.join(workspace, '.claude', 'settings.json'), {
         mode: 'manual', ask: ['local_bash', 'local_plan'],
@@ -248,8 +248,8 @@ describe('Permission Logic (Claude Code Style)', () => {
       // Local-layer auto is workspace-controlled escalation and is ignored;
       // the project layer's manual downgrade stands.
       expect(service.getMode(workspace)).toBe('manual');
-      // Per-key merge like CLI: user bypass and local acceptEdits both stand.
-      expect(service.getAutoPolicies(workspace)).toEqual({ bypass: true, acceptEdits: true });
+      // Per-key merge like CLI: local acceptEdits stands as a switch.
+      expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
       expect(service.evaluateTool('local_file_edit', workspace)).toBe('ask');
       expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
       expect(service.evaluateTool('local_plan', workspace)).toBe('ask');
@@ -260,10 +260,10 @@ describe('Permission Logic (Claude Code Style)', () => {
       const workspace = path.join(root, 'workspace');
       save(path.join(process.env.HOME!, '.ocean', 'settings.json'), { mode: 'manual' });
       save(path.join(workspace, '.claude', 'settings.json'), {
-        mode: 'auto', autoPolicies: { bypass: true },
+        mode: 'bypass',
       });
       save(path.join(workspace, '.ocean', 'settings.local.json'), {
-        permissions: { defaultMode: 'auto', autoPolicies: { bypass: true, acceptEdits: true } },
+        permissions: { defaultMode: 'bypass', autoPolicies: { acceptEdits: true } },
       });
       const service = new PermissionService();
       expect(service.getMode(workspace)).toBe('manual');
@@ -271,21 +271,21 @@ describe('Permission Logic (Claude Code Style)', () => {
       expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
     });
 
-    it('merges autoPolicies per key; managed bypass:false retracts user bypass', () => {
+    it('merges autoPolicies per key; managed acceptEdits:false retracts user acceptEdits', () => {
       const workspace = path.join(root, 'workspace');
       save(path.join(process.env.HOME!, '.ocean', 'settings.json'), {
-        mode: 'auto', autoPolicies: { bypass: true, dontAsk: true },
+        mode: 'auto', autoPolicies: { acceptEdits: true, dontAsk: true },
       });
       const managedPath = path.join(root, 'managed.json');
       const original = process.env.OCEAN_MANAGED_SETTINGS_PATH;
       process.env.OCEAN_MANAGED_SETTINGS_PATH = managedPath;
       try {
-        save(managedPath, { autoPolicies: { acceptEdits: true } });
+        save(managedPath, {});
         expect(new PermissionService().getAutoPolicies(workspace))
-          .toEqual({ bypass: true, dontAsk: true, acceptEdits: true });
-        save(managedPath, { autoPolicies: { bypass: false } });
+          .toEqual({ acceptEdits: true, dontAsk: true });
+        save(managedPath, { autoPolicies: { acceptEdits: false } });
         expect(new PermissionService().getAutoPolicies(workspace))
-          .toEqual({ bypass: false, dontAsk: true });
+          .toEqual({ acceptEdits: false, dontAsk: true });
       } finally {
         if (original === undefined) delete process.env.OCEAN_MANAGED_SETTINGS_PATH;
         else process.env.OCEAN_MANAGED_SETTINGS_PATH = original;

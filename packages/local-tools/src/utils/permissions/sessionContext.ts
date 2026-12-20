@@ -22,7 +22,7 @@ const contexts = new Map<string, SessionPermissionContext>();
 const key = (workspace: string, sessionId: string) => JSON.stringify([realpathSync(workspace), sessionId]);
 const empty = (): SessionPermissionContext => ({ settings: {}, additionalWorkingDirectories: new Map() });
 
-type DurableSelection = { version: 2; mode?: 'manual' | 'auto'; planning: boolean };
+type DurableSelection = { version: 2; mode?: 'manual' | 'auto' | 'bypass'; planning: boolean };
 type Binding = { root:string; file:string; identity:string };
 const bindings = new Map<string,Binding>();
 const MAX_STATE_BYTES = 1024;
@@ -60,7 +60,7 @@ function readSelection(binding:Binding):DurableSelection|undefined {
       throw new Error('Session permission state changed.');
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,count)));
     if (!value || value.version!==2 || value.identity!==binding.identity || typeof value.planning!=='boolean' ||
-        (value.mode!==undefined && value.mode!=='manual' && value.mode!=='auto'))
+        (value.mode!==undefined && value.mode!=='manual' && value.mode!=='auto' && value.mode!=='bypass'))
       throw new Error('Invalid session permission state.');
     return {version:2,mode:value.mode,planning:value.planning};
   } finally {closeSync(fd);}
@@ -72,7 +72,7 @@ export function bindSessionPermissionState(rootDir:string,workspace:string,sessi
   const id=key(workspace,sessionId), binding=selectionBinding(rootDir,workspace,sessionId,generation);
   if (bindings.get(id)?.file===binding.file) return;
   const saved=readSelection(binding);
-  // Restore only the Manual/Auto selection, never a past approval.
+  // Restore only the Manual/Auto/Bypass selection, never a past approval.
   contexts.set(id,{...empty(),settings:saved?.mode?{mode:saved.mode}:{},planning:saved?.planning===true});
   bindings.set(id,binding);
 }
@@ -84,7 +84,7 @@ function persistSelection(binding:Binding,state:SessionPermissionContext,expecte
   try {
     if (JSON.stringify(readSelection(binding))!==JSON.stringify(expected)) throw new Error('Session permission state changed; reopen the session.');
     const selected=state.settings.mode;
-    const mode=selected==='manual'||selected==='auto'?selected:undefined;
+    const mode=selected==='manual'||selected==='auto'||selected==='bypass'?selected:undefined;
     const fd=openSync(temp,'wx',0o600);
     try {writeFileSync(fd,JSON.stringify({version:2,identity:binding.identity,mode,planning:state.planning===true}));fsyncSync(fd);}
     finally {closeSync(fd);}

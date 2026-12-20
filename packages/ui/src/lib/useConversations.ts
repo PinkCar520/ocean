@@ -27,13 +27,13 @@ export interface ConversationSummary {
   /** Synced local CLI session state; null/absent for other sources. */
   cliSync?: { enabled: boolean; syncedAt?: string | null } | null;
   /** Mode stamped on the session row (#2); null = unstamped legacy row. */
-  permissionMode?: 'manual' | 'auto' | null;
+  permissionMode?: 'manual' | 'auto' | 'bypass' | null;
   /** Server execution mark (#3); 'local' = Desktop-only, no sidebar badge. */
   executionEnvironment?: 'local' | 'cloud' | null;
 }
 
 export interface CreateSessionStamps {
-  permissionMode?: 'manual' | 'auto';
+  permissionMode?: 'manual' | 'auto' | 'bypass';
   executionEnvironment?: 'local' | 'cloud';
 }
 

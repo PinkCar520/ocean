@@ -869,7 +869,9 @@ export function InkApp(props: InkAppProps) {
           try {
             const next = choice;
             if (props.setSessionMode) props.setSessionMode(next);
-            else await policy.setWorkspaceMode(next);
+            else if (next === 'bypass' || policy.getSelectedMode() === 'bypass') {
+              policy.applySessionUpdates([{ type: 'setMode', mode: next, destination: 'session' }]);
+            } else await policy.setWorkspaceMode(next);
             setCommandOutput(`Permission mode: ${policyLabel(policy.getSelectedMode())}`);
             setCommandType('help');
           } catch (err: any) {
@@ -969,7 +971,8 @@ export function InkApp(props: InkAppProps) {
     // Approval and modal routing above retain precedence.
     if (browsingHistory) setHistorySession(undefined);
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
-      const next = permissionPolicy.getSelectedMode() === 'manual' ? 'auto' : 'manual';
+      const current = permissionPolicy.getSelectedMode();
+      const next = current === 'manual' ? 'auto' : current === 'auto' ? 'bypass' : 'manual';
       try {
         props.setSessionMode(next);
         setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);

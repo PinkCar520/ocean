@@ -29,7 +29,7 @@ describe('chat compatibility contract', () => {
 });
 
 it('accepts independent planning and interaction values, rejects internal policy names', () => {
-  for (const interactionMode of ['manual', 'auto']) {
+  for (const interactionMode of ['manual', 'auto', 'bypass']) {
     expect(chatRequestSchema.safeParse({ text: 'inspect', interactionMode, planOnly: true }).success).toBe(true);
   }
   for (const interactionMode of ['plan', 'acceptEdits', 'dontAsk', 'bypassPermissions']) {

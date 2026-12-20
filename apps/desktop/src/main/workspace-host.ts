@@ -41,7 +41,7 @@ export type LocalChatEvent =
       classifier: { wired: true; triggered: boolean }
       tools: string[]
       sandbox: LocalSandboxStatus
-      permissionMode?: 'manual' | 'auto'
+      permissionMode?: 'manual' | 'auto' | 'bypass'
       worktree?: LocalWorktreeInfo
     }
   | { type: 'text'; delta: string }
@@ -83,7 +83,7 @@ export interface LocalChatRequest {
   sessionId?: string
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
-  permissionMode?: 'manual' | 'auto'
+  permissionMode?: 'manual' | 'auto' | 'bypass'
   worktree?: boolean
 }
 

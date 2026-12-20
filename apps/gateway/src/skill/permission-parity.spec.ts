@@ -24,7 +24,7 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     [{ mode: 'manual' }, 'ask', 'ask', 'ask'],
     [{ mode: 'auto', autoPolicies: { acceptEdits: true } }, 'allow', 'ask', 'ask'],
     [{ mode: 'auto', autoPolicies: { dontAsk: true } }, 'deny', 'deny', 'deny'],
-    [{ mode: 'auto', autoPolicies: { bypass: true } }, 'allow', 'allow', 'ask'],
+    [{ mode: 'bypass' }, 'allow', 'allow', 'ask'],
     [{ mode: 'manual', planning: true }, 'deny', 'deny', 'ask'],
   ] as const)('preserves %j authority across nested and flat settings', (policy, edit, shell, forced) => {
     const rules = { ask: ['Skill(review)'], deny: ['Skill(blocked)'] };
@@ -120,13 +120,13 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     });
     expect(mergeManagedPermissionSettings([override, {}]).allowManagedPermissionRulesOnly).toBe(false);
     expect(mergeManagedPermissionSettings([
-      { autoPolicies: { bypass: true, dontAsk: true } },
+      { autoPolicies: { dontAsk: true } },
       { autoPolicies: { acceptEdits: true } },
-    ]).autoPolicies).toEqual({ bypass: true, dontAsk: true, acceptEdits: true });
+    ]).autoPolicies).toEqual({ dontAsk: true, acceptEdits: true });
     expect(mergeManagedPermissionSettings([
-      { autoPolicies: { bypass: true } },
-      { autoPolicies: { bypass: false } },
-    ]).autoPolicies).toEqual({ bypass: false });
+      { autoPolicies: { acceptEdits: true } },
+      { autoPolicies: { acceptEdits: false } },
+    ]).autoPolicies).toEqual({ acceptEdits: false });
     expect(mergeManagedPermissionSettings([]).allowManagedPermissionRulesOnly).toBe(false);
   });
 
@@ -176,8 +176,7 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
 
   it('uses reference-style Skill name rules in the shared policy across Hosts', () => {
     const settings: PermissionSettings = {
-      mode: 'auto',
-      autoPolicies: { bypass: true },
+      mode: 'bypass',
       allow: ['Skill'],
       deny: ['Skill(/blocked)', 'Skill(private-:*)'],
       ask: ['Skill(review)'],

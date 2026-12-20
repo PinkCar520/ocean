@@ -12,7 +12,7 @@ describe('canonical notebook tool identity', () => {
   it('rejects retired identities without falling through to a permissive policy', () => {
     for (const name of ['notebook_read','local_notebook_read','notebook_edit','local_notebook_edit']) {
       expect(parsePermissionSettings({ deny: [name] })).toBeNull();
-      expect(evaluateToolDecision(name, [], {}, 'auto', 'unversioned', undefined, { autoPolicies: { bypass: true } }).action).toBe('deny');
+      expect(evaluateToolDecision(name, [], {}, 'bypass').action).toBe('deny');
     }
     expect(parsePermissionSettings({ deny: ['local_*'] })).toBeNull();
     expect(evaluateToolDecision('NotebookRead', normalizeRules({ deny: ['local_notebook_read'] })).action).toBe('deny');
@@ -31,6 +31,7 @@ describe('canonical notebook tool identity', () => {
     expect(parsePermissionSettings({ mode: 'auto', autoPolicies: { acceptEdits: true }, planning: true }))
       .toMatchObject({ mode: 'auto', autoPolicies: { acceptEdits: true }, planning: true });
     expect(parsePermissionSettings({ autoPolicies: { bypass: 'yes' } })).toBeNull();
+    expect(parsePermissionSettings({ autoPolicies: { bypass: true } })).toBeNull();
     expect(parsePermissionSettings({ planning: 'yes' })).toBeNull();
   });
 });

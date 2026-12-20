@@ -69,7 +69,7 @@ type LocalChatEvent =
       classifier: { wired: true; triggered: boolean };
       tools: string[];
       sandbox: LocalSandboxStatus;
-      permissionMode?: 'manual' | 'auto';
+      permissionMode?: 'manual' | 'auto' | 'bypass';
       worktree?: LocalWorktreeInfo;
     }
   | { type: 'text'; delta: string }
@@ -130,7 +130,7 @@ function getWorkspaceHostBridge() {
         history?: Array<{ role: 'user' | 'assistant'; content: string }>;
         sessionId?: string;
         workspace?: string;
-        permissionMode?: 'manual' | 'auto';
+        permissionMode?: 'manual' | 'auto' | 'bypass';
         worktree?: boolean;
       }) => Promise<void>;
       cancelLocalChat?: (requestId: string) => Promise<void>;
@@ -272,13 +272,13 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
   // Settings-page mode = new-session default (#2), pulled from the
   // Gateway; saving in settings updates it via callback.
   const [defaultPermissionMode, setDefaultPermissionMode] =
-    useState<'manual' | 'auto'>('auto');
+    useState<'manual' | 'auto' | 'bypass'>('auto');
   useEffect(() => {
     if (!token) return;
     let active = true;
     void api.get<any>('/api/permissions/mode')
       .then((data) => {
-        if (active && (data?.mode === 'manual' || data?.mode === 'auto')) {
+        if (active && (data?.mode === 'manual' || data?.mode === 'auto' || data?.mode === 'bypass')) {
           setDefaultPermissionMode(data.mode);
         }
       })

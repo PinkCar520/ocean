@@ -84,7 +84,7 @@ export class AuditController {
         reason: str(raw.reason, 500),
         model: str(raw.model, 128),
         priceTier: ['peak', 'offPeak'].includes(raw.priceTier) ? raw.priceTier : undefined,
-        permissionMode: ['manual', 'auto'].includes(raw.permissionMode) ? raw.permissionMode : undefined,
+        permissionMode: ['manual', 'auto', 'bypass'].includes(raw.permissionMode) ? raw.permissionMode : undefined,
         sandboxAvailable: typeof raw.sandboxAvailable === 'boolean' ? raw.sandboxAvailable : undefined,
         worktree: typeof raw.worktree === 'boolean' ? raw.worktree : undefined,
         latencyMs: num(raw.latencyMs),
