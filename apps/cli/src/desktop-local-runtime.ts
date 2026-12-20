@@ -94,6 +94,8 @@ export interface DesktopLocalApprovalResponse {
   feedback?: string;
   /** Plan approval execution mode choice. */
   mode?: PermissionMode;
+  /** Always-allow rule scope (#15); host writes the allow rule. */
+  ruleScope?: 'session' | 'persistent';
 }
 
 export type DesktopLocalChatEvent =
@@ -509,6 +511,27 @@ export async function createDesktopLocalRuntime(
                   ? { kind: 'explicit_denial' as const, feedback: response.feedback }
                   : false;
               }
+              if (response.ruleScope && !isPlanModeTool(context.toolName)) {
+                // Always-allow writes a real allow rule into the
+                // permission engine (#15); a failed write denies rather
+                // than silently downgrading to allow-once.
+                if (!/^[A-Za-z0-9_:-]+$/.test(context.toolName)) return false;
+                try {
+                  if (response.ruleScope === 'session') {
+                    policy.applySessionUpdates([{
+                      type: 'addRules', destination: 'session',
+                      behavior: 'allow',
+                      rules: [{ toolName: context.toolName }],
+                    }]);
+                  } else {
+                    await policy.editPanelRule(
+                      'addRules', 'allow', context.toolName,
+                      'localSettings', policy.getPolicyVersion());
+                  }
+                } catch {
+                  return false;
+                }
+              }
               if (isPlanModeTool(context.toolName)) {
                 const recorded = context.toolName === 'ExitPlanMode'
                   ? planHost.recordApproval(
@@ -660,6 +683,7 @@ export type DesktopLocalHostMessage =
       approved: boolean;
       feedback?: string;
       mode?: PermissionMode;
+      ruleScope?: 'session' | 'persistent';
     }
   | { type: 'local-branch'; requestId: string; workspacePath: string }
   | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string };
@@ -731,18 +755,21 @@ export function createDesktopLocalHostHandler(deps: {
       return true;
     }
     if (message.type === 'local-approval-response') {
-      const { approvalId, approved, feedback, mode } = data as {
+      const { approvalId, approved, feedback, mode, ruleScope } = data as {
         approvalId?: unknown; approved?: unknown;
-        feedback?: unknown; mode?: unknown;
+        feedback?: unknown; mode?: unknown; ruleScope?: unknown;
       };
       if (validRequestId(approvalId) && typeof approved === 'boolean'
           && (feedback === undefined
             || (typeof feedback === 'string' && feedback.length <= 2000))
-          && (mode === undefined || mode === 'manual' || mode === 'auto')) {
+          && (mode === undefined || mode === 'manual' || mode === 'auto')
+          && (ruleScope === undefined || ruleScope === 'session'
+            || ruleScope === 'persistent')) {
         pendingApprovals.get(`${requestId}:${approvalId}`)?.({
           approved,
           feedback: feedback as string | undefined,
           mode: mode as PermissionMode | undefined,
+          ruleScope: ruleScope as 'session' | 'persistent' | undefined,
         });
       }
       return true;

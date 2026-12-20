@@ -117,14 +117,15 @@ const api = {
     requestId: string,
     approvalId: string,
     approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto' }
+    options?: { feedback?: string; mode?: 'manual' | 'auto'; ruleScope?: 'session' | 'persistent' }
   ): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-approval-response', {
       requestId,
       approvalId,
       approved,
       feedback: options?.feedback,
-      mode: options?.mode
+      mode: options?.mode,
+      ruleScope: options?.ruleScope
     }),
   getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>
     ipcRenderer.invoke('workspace-host-local-branch', workspacePath),

@@ -172,13 +172,14 @@ export class WorkspaceHost {
   /** Answer one approval ask from the host. No host means no approval. */
   respondLocalApproval(
     requestId: string, approvalId: string, approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto' }
+    options?: { feedback?: string; mode?: 'manual' | 'auto'; ruleScope?: 'session' | 'persistent' }
   ): boolean {
     if (!this.child || !this.childReady) return false
     this.child.postMessage({
       type: 'local-approval-response', requestId, approvalId, approved,
       ...(options?.feedback ? { feedback: options.feedback } : {}),
-      ...(options?.mode ? { mode: options.mode } : {})
+      ...(options?.mode ? { mode: options.mode } : {}),
+      ...(options?.ruleScope ? { ruleScope: options.ruleScope } : {})
     })
     return true
   }

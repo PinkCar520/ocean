@@ -1,7 +1,7 @@
 'use client';
 
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
-import { policyLabel, type ReasoningEffort } from '@ocean/contracts';
+import type { ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus, FileText, X as CloseIcon, Search,
@@ -313,7 +313,7 @@ export const ChatInput = React.memo(({
       : t('chat.placeholder_reply', 'Write a message...');
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
-    setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit,
+    setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit, localEnvironment,
   };
   const live = React.useRef(liveOptions);
   React.useLayoutEffect(() => {
@@ -332,12 +332,18 @@ export const ChatInput = React.memo(({
           class: 'mention',
         },
         suggestion: getMentionSuggestion((query) => {
+          // Local sessions have no search/knowledge backends (#4):
+          // mentions must not fake-enable those modes.
+          if (live.current.localEnvironment) return [];
           return MENTION_OPTIONS.filter(o => o.label.toLowerCase().includes(query.toLowerCase()));
         }),
       }),
       SlashCommand.configure({
         suggestion: getSlashSuggestion((query) => {
-          return live.current.slashOptions.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
+          const options = live.current.localEnvironment
+            ? live.current.slashOptions.filter(o => o.type !== 'skill')
+            : live.current.slashOptions;
+          return options.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
         }, (props, ed, range) => {
           ed.chain().focus().deleteRange(range).run();
           const item = props;
@@ -364,8 +370,8 @@ export const ChatInput = React.memo(({
           if (node.attrs.id === 'lexis' || node.attrs.id === 'internal') hasKnowledge = true;
         }
       });
-      current.setIsSearchMode(hasSearch);
-      current.setIsKnowledgeMode(hasKnowledge);
+      current.setIsSearchMode(!current.localEnvironment && hasSearch);
+      current.setIsKnowledgeMode(!current.localEnvironment && hasKnowledge);
       // Clearing the text does not implicitly clear a selected Skill.
     },
     onSelectionUpdate: ({ editor }) => {
@@ -762,14 +768,14 @@ export const ChatInput = React.memo(({
                   }} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Paperclip className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-sm font-medium text-foreground">Add files or photos</span>
+                      <span className="text-sm font-medium text-foreground">{t('chat.menu_add_files')}</span>
                       {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <FolderPlus className="w-4 h-4 text-muted-foreground shrink-0" />
-                      <span className="text-sm font-medium text-foreground flex-1">Add to project</span>
+                      <span className="text-sm font-medium text-foreground flex-1">{t('chat.menu_add_project')}</span>
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
                       <DropdownMenuSubContent className="w-56 p-1">
@@ -778,7 +784,7 @@ export const ChatInput = React.memo(({
                             key={project.id}
                             onClick={() => {
                               setActiveProjectId(project.id);
-                              globalToast(`Chat moved to ${project.name}`);
+                              globalToast(t('chat.menu_moved_project', { name: project.name }));
                             }}
                             className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer"
                           >
@@ -788,7 +794,7 @@ export const ChatInput = React.memo(({
                               </div>
                               <div className="flex flex-col overflow-hidden">
                                 <span className="text-sm font-medium text-foreground truncate">{project.name}</span>
-                                <span className="text-[10px] text-muted-foreground/80 truncate">Local Project</span>
+                                <span className="text-[10px] text-muted-foreground/80 truncate">{t('chat.menu_local_project')}</span>
                               </div>
                             </div>
                             {activeProject?.id === project.id && (
@@ -799,7 +805,7 @@ export const ChatInput = React.memo(({
                         {projects.length > 0 && <DropdownMenuSeparator className="bg-border my-1" />}
                         <DropdownMenuItem onClick={() => setIsProjectCreateModalOpen(true)} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
                           <Plus className="w-4 h-4 text-muted-foreground" />
-                          <span className="text-sm font-medium text-foreground">Start a new project</span>
+                          <span className="text-sm font-medium text-foreground">{t('chat.menu_new_project')}</span>
                         </DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuPortal>
@@ -810,7 +816,7 @@ export const ChatInput = React.memo(({
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger disabled={composerDisabled || localEnvironment} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <Wrench className="w-4 h-4 text-muted-foreground shrink-0" />
-                      <span className="text-sm font-medium text-foreground flex-1">Skills</span>
+                      <span className="text-sm font-medium text-foreground flex-1">{t('chat.menu_skills')}</span>
                       {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
@@ -828,18 +834,18 @@ export const ChatInput = React.memo(({
                         {installedSkills.length > 0 && <DropdownMenuSeparator className="bg-border my-1" />}
                         <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
                           <Archive className="w-4 h-4 text-muted-foreground shrink-0" />
-                          <span className="text-sm font-medium text-foreground">Manage skills</span>
+                          <span className="text-sm font-medium text-foreground">{t('chat.menu_manage_skills')}</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
                           <Plus className="w-4 h-4 text-muted-foreground shrink-0" />
-                          <span className="text-sm font-medium text-foreground">Add skill</span>
+                          <span className="text-sm font-medium text-foreground">{t('chat.menu_add_skill')}</span>
                         </DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuPortal>
                   </DropdownMenuSub>
                   <DropdownMenuItem disabled className="flex items-center gap-3 px-2.5 py-1.5 cursor-not-allowed opacity-40 mb-0.5">
                     <Puzzle className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-sm font-medium text-foreground">Add plugins...</span>
+                    <span className="text-sm font-medium text-foreground">{t('chat.menu_add_plugins')}</span>
                   </DropdownMenuItem>
 
                   <DropdownMenuSeparator className="bg-border my-1" />
@@ -847,7 +853,7 @@ export const ChatInput = React.memo(({
                   <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Globe className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-sm font-medium text-foreground">Web search</span>
+                      <span className="text-sm font-medium text-foreground">{t('chat.menu_web_search')}</span>
                       {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                     {isSearchMode && <Check className="w-4 h-4 text-primary" />}
@@ -855,7 +861,7 @@ export const ChatInput = React.memo(({
                   <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Database className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-sm font-medium text-foreground">Knowledge base</span>
+                      <span className="text-sm font-medium text-foreground">{t('chat.menu_knowledge')}</span>
                       {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                     {isKnowledgeMode && <Check className="w-4 h-4 text-primary" />}
@@ -876,7 +882,7 @@ export const ChatInput = React.memo(({
                       )}
                     />
                     <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
-                      {policyLabel(permissionMode)}
+                      {t(`chat.permission_mode.${permissionMode}`, t('chat.permission_mode.unknown'))}
                     </span>
                   </button>
                 </DropdownMenuTrigger>

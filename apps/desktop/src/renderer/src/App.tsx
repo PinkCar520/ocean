@@ -142,7 +142,7 @@ function getWorkspaceHostBridge() {
         requestId: string,
         approvalId: string,
         approved: boolean,
-        options?: { feedback?: string; mode?: 'manual' | 'auto' }
+        options?: { feedback?: string; mode?: 'manual' | 'auto'; ruleScope?: 'session' | 'persistent' }
       ) => Promise<boolean>;
       getLocalBranch?: (workspacePath: string) => Promise<LocalBranchResult>;
       listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;

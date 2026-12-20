@@ -22,9 +22,11 @@ export interface ApprovalCardProps {
   args?: UIApprovalCardProps['args'];
   status: UIApprovalCardProps['status'];
   onApprove?: () => void;
-  /** Allow this tool for the rest of the session (system-component scope). */
-  onApproveSession?: () => void;
-  approveSessionLabel?: string;
+  /** Always allow: writes an allow rule at the chosen scope (#15). */
+  onApproveAlways?: (scope: 'session' | 'persistent') => void;
+  approveAlwaysLabel?: string;
+  approveRuleSessionLabel?: string;
+  approveRulePersistentLabel?: string;
   onReject?: (feedback?: string) => void;
   /** When set, a deny-feedback field is shown and passed to onReject. */
   rejectFeedbackLabel?: string;
@@ -45,8 +47,10 @@ export function ApprovalCard({
   args,
   status,
   onApprove,
-  onApproveSession,
-  approveSessionLabel,
+  onApproveAlways,
+  approveAlwaysLabel,
+  approveRuleSessionLabel,
+  approveRulePersistentLabel,
   onReject,
   rejectFeedbackLabel,
   expiresAt,
@@ -242,16 +246,22 @@ export function ApprovalCard({
               <ShieldCheck className="w-3.5 h-3.5" />
               {approveLabel ?? t('approval.approve', 'Approve')}
             </button>
-            {onApproveSession && (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={onApproveSession}
-                className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border flex items-center justify-center gap-2"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                {approveSessionLabel ?? t('approval.approve_session', 'Allow for this session')}
-              </button>
+            {onApproveAlways && (
+              <span className="flex flex-1 flex-col gap-1">
+                <span className="text-center text-[11px] font-bold text-muted-foreground">
+                  {approveAlwaysLabel ?? t('chat.local.approval_always')}
+                </span>
+                <button type="button" disabled={submitting}
+                  onClick={() => onApproveAlways('session')}
+                  className="disabled:cursor-not-allowed disabled:opacity-50 py-1.5 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border">
+                  {approveRuleSessionLabel ?? t('chat.local.approval_rule_session')}
+                </button>
+                <button type="button" disabled={submitting}
+                  onClick={() => onApproveAlways('persistent')}
+                  className="disabled:cursor-not-allowed disabled:opacity-50 py-1.5 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border">
+                  {approveRulePersistentLabel ?? t('chat.local.approval_rule_persistent')}
+                </button>
+              </span>
             )}
           </div>
         </div>

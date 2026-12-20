@@ -90,6 +90,12 @@
   },
   "chat": {
     "add_context": "Add context",
+    "permission_mode": {"manual": "Manual", "auto": "Auto", "unknown": "Unknown"},
+    "permission_next_turn": "Permission mode applies from your next message",
+    "menu_add_files": "Add files or photos", "menu_add_project": "Add to project", "menu_local_project": "Local Project",
+    "menu_new_project": "Start a new project", "menu_moved_project": "Chat moved to {{name}}", "menu_skills": "Skills",
+    "menu_manage_skills": "Manage skills", "menu_add_skill": "Add skill", "menu_add_plugins": "Add plugins...",
+    "menu_web_search": "Web search", "menu_knowledge": "Knowledge base",
     "project_created": "Project created: {{name}}",
     "plan_review": {
       "title": "Review the plan",
@@ -357,6 +363,10 @@
       "unavailable": "Not available in local sessions",
       "approval_once": "Allow once",
       "approval_session": "Allow for this session",
+      "slash_unavailable": "Skills, search and knowledge mentions are unavailable in local sessions",
+      "approval_always": "Always allow",
+      "approval_rule_session": "Session rule",
+      "approval_rule_persistent": "Persistent rule (local settings)",
       "approval_feedback": "Reason for denying (optional, sent to the model)",
       "approval_expired": "Auto-denied (timed out)",
       "approval_countdown": "Auto-denies in {{seconds}}s"
@@ -1017,8 +1027,6 @@
     "mode_ask_desc": "Confirm actions that need new permission.",
     "mode_ondemand_title": "Auto",
     "mode_ondemand_desc": "Use existing host permissions. Device writes still require confirmation.",
-    "mode_allow_title": "Allow everything",
-    "mode_allow_desc": "Unrestricted internet and local file access",
     "advanced_rules": "Advanced rules",
     "know_more": "Learn more"
   }
