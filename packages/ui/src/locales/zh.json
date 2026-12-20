@@ -377,8 +377,13 @@
       "approval_expired": "已自动拒绝（超时）",
       "approval_countdown": "{{seconds}} 秒后自动拒绝"
     },
-    "cli_sync_readonly": "这是从 CLI 同步的会话，在此为只读镜像；请回到 CLI 继续，或新建对话。",
+    "cli_sync_readonly": "这是从 CLI 同步的会话，在此为只读镜像；Fork 一份即可在此继续，副本与 CLI 原会话互不影响。",
     "cli_sync_readonly_placeholder": "CLI 同步会话只读，无法在此发送",
+    "cli_sync_fork": "Fork 并继续",
+    "cli_sync_fork_failed": "Fork 失败，请重试。",
+    "local_readonly": "这是 Desktop 本地会话，只能在本机 Desktop 继续；此处为只读，无法发送。",
+    "local_readonly_placeholder": "Desktop 本地会话只读，无法在此发送",
+    "permission_mode_save_failed": "权限模式保存失败，已恢复原设置。",
     "todo": {
       "done": "全部完成",
       "stale": "快照已过期（{{count}} 次工具调用未更新）",

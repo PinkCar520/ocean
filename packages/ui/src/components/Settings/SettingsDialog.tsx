@@ -19,7 +19,7 @@ import { PermissionsTab } from './tabs/PermissionsTab';
 import { AccountTab } from './tabs/AccountTab';
 import { BillingTab } from './tabs/BillingTab';
 
-function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut'>) {
+function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved'>) {
   const { t } = useTranslation();
   const { isLoading, saveStatus } = useSettings();
   const [activeTab, setActiveTab] = useState('general');
@@ -102,7 +102,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
                 {activeTab === 'general' && <GeneralTab />}
                 {activeTab === 'account' && <AccountTab onSignOut={onSignOut} />}
                 {activeTab === 'instructions' && <InstructionsTab />}
-                {activeTab === 'permissions' && <PermissionsTab />}
+                {activeTab === 'permissions' && <PermissionsTab onPermissionModeSaved={onPermissionModeSaved} />}
                 {activeTab === 'billing' && <BillingTab onConversationsCleared={onConversationsCleared} />}
               </motion.div>
             </AnimatePresence>
@@ -132,7 +132,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
   );
 }
 
-export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut }: SettingsDialogProps) {
+export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut, onPermissionModeSaved }: SettingsDialogProps) {
   const { t } = useTranslation();
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
@@ -143,7 +143,7 @@ export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConv
       >
         <DialogTitle className="sr-only">{t('settings.settings')}</DialogTitle>
         <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
-          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} />
+          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} onPermissionModeSaved={onPermissionModeSaved} />
         </SettingsProvider>
       </DialogContent>
     </Dialog>

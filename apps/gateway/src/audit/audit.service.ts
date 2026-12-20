@@ -122,6 +122,24 @@ export class AuditService {
     if (this.spaceService) {
       await this.spaceService.requireAccessibleSpace(userId, spaceId);
     }
+    // #3: the reported session must belong to the caller in this space;
+    // a local run also touches updatedAt so the sidebar order follows
+    // local activity (local turns themselves never sync).
+    if (input.sessionId) {
+      const session = await this.prisma.session.findFirst({
+        where: { id: input.sessionId, userId, spaceId },
+        select: { id: true },
+      });
+      if (!session) {
+        throw new ForbiddenException(
+          'Local run session does not belong to current user',
+        );
+      }
+      await this.prisma.session.update({
+        where: { id: input.sessionId },
+        data: { updatedAt: new Date() },
+      });
+    }
     let recorded = 0;
     for (const event of input.events) {
       const base = {

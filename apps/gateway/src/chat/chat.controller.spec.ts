@@ -552,3 +552,27 @@ describe('ChatController tool context loading (2.2 判定点)', () => {
     ).resolves.toEqual(['echo']);
   });
 });
+
+
+describe('ChatController local-session hard gate (#3)', () => {
+  it('rejects continuing a Desktop-local session with 400 before streaming', async () => {
+    const sessionService = {
+      getSessionById: jest.fn().mockResolvedValue({
+        spaceId: 'work', executionEnvironment: 'local',
+      }),
+    };
+    const chatService = { runChatStream: jest.fn() };
+    const controller = new ChatController(
+      {} as never, {} as never, {} as never,
+      sessionService as never, chatService as never,
+    );
+    const response = { writeHead: jest.fn(), setHeaders: jest.fn() };
+    await expect(controller.handleChatStream(
+      { sessionId: 'session-1', messages: [{ role: 'user', content: 'hi' }] },
+      { user: { dbId: 'user-db' } },
+      response as never,
+    )).rejects.toBeInstanceOf(BadRequestException);
+    expect(response.writeHead).not.toHaveBeenCalled();
+    expect(chatService.runChatStream).not.toHaveBeenCalled();
+  });
+});

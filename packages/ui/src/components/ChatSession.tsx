@@ -13,7 +13,8 @@ import { ChatMessageList } from './chat/ChatMessageList';
 import { ConversationThumbnails } from './chat/ConversationThumbnails';
 import { ConversationFind } from './chat/ConversationFind';
 import { ConversationHeader } from './chat/ConversationHeader';
-import type { ConversationSummary } from '../lib/useConversations';
+import type { ConversationSummary, CreateSessionStamps } from '../lib/useConversations';
+import { derivePermissionMode } from '../lib/permission-mode';
 import { useSessionUsage } from '../lib/useSessionUsage';
 import { useSessionModes } from '../lib/useSessionModes';
 import { getBranchMetadata, getSiblings } from '../lib/message-tree';
@@ -70,7 +71,8 @@ export interface ChatSessionProps {
   createSession: (
     workspacePath?: string,
     workspaceSnapshot?: WorkspaceSnapshot,
-  ) => Promise<string | null>; // 服务端创建新会话
+    stamps?: CreateSessionStamps,
+  ) => Promise<string | null>; // 服务端创建新会话（盖权限档/环境章）
   onStreamFinished: (sessionId: string) => Promise<void>; // 流完成后刷新侧边栏
   onRenameConversation?: (id: string, title: string) => Promise<void>;
   conversation?: ConversationSummary;
@@ -198,19 +200,15 @@ export function ChatSession({
     setDraftWorkspacePath(path);
     setDraftWorkspaceSnapshot(snapshot);
   }, [onWorkspacePathChange]);
-  const createSessionForWorkspace = useCallback(
-    (path?: string) =>
-      createSession(
-        path,
-        path === selectedWorkspacePath ? selectedWorkspaceSnapshot : undefined,
-      ),
-    [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot],
-  );
-  // A mode selection belongs to the active chat. Never write a server-wide setting.
+  // Permission single source of truth (#2): in-session selection, then
+  // the mode stamped on the session row, then the settings default.
   const [selection, selectMode] = useState<{ scope: string; mode: string }>();
   const modeScope = JSON.stringify([user?.id, spaceId, sessionId]);
-  const permissionMode = selection?.scope === modeScope ? selection.mode
-    : initialPermissionMode === 'auto' ? 'auto' : 'manual';
+  const permissionMode = derivePermissionMode({
+    selection: selection?.scope === modeScope ? selection.mode : undefined,
+    conversationMode: conversation?.permissionMode,
+    initialMode: initialPermissionMode,
+  });
   const bindDraftMode = useCallback((id: string) => {
     if (!sessionId && selection?.scope === modeScope) {
       selectMode({ scope: JSON.stringify([user?.id, spaceId, id]), mode: selection.mode });
@@ -251,14 +249,58 @@ export function ChatSession({
     bridge: localBridge,
     sessionId,
     spaceId,
-    permissionMode: permissionMode === 'auto' ? 'auto' : 'manual',
+    permissionMode,
     workspacePath: localWorkspacePath,
     client: host.transport.api,
+    serverEnvironment: conversation?.executionEnvironment,
+    onRunSettled: (id) => { void onStreamFinished(id); },
   });
+  // Draft creation stamps the current permission mode and (Desktop
+  // only) the chosen environment onto the new session row (#2/#3).
+  const createSessionForWorkspace = useCallback(
+    (path?: string) =>
+      createSession(
+        path,
+        path === selectedWorkspacePath ? selectedWorkspaceSnapshot : undefined,
+        {
+          permissionMode,
+          ...(localBridge
+            ? { executionEnvironment: local.draftEnvironment }
+            : {}),
+        },
+      ),
+    [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot,
+      permissionMode, localBridge, local.draftEnvironment],
+  );
   const messages = local.isLocal ? local.messages : cloudMessages;
   // CLI-synced sessions are a read-only mirror (#1): gate in UI instead
   // of letting the Gateway 400 surface as an English error.
   const cliSyncReadOnly = Boolean(sessionId && conversation?.cliSync?.enabled);
+  // Desktop-local session opened on Web (#3): read-only note, composer
+  // disabled; the Gateway also hard-gates chat for the local mark.
+  const localReadOnly = Boolean(
+    sessionId && !localBridge
+      && conversation?.executionEnvironment === 'local',
+  );
+  const composerReadOnly = cliSyncReadOnly || localReadOnly;
+  const [forkPending, setForkPending] = useState(false);
+  const forkAndContinue = useCallback(async () => {
+    if (!sessionId || forkPending) return;
+    setForkPending(true);
+    try {
+      const result = await host.transport.api.post<any>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/fork`, {},
+      );
+      const forkId = result?.data?.id;
+      if (!result?.success || !forkId) throw new Error('fork failed');
+      await onStreamFinished(forkId);
+      navigate(`/chat/${forkId}`);
+    } catch {
+      globalToast(t('chat.cli_sync_fork_failed'));
+    } finally {
+      setForkPending(false);
+    }
+  }, [sessionId, forkPending, host, onStreamFinished, navigate, t]);
   const isLoading = cloudIsLoading || local.running;
   const handleStop = useCallback(() => {
     if (local.isLocal) local.cancel();
@@ -364,9 +406,8 @@ export function ChatSession({
       if (todoLoggedRef.current !== key) { todoLoggedRef.current = key; logTodoMeasurement(todoSnapshot); }
     }
   }, [todoSnapshot]);
-  useEffect(() => {
-    if (reviewMode) selectMode({scope:modeScope,mode:reviewMode === 'auto' ? 'auto' : 'manual'});
-  },[reviewMode,modeScope]);
+  // Plan-review mode is transient: it never writes back into the
+  // session selection or the stamped permissionMode (#2).
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
     uiKit?: any;
@@ -466,17 +507,17 @@ export function ChatSession({
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    if (!local.isLocal && !cliSyncReadOnly) setIsDragging(true);
-  }, [cliSyncReadOnly, local.isLocal]);
+    if (!local.isLocal && !composerReadOnly) setIsDragging(true);
+  }, [composerReadOnly, local.isLocal]);
   const handleDragLeave = useCallback(() => { setIsDragging(false); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (local.isLocal || cliSyncReadOnly) return;
+    if (local.isLocal || composerReadOnly) return;
     if (e.dataTransfer.files) {
       addFiles(Array.from(e.dataTransfer.files));
     }
-  }, [addFiles, cliSyncReadOnly, local.isLocal]);
+  }, [addFiles, composerReadOnly, local.isLocal]);
 
   const lastMessage = messages[messages.length - 1];
   const lastToolInvocations = lastMessage?.parts?.filter((part: any) =>
@@ -775,8 +816,26 @@ export function ChatSession({
 
         {cliSyncReadOnly && (
           <div role="note" className="mx-auto w-full max-w-3xl px-4 pb-2">
+            <div className="flex items-center gap-3 rounded-md border border-border bg-muted/60 px-3 py-2">
+              <p className="flex-1 text-xs text-muted-foreground">
+                {t('chat.cli_sync_readonly')}
+              </p>
+              <button
+                type="button"
+                disabled={forkPending}
+                onClick={() => void forkAndContinue()}
+                className="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                {t('chat.cli_sync_fork')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {localReadOnly && (
+          <div role="note" className="mx-auto w-full max-w-3xl px-4 pb-2">
             <p className="rounded-md border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-              {t('chat.cli_sync_readonly')}
+              {t('chat.local_readonly')}
             </p>
           </div>
         )}
@@ -839,7 +898,9 @@ export function ChatSession({
         )}
         <ChatInput
           client={host.transport.api}
-          composerDisabled={cliSyncReadOnly}
+          composerDisabled={composerReadOnly}
+          composerDisabledPlaceholder={localReadOnly
+            ? t('chat.local_readonly_placeholder') : undefined}
           localEnvironment={local.isLocal}
           tokenUsage={local.isLocal ? undefined : tokenUsage}
           isEmpty={isEmptyConversation}
@@ -875,9 +936,22 @@ export function ChatSession({
           onOpenProject={onOpenProject}
           initialPermissionMode={reviewMode ? (reviewMode === 'auto' ? 'auto' : 'manual') : permissionMode}
           onPermissionModeChange={mode => {
+            const next = mode === 'auto' ? 'auto' : 'manual';
             if (pendingInquiry?.planReview) {
-              void runInteraction.changeReviewMode(mode === 'auto' ? 'auto' : 'manual').catch(error => globalToast(String(error)));
-            } else selectMode({scope:modeScope,mode});
+              // Plan review: transient only, never PATCH the session (#2).
+              void runInteraction.changeReviewMode(next).catch(error => globalToast(String(error)));
+              return;
+            }
+            selectMode({ scope: modeScope, mode: next });
+            if (sessionId) {
+              void host.transport.api.patch(
+                `/api/sessions/${encodeURIComponent(sessionId)}`,
+                { permissionMode: next },
+              ).catch(() => {
+                selectMode(undefined);
+                globalToast(t('chat.permission_mode_save_failed'));
+              });
+            }
           }}
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}

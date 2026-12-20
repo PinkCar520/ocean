@@ -362,8 +362,13 @@
       "approval_expired": "Auto-denied (timed out)",
       "approval_countdown": "Auto-denies in {{seconds}}s"
     },
-    "cli_sync_readonly": "This session is synced from the CLI and is read-only here; continue in the CLI or start a new chat.",
+    "cli_sync_readonly": "This session is synced from the CLI and is read-only here; fork it to continue here — the copy is independent of the CLI original.",
     "cli_sync_readonly_placeholder": "Synced CLI sessions are read-only here",
+    "cli_sync_fork": "Fork and continue",
+    "cli_sync_fork_failed": "Fork failed. Please retry.",
+    "local_readonly": "This is a Desktop local session and can only continue on Desktop; it is read-only here.",
+    "local_readonly_placeholder": "Desktop local sessions are read-only here",
+    "permission_mode_save_failed": "Failed to save the permission mode; reverted.",
     "todo": {
       "done": "All done",
       "stale": "Stale snapshot ({{count}} tool calls since update)",

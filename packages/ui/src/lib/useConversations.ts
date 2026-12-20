@@ -26,6 +26,15 @@ export interface ConversationSummary {
   projectId?: string | null;
   /** Synced local CLI session state; null/absent for other sources. */
   cliSync?: { enabled: boolean; syncedAt?: string | null } | null;
+  /** Mode stamped on the session row (#2); null = unstamped legacy row. */
+  permissionMode?: 'manual' | 'auto' | null;
+  /** Server execution mark (#3); 'local' = Desktop-only, no sidebar badge. */
+  executionEnvironment?: 'local' | 'cloud' | null;
+}
+
+export interface CreateSessionStamps {
+  permissionMode?: 'manual' | 'auto';
+  executionEnvironment?: 'local' | 'cloud';
 }
 
 interface UseConversationsArgs {
@@ -45,6 +54,7 @@ interface UseConversationsArgs {
       spaceId?: string,
       workspacePath?: string,
       workspaceSnapshot?: WorkspaceSnapshot,
+      stamps?: CreateSessionStamps,
     ) => Promise<any>;
     rename: (id: string, title: string) => Promise<any>;
     delete: (id: string) => Promise<any>;
@@ -188,12 +198,13 @@ export function useConversations({
   const createSession = useCallback(async (
     workspacePath?: string,
     workspaceSnapshot?: WorkspaceSnapshot,
+    stamps?: CreateSessionStamps,
   ): Promise<string | null> => {
     try {
       const title = t('sidebar.new_chat');
       const data = sessionActions
-        ? await sessionActions.create(title, NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot)
-        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId: NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot });
+        ? await sessionActions.create(title, NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot, stamps)
+        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId: NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot, ...stamps });
       if (data.success && data.data?.id) {
         const newId = data.data.id;
         justCreatedSessionIdRef.current = newId; // 标记刚创建的会话
@@ -207,6 +218,8 @@ export function useConversations({
           spaceId: NEW_SESSION_SPACE_ID,
           workspacePath: workspacePath ?? null,
           workspaceSnapshot: workspaceSnapshot ?? null,
+          permissionMode: stamps?.permissionMode ?? null,
+          executionEnvironment: stamps?.executionEnvironment ?? null,
           messageCount: 0,
           updatedAt: new Date().toISOString(),
           createdAt: new Date().toISOString(),

@@ -170,6 +170,11 @@ function AppInternal({
   }, [cancelAccountMenuClose]);
   useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
   const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
+  // Settings-page mode = new-session default (#2); saving in settings
+  // updates it here so the next draft stamps the new value.
+  const [defaultPermissionMode, setDefaultPermissionMode] = useState<string>(
+    initialPermissionMode === 'manual' ? 'manual' : 'auto',
+  );
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -331,7 +336,7 @@ function AppInternal({
                 onMainTabChange={handleMainTabChange}
                 onOpenProject={openProject}
                 t={t}
-                initialPermissionMode={initialPermissionMode}
+                initialPermissionMode={defaultPermissionMode}
               />}
             </div>
           ) : activeTab === 'all_chats' ? (
@@ -412,6 +417,7 @@ function AppInternal({
           await refreshConversations();
           navigate('/app');
         }}
+        onPermissionModeSaved={setDefaultPermissionMode}
       />}
     </div>
   );

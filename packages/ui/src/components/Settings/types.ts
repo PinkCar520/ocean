@@ -47,4 +47,6 @@ export interface SettingsDialogProps {
   onProfileUpdate?: (user: any) => void;
   onSignOut: () => void | Promise<void>;
   onConversationsCleared?: () => void;
+  /** Settings-page permission mode saved = new-session default (#2). */
+  onPermissionModeSaved?: (mode: 'manual' | 'auto') => void;
 }

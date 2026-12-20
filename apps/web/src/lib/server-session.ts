@@ -56,7 +56,7 @@ export async function getOceanServerBootstrap(options: {
   const request = oceanServerFetch;
 
   try {
-    const [user, conversationsResponse, messagesResponse, modelsResponse, projectsResponse, skillsResponse, skillStatsResponse, projectResponse, documentsResponse, knowledgeStatsResponse] = await Promise.all([
+    const [user, conversationsResponse, messagesResponse, modelsResponse, projectsResponse, skillsResponse, skillStatsResponse, projectResponse, documentsResponse, knowledgeStatsResponse, permissionModeResponse] = await Promise.all([
       getOceanServerUser(),
       request('/api/sessions?spaceId=all'),
       options.sessionId ? request(`/api/sessions/${encodeURIComponent(options.sessionId)}/messages`) : null,
@@ -67,11 +67,13 @@ export async function getOceanServerBootstrap(options: {
       options.projectId ? request(`/api/knowledge-projects/${encodeURIComponent(options.projectId)}`) : null,
       options.projectId ? request(`/api/rag/documents?projectId=${encodeURIComponent(options.projectId)}`) : null,
       options.projectId ? request('/api/rag/stats') : null,
+      // Settings-page mode = new-session default (#2), never hardcoded.
+      request('/api/permissions/mode'),
     ]);
 
     if (!user) return null;
 
-    const [conversationsPayload, messagesPayload, modelsPayload, projectsPayload, skillsPayload, skillStatsPayload, projectPayload, documentsPayload, knowledgeStatsPayload] = await Promise.all([
+    const [conversationsPayload, messagesPayload, modelsPayload, projectsPayload, skillsPayload, skillStatsPayload, projectPayload, documentsPayload, knowledgeStatsPayload, permissionModePayload] = await Promise.all([
       conversationsResponse.ok ? conversationsResponse.json() as Promise<GatewayPayload> : null,
       messagesResponse?.ok ? messagesResponse.json() as Promise<GatewayPayload> : null,
       modelsResponse?.ok ? modelsResponse.json() as Promise<GatewayPayload> : null,
@@ -81,6 +83,9 @@ export async function getOceanServerBootstrap(options: {
       projectResponse?.ok ? projectResponse.json() as Promise<GatewayPayload> : null,
       documentsResponse?.ok ? documentsResponse.json() as Promise<GatewayPayload> : null,
       knowledgeStatsResponse?.ok ? knowledgeStatsResponse.json() as Promise<GatewayPayload> : null,
+      permissionModeResponse?.ok
+        ? permissionModeResponse.json() as Promise<{ mode?: unknown }>
+        : null,
     ]);
 
     return {
@@ -100,7 +105,9 @@ export async function getOceanServerBootstrap(options: {
       knowledgeStats: knowledgeStatsPayload?.data && !Array.isArray(knowledgeStatsPayload.data)
         ? knowledgeStatsPayload.data
         : {},
-      permissionMode: 'auto',
+      permissionMode: permissionModePayload?.mode === 'manual'
+        ? 'manual'
+        : 'auto',
     };
   } catch (error) {
     throw new Error('Ocean Gateway is unavailable during server rendering.', { cause: error });

@@ -466,6 +466,13 @@ model Session {
   cliSyncEnabled Boolean @default(false)
   cliSyncedAt DateTime?
 
+  // 权限单一事实源：设置页 mode 是新会话默认值，建会话时盖章到会话行；
+  // 会话内切换 PATCH 回写本列。null = 旧行/未盖章，读取时回落设置默认值。
+  permissionMode String? // 'manual' | 'auto'
+  // Desktop 本地执行标记（服务端权威）：'local' 会话只在 Desktop 本机运行，
+  // Web 只读、Gateway chat 硬门控；'cloud' 为云端；null = 未标记（旧行）。
+  executionEnvironment String? // 'local' | 'cloud'
+
   favorited Boolean @default(false)
   pinned    Boolean @default(false)
   projectId String?

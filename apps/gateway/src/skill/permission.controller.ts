@@ -76,16 +76,23 @@ export class PermissionController {
 
   /**
    * POST /api/permissions/settings
-   * Save settings.json to the workspace .ocean directory.
+   * Save settings.json: with workspacePath to that workspace's .ocean
+   * directory; without it to the user layer ~/.ocean/settings.json
+   * (#2 — the settings-page mode is the new-session default; the
+   * Gateway cwd is never a settings location).
    */
   @Post('settings')
   saveSettings(
     @Body() patch: PermissionSettings,
     @Query('workspacePath') workspacePath?: string,
   ) {
+    const userHome = this.permissionService.userHome();
+    if (!workspacePath && !userHome) {
+      throw new BadRequestException('User settings home is unavailable.');
+    }
     const targetDir = workspacePath
       ? path.join(workspacePath, '.ocean')
-      : path.join(process.cwd(), '.ocean');
+      : path.join(userHome, '.ocean');
 
     if (!fs.existsSync(targetDir)) {
       fs.mkdirSync(targetDir, { recursive: true });

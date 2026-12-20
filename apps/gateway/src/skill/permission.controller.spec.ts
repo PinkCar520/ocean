@@ -22,3 +22,19 @@ it('returns the effective selection, persists autoPolicies, and rejects legacy m
     expect(controller.getMode(root).mode).toBe('manual');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it('without workspacePath saves to the user layer ~/.ocean and round-trips via getMode (#2)', () => {
+  const { readFileSync } = require('node:fs');
+  const home = mkdtempSync(join(tmpdir(), 'ocean-user-home-'));
+  try {
+    const controller = new PermissionController(new PermissionService(home));
+    const saved = controller.saveSettings({ mode: 'manual' });
+    const expectedPath = join(home, '.ocean', 'settings.json');
+    expect(saved.path).toBe(expectedPath);
+    expect(readFileSync(expectedPath, 'utf8')).toContain('"manual"');
+    expect(controller.getMode()).toEqual({ mode: 'manual', autoPolicies: undefined });
+    controller.saveSettings({ mode: 'auto' });
+    expect(controller.getMode().mode).toBe('auto');
+    expect(controller.getSettings().mode).toBe('auto');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
