@@ -17,6 +17,8 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { SessionController } from '../src/session/session.controller';
 import { SessionService } from '../src/session/session.service';
+import { WorkspaceBindingService } from '../src/session/workspace-binding.service';
+import { CliSyncService } from '../src/session/cli-sync.service';
 import { ConversationShareController } from '../src/session/conversation-share.controller';
 import { ConversationShareService } from '../src/session/conversation-share.service';
 import { RunScheduleService } from '../src/run/run-schedule.service';
@@ -271,7 +273,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: SubagentRunsService, useValue: subagents },
    { provide: RunScheduleService, useValue: schedules },
    { provide: SessionService, useValue: new SessionService(db, spaces) },
-   ConversationShareService,
+   ConversationShareService, WorkspaceBindingService, CliSyncService,
    { provide: RunService, useValue: service }, { provide: ArtifactStore, useValue: artifacts },
    { provide: JwtService, useValue: jwt },
    { provide: UserService, useValue: new UserService(db) },

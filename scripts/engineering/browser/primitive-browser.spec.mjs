@@ -74,8 +74,9 @@ async function verify(page,testInfo){
  await expect(header.locator('svg')).toHaveCSS('width','16px');
  await header.hover();
  await expect(page.getByRole('tooltip')).toBeVisible();
- // Radix exposes a visually hidden role=tooltip span inside the visible content.
- const tooltipContent=page.locator('[data-radix-popper-content-wrapper] [data-state]').filter({has:page.getByRole('tooltip')});
+ // Without an aria-label Radix puts role=tooltip and data-state on the
+ // visible content element itself, inside the popper wrapper.
+ const tooltipContent=page.locator('[data-radix-popper-content-wrapper] [data-state][role="tooltip"]');
  await expect(tooltipContent).toBeVisible();
  await expect(tooltipContent).toHaveCSS('z-index','500');
  await expect(page.locator('[data-radix-popper-content-wrapper]').filter({has:page.getByRole('tooltip')})).toHaveCSS('z-index','500');
