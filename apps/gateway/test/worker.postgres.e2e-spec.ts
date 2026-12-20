@@ -4367,7 +4367,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      expect(names).not.toContain('ask_user');
     }
     if (expectedTools) expect(run.metadata).toMatchObject({ toolNames: expectedTools });
-    else expect(run.metadata).not.toHaveProperty('toolNames');
+    else {
+     // '--tools default' sends no explicit selection; the Gateway freezes
+     // the context tool ceiling into Run metadata at creation.
+     const frozen = (run.metadata as { toolNames?: unknown }).toolNames;
+     expect(Array.isArray(frozen)).toBe(true);
+     expect((frozen as string[]).length).toBeGreaterThan(1);
+     expect(frozen).toContain('echo');
+    }
    }
   } finally {
    worker.stop();
