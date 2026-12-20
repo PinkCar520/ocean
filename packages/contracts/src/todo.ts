@@ -163,6 +163,7 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
     }
   }
 
+  let completedAny = false;
   for (const step of steps) {
     if (TERMINAL.has(step.status)) continue;
     if (step.status === 'pending_confirmation' && event.type !== 'user_confirmed') continue;
@@ -172,15 +173,23 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
       step.evidenceEventId = event.eventId;
       step.updatedAt = event.at;
       changed = true;
+      completedAny = true;
       break; // one evidence event completes at most one step
     }
   }
 
   // Manual steps whose dependencies are done surface as pending_confirmation
   // once execution activity reaches them, instead of silently staying pending.
-  if (!changed && event.type === 'tool_succeeded') {
+  if (!completedAny && event.type === 'tool_succeeded') {
     const manual = steps.find(s => s.status === 'in_progress' && s.doneWhen.kind === 'manual');
     if (manual) { manual.status = 'pending_confirmation'; manual.updatedAt = event.at; changed = true; }
+    // Test-like command without a known exit code: evidence is
+    // inconclusive, so surface for confirmation instead of auto-checking.
+    const inconclusive = !manual && event.exitCode === undefined && Boolean(event.command)
+      && /test|vitest|jest|pytest|typecheck|lint|build|check/.test(event.command!)
+      ? steps.find(s => s.status === 'in_progress' && s.doneWhen.kind === 'test')
+      : undefined;
+    if (inconclusive) { inconclusive.status = 'pending_confirmation'; inconclusive.updatedAt = event.at; changed = true; }
   }
   if (event.type === 'user_confirmed' && !event.stepId) {
     const waiting = steps.find(s => s.status === 'pending_confirmation');
