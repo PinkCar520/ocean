@@ -17,9 +17,9 @@ def package(output, signing_key):
     require(manifest["revision"] == revision, "manifest revision mismatch")
     archive = output / "ocean-production.tar.gz"
     with tarfile.open(archive, "w:gz") as stream:
-        for path in ("ocean-release.json", "docker-compose.prod.yml", "agents/skills"):
+        for path in ("ocean-release.json", "docker-compose.prod.yml"):
             def regular_only(info):
-                require(info.isfile() or info.isdir(), "release archive contains unsupported file type")
+                require(info.isfile(), "release archive contains unsupported file type")
                 return info
             stream.add(path, arcname=path, filter=regular_only)
     require(archive.stat().st_size <= MAX_ARCHIVE, "oversized production bundle")

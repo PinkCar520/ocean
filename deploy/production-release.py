@@ -21,7 +21,6 @@ PREFIX = re.compile(r"(?:hkccr|ccr)\.ccs\.tencentyun\.com/[a-z0-9][a-z0-9_-]{0,6
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 MAX_BUNDLE = 32 * 1024 * 1024
-MAX_FILES = 2000
 # Ignore inherited overrides, including COMPOSE_PROJECT_NAME and Docker context.
 COMMAND_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"}
 
@@ -94,27 +93,17 @@ def unpack(stream, destination):
             name = entry.name
             p = PurePosixPath(name)
             require(not p.is_absolute() and ".." not in p.parts and name == str(p), "unsafe archive path")
-            require(name in {"ocean-release.json", "docker-compose.prod.yml", "agents", "agents/skills"} or name.startswith("agents/skills/"), "unexpected archive path")
-            require(name not in seen and len(seen) < MAX_FILES, "duplicate or excessive archive members")
+            require(name in {"ocean-release.json", "docker-compose.prod.yml"}, "unexpected archive path")
+            require(name not in seen, "duplicate archive members")
             seen.add(name)
-            target = destination.joinpath(*p.parts)
-            if entry.isdir():
-                require(name not in {"ocean-release.json", "docker-compose.prod.yml"}, "expected regular file")
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                require(entry.isfile() and name not in {"agents", "agents/skills"}, "archive contains non-regular file")
-                total += entry.size
-                require(total <= MAX_BUNDLE, "release bundle too large")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.extractfile(entry) as source, target.open("xb") as out:
-                    shutil.copyfileobj(source, out)
-                target.chmod(0o644)
-    require((destination / "docker-compose.prod.yml").is_file() and (destination / "ocean-release.json").is_file() and (destination / "agents/skills").is_dir(), "incomplete release bundle")
-    # Skills are mounted read-only and need to be accessible to node in the container.
-    for path in (destination / "agents").rglob("*"):
-        if path.is_dir():
-            path.chmod(0o755)
-    (destination / "agents").chmod(0o755)
+            require(entry.isfile(), "archive contains non-regular file")
+            total += entry.size
+            require(total <= MAX_BUNDLE, "release bundle too large")
+            target = destination / name
+            with archive.extractfile(entry) as source, target.open("xb") as out:
+                shutil.copyfileobj(source, out)
+            target.chmod(0o644)
+    require((destination / "docker-compose.prod.yml").is_file() and (destination / "ocean-release.json").is_file(), "incomplete release bundle")
     return parse_manifest(json.loads((destination / "ocean-release.json").read_text()))
 
 def run(args, *, input_file=None, output_file=None, timeout=600):
@@ -235,9 +224,6 @@ def same_bundle(existing, staged):
     # Existing versions are immutable; allow retry only with byte-identical deployment payload.
     for name in ("docker-compose.prod.yml", "ocean-release.json", "release.env"):
         require((existing / name).read_bytes() == (staged / name).read_bytes(), "existing release differs")
-    def files(root):
-        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    require(files(existing / "agents/skills") == files(staged / "agents/skills"), "existing skills differ")
 
 def deploy(stream):
     require(state_path().exists(), "adopt the existing deployment first")

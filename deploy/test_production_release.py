@@ -22,7 +22,7 @@ MANIFEST = {"revision": REV, "tag": REV[:12], "images": IMAGES}
 def archive(extra=None, manifest=MANIFEST):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as t:
-        for name, value in {"ocean-release.json": json.dumps(manifest), "docker-compose.prod.yml": "services: {}", "agents/skills/test/SKILL.md": "skill"}.items():
+        for name, value in {"ocean-release.json": json.dumps(manifest), "docker-compose.prod.yml": "services: {}"}.items():
             info = tarfile.TarInfo(name)
             raw = value.encode()
             info.size = len(raw)
@@ -51,12 +51,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(cd.ReleaseError):
             cd.parse_manifest(dict(MANIFEST, images={"web": IMAGES["web"]}))
 
-    def test_archive_and_skill_permissions(self):
+    def test_archive_contents_and_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)
             self.assertEqual(cd.unpack(archive(), p), (REV, IMAGES, PREFIX))
-            self.assertEqual((p / "agents/skills/test/SKILL.md").read_text(), "skill")
-            self.assertEqual((p / "agents/skills/test").stat().st_mode & 0o777, 0o755)
+            self.assertEqual(sorted(f.name for f in p.iterdir()), ["docker-compose.prod.yml", "ocean-release.json"])
+            for name in ("docker-compose.prod.yml", "ocean-release.json"):
+                self.assertEqual((p / name).stat().st_mode & 0o777, 0o644)
 
     def test_reject_traversal_and_symlink(self):
         for name in ("../escape", "/etc/passwd", "agents/skills/link"):
@@ -111,7 +112,6 @@ class ReleaseTests(unittest.TestCase):
             for rev in ("a" * 40, "c" * 40):
                 version = root / "versions" / rev
                 version.mkdir(parents=True)
-                (version / "agents/skills").mkdir(parents=True)
                 (version / "secrets").symlink_to(root / "secrets")
                 shutil.copyfile(Path(__file__).resolve().parent.parent / "docker-compose.prod.yml", version / "docker-compose.prod.yml")
                 (version / "release.env").write_text(cd.release_env(IMAGES, PREFIX))

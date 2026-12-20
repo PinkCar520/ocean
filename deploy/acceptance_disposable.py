@@ -83,10 +83,6 @@ def install(repo, baseline):
     version = ROOT / "versions" / BASELINE
     version.mkdir()
     shutil.copyfile(baseline / "docker-compose.prod.yml", version / "docker-compose.prod.yml")
-    shutil.copytree(baseline / "agents/skills", version / "agents/skills")
-    for p in (version / "agents").rglob("*"):
-        p.chmod(0o755 if p.is_dir() else 0o644)
-    (version / "agents").chmod(0o755)
     (version / "secrets").symlink_to(ROOT / "secrets")
     (version / "release.env").write_text(cd.release_env(images, prefix))
     cd.config(PROJECT, version, images)
@@ -121,10 +117,9 @@ def failure_fixture(cd, revision, version, images):
         payload.mkdir()
         (payload / "ocean-release.json").write_text(json.dumps(manifest))
         (payload / "docker-compose.prod.yml").write_text(text)
-        shutil.copytree(version / "agents/skills", payload / "agents/skills")
         doc, sig, bundle = (root / name for name in ASSETS)
         with tarfile.open(bundle, "w:gz") as archive:
-            for name in ("ocean-release.json", "docker-compose.prod.yml", "agents/skills"):
+            for name in ("ocean-release.json", "docker-compose.prod.yml"):
                 archive.add(payload / name, arcname=name)
         private, public = root / "fixture-private.pem", root / "fixture-public.pem"
         run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(private)], capture_output=True)

@@ -233,8 +233,6 @@ class SignedReleaseTests(unittest.TestCase):
             git("config", "user.email", "test@example.invalid")
             git("config", "user.name", "Test")
             (repo / "docker-compose.prod.yml").write_text("services: {}\n")
-            (repo / "agents/skills/example").mkdir(parents=True)
-            (repo / "agents/skills/example/SKILL.md").write_text("test")
             git("add", ".")
             git("commit", "-m", "fixture")
             revision = git("rev-parse", "HEAD")
@@ -256,6 +254,7 @@ class SignedReleaseTests(unittest.TestCase):
             staged.mkdir()
             with (output / protocol.ASSETS[2]).open("rb") as stream:
                 self.assertEqual(controller.unpack(stream, staged), (revision, images, prefix))
+            self.assertEqual(sorted(f.name for f in staged.iterdir()), ["docker-compose.prod.yml", "ocean-release.json"])
             self.assertFalse((staged / "private.pem").exists())
 
     def test_poller_verify_before_apply_and_failed_attempt_not_retried(self):
