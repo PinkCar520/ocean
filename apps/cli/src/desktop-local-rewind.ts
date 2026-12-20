@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { Checkpoints } from '@ocean/core/checkpoints';
@@ -228,15 +229,13 @@ export class DesktopLocalRewind {
   private async currentDigest(file: string): Promise<string | null | 'conflict'> {
     let handle: fs.FileHandle | undefined;
     try {
-      const info = await fs.lstat(file);
-      if (!info.isFile() || info.isSymbolicLink()
-        || info.size > REWIND_LIMITS.maxFileBytes) return 'conflict';
-      // Read through the opened handle and verify it is the same file
-      // the lstat checked, so a swapped path cannot race the digest.
-      handle = await fs.open(file, 'r');
+      // Open first (O_NOFOLLOW refuses symlinks atomically where the
+      // platform supports it), then check the opened handle: no
+      // path-based check-then-use race on the digest.
+      handle = await fs.open(
+        file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       const opened = await handle.stat();
-      if (!opened.isFile() || opened.dev !== info.dev
-        || opened.ino !== info.ino
+      if (!opened.isFile()
         || opened.size > REWIND_LIMITS.maxFileBytes) return 'conflict';
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
         .decode(await handle.readFile());

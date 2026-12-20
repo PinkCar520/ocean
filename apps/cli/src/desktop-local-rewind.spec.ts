@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Checkpoints } from '@ocean/core/checkpoints';
@@ -78,6 +78,16 @@ describe('desktop local rewind checkpoints', () => {
     // No partial rollback: the created file is still there too.
     expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('user edit after');
     expect(existsSync(join(workspace, 'b.txt'))).toBe(true);
+  });
+
+  test('a symlinked target is a conflict, never followed', async () => {
+    writeFileSync(join(workspace, 'a.txt'), 'before');
+    await turnWrite(0, 'a.txt', 'agent edit');
+    writeFileSync(join(workspace, 'elsewhere.txt'), 'agent edit');
+    rmSync(join(workspace, 'a.txt'));
+    symlinkSync(join(workspace, 'elsewhere.txt'), join(workspace, 'a.txt'));
+    const preview = await rewind.previewTurn(sessionId, workspace, 0);
+    expect(preview.conflicts).toEqual(['a.txt']);
   });
 
   test('single checkpoint revert uses the same rollback without a fork', async () => {
