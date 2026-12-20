@@ -23,11 +23,18 @@ export function evidenceFromMessages(messages: Array<{ id?: string; role: string
       seq += 1;
       const eventId = `${message.id ?? 'msg'}:${toolName}:${seq}`;
       if (failed) { events.push({ type: 'tool_failed', eventId, toolName, at: seq }); continue; }
+      // Approval evidence: an approved tool part, or a successful
+      // ExitPlanMode (plan review granted), completes approval steps.
+      const approval = part.approval as Record<string, unknown> | undefined;
+      if (approval?.approved === true || toolName === 'ExitPlanMode') {
+        events.push({ type: 'approval_granted', eventId: `${eventId}:approval`, at: seq });
+      }
       events.push({
         type: 'tool_succeeded', eventId, toolName, at: seq,
         command: typeof input.command === 'string' ? input.command : undefined,
-        exitCode: typeof output?.exitCode === 'number' ? output.exitCode
-          : /bash|shell|exec/i.test(toolName) ? 0 : undefined,
+        // Never fabricate exitCode 0: unknown exit status must not
+        // auto-complete a test step (reducer marks it pending_confirmation).
+        exitCode: typeof output?.exitCode === 'number' ? output.exitCode : undefined,
         path: typeof input.path === 'string' ? input.path
           : typeof input.file_path === 'string' ? input.file_path : undefined,
       });
@@ -49,7 +56,9 @@ export function projectTodo(
   for (const stepId of confirmedStepIds) {
     snap = applyTodoEvent(snap, { type: 'user_confirmed', eventId: `confirm:${stepId}`, stepId, at: 10_000 });
   }
-  if (!running && snap.steps.some(s => s.status === 'in_progress')) {
+  const allTerminal = snap.steps.length > 0
+    && snap.steps.every(s => ['completed', 'failed', 'interrupted'].includes(s.status));
+  if (allTerminal || (!running && snap.steps.some(s => s.status === 'in_progress'))) {
     snap = applyTodoEvent(snap, { type: 'run_ended', eventId: 'run-ended', outcome: 'completed', at: 10_001 });
   }
   return snap;
