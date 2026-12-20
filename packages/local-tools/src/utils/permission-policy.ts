@@ -138,7 +138,7 @@ export class PermissionPolicy {
   /**
    * Async Auto layer: a default ask in Auto mode is reviewed by the injected
    * classifier model; every other decision (Manual, explicit rules, planning,
-   * bypass/dontAsk, no model) returns the rule decision unchanged.
+   * dontAsk, no model) returns the rule decision unchanged.
    */
   async resolveAutoDecision(
     toolName: string,
@@ -296,7 +296,7 @@ export class PermissionPolicy {
     const policy = this.load();
     const action = this.evaluate(toolName, args);
     if (action === 'ask') return true;
-    if (action === 'deny' || !options.alwaysAskInBypass || policy.settings.mode !== 'auto' || !policy.settings.autoPolicies?.bypass) return false;
+    if (action === 'deny' || !options.alwaysAskInBypass || policy.settings.mode !== 'bypass') return false;
     // Preserve tool-level mandatory interaction unless an explicit allow rule
     // granted this exact tool/argument in the default policy path.
     return evaluateTool(toolName, policy.rules, args, 'manual') === 'ask';
@@ -316,7 +316,7 @@ export class PermissionPolicy {
     return this.load().settings.classifier?.model;
   }
 
-  /** Auto-mode policy switches (acceptEdits/dontAsk/bypass). */
+  /** Auto-mode policy switches (acceptEdits/dontAsk). */
   getAutoPolicies(): AutoPolicies {
     return { ...this.load().settings.autoPolicies };
   }
@@ -698,7 +698,7 @@ export class PermissionPolicy {
     // directory grants, auto policies and the planning restriction stay pinned.
     const { mode: reviewSelection, ...reviewSettings } = session.settings;
     const reviewVersion = !invalid && session.planning && !managed.allowManagedPermissionRulesOnly &&
-      (selectedMode === 'manual' || selectedMode === 'auto') &&
+      (selectedMode === 'manual' || selectedMode === 'auto' || selectedMode === 'bypass') &&
       (reviewSelection === undefined || reviewSelection === 'manual' || reviewSelection === 'auto')
       ? 'plan-review-' + this.computePolicyVersion([...paths, ...managedPaths], sessionMode,
           JSON.stringify([reviewSettings, optionAutoPolicies ?? null, [...additionalWorkingDirectories.keys()].sort(), true]))

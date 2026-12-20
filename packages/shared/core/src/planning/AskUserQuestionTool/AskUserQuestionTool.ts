@@ -37,7 +37,7 @@ export function canAskUserQuestion(input: {
   policyVersion?: string; expectedVersion?: string;
 }): boolean {
   const dontAsk = input.mode === 'auto' && input.autoPolicies?.dontAsk === true;
-  return (input.mode === 'manual' || input.mode === 'auto') && input.activeSession && !dontAsk && input.action !== 'deny' &&
+  return (input.mode === 'manual' || input.mode === 'auto' || input.mode === 'bypass') && input.activeSession && !dontAsk && input.action !== 'deny' &&
     (input.expectedVersion === undefined || input.policyVersion === input.expectedVersion);
 }
 

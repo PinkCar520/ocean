@@ -55,7 +55,8 @@ export class SessionController {
     if (
       (body.permissionMode !== undefined &&
         body.permissionMode !== 'manual' &&
-        body.permissionMode !== 'auto') ||
+        body.permissionMode !== 'auto' &&
+        body.permissionMode !== 'bypass') ||
       (body.executionEnvironment !== undefined &&
         body.executionEnvironment !== 'local' &&
         body.executionEnvironment !== 'cloud')
@@ -202,9 +203,10 @@ export class SessionController {
         (body.projectId !== undefined && body.projectId !== null && (typeof body.projectId !== 'string' || !body.projectId.trim()))) {
       throw new BadRequestException('Invalid session pin or project');
     }
-    // 权限档白名单（#2）：只收 manual/auto，会话内切换 PATCH 回写本列。
+    // 权限档白名单（#2）：只收 manual/auto/bypass，会话内切换 PATCH 回写本列。
     if (body.permissionMode !== undefined &&
-        body.permissionMode !== 'manual' && body.permissionMode !== 'auto') {
+        body.permissionMode !== 'manual' && body.permissionMode !== 'auto' &&
+        body.permissionMode !== 'bypass') {
       throw new BadRequestException(
         `Invalid permission mode: ${body.permissionMode}`,
       );

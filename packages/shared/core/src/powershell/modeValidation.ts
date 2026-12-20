@@ -125,10 +125,10 @@ export function checkPermissionMode(
   parsed: ParsedPowerShellCommand,
   toolPermissionContext: ToolPermissionContext,
 ): PermissionResult {
-  // Skip the Auto bypass and non-interactive policies (handled elsewhere)
+  // Skip Bypass mode and the Auto non-interactive policy (handled elsewhere)
   if (
-    toolPermissionContext.mode === 'auto' &&
-    (toolPermissionContext.autoPolicies?.bypass ||
+    toolPermissionContext.mode === 'bypass' ||
+    (toolPermissionContext.mode === 'auto' &&
       toolPermissionContext.autoPolicies?.dontAsk)
   ) {
     return {

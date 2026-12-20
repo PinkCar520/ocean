@@ -77,7 +77,7 @@ function createWindow(): void {
         (chat.sessionId !== undefined && (typeof chat.sessionId !== 'string' || chat.sessionId.length > 128)) ||
         (chat.workspace !== undefined && (typeof chat.workspace !== 'string' || !chat.workspace ||
           chat.workspace.length > 4096 || !isAbsolute(chat.workspace))) ||
-        (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto') ||
+        (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto' && chat.permissionMode !== 'bypass') ||
         (chat.worktree !== undefined && typeof chat.worktree !== 'boolean') ||
         (chat.worktree === true && chat.workspace === undefined) ||
         (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||

@@ -18,6 +18,8 @@ it('returns the effective selection, persists autoPolicies, and rejects legacy m
     }
     expect(() => controller.saveSettings({ autoPolicies: { acceptEdits: 'yes' } } as never, root))
       .toThrow(/autoPolicies/);
+    expect(() => controller.saveSettings({ autoPolicies: { bypass: true } } as never, root))
+      .toThrow(/autoPolicies/);
     expect(() => controller.saveSettings({ planning: 'yes' } as never, root)).toThrow(/planning/);
     expect(controller.getMode(root).mode).toBe('manual');
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -36,5 +38,8 @@ it('without workspacePath saves to the user layer ~/.ocean and round-trips via g
     controller.saveSettings({ mode: 'auto' });
     expect(controller.getMode().mode).toBe('auto');
     expect(controller.getSettings().mode).toBe('auto');
+    controller.saveSettings({ mode: 'bypass' });
+    expect(controller.getMode().mode).toBe('bypass');
+    expect(controller.getSettings().mode).toBe('bypass');
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

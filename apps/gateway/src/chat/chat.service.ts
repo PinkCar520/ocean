@@ -108,7 +108,7 @@ export class ChatService {
   async runChatStream(
     messages: any[],
     ctx: {
-      interactionMode?: 'manual' | 'auto';
+      interactionMode?: 'manual' | 'auto' | 'bypass';
       autoEscalation?: boolean;
       planOnly?: boolean;
       reviewBeforeExecution?: boolean;

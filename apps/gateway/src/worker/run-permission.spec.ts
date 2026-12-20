@@ -6,7 +6,10 @@ it('does not turn Auto or malformed request metadata into an authorization grant
   const ask = evaluateToolDecision('file_edit', [], {}, 'manual');
   const deny = evaluateToolDecision('file_edit', normalizeRules({ deny: ['file_edit'] }), {}, 'manual');
   const automatic = evaluateToolDecision('file_edit', [], {}, 'auto', undefined, undefined, { autoPolicies: { acceptEdits: true } });
-  expect(restrictRunDecision(evaluateToolDecision('unknown', [], {}, 'auto', undefined, undefined, { autoPolicies: { bypass: true } }), 'auto').action).toBe('ask');
+  const hostBypass = evaluateToolDecision('unknown', [], {}, 'bypass');
+  expect(restrictRunDecision(hostBypass, 'auto').action).toBe('ask');
+  expect(restrictRunDecision(hostBypass, 'manual').action).toBe('ask');
+  expect(restrictRunDecision(hostBypass, 'bypass').action).toBe('allow');
   expect(restrictRunDecision(ask, 'auto').action).toBe('ask');
   expect(restrictRunDecision(deny, 'auto').action).toBe('deny');
   expect(restrictRunDecision(automatic, 'manual').action).toBe('ask');
@@ -20,8 +23,8 @@ it('intersects read-only planning with explicit scopes, including an empty scope
   expect(planningToolScope(undefined, false)).toBeUndefined();
 });
 
-it('keeps explicit ask/deny and read grants equal in both selections without remote filesystem authority',()=>{
-  for (const selection of ['manual','auto'] as const) {
+it('keeps explicit ask/deny and read grants equal in every selection without remote filesystem authority',()=>{
+  for (const selection of ['manual','auto','bypass'] as const) {
     const read=evaluateToolDecision('file_read',[],{path:'src.ts'},'manual');
     const ask=evaluateToolDecision('file_edit',normalizeRules({ask:['file_edit']}),{path:'src.ts'},'manual');
     const deny=evaluateToolDecision('file_edit',normalizeRules({deny:['file_edit']}),{path:'src.ts'},'manual');

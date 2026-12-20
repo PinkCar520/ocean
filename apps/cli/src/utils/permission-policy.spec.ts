@@ -48,20 +48,20 @@ describe('CLI permission policy', () => {
   });
 
 
-  it('defaults to auto and ignores project/local auto+bypass escalation', async () => {
+  it('defaults to auto and ignores project/local auto/bypass escalation', async () => {
     const { workspace, home } = await createRoots();
     expect(new PermissionPolicy(workspace, home).getSelectedMode()).toBe('auto');
     await mkdir(path.join(home, '.ocean'));
     await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'manual' }));
     await mkdir(path.join(workspace, '.claude'));
     await writeFile(path.join(workspace, '.claude', 'settings.json'),
-      JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
+      JSON.stringify({ mode: 'bypass' }));
     await mkdir(path.join(workspace, '.ocean'));
     await writeFile(path.join(workspace, '.ocean', 'settings.local.json'),
-      JSON.stringify({ permissions: { defaultMode: 'auto', autoPolicies: { bypass: true } } }));
+      JSON.stringify({ permissions: { defaultMode: 'bypass' } }));
     const policy = new PermissionPolicy(workspace, home);
     expect(policy.getSelectedMode()).toBe('manual');
-    expect(policy.getAutoPolicies().bypass).toBeUndefined();
+    expect(policy.getAutoPolicies()).toEqual({});
     expect(policy.evaluate('bash', { command: 'rm -rf build' })).toBe('ask');
   });
 
@@ -225,7 +225,7 @@ describe('CLI permission policy', () => {
     const version = policy.skillCommandPolicyVersion('review');
     expect(version).toBe(policy.getPolicyVersion());
     expect(policy.skillCommandPolicyVersion('other')).toBeUndefined();
-    await writeFile(file, JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true }, allow: ['Skill(review)'], ask: ['Skill(review)'] }));
+    await writeFile(file, JSON.stringify({ mode: 'bypass', allow: ['Skill(review)'], ask: ['Skill(review)'] }));
     expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
   });
 
@@ -340,7 +340,7 @@ describe('CLI permission policy', () => {
 
     await mkdir(path.join(workspace, '.ocean'));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'auto', autoPolicies: { bypass: true },
+      mode: 'bypass',
       deny: ['Edit(secrets/**)'],
       allow: ['Bash(*)'],
       ask: ['Bash(git push:*)'],
@@ -366,7 +366,7 @@ describe('CLI permission policy', () => {
     await mkdir(path.join(home, '.ocean'));
     await mkdir(path.join(workspace, '.ocean'));
     await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'manual', allow: ['Bash(*)'] }));
-    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'bypass' }));
     await writeFile(path.join(workspace, '.ocean', 'settings.local.json'), JSON.stringify({ deny: ['Bash(git push:*)'] }));
     const policy = new PermissionPolicy(workspace, home);
 
@@ -382,7 +382,7 @@ describe('CLI permission policy', () => {
       deny: ['Read(/private/**)', 'Read(~/credentials/**)'],
     }));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'auto', autoPolicies: { bypass: true },
+      mode: 'bypass',
       deny: ['Read(./secrets/**)', 'Read(!secrets/**)', 'Read(/private/**)'],
     }));
     const policy = new PermissionPolicy(workspace, home);
@@ -455,7 +455,7 @@ describe('CLI permission policy', () => {
     expect(() => sessionPolicy.applySessionUpdates([{ type: 'setMode', mode: 'plan', destination: 'session' }])).toThrow();
 
     const external = path.join(tempRoot, 'external.json');
-    await writeFile(external, JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
+    await writeFile(external, JSON.stringify({ mode: 'bypass' }));
     await symlink(external, path.join(workspace, '.ocean', 'settings.json'));
     expect(new PermissionPolicy(workspace, home).evaluate('file_write', { path: 'safe.txt' })).toBe('deny');
   });

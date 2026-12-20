@@ -4,6 +4,8 @@
 
 [平台主线 #168](https://github.com/PinkCar520/ocean/issues/168) · [集成 PR #178](https://github.com/PinkCar520/ocean/pull/178) · [产品验收 #176](https://github.com/PinkCar520/ocean/issues/176) · [ADR-010](ADR-AGP-and-Agent-First.md)
 
+> **修订注记（2026-12-20，Williams 批准）**：权限档位由 Manual/Auto 两档恢复为 **Manual / Auto / Bypass** 三档。Bypass（全部允许）是独立档位，不再是 Auto 内部开关：`autoPolicies.bypass` 已删除，settings 中出现该键校验拒绝（fail-closed，不做兼容读法）。Bypass 档直接放行工具调用，但显式 deny 规则、ask 规则与 Plan 规划限制仍优先；Auto 分类器在 Bypass 下不判定。workspace（project/local）层的 `auto` 与 `bypass` 模式均属提权、加载时剥除，只有 user/managed/session/command 来源可授予。Plan 仍是独立共享规划状态，计划批准只选 Manual/Auto，不进入 Bypass。下文「用户只在 Manual 和 Auto 之间选择」「Bypass Permissions 归入 Auto 内部策略」等两档表述已被本注记取代，其余决策（Plan 独立、分类器独立判定等）不变。
+
 ## 1. 已确认的产品决策
 
 用户只在 **Manual** 和 **Auto** 之间选择。这个选择回答“哪些操作需要我确认”。**Plan** 回答“这项任务需要先想清楚哪些步骤”。两个问题独立，进入、修订和结束计划均保留用户选择的权限模式。

@@ -17,7 +17,7 @@ interface UseLocalSessionProps {
   bridge?: LocalSessionBridge;
   sessionId: string | null;
   spaceId?: string;
-  permissionMode: 'manual' | 'auto';
+  permissionMode: 'manual' | 'auto' | 'bypass';
   /** Workspace bound to this conversation, when one is selected. */
   workspacePath?: string;
   client: { post: <T>(url: string, data?: any) => Promise<T> };

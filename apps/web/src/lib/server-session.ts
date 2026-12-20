@@ -106,7 +106,8 @@ export async function getOceanServerBootstrap(options: {
         ? knowledgeStatsPayload.data
         : {},
       permissionMode: permissionModePayload?.mode === 'manual'
-        ? 'manual'
+        || permissionModePayload?.mode === 'bypass'
+        ? permissionModePayload.mode
         : 'auto',
     };
   } catch (error) {

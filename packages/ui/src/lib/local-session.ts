@@ -41,7 +41,7 @@ export type LocalChatEvent =
       classifier: { wired: true; triggered: boolean };
       tools: string[];
       sandbox: LocalSandboxStatus;
-      permissionMode?: 'manual' | 'auto';
+      permissionMode?: 'manual' | 'auto' | 'bypass';
       worktree?: LocalWorktreeInfo;
     }
   | { type: 'text'; delta: string }
@@ -85,7 +85,7 @@ export interface LocalSessionBridge {
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     sessionId?: string;
     workspace?: string;
-    permissionMode?: 'manual' | 'auto';
+    permissionMode?: 'manual' | 'auto' | 'bypass';
     /** Isolate in a managed git worktree; default off. */
     worktree?: boolean;
   }) => Promise<void>;
@@ -132,7 +132,7 @@ export interface LocalRunState {
   text: string;
   model?: { id: string; provider: string };
   priceTier?: 'peak' | 'offPeak';
-  permissionMode?: 'manual' | 'auto';
+  permissionMode?: 'manual' | 'auto' | 'bypass';
   worktree?: LocalWorktreeInfo;
   sandbox?: LocalSandboxStatus;
   toolCount: number;

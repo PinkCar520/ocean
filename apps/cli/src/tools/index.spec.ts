@@ -102,7 +102,7 @@ describe('CLI Agent tool adapter', () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-permissions-'));
     await mkdir(path.join(tempRoot, '.ocean'));
     await writeFile(path.join(tempRoot, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'auto', autoPolicies: { bypass: true },
+      mode: 'bypass',
       allow: ['Skill'],
       deny: ['Skill(/blocked)', 'Skill(private-:*)'],
       ask: ['Skill(review)'],
@@ -131,7 +131,7 @@ describe('CLI Agent tool adapter', () => {
     const workspace = path.join(tempRoot, 'workspace');
     await mkdir(path.join(workspace, '.ocean'), { recursive: true });
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'auto', autoPolicies: { bypass: true },
+      mode: 'bypass',
       deny: ['Edit(secrets/**)'],
     }));
     const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'policy-test' });

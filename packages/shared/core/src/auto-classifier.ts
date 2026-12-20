@@ -191,7 +191,7 @@ export interface ResolveAutoDecisionOptions {
 
 /**
  * Async layer above the synchronous rule engine. Eligible only when ALL hold:
- * Auto mode, no planning restriction, no bypass/dontAsk switch, and the rule
+ * Auto mode, no planning restriction, no dontAsk switch, and the rule
  * decision is a default ask (explicit ask/deny rules, MCP asks and plan
  * transitions are never classifier-overridden). Every failure path returns
  * the original ask decision unchanged, so Auto degrades to today's behavior.
@@ -205,7 +205,6 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     || decision.source !== 'default'
     || mode !== 'auto'
     || settings.planning === true
-    || settings.autoPolicies?.bypass === true
     || settings.autoPolicies?.dontAsk === true
     || config.enabled === false
     || !options.classify

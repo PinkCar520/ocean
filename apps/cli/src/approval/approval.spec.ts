@@ -50,7 +50,7 @@ describe('InkApprovalCoordinator', () => {
     const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => true });
     const suggestions = [{ type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' }] as const;
     const pending = coord.request(makeRequest({ permissionSuggestions: suggestions }));
-    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates', updatedPermissions: [{ type: 'setAutoPolicy', policy: 'bypass', enabled: true, destination: 'session' }] });
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates', updatedPermissions: [{ type: 'setMode', mode: 'bypass', destination: 'session' }] });
     const decision = await pending;
     expect(decision).toMatchObject({ kind: 'approved', scope: 'permissionUpdates', updatedPermissions: suggestions });
     expect(apply).not.toHaveBeenCalled();

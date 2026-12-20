@@ -872,7 +872,8 @@ export function createDesktopLocalHostHandler(deps: {
         (workspace !== undefined && (typeof workspace !== 'string' || !workspace
           || workspace.length > MAX_WORKSPACE_CHARS || !path.isAbsolute(workspace))) ||
         (permissionMode !== undefined
-          && permissionMode !== 'manual' && permissionMode !== 'auto') ||
+          && permissionMode !== 'manual' && permissionMode !== 'auto'
+          && permissionMode !== 'bypass') ||
         (worktree !== undefined && typeof worktree !== 'boolean') ||
         (worktree === true && workspace === undefined)) {
       postError(requestId, 'Invalid local chat request.');

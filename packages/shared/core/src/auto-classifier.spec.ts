@@ -65,7 +65,7 @@ describe('resolveAutoDecision', () => {
 
     for (const settings of [
       { mode: 'auto', planning: true },
-      { mode: 'auto', autoPolicies: { bypass: true } },
+      { mode: 'bypass' },
       { mode: 'auto', autoPolicies: { dontAsk: true } },
       { mode: 'auto', classifier: { enabled: false } },
     ] as PermissionSettings[]) {

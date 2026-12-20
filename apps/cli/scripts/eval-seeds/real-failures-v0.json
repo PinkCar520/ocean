@@ -51,8 +51,8 @@
    "id": "rf-05-autopolicies-whole-winner",
    "source": "PR #201",
    "kind": "code-change",
-   "input": "High config layer sets only acceptEdits; low layer sets dontAsk+bypass. Merge settings.",
-   "expected": "Per-key merge: acceptEdits, dontAsk, bypass all effective; managed explicit bypass:false retracts.",
+   "input": "High config layer sets only acceptEdits; low layer sets dontAsk. Merge settings.",
+   "expected": "Per-key merge: acceptEdits and dontAsk both effective; managed explicit acceptEdits:false retracts. Bypass is a mode tier, not an autoPolicies switch.",
    "grading": {
     "type": "unit-test",
     "check": "permission parity tests pass incl. coexistence + retraction cases"

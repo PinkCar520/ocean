@@ -143,14 +143,15 @@ export class SessionService {
     workspaceId?: string,
     bindingBranch?: string,
     stamps: {
-      permissionMode?: 'manual' | 'auto';
+      permissionMode?: 'manual' | 'auto' | 'bypass';
       executionEnvironment?: 'local' | 'cloud';
     } = {},
   ) {
     if (
       stamps.permissionMode !== undefined &&
       stamps.permissionMode !== 'manual' &&
-      stamps.permissionMode !== 'auto'
+      stamps.permissionMode !== 'auto' &&
+      stamps.permissionMode !== 'bypass'
     ) {
       throw new BadRequestException(
         `Invalid permission mode: ${stamps.permissionMode}`,
@@ -381,7 +382,7 @@ export class SessionService {
   async updateSession(
     id: string,
     userId: string,
-    data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' },
+    data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' | 'bypass' },
   ) {
     const session = await this.assertOwnership(id, userId);
     if (data.projectId) {

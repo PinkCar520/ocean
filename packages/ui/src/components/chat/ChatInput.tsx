@@ -477,6 +477,11 @@ export const ChatInput = React.memo(({
       isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
     )}>
       <div className="max-w-[800px] mx-auto relative">
+        {permissionMode === 'bypass' && (
+          <div role="alert" className="mb-2 flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[12px] font-bold text-destructive">
+            {t('chat.bypass_warning')}
+          </div>
+        )}
         <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} data-composer-voice={isStarting ? 'starting' : isRecording ? 'recording' : isTranscribing ? 'transcribing' : 'idle'} className={cn(
           "bg-card/70 backdrop-blur-md p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-[border-radius,box-shadow] duration-200",
           compactComposer ? "rounded-full" : "rounded-2xl",
@@ -992,13 +997,19 @@ export const ChatInput = React.memo(({
             <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
     <DropdownMenuTrigger asChild>
       <button
-        className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0"
+        className={cn(
+          "flex h-9 items-center gap-1.5 rounded-full px-2.5 bg-transparent hover:bg-muted transition-all shrink-0",
+          permissionMode === 'bypass'
+            ? "text-destructive hover:text-destructive"
+            : "text-muted-foreground hover:text-foreground",
+        )}
         title={t('chat.approval_center')}
       >
         <PermissionIcon
           className={cn(
             'size-4',
-            (!permissionTier || permissionTier.warn) && 'text-orange-500',
+            permissionMode === 'bypass' && 'text-destructive',
+            (!permissionTier || (permissionTier.warn && permissionMode !== 'bypass')) && 'text-orange-500',
           )}
         />
         <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
