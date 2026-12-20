@@ -88,8 +88,10 @@ async function shell(page,host,lang,theme,info,records){
  // the pane top is the stable layout anchor while the composer expands.
  const getPaneTop=()=>pane.evaluate(el=>el.getBoundingClientRect().top);
  const paneTop=await getPaneTop();
- // The workspace-binding chip row sits between welcome and composer on a
- // new conversation; the pair must stay flush with that row, no stray gap.
+ // Since #245 the workspace-binding chip lives in the composer context
+ // bar (environment -> folder -> permission -> model), inside the
+ // composer element itself; welcome and composer must stay flush,
+ // no stray gap between them.
  const bindChip=page.getByRole('button',{name:tr.chat.binding.bind,exact:true});
  await expect(bindChip).toBeVisible();
  const welcomeGap=await page.evaluate(()=>{
@@ -97,9 +99,8 @@ async function shell(page,host,lang,theme,info,records){
   const composer=document.querySelector('[data-chat-composer]').getBoundingClientRect();
   return composer.top-welcome.bottom;
  });
- const chipHeight=await bindChip.evaluate(el=>el.closest('div').getBoundingClientRect().height);
- expect(welcomeGap-chipHeight).toBeGreaterThanOrEqual(-1);
- expect(welcomeGap-chipHeight).toBeLessThanOrEqual(2);
+ expect(welcomeGap).toBeGreaterThanOrEqual(-1);
+ expect(welcomeGap).toBeLessThanOrEqual(2);
  const shortText=lang==='zh'?'请继续':'Continue';
  // A successful fill alone did not prove the document survived (trace
  // 48012428001, zh light). Assert actual content and keep the original DOM

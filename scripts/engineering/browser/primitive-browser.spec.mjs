@@ -464,7 +464,8 @@ async function verifyDesignContracts(page,testInfo){
  const region=page.getByRole('region',{name:'Design contract fixture'});
  const picker=region.getByRole('group',{name:'Permission mode fixture'});
  const tiers=picker.locator('button[aria-pressed]');
- await expect(tiers).toHaveCount(2);
+ // Manual / Auto / Bypass: bypass is its own tier since #249.
+ await expect(tiers).toHaveCount(3);
  const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
  try{
   for(const dark of [false,true]){
@@ -485,15 +486,16 @@ async function verifyDesignContracts(page,testInfo){
    },dark);
    expect(expected.neutral).not.toBe(expected.warning);
    expect(expected.danger).not.toBe(expected.neutral);
-   for(let index=0;index<2;index++){
+   for(let index=0;index<3;index++){
     const tier=tiers.nth(index);
     await tier.click();
     await expect(picker.locator('button[aria-pressed="true"]')).toHaveCount(1);
     await expect(tier).toHaveAttribute('aria-pressed','true');
     const check=tier.locator(':scope > span:last-child svg');
-    await expect(check).toHaveCSS('color',expected.neutral);
+    // The bypass tier (index 2) carries the warning check color.
+    await expect(check).toHaveCSS('color',index===2?expected.warning:expected.neutral);
     await expect(check).toHaveCSS('width','16px');
-    // Both public policies must retain readable labels on card and hover backgrounds.
+    // All three permission tiers must retain readable labels on card and hover backgrounds.
     await tier.hover();
     const contrast = await tier.evaluate(button => {
     const labels = button.querySelectorAll(':scope > span.min-w-0 > span');
