@@ -284,6 +284,7 @@ export function ChatSession({
   );
   const composerReadOnly = cliSyncReadOnly || localReadOnly;
   const [forkPending, setForkPending] = useState(false);
+  const [permissionNextTurn, setPermissionNextTurn] = useState(false);
   const forkAndContinue = useCallback(async () => {
     if (!sessionId || forkPending) return;
     setForkPending(true);
@@ -302,6 +303,7 @@ export function ChatSession({
     }
   }, [sessionId, forkPending, host, onStreamFinished, navigate, t]);
   const isLoading = cloudIsLoading || local.running;
+  useEffect(() => { if (!isLoading) setPermissionNextTurn(false); }, [isLoading]);
   const handleStop = useCallback(() => {
     if (local.isLocal) local.cancel();
     else handleCloudStop();
@@ -359,16 +361,21 @@ export function ChatSession({
       }
       const text = localInput;
       if (!text.trim() || local.running) return;
+      if (selectedSkill || isSearchMode || isKnowledgeMode) {
+        // Never silently drop a selected skill (#4): local runs cannot
+        // execute it, so keep the chip and explain instead of sending.
+        globalToast(t('chat.local.slash_unavailable'));
+        return;
+      }
       setLocalInput('');
-      setSelectedSkill(null);
       userScrolledUpRef.current = false;
       const pendingContext = consumePendingUiContext();
       await local.send(pendingContext ? `${text}\n\n${pendingContext}` : text);
       return;
     }
     await onFormSubmit(e);
-  }, [attachments.length, local, localInput, onFormSubmit, sessionId,
-    setLocalInput, setSelectedSkill, t, consumePendingUiContext]);
+  }, [attachments.length, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, sessionId,
+    setLocalInput, t, consumePendingUiContext]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
@@ -734,14 +741,16 @@ export function ChatSession({
                     ? ask.input as Record<string, unknown> : undefined}
                   status="pending"
                   approveLabel={t('chat.local.approval_once')}
-                  approveSessionLabel={t('chat.local.approval_session')}
+                  approveAlwaysLabel={t('chat.local.approval_always')}
+                  approveRuleSessionLabel={t('chat.local.approval_rule_session')}
+                  approveRulePersistentLabel={t('chat.local.approval_rule_persistent')}
                   rejectFeedbackLabel={t('chat.local.approval_feedback')}
                   expiresAt={ask.expiresAt}
                   expiredLabel={t('chat.local.approval_expired')}
                   countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
                   onApprove={() => local.answerApproval(ask.approvalId, ask.toolName, true)}
-                  onApproveSession={() => local.answerApproval(
-                    ask.approvalId, ask.toolName, true, { sessionScope: true })}
+                  onApproveAlways={(ruleScope) => local.answerApproval(
+                    ask.approvalId, ask.toolName, true, { ruleScope })}
                   onReject={(feedback) => local.answerApproval(
                     ask.approvalId, ask.toolName, false, { feedback })}
                   className="mt-0 max-w-none shadow-none"
@@ -879,19 +888,12 @@ export function ChatSession({
           </div>
         )}
 
-        {local.isLocal && sessionId && (
-          <LocalSidePanes
-            state={local.runState}
-            workspacePath={localWorkspacePath}
-            worktree={local.worktree}
-            onWorktreeChange={local.setWorktree}
-            worktrees={local.worktrees}
-            worktreeError={local.worktreeError}
-            onRemoveWorktree={(name) => void local.removeWorktree(name)}
-            t={t}
-          />
-        )}
 
+        {permissionNextTurn && (
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
+            {t('chat.permission_next_turn')}
+          </p>
+        )}
         {todoSnapshot && (
           <TodoBar snapshot={todoSnapshot} t={t}
             onConfirmStep={(stepId) => setTodoConfirmed(prev => [...new Set([...prev, stepId])])} />
@@ -943,6 +945,7 @@ export function ChatSession({
               return;
             }
             selectMode({ scope: modeScope, mode: next });
+            if (isLoading) setPermissionNextTurn(true);
             if (sessionId) {
               void host.transport.api.patch(
                 `/api/sessions/${encodeURIComponent(sessionId)}`,
@@ -961,6 +964,19 @@ export function ChatSession({
         />
         </div>
       </div>
+
+      {local.isLocal && sessionId && (
+        <LocalSidePanes
+          state={local.runState}
+          workspacePath={localWorkspacePath}
+          worktree={local.worktree}
+          onWorktreeChange={local.setWorktree}
+          worktrees={local.worktrees}
+          worktreeError={local.worktreeError}
+          onRemoveWorktree={(name) => void local.removeWorktree(name)}
+          t={t}
+        />
+      )}
 
       {/* Sidebar Right (Capsule Panel + Preview + Meta) */}
       <aside onPointerEnter={rightSidebarPreview.keep} onPointerLeave={rightSidebarPreview.leave} className={cn(

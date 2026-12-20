@@ -662,10 +662,11 @@ describe('desktop local host approval and branch protocol', () => {
     // The ask travels as its own message, not duplicated as a chat event.
     expect(posted.filter(m => m.type === 'local-chat-event')).toEqual([]);
     await handle({
-      type: 'local-approval-response', requestId: 'r1', approvalId: 'a1', approved: true,
+      type: 'local-approval-response', requestId: 'r1', approvalId: 'a1',
+      approved: true, ruleScope: 'persistent',
     });
     await chat;
-    expect(approved).toEqual({ approved: true });
+    expect(approved).toEqual({ approved: true, ruleScope: 'persistent' });
   });
 
   test('approval timeout denies', async () => {

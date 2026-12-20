@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import type { LocalRunState, LocalWorktreeEntry } from '../../lib/local-session';
 import { DiffCard } from './DiffCard';
 import {
-  clampChatPercent, DEFAULT_PANEL_LAYOUT, loadPanelLayout, movePane,
+  DEFAULT_PANEL_LAYOUT, loadPanelLayout, movePane,
   savePanelLayout, SIDE_PANE_IDS, togglePane,
   type PanelLayout, type SidePaneId,
 } from '../../lib/panel-layout';
@@ -34,7 +34,6 @@ export function LocalSidePanes({
 }: LocalSidePanesProps) {
   const [layout, setLayout] = useState<PanelLayout>(DEFAULT_PANEL_LAYOUT);
   const [dragPane, setDragPane] = useState<SidePaneId | null>(null);
-  const splitRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { setLayout(loadPanelLayout()); }, []);
   const updateLayout = useCallback((next: PanelLayout) => {
@@ -42,27 +41,9 @@ export function LocalSidePanes({
     savePanelLayout(next);
   }, []);
 
-  const onDividerPointerDown = useCallback((event: React.PointerEvent) => {
-    const container = splitRef.current;
-    if (!container) return;
-    event.preventDefault();
-    const rect = container.getBoundingClientRect();
-    const onMove = (move: PointerEvent) => {
-      const percent = clampChatPercent(((move.clientX - rect.left) / rect.width) * 100);
-      setLayout((previous) => ({ ...previous, chatPercent: percent }));
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      setLayout((previous) => { savePanelLayout(previous); return previous; });
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }, []);
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-      <div className="max-h-64 overflow-y-auto rounded-lg border p-3">
+    <aside data-local-side-panes className="hidden h-full w-80 shrink-0 flex-col overflow-y-auto border-l border-border bg-background p-3 lg:flex">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium">
             <Cpu className="size-3.5" />
@@ -123,9 +104,8 @@ export function LocalSidePanes({
           <div className="mt-2 text-xs text-status-warning">{worktreeError}</div>
         )}
 
-        <div ref={splitRef} className="mt-2 flex items-stretch">
-          <div className="min-w-0 pr-2 text-xs text-muted-foreground"
-            style={{ width: `${layout.chatPercent}%` }}>
+        <div className="mt-2 flex flex-col">
+          <div className="min-w-0 text-xs text-muted-foreground">
             {workspacePath && <div className="mt-1 break-all font-mono">{workspacePath}</div>}
             {state.status === 'error' && (
               <div className="mt-2 text-status-warning">
@@ -133,11 +113,7 @@ export function LocalSidePanes({
               </div>
             )}
           </div>
-          <div role="separator" aria-orientation="vertical"
-            aria-label={t('chat.local.panes.resize')}
-            onPointerDown={onDividerPointerDown}
-            className="w-1.5 shrink-0 cursor-col-resize rounded bg-muted hover:bg-border" />
-          <div className="min-w-0 flex-1 space-y-2 pl-2">
+          <div className="mt-2 min-w-0 space-y-2">
             {layout.order.filter((pane) => layout.visible.includes(pane)).map((pane) => (
               <section key={pane} draggable
                 onDragStart={() => setDragPane(pane)}
@@ -184,7 +160,6 @@ export function LocalSidePanes({
             ))}
           </div>
         </div>
-      </div>
-    </div>
+    </aside>
   );
 }

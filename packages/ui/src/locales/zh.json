@@ -86,6 +86,12 @@
   },
   "chat": {
     "add_context": "添加上下文",
+    "permission_mode": {"manual": "手动", "auto": "自动", "unknown": "未知"},
+    "permission_next_turn": "权限将在下一条消息生效",
+    "menu_add_files": "添加文件或照片", "menu_add_project": "加入项目", "menu_local_project": "本地项目",
+    "menu_new_project": "新建项目", "menu_moved_project": "对话已移至 {{name}}", "menu_skills": "技能",
+    "menu_manage_skills": "管理技能", "menu_add_skill": "添加技能", "menu_add_plugins": "添加插件…",
+    "menu_web_search": "联网搜索", "menu_knowledge": "知识库",
     "project_created": "已创建项目：{{name}}",
     "plan_review": {
       "title": "请审阅计划",
@@ -372,6 +378,10 @@
       "unavailable": "本地会话不可用",
       "approval_once": "允许一次",
       "approval_session": "本会话内允许",
+      "slash_unavailable": "本地会话不支持技能、搜索与知识库提及",
+      "approval_always": "始终允许",
+      "approval_rule_session": "本会话规则",
+      "approval_rule_persistent": "持久规则（写入本地设置）",
       "approval_feedback": "拒绝理由（可选，会告知模型）",
       "approval_expired": "已自动拒绝（超时）",
       "approval_countdown": "{{seconds}} 秒后自动拒绝"
@@ -1029,12 +1039,10 @@
     "retry": "重试",
     "loading": "加载中…",
     "mode_title": "应如何批准 Ocean 操作？",
-    "mode_ask_title": "Manual",
+    "mode_ask_title": "手动",
     "mode_ask_desc": "已有授权内直接执行，新增权限由你确认。",
-    "mode_ondemand_title": "Auto",
+    "mode_ondemand_title": "自动",
     "mode_ondemand_desc": "按当前环境的授权自动处理，设备写入仍需确认。",
-    "mode_allow_title": "全部允许",
-    "mode_allow_desc": "不受限制地访问网络和本机文件",
     "advanced_rules": "高级规则",
     "know_more": "了解更多"
   }

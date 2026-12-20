@@ -1,6 +1,5 @@
 'use client';
 
-import { policyLabel } from '@ocean/contracts';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Hand, Radar } from 'lucide-react';
@@ -41,7 +40,7 @@ export function ApprovalCenter({
         </h3>
       </div>
       {!PERMISSION_TIERS.some(tier => tier.mode === mode) && (
-        <p role="status" className="text-sm text-permission-warning">{policyLabel(mode)}</p>
+        <p role="status" className="text-sm text-permission-warning">{t(`chat.permission_mode.${mode}`, t('chat.permission_mode.unknown'))}</p>
       )}
       <div className="flex flex-col gap-1">
         {PERMISSION_TIERS.map((m) => {
