@@ -11,7 +11,7 @@ it('offers Manual, Auto and warning Bypass on the shared chat surface', () => {
   expect(PERMISSION_TIERS.find(tier => tier.mode === 'bypass')?.warn).toBe(true);
   expect(en.approval_center.mode_ask_title).toBe('Manual');
   expect(en.approval_center.mode_ondemand_title).toBe('Auto');
-  expect(en.approval_center.mode_bypass_title).toBe('Allow everything');
+  expect(en.approval_center.mode_bypass_title).toBe('Bypass');
   expect(zh.approval_center.mode_ask_title).toBe('手动');
   expect(zh.approval_center.mode_ondemand_title).toBe('自动');
   expect(zh.approval_center.mode_bypass_title).toBe('全部允许');

@@ -90,7 +90,8 @@
   },
   "chat": {
     "add_context": "Add context",
-    "permission_mode": {"manual": "Manual", "auto": "Auto", "bypass": "Allow everything", "unknown": "Unknown"},
+    "permission_mode": {"manual": "Manual", "auto": "Auto", "bypass": "Bypass", "unknown": "Unknown"},
+    "planning_marker": "Planning — read-only exploration; execution starts after you approve the plan",
     "bypass_warning": "All approvals skipped — Allow everything mode runs operations without asking.",
     "permission_next_turn": "Permission mode applies from your next message",
     "menu_add_files": "Add files or photos", "menu_add_project": "Add to project", "menu_local_project": "Local Project",
@@ -1029,11 +1030,11 @@
     "loading": "Loading…",
     "mode_title": "How should Ocean approve operations?",
     "mode_ask_title": "Manual",
-    "mode_ask_desc": "Confirm actions that need new permission.",
+    "mode_ask_desc": "You confirm each action that needs permission; read-only actions run directly.",
     "mode_ondemand_title": "Auto",
-    "mode_ondemand_desc": "Use existing host permissions. Device writes still require confirmation.",
-    "mode_bypass_title": "Allow everything",
-    "mode_bypass_desc": "Skip all approvals. Deny rules and planning restrictions still apply.",
+    "mode_ondemand_desc": "A classifier auto-approves low-risk actions and still asks you about high-risk ones.",
+    "mode_bypass_title": "Bypass",
+    "mode_bypass_desc": "Skip all approvals and execute directly. Use only in isolated environments.",
     "advanced_rules": "Advanced rules",
     "know_more": "Learn more"
   }
