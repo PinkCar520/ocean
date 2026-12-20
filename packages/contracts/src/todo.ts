@@ -1,0 +1,307 @@
+import { z } from 'zod';
+
+/**
+ * Todo driver: state is an engineering problem. Steps are declared up front
+ * (open tasks: parsed from the approved plan; SOP tasks: AGP step
+ * declaration), and status is derived from execution evidence events by a
+ * pure state machine. The model never checks its own boxes.
+ */
+
+export const todoStepStatusSchema = z.enum([
+  'pending', 'in_progress', 'completed', 'failed', 'interrupted', 'pending_confirmation',
+]);
+export type TodoStepStatus = z.infer<typeof todoStepStatusSchema>;
+
+/** Mechanical completion condition. `manual` can never auto-complete. */
+export const todoDoneWhenSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('test'), commandMatches: z.string().min(1).max(200).optional() }).strict(),
+  z.object({ kind: z.literal('tool'), toolName: z.string().min(1).max(120) }).strict(),
+  z.object({ kind: z.literal('artifact'), pathMatches: z.string().min(1).max(300).optional() }).strict(),
+  z.object({ kind: z.literal('approval') }).strict(),
+  z.object({ kind: z.literal('manual') }).strict(),
+]);
+export type TodoDoneWhen = z.infer<typeof todoDoneWhenSchema>;
+
+export const todoStepSchema = z.object({
+  id: z.string().min(1).max(80),
+  title: z.string().trim().min(1).max(300),
+  dependsOn: z.array(z.string().min(1).max(80)).max(8).default([]),
+  doneWhen: todoDoneWhenSchema,
+  status: todoStepStatusSchema.default('pending'),
+  evidenceEventId: z.string().min(1).max(200).optional(),
+  updatedAt: z.number().int().nonnegative().optional(),
+}).strict();
+export type TodoStep = z.infer<typeof todoStepSchema>;
+
+export const todoSnapshotSchema = z.object({
+  version: z.literal(1),
+  source: z.enum(['plan', 'agp', 'confirmation']),
+  revision: z.number().int().nonnegative(),
+  steps: z.array(todoStepSchema).max(32),
+  /** Tool calls observed since the last status change; drives stale label. */
+  toolCallsSinceUpdate: z.number().int().nonnegative().default(0),
+  closed: z.boolean().default(false),
+}).strict().superRefine((snap, ctx) => {
+  const ids = new Set<string>();
+  for (const step of snap.steps) {
+    if (ids.has(step.id)) ctx.addIssue({ code: 'custom', message: `duplicate step id ${step.id}` });
+    ids.add(step.id);
+  }
+  for (const step of snap.steps) {
+    for (const dep of step.dependsOn) {
+      if (!ids.has(dep)) ctx.addIssue({ code: 'custom', message: `step ${step.id} depends on unknown ${dep}` });
+      if (dep === step.id) ctx.addIssue({ code: 'custom', message: `step ${step.id} depends on itself` });
+    }
+  }
+  // Cycle check (DFS).
+  const byId = new Map(snap.steps.map(s => [s.id, s]));
+  const visiting = new Set<string>(); const done = new Set<string>();
+  const visit = (id: string): boolean => {
+    if (done.has(id)) return false;
+    if (visiting.has(id)) return true;
+    visiting.add(id);
+    for (const dep of byId.get(id)?.dependsOn ?? []) if (visit(dep)) return true;
+    visiting.delete(id); done.add(id); return false;
+  };
+  for (const step of snap.steps) {
+    if (visit(step.id)) { ctx.addIssue({ code: 'custom', message: 'dependency cycle' }); break; }
+  }
+});
+export type TodoSnapshot = z.infer<typeof todoSnapshotSchema>;
+
+/**
+ * AGP step declaration — the only place the AGP protocol format is used
+ * (Williams 2026-12-20). Everything else from AGP stays retired per ADR-010.
+ */
+export const agpStepDeclarationSchema = z.object({
+  protocol: z.literal('AGP/1.0'),
+  steps: z.array(z.object({
+    id: z.string().min(1).max(80),
+    title: z.string().trim().min(1).max(300),
+    dependsOn: z.array(z.string().min(1).max(80)).max(8).default([]),
+    doneWhen: todoDoneWhenSchema,
+  }).strict()).min(1).max(32),
+}).strict();
+export type AgpStepDeclaration = z.infer<typeof agpStepDeclarationSchema>;
+
+export function snapshotFromAgp(decl: AgpStepDeclaration): TodoSnapshot {
+  return todoSnapshotSchema.parse({
+    version: 1, source: 'agp', revision: 0, toolCallsSinceUpdate: 0, closed: false,
+    steps: decl.steps.map(s => ({ ...s, status: 'pending' })),
+  });
+}
+
+/** Execution evidence. Model self-report is deliberately not an event kind. */
+export type TodoEvidenceEvent =
+  | { type: 'tool_succeeded'; eventId: string; toolName: string; command?: string; exitCode?: number; path?: string; at: number }
+  | { type: 'tool_failed'; eventId: string; toolName: string; at: number }
+  | { type: 'approval_granted'; eventId: string; at: number }
+  | { type: 'user_confirmed'; eventId: string; stepId?: string; at: number }
+  | { type: 'run_ended'; eventId: string; outcome: 'completed' | 'failed' | 'interrupted'; at: number };
+
+const TERMINAL: ReadonlySet<TodoStepStatus> = new Set(['completed', 'failed', 'interrupted']);
+
+function depsCompleted(step: TodoStep, steps: TodoStep[]): boolean {
+  const byId = new Map(steps.map(s => [s.id, s]));
+  return step.dependsOn.every(dep => byId.get(dep)?.status === 'completed');
+}
+
+function matches(step: TodoStep, event: TodoEvidenceEvent): boolean {
+  const d = step.doneWhen;
+  switch (d.kind) {
+    case 'manual': return event.type === 'user_confirmed' && event.stepId === step.id;
+    case 'approval': return event.type === 'approval_granted';
+    case 'tool': return event.type === 'tool_succeeded' && event.toolName === d.toolName;
+    case 'artifact':
+      return event.type === 'tool_succeeded' && Boolean(event.path)
+        && (!d.pathMatches || event.path!.includes(d.pathMatches));
+    case 'test':
+      return event.type === 'tool_succeeded' && event.exitCode === 0
+        && Boolean(event.command)
+        && (!d.commandMatches || event.command!.includes(d.commandMatches))
+        && /test|vitest|jest|pytest|typecheck|lint|build|check/.test(event.command!);
+  }
+}
+
+/**
+ * Pure reducer. Illegal transitions are rejected (state unchanged):
+ * dependencies unmet, terminal step, closed snapshot. Completion
+ * conditions gate checking only — execution itself is never blocked.
+ * Prefer missing a check over a false check.
+ */
+export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): TodoSnapshot {
+  if (snap.closed) return snap;
+  let steps = snap.steps.map(s => ({ ...s }));
+  let changed = false;
+
+  if (event.type === 'run_ended') {
+    // Forced closeout: never fabricate completion.
+    steps = steps.map(s => TERMINAL.has(s.status) ? s : {
+      ...s,
+      status: event.outcome === 'interrupted' && s.status === 'in_progress'
+        ? 'interrupted' as const
+        : s.status === 'pending_confirmation' ? 'pending_confirmation' as const
+        : event.outcome === 'failed' && s.status === 'in_progress' ? 'failed' as const
+        : s.status,
+      updatedAt: event.at,
+    });
+    return { ...snap, steps, closed: true };
+  }
+
+  if (event.type === 'tool_failed') {
+    const current = steps.find(s => s.status === 'in_progress');
+    if (current) { current.status = 'failed'; current.evidenceEventId = event.eventId; current.updatedAt = event.at; changed = true; }
+    return { ...snap, steps, toolCallsSinceUpdate: changed ? 0 : snap.toolCallsSinceUpdate + 1 };
+  }
+
+  // Start the first runnable pending step when evidence activity begins.
+  for (const step of steps) {
+    if (step.status === 'pending' && depsCompleted(step, steps)
+      && !steps.some(s => s.status === 'in_progress')) {
+      step.status = 'in_progress'; step.updatedAt = 'at' in event ? event.at : undefined; changed = true;
+      break;
+    }
+  }
+
+  for (const step of steps) {
+    if (TERMINAL.has(step.status)) continue;
+    if (step.status === 'pending_confirmation' && event.type !== 'user_confirmed') continue;
+    if (!depsCompleted(step, steps)) continue; // illegal: dependency gate
+    if (matches(step, event)) {
+      step.status = 'completed';
+      step.evidenceEventId = event.eventId;
+      step.updatedAt = event.at;
+      changed = true;
+      break; // one evidence event completes at most one step
+    }
+  }
+
+  // Manual steps whose dependencies are done surface as pending_confirmation
+  // once execution activity reaches them, instead of silently staying pending.
+  if (!changed && event.type === 'tool_succeeded') {
+    const manual = steps.find(s => s.status === 'in_progress' && s.doneWhen.kind === 'manual');
+    if (manual) { manual.status = 'pending_confirmation'; manual.updatedAt = event.at; changed = true; }
+  }
+  if (event.type === 'user_confirmed' && !event.stepId) {
+    const waiting = steps.find(s => s.status === 'pending_confirmation');
+    if (waiting) {
+      waiting.status = 'completed'; waiting.evidenceEventId = event.eventId; waiting.updatedAt = event.at; changed = true;
+    }
+  }
+
+  return {
+    ...snap, steps,
+    toolCallsSinceUpdate: changed ? 0
+      : snap.toolCallsSinceUpdate + (event.type === 'tool_succeeded' ? 1 : 0),
+  };
+}
+
+/** Confirmation sync: replace steps after AskUserQuestion, keep executed record. */
+export function reviseTodoSteps(snap: TodoSnapshot, next: TodoStep[]): TodoSnapshot {
+  const prev = new Map(snap.steps.map(s => [s.id, s]));
+  const merged = next.map(s => {
+    const old = prev.get(s.id);
+    return old && TERMINAL.has(old.status) ? { ...s, status: old.status, evidenceEventId: old.evidenceEventId } : s;
+  });
+  return todoSnapshotSchema.parse({
+    ...snap, steps: merged, revision: snap.revision + 1, source: 'confirmation', closed: false,
+  });
+}
+
+/** Parse open-task steps from approved plan markdown (list items, max 8). */
+export function stepsFromPlanMarkdown(plan: string): TodoSnapshot | null {
+  const titles: string[] = [];
+  for (const line of plan.split('\n')) {
+    const m = line.match(/^\s*(?:[-*]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.{2,300})$/);
+    if (!m) continue;
+    const title = m[1].replace(/\*\*/g, '').trim();
+    if (title && !titles.includes(title)) titles.push(title);
+    if (titles.length >= 8) break;
+  }
+  if (titles.length < 2) return null;
+  return todoSnapshotSchema.parse({
+    version: 1, source: 'plan', revision: 0, toolCallsSinceUpdate: 0, closed: false,
+    steps: titles.map((title, i) => ({
+      id: `step-${i + 1}`, title,
+      dependsOn: i === 0 ? [] : [`step-${i}`],
+      doneWhen: inferDoneWhen(title),
+      status: 'pending',
+    })),
+  });
+}
+
+function inferDoneWhen(title: string): TodoDoneWhen {
+  if (/测试|test|验证|CI|typecheck|lint/i.test(title)) return { kind: 'test' };
+  if (/确认|审批|批准|review/i.test(title)) return { kind: 'approval' };
+  if (/修改|实现|修复|新增|删除|重构|编写|创建|更新|edit|fix|implement/i.test(title)) return { kind: 'artifact' };
+  return { kind: 'manual' };
+}
+
+/** Measurement record for the 90% consistency audit (dogfooding sampling). */
+export interface TodoMeasurementRecord {
+  at: number; source: TodoSnapshot['source']; revision: number;
+  total: number; completed: number; failed: number; interrupted: number;
+  pendingConfirmation: number; pending: number;
+  steps: Array<{ id: string; title: string; status: TodoStepStatus; evidenceEventId?: string }>;
+}
+export function measurementRecord(snap: TodoSnapshot, at: number): TodoMeasurementRecord {
+  const count = (st: TodoStepStatus) => snap.steps.filter(s => s.status === st).length;
+  return {
+    at, source: snap.source, revision: snap.revision, total: snap.steps.length,
+    completed: count('completed'), failed: count('failed'), interrupted: count('interrupted'),
+    pendingConfirmation: count('pending_confirmation'), pending: count('pending') + count('in_progress'),
+    steps: snap.steps.map(s => ({ id: s.id, title: s.title, status: s.status, evidenceEventId: s.evidenceEventId })),
+  };
+}
+
+/**
+ * Parse an AGP step declaration from Markdown frontmatter:
+ * ---
+ * protocol: AGP/1.0
+ * steps:
+ *   - id: fix
+ *     title: 修复代码
+ *     dependsOn: [reproduce]
+ *     doneWhen: artifact
+ * ---
+ * doneWhen accepts `test`, `artifact`, `approval`, `manual`, or
+ * `tool:<name>`, `test:<command substring>`, `artifact:<path substring>`.
+ * Only the step declaration uses AGP; no other AGP semantics are revived.
+ */
+export function parseAgpStepDeclaration(markdown: string): AgpStepDeclaration | null {
+  const fm = markdown.match(/^---\n([\s\S]*?)\n---/);
+  if (!fm) return null;
+  const body = fm[1];
+  if (!/^protocol:\s*AGP\/1\.0\s*$/m.test(body)) return null;
+  const steps: Array<Record<string, unknown>> = [];
+  let current: Record<string, unknown> | null = null;
+  let inSteps = false;
+  for (const raw of body.split('\n')) {
+    if (/^steps:\s*$/.test(raw)) { inSteps = true; continue; }
+    if (!inSteps) continue;
+    const item = raw.match(/^\s*-\s+id:\s*(\S+)\s*$/);
+    if (item) { current = { id: item[1], dependsOn: [] }; steps.push(current); continue; }
+    if (!current) continue;
+    const kv = raw.match(/^\s+(title|dependsOn|doneWhen):\s*(.+?)\s*$/);
+    if (!kv) continue;
+    const [, key, value] = kv;
+    if (key === 'title') current.title = value.replace(/^["']|["']$/g, '');
+    if (key === 'dependsOn') {
+      current.dependsOn = value.replace(/^\[|\]$/g, '').split(',').map(s => s.trim()).filter(Boolean);
+    }
+    if (key === 'doneWhen') current.doneWhen = parseDoneWhen(value);
+  }
+  const parsed = agpStepDeclarationSchema.safeParse({ protocol: 'AGP/1.0', steps });
+  return parsed.success ? parsed.data : null;
+}
+
+function parseDoneWhen(value: string): TodoDoneWhen {
+  const [kind, rest] = value.split(/:(.+)/).filter(Boolean);
+  switch (kind) {
+    case 'test': return rest ? { kind: 'test', commandMatches: rest } : { kind: 'test' };
+    case 'artifact': return rest ? { kind: 'artifact', pathMatches: rest } : { kind: 'artifact' };
+    case 'tool': return { kind: 'tool', toolName: rest ?? '' };
+    case 'approval': return { kind: 'approval' };
+    default: return { kind: 'manual' };
+  }
+}

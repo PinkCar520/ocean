@@ -51,3 +51,6 @@ CLI、Web、Desktop 共享同一套语义。Manual 和 Auto 决定操作如何�
 - [ ] 检查动态注册、部署配置与历史会话，确认无 AGP 专属运行依赖。在主线账本附提交、测试命令、结果及未覆盖项后再关闭迁移。
 
 权限模式与任务规划的详细决策见 [ADR-011](ADR-Manual-Auto-and-Plan.md)。
+## 修订注记（2026-12-20，Williams 决定）
+
+只有 todo 步骤声明这一块使用 AGP 协议格式（`protocol: AGP/1.0` + steps 清单 + 每步完成条件，见 `@ocean/contracts` todo 契约与 `parseAgpStepDeclaration`）。其余 AGP 语义（工具白名单、审批声明、交互挂起、独立调度）不复活，本 ADR 其余决策不变。步骤声明只管勾选判定，不授予权限、不拦截执行。

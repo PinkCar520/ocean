@@ -40,6 +40,8 @@ import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { LocalSidePanes } from './chat/LocalSidePanes';
 import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
+import { TodoBar } from './chat/TodoBar';
+import { logTodoMeasurement, projectTodo } from '../lib/todo-projection';
 import type { LocalSessionBridge } from '../lib/local-session';
 import { useLocalSession } from '../lib/useLocalSession';
 import {
@@ -343,6 +345,25 @@ export function ChatSession({
   const [isDragging, setIsDragging] = useState(false);
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
+  // Todo driver: steps from approved plan, status from evidence events.
+  const [todoPlanText, setTodoPlanText] = useState<string | null>(null);
+  const [todoConfirmed, setTodoConfirmed] = useState<string[]>([]);
+  useEffect(() => { setTodoPlanText(null); setTodoConfirmed([]); }, [sessionId]);
+  useEffect(() => {
+    const text = pendingInquiry?.planReview?.text
+      ?? local.runState.approvals.find(a => a.planReview)?.planReview?.text;
+    if (text) setTodoPlanText(text);
+  }, [pendingInquiry, local.runState.approvals]);
+  const todoSnapshot = useMemo(
+    () => projectTodo(todoPlanText, messages as never[], isLoading, todoConfirmed),
+    [todoPlanText, messages, isLoading, todoConfirmed]);
+  const todoLoggedRef = useRef<string>('');
+  useEffect(() => {
+    if (todoSnapshot?.closed) {
+      const key = JSON.stringify(todoSnapshot.steps.map(s => s.status));
+      if (todoLoggedRef.current !== key) { todoLoggedRef.current = key; logTodoMeasurement(todoSnapshot); }
+    }
+  }, [todoSnapshot]);
   useEffect(() => {
     if (reviewMode) selectMode({scope:modeScope,mode:reviewMode === 'auto' ? 'auto' : 'manual'});
   },[reviewMode,modeScope]);
@@ -708,6 +729,10 @@ export function ChatSession({
                 description={activeInquiryPart.result?.ui?.props?.description || activeInquiryPart.output?.ui?.props?.description}
                 inquiries={activeInquiryPart.result?.ui?.props?.inquiries || activeInquiryPart.output?.ui?.props?.inquiries}
                 onComplete={async (answers) => {
+                  // Confirmation sync: confirmed answers become a tracked step.
+                  setTodoPlanText(prev => prev
+                    ? `${prev}\n- 确认：${Object.values(answers).flat().join('、')}`.slice(0, 4000)
+                    : prev);
                   const props = activeInquiryPart.result?.ui?.props || activeInquiryPart.output?.ui?.props || {};
                   const inquiries = props.inquiries || [];
                   const requestId = props.requestId;
@@ -808,6 +833,10 @@ export function ChatSession({
           />
         )}
 
+        {todoSnapshot && (
+          <TodoBar snapshot={todoSnapshot} t={t}
+            onConfirmStep={(stepId) => setTodoConfirmed(prev => [...new Set([...prev, stepId])])} />
+        )}
         <ChatInput
           client={host.transport.api}
           composerDisabled={cliSyncReadOnly}
