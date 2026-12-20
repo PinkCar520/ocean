@@ -15,6 +15,7 @@ import { ConversationFind } from './chat/ConversationFind';
 import { ConversationHeader } from './chat/ConversationHeader';
 import type { ConversationSummary, CreateSessionStamps } from '../lib/useConversations';
 import { derivePermissionMode } from '../lib/permission-mode';
+import { isPlanningActive } from '../lib/plan-state';
 import { useSessionUsage } from '../lib/useSessionUsage';
 import { useSessionModes } from '../lib/useSessionModes';
 import { getBranchMetadata, getSiblings } from '../lib/message-tree';
@@ -851,6 +852,12 @@ export function ChatSession({
 
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
+        {isPlanningActive(messages as never[], Boolean(pendingInquiry?.planReview)
+          || local.runState.approvals.some(a => a.planReview)) && (
+          <p role="status" data-planning-marker className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs font-medium text-status-info">
+            {t('chat.planning_marker')}
+          </p>
+        )}
         {permissionNextTurn && (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {t('chat.permission_next_turn')}
