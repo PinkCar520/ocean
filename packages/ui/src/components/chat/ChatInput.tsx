@@ -14,6 +14,7 @@ import { PopoverSurface } from '../ui/popover';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
+import { EnvironmentSelector } from './EnvironmentSelector';
 import { beautifyModelName } from '../../lib/chat-utils';
 import { useProjects } from '../../lib/useProjects';
 import { useInstalledSkills } from '../../lib/useInstalledSkills';
@@ -93,7 +94,6 @@ interface ChatInputProps {
   onWorkspacePathChange?: (
     path: string | undefined,
   ) => void | Promise<unknown>;
-  showWorkspaceFolder?: boolean;
   workspaceFolderEditable?: boolean;
   /** Read-only conversation (CLI sync mirror / Desktop local): disabled. */
   composerDisabled?: boolean;
@@ -101,6 +101,16 @@ interface ChatInputProps {
   composerDisabledPlaceholder?: string;
   /** Local environment: cloud-only controls disabled with a reason. */
   localEnvironment?: boolean;
+  /** Execution environment (#12): where the session runs. The folder
+   *  beside it is the workspace; the two concepts stay separate. */
+  environment?: 'cloud' | 'local';
+  /** Present only before the first message on Desktop. */
+  onEnvironmentChange?: (env: 'cloud' | 'local') => void;
+  /** Cloud folder slot (repository binding chip); local uses the
+   *  folder picker instead, so the two never show at once. */
+  cloudFolderControl?: React.ReactNode;
+  /** Extra control after the folder slot (worktree toggle). */
+  environmentExtra?: React.ReactNode;
 }
 
 export const ChatInput = React.memo(({
@@ -142,11 +152,14 @@ export const ChatInput = React.memo(({
   workspacePath,
   workspacePaths = [],
   onWorkspacePathChange,
-  showWorkspaceFolder = false,
   workspaceFolderEditable = false,
   composerDisabled = false,
   composerDisabledPlaceholder,
   localEnvironment = false,
+  environment = 'cloud',
+  onEnvironmentChange,
+  cloudFolderControl,
+  environmentExtra,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
   const activeDisplayName = beautifyModelName(activeModel.name);
@@ -464,128 +477,6 @@ export const ChatInput = React.memo(({
       isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
     )}>
       <div className="max-w-[800px] mx-auto relative">
-        {showWorkspaceFolder && (
-          <div
-            role="group"
-            aria-label={t('chat.workspace', '工作区')}
-            className="relative z-20 mx-2 mb-2 flex min-h-9 items-center gap-1 rounded-xl bg-muted/60 px-2 py-1"
-          >
-            <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
-              <Laptop className="h-3.5 w-3.5" />
-              <span>{t('chat.workspace_device', 'This computer')}</span>
-            </div>
-            <span className="text-muted-foreground/50">/</span>
-            <button
-              type="button"
-              ref={workspacePickerTriggerRef}
-              onClick={() => setIsWorkspacePickerOpen((open) => !open)}
-              disabled={!workspaceFolderEditable || !desktopApi?.openFolderPicker}
-              className={cn(
-                "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-foreground",
-                workspaceFolderEditable && desktopApi?.openFolderPicker
-                  ? "transition-colors hover:bg-background/70"
-                  : "cursor-default opacity-80",
-              )}
-              aria-label={workspaceFolderEditable && desktopApi?.openFolderPicker
-                ? t('chat.workspace_folder_select')
-                : workspacePath
-                  ? t('chat.workspace_folder_bound')
-                  : t('chat.workspace_folder_none')}
-            >
-              <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {workspaceFolderName || t(
-                  workspaceFolderEditable
-                    ? 'chat.workspace_folder_select'
-                    : 'chat.workspace_folder_none',
-                )}
-              </span>
-              {workspaceFolderEditable && desktopApi?.openFolderPicker && (
-                <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-              )}
-            </button>
-          </div>
-        )}
-        {showWorkspaceFolder && (
-          isWorkspacePickerOpen && (
-            <PopoverSurface
-              ref={workspacePickerRef}
-              className="absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw_-_2rem)] overflow-hidden"
-            >
-              <Command label={t('chat.workspace_picker_title')}>
-                <div className="flex items-center gap-2.5 border-b border-border px-3">
-                  <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <Command.Input
-                    autoFocus
-                    placeholder={t('chat.workspace_search_placeholder')}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.preventDefault();
-                        setIsWorkspacePickerOpen(false);
-                      }
-                    }}
-                    className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                  />
-                </div>
-                <Command.List className="max-h-64 overflow-y-auto p-1">
-                  <Command.Empty className="px-3 py-4 text-center text-sm text-muted-foreground">
-                    {t('chat.workspace_search_empty')}
-                  </Command.Empty>
-                  {workspacePaths.length > 0 && (
-                    <Command.Group aria-label={t('chat.workspace_recent')} className="p-0">
-                      {workspacePaths.map((path) => {
-                        const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
-                        return (
-                          <Command.Item
-                            key={path}
-                            value={path}
-                            keywords={[name]}
-                            onSelect={() => {
-                              void selectWorkspacePath(path);
-                              setIsWorkspacePickerOpen(false);
-                            }}
-                            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
-                          >
-                            <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-                            <span className={cn("min-w-0 flex-1 truncate", workspacePath === path && "font-medium")}>
-                              {name}
-                            </span>
-                            {workspacePath === path && <Check className="size-4 shrink-0 text-foreground" />}
-                          </Command.Item>
-                        );
-                      })}
-                    </Command.Group>
-                  )}
-                  {workspacePaths.length > 0 && <Command.Separator className="mx-1 my-1 h-px bg-border" />}
-                  <Command.Item
-                    value={t('chat.workspace_browse')}
-                    onSelect={() => {
-                      setIsWorkspacePickerOpen(false);
-                      void handleSelectWorkspaceFolder();
-                    }}
-                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
-                  >
-                    <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="flex-1">{t('chat.workspace_browse')}</span>
-                  </Command.Item>
-                  <Command.Item
-                    value={`no workspace ${t('chat.workspace_none')}`}
-                    onSelect={() => {
-                      void selectWorkspacePath(undefined);
-                      setIsWorkspacePickerOpen(false);
-                    }}
-                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
-                  >
-                    <CloseIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="flex-1">{t('chat.workspace_none')}</span>
-                    {!workspacePath && <Check className="size-4 shrink-0 text-foreground" />}
-                  </Command.Item>
-                </Command.List>
-              </Command>
-            </PopoverSurface>
-          )
-        )}
-
         <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} data-composer-voice={isStarting ? 'starting' : isRecording ? 'recording' : isTranscribing ? 'transcribing' : 'idle'} className={cn(
           "bg-card/70 backdrop-blur-md p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-[border-radius,box-shadow] duration-200",
           compactComposer ? "rounded-full" : "rounded-2xl",
@@ -869,93 +760,9 @@ export const ChatInput = React.memo(({
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0"
-                    title={t('chat.approval_center')}
-                  >
-                    <PermissionIcon
-                      className={cn(
-                        'size-4',
-                        (!permissionTier || permissionTier.warn) && 'text-orange-500',
-                      )}
-                    />
-                    <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
-                      {t(`chat.permission_mode.${permissionMode}`, t('chat.permission_mode.unknown'))}
-                    </span>
-                  </button>
-                </DropdownMenuTrigger>
-                {/* 样式与位置对齐 + 号按钮：锚定按钮向上弹出，毛玻璃卡片 */}
-                <DropdownMenuContent
-                  align="start"
-                  side="top"
-                  className={cn(CHAT_OVERLAY_SURFACE, "w-[340px] p-4 mb-2")}
-                >
-                  <div className="max-h-[70vh] overflow-y-auto">
-                    <ApprovalCenter
-                      mode={permissionMode}
-                      onSelectMode={handlePermissionModeChange}
-                      onClose={() => setIsPermissionOpen(false)}
-                    />
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
             </div>
 
             <div ref={composerRightRef} data-composer-right className={cn("flex shrink-0 items-center gap-1 sm:gap-1.5", compactComposer && "col-start-3 row-start-1")}>
-              <DropdownMenu open={isModelDropdownOpen && !localEnvironment && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
-              <DropdownMenuTrigger asChild>
-                <button disabled={localEnvironment || composerDisabled}
-                  title={localEnvironment ? t('chat.local.unavailable') : undefined}
-                  className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0 disabled:opacity-50">
-                  <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
-                  <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60 p-1.5">
-                <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
-                <DropdownMenuSeparator className="bg-border/40" />
-                <div className="max-h-[300px] overflow-y-auto no-scrollbar">
-                  {models.map((m) => {
-                    const displayName = beautifyModelName(m.name);
-                    return (
-                      <DropdownMenuItem key={m.id} onSelect={(event) => {
-                        event.preventDefault();
-                        setSelectedModelId(m.id);
-                      }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
-                        <div className="flex flex-col">
-                          <span className="text-[14px] font-bold text-foreground">{displayName}</span>
-                          <span className="text-[11px] text-muted-foreground font-medium">{m.provider}</span>
-                        </div>
-                        {selectedModelId === m.id && <Check className="w-4 h-4 text-primary shrink-0" />}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </div>
-                {onReasoningEffortChange && (
-                  <>
-                    <DropdownMenuSeparator className="bg-border/40" />
-                    <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">
-                      {t('chat.reasoning_effort')}
-                    </DropdownMenuLabel>
-                    {(['default', 'low', 'high', 'max'] as const).map(effort => (
-                      <DropdownMenuItem
-                        key={effort}
-                        className="min-h-0 gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
-                        onSelect={() => onReasoningEffortChange(effort === 'default' ? undefined : effort)}
-                      >
-                        {t(`chat.reasoning_effort_${effort}`)}
-                        {(reasoningEffort ?? 'default') === effort && <Check className="ml-auto h-4 w-4 text-primary" />}
-                      </DropdownMenuItem>
-                    ))}
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <div className="w-px h-4 bg-border/60 mx-1 shrink-0" />
 
               <button
                 onClick={() => {
@@ -1047,6 +854,223 @@ export const ChatInput = React.memo(({
             )}
           </div>
           </div>
+        </div>
+
+        {/* Context bar (#12): one resident row under the composer —
+            environment (where it runs) -> folder (workspace) ->
+            permission -> model. Environment is switchable only before
+            the first message; afterwards it is locked with the reason
+            in the tooltip. This is a selector, not a session label. */}
+        <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
+          <span className="hidden shrink-0 font-medium text-muted-foreground sm:inline">
+            {t('chat.local.environment.label')}
+          </span>
+          <EnvironmentSelector environment={environment}
+            onChange={onEnvironmentChange} t={t} />
+          <span className="text-muted-foreground/50">/</span>
+          <span className="hidden shrink-0 font-medium text-muted-foreground sm:inline">
+            {t('chat.folder_label')}
+          </span>
+          {environment === 'local' ? (
+            <>
+              <button
+  type="button"
+  ref={workspacePickerTriggerRef}
+  onClick={() => setIsWorkspacePickerOpen((open) => !open)}
+  disabled={!workspaceFolderEditable || !desktopApi?.openFolderPicker}
+  className={cn(
+    "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-foreground",
+    workspaceFolderEditable && desktopApi?.openFolderPicker
+      ? "transition-colors hover:bg-background/70"
+      : "cursor-default opacity-80",
+  )}
+  aria-label={workspaceFolderEditable && desktopApi?.openFolderPicker
+    ? t('chat.workspace_folder_select')
+    : workspacePath
+      ? t('chat.workspace_folder_bound')
+      : t('chat.workspace_folder_none')}
+>
+  <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+  <span className="truncate">
+    {workspaceFolderName || t(
+      workspaceFolderEditable
+        ? 'chat.workspace_folder_select'
+        : 'chat.workspace_folder_none',
+    )}
+  </span>
+  {workspaceFolderEditable && desktopApi?.openFolderPicker && (
+    <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+  )}
+</button>
+              {isWorkspacePickerOpen && (
+    <PopoverSurface
+      ref={workspacePickerRef}
+      className="absolute bottom-full left-0 mb-2 w-64 max-w-[calc(100vw_-_2rem)] overflow-hidden"
+    >
+      <Command label={t('chat.workspace_picker_title')}>
+        <div className="flex items-center gap-2.5 border-b border-border px-3">
+          <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <Command.Input
+            autoFocus
+            placeholder={t('chat.workspace_search_placeholder')}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setIsWorkspacePickerOpen(false);
+              }
+            }}
+            className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+        <Command.List className="max-h-64 overflow-y-auto p-1">
+          <Command.Empty className="px-3 py-4 text-center text-sm text-muted-foreground">
+            {t('chat.workspace_search_empty')}
+          </Command.Empty>
+          {workspacePaths.length > 0 && (
+            <Command.Group aria-label={t('chat.workspace_recent')} className="p-0">
+              {workspacePaths.map((path) => {
+                const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
+                return (
+                  <Command.Item
+                    key={path}
+                    value={path}
+                    keywords={[name]}
+                    onSelect={() => {
+                      void selectWorkspacePath(path);
+                      setIsWorkspacePickerOpen(false);
+                    }}
+                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                  >
+                    <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span className={cn("min-w-0 flex-1 truncate", workspacePath === path && "font-medium")}>
+                      {name}
+                    </span>
+                    {workspacePath === path && <Check className="size-4 shrink-0 text-foreground" />}
+                  </Command.Item>
+                );
+              })}
+            </Command.Group>
+          )}
+          {workspacePaths.length > 0 && <Command.Separator className="mx-1 my-1 h-px bg-border" />}
+          <Command.Item
+            value={t('chat.workspace_browse')}
+            onSelect={() => {
+              setIsWorkspacePickerOpen(false);
+              void handleSelectWorkspaceFolder();
+            }}
+            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+          >
+            <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="flex-1">{t('chat.workspace_browse')}</span>
+          </Command.Item>
+          <Command.Item
+            value={`no workspace ${t('chat.workspace_none')}`}
+            onSelect={() => {
+              void selectWorkspacePath(undefined);
+              setIsWorkspacePickerOpen(false);
+            }}
+            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+          >
+            <CloseIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex-1">{t('chat.workspace_none')}</span>
+            {!workspacePath && <Check className="size-4 shrink-0 text-foreground" />}
+          </Command.Item>
+        </Command.List>
+      </Command>
+    </PopoverSurface>
+              )}
+            </>
+          ) : (
+            cloudFolderControl ?? (
+              <span className="px-2 py-1 text-muted-foreground">
+                {t('chat.workspace_folder_none')}
+              </span>
+            )
+          )}
+          {environmentExtra}
+          <span className="text-muted-foreground/50">/</span>
+            <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
+    <DropdownMenuTrigger asChild>
+      <button
+        className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0"
+        title={t('chat.approval_center')}
+      >
+        <PermissionIcon
+          className={cn(
+            'size-4',
+            (!permissionTier || permissionTier.warn) && 'text-orange-500',
+          )}
+        />
+        <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
+          {t(`chat.permission_mode.${permissionMode}`, t('chat.permission_mode.unknown'))}
+        </span>
+      </button>
+    </DropdownMenuTrigger>
+    {/* 样式与位置对齐 + 号按钮：锚定按钮向上弹出，毛玻璃卡片 */}
+    <DropdownMenuContent
+      align="start"
+      side="top"
+      className={cn(CHAT_OVERLAY_SURFACE, "w-[340px] p-4 mb-2")}
+    >
+      <div className="max-h-[70vh] overflow-y-auto">
+        <ApprovalCenter
+          mode={permissionMode}
+          onSelectMode={handlePermissionModeChange}
+          onClose={() => setIsPermissionOpen(false)}
+        />
+      </div>
+    </DropdownMenuContent>
+  </DropdownMenu>
+          <span className="text-muted-foreground/50">/</span>
+            <DropdownMenu open={isModelDropdownOpen && !localEnvironment && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
+  <DropdownMenuTrigger asChild>
+    <button disabled={localEnvironment || composerDisabled}
+      title={localEnvironment ? t('chat.local.unavailable') : undefined}
+      className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0 disabled:opacity-50">
+      <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
+      <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
+    </button>
+  </DropdownMenuTrigger>
+  <DropdownMenuContent align="start" className="w-60 p-1.5">
+    <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
+    <DropdownMenuSeparator className="bg-border/40" />
+    <div className="max-h-[300px] overflow-y-auto no-scrollbar">
+      {models.map((m) => {
+        const displayName = beautifyModelName(m.name);
+        return (
+          <DropdownMenuItem key={m.id} onSelect={(event) => {
+            event.preventDefault();
+            setSelectedModelId(m.id);
+          }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
+            <div className="flex flex-col">
+              <span className="text-[14px] font-bold text-foreground">{displayName}</span>
+              <span className="text-[11px] text-muted-foreground font-medium">{m.provider}</span>
+            </div>
+            {selectedModelId === m.id && <Check className="w-4 h-4 text-primary shrink-0" />}
+          </DropdownMenuItem>
+        );
+      })}
+    </div>
+    {onReasoningEffortChange && (
+      <>
+        <DropdownMenuSeparator className="bg-border/40" />
+        <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">
+          {t('chat.reasoning_effort')}
+        </DropdownMenuLabel>
+        {(['default', 'low', 'high', 'max'] as const).map(effort => (
+          <DropdownMenuItem
+            key={effort}
+            className="min-h-0 gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
+            onSelect={() => onReasoningEffortChange(effort === 'default' ? undefined : effort)}
+          >
+            {t(`chat.reasoning_effort_${effort}`)}
+            {(reasoningEffort ?? 'default') === effort && <Check className="ml-auto h-4 w-4 text-primary" />}
+          </DropdownMenuItem>
+        ))}
+      </>
+    )}
+  </DropdownMenuContent>
+</DropdownMenu>
         </div>
         {tokenUsage !== undefined && <TokenUsageIndicators usage={tokenUsage} t={t} />}
       </div>
