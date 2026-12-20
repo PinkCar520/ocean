@@ -86,8 +86,10 @@ describe('desktop local rewind checkpoints', () => {
     writeFileSync(join(workspace, 'elsewhere.txt'), 'agent edit');
     rmSync(join(workspace, 'a.txt'));
     symlinkSync(join(workspace, 'elsewhere.txt'), join(workspace, 'a.txt'));
-    const preview = await rewind.previewTurn(sessionId, workspace, 0);
-    expect(preview.conflicts).toEqual(['a.txt']);
+    // The journal itself refuses symlink targets: preview blocks with
+    // an error instead of following the link.
+    await expect(rewind.previewTurn(sessionId, workspace, 0))
+      .rejects.toThrow('symlink');
   });
 
   test('single checkpoint revert uses the same rollback without a fork', async () => {
