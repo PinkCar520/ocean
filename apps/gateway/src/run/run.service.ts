@@ -1,4 +1,4 @@
-import { intersectGatewayToolNames } from '../config/gateway-product-profile';
+import { intersectGatewayToolNames, planningUnrestricted } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
 import { isDeepStrictEqual } from 'node:util';
@@ -387,7 +387,7 @@ export class RunService {
         throw new ConflictException('Plan review has changed.');
       const metadata = run.metadata as Prisma.JsonObject | null;
       const selection = selectHostedPlanReviewMode({runId,reviewId:toolCallId,review:inquiry.data.planReview,
-        context:{metadata,isSubagent:false,unrestricted:intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))===undefined},
+        context:{metadata,isSubagent:false,unrestricted:planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)))},
         selection:interactionMode,policy:{mode:this.permissions.getMode(),autoPolicies:this.permissions.getAutoPolicies()},
         decision:this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name,undefined,{})});
       if (!selection.ok || !metadata) throw new ConflictException('Plan review or policy has changed.');
@@ -432,7 +432,7 @@ export class RunService {
         const metadata = run.metadata as Prisma.JsonObject | null;
         if (call.data.name !== EnterPlanModeTool.name) throw new ConflictException('Invalid plan entry tool.');
         const context = { metadata, isSubagent: Boolean(run.parentRunId),
-          unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
+          unrestricted: planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))) };
         const resolution = resolveHostedPlanEntry({
           runId, context, policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
           decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
@@ -463,7 +463,7 @@ export class RunService {
           ? resolveHostedPlanReview({
             runId, reviewId: call.data.id, review: inquiry.planReview, response: response.data,
             context: { metadata, isSubagent: Boolean(run.parentRunId),
-              unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined },
+              unrestricted: planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))) },
             policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
             decision: this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {}),
           })

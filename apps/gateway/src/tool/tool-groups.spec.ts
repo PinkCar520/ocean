@@ -16,6 +16,7 @@ import {
   DEVICE_GROUP_TOOL_NAMES,
   WORK_TOOL_NAMES,
   resolveContextToolNames,
+  SYSTEM_GROUP_TOOL_NAMES,
   toolNamesForBinding,
 } from './tool-groups';
 import { ToolRegistry } from './tool.registry';
@@ -117,10 +118,23 @@ describe('resolveContextToolNames (判定点优先级)', () => {
     ).toEqual(['echo']);
   });
 
-  it('no explicit toolNames yields the full group', () => {
+  it('no explicit toolNames yields the full group plus system tools', () => {
     expect(
       resolveContextToolNames({ binding: localBinding, autoEscalation: true }),
-    ).toEqual([...CODE_LOCAL_TOOL_NAMES]);
+    ).toEqual([...CODE_LOCAL_TOOL_NAMES, ...SYSTEM_GROUP_TOOL_NAMES]);
+  });
+
+  it('system planning tools ride the ceiling unless master switch off', () => {
+    const names = resolveContextToolNames({
+      binding: null,
+      autoEscalation: true,
+    });
+    for (const name of SYSTEM_GROUP_TOOL_NAMES) {
+      expect(names).toContain(name);
+    }
+    expect(
+      resolveContextToolNames({ binding: null, autoEscalation: false }),
+    ).toEqual([]);
   });
 });
 

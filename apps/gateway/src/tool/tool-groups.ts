@@ -63,6 +63,18 @@ export const SESSION_GROUP_TOOL_NAMES = [
   'send_team_message',
 ] as const;
 
+/**
+ * 系统工具：计划/询问由宿主注入（run-runner），不在 ToolRegistry 注册面。
+ * 分组天花板必须显式携带它们，否则 ceiling 非空会让
+ * hostedPlanningSessionAvailable 判定受限，EnterPlanMode/ExitPlanMode/
+ * AskUserQuestion 在 chat 入口整体消失（ADR-011 ingress 回归）。
+ */
+export const SYSTEM_GROUP_TOOL_NAMES = [
+  'EnterPlanMode',
+  'ExitPlanMode',
+  'AskUserQuestion',
+] as const;
+
 /** device 组：经 device RPC 到 Desktop host 的本地文件面。 */
 export const DEVICE_GROUP_TOOL_NAMES = [
   'NotebookRead',
@@ -176,10 +188,21 @@ export function resolveContextToolNames(
   input: ResolveContextToolNamesInput,
 ): string[] {
   const group = toolNamesForBinding(input.binding, input.autoEscalation);
-  const ceiling =
-    input.productCeiling === undefined
+  // 系统工具随天花板放行（总开关关时 group 为空、系统工具同样关闭；
+  // 产品天花板显式排除时尊重部署上限）。
+  const system = input.autoEscalation
+    ? SYSTEM_GROUP_TOOL_NAMES.filter(
+        (name) =>
+          input.productCeiling === undefined ||
+          input.productCeiling.includes(name),
+      )
+    : [];
+  const ceiling = [
+    ...(input.productCeiling === undefined
       ? group
-      : group.filter((name) => input.productCeiling!.includes(name));
+      : group.filter((name) => input.productCeiling!.includes(name))),
+    ...system,
+  ];
   if (input.explicitToolNames === undefined) return ceiling;
   const allowed = new Set(ceiling);
   return input.explicitToolNames.filter((name) => allowed.has(name));
