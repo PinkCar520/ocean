@@ -1,7 +1,7 @@
 import React from 'react';
 import { 
   Sparkles, RotateCcw, Check, Copy, Pencil, ThumbsUp, ThumbsDown, FileText, Square,
-  ChevronLeft, ChevronRight, Volume2
+  ChevronLeft, ChevronRight, Volume2, History
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -66,6 +66,10 @@ interface ChatMessageProps {
   onBranchChange?: (id: string, index: number) => void;
   isStopped: boolean;
   onExtract?: (data: { title: string; content: string; language: string }) => void;
+  /** Local turn rewind entry (#5); absent in cloud sessions. */
+  onRewindMessage?: (message: any) => void;
+  onRevertCheckpoint?: (checkpointId: string) => void;
+  revertUnavailable?: boolean;
 }
 
 export const ChatMessage = React.memo(({
@@ -100,6 +104,9 @@ export const ChatMessage = React.memo(({
   onBranchChange,
   isStopped,
   onExtract,
+  onRewindMessage,
+  onRevertCheckpoint,
+  revertUnavailable,
 }: ChatMessageProps) => {
   const installedSkills = useInstalledSkills(client);
 
@@ -126,6 +133,20 @@ export const ChatMessage = React.memo(({
     ? { initial: false, animate: { opacity: 1 } }
     : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } };
 
+
+  if (m.forkMarker) {
+    return (
+      <div key={m.id || idx} role="note" data-fork-marker
+        className="flex w-full items-center gap-3 py-1 text-xs text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        <span className="inline-flex items-center gap-1.5">
+          <History className="size-3.5" />
+          {t('chat.rewind.fork_marker', { turn: m.forkMarker.turnIndex + 1 })}
+        </span>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+    );
+  }
 
   return (
       <motion.div {...messageAnimation} data-conversation-turn={isUser ? idx : undefined} key={m.id || idx} className={cn("flex flex-col group group/message", isUser ? "items-end" : "items-start w-full")}>
@@ -323,6 +344,8 @@ export const ChatMessage = React.memo(({
                           sendMessage={sendMessage}
                           setPreviewAttachment={setPreviewAttachment}
                           onExtract={onExtract}
+                          onRevertCheckpoint={onRevertCheckpoint}
+                          revertUnavailable={revertUnavailable}
                         />
                       );
                     })}
@@ -433,6 +456,16 @@ export const ChatMessage = React.memo(({
               <TooltipContent side="bottom" variant="inverse" className="max-w-[200px] leading-relaxed">
                 {t('chat.edit.branch_hint', 'Editing this message will create a new conversation branch. You can switch between branches using the arrows.')}
               </TooltipContent>
+            </Tooltip>
+          )}
+
+          {/* Rewind to before this turn (local sessions only, #5) */}
+          {isUser && onRewindMessage && (
+            <Tooltip delayDuration={0}>
+              <TooltipTrigger asChild>
+                <button onClick={() => onRewindMessage(m)} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('chat.rewind.entry')}><History className="w-3.5 h-3.5" /></button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" variant="inverse">{t('chat.rewind.entry')}</TooltipContent>
             </Tooltip>
           )}
 

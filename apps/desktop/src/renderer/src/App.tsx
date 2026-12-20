@@ -113,6 +113,26 @@ interface LocalRuntimeStatus {
   error?: string;
 }
 
+interface LocalRewindList {
+  turns: Array<{
+    turnIndex: number; promptPreview: string; createdAt: string;
+    workspace: string; checkpointIds: string[]; files: string[];
+  }>;
+  fork?: { turnIndex: number; retainedTurns: number; at: string };
+  limits: {
+    maxFileBytes: number; maxFilesPerChange: number;
+    maxCheckpointBytes: number; maxTurnsRetained: number;
+  };
+}
+
+interface LocalRewindPreview {
+  restore: string[];
+  remove: string[];
+  conflicts: string[];
+  checkpointIds: string[];
+  retainedTurns?: number;
+}
+
 type LocalBranchResult =
   | { status: 'branch'; branch: string; verified: true }
   | { status: 'detached'; branch: null; verified: false }
@@ -149,6 +169,17 @@ function getWorkspaceHostBridge() {
       removeLocalWorktree?: (
         workspacePath: string, name: string
       ) => Promise<{ name: string; branch: string | null }>;
+      listLocalRewind?: (
+        sessionId: string, workspace: string
+      ) => Promise<LocalRewindList>;
+      previewLocalRewind?: (
+        sessionId: string, workspace: string,
+        target: { turnIndex: number } | { checkpointId: string }
+      ) => Promise<LocalRewindPreview>;
+      applyLocalRewind?: (
+        sessionId: string, workspace: string,
+        target: { turnIndex: number } | { checkpointId: string }
+      ) => Promise<LocalRewindPreview>;
       onLocalChatEvent?: (
         listener: (payload: { requestId: string; event: LocalChatEvent }) => void
       ) => () => void;
@@ -656,6 +687,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         onLocalChatEvent: bridge.onLocalChatEvent,
                         listLocalWorktrees: bridge.listLocalWorktrees,
                         removeLocalWorktree: bridge.removeLocalWorktree,
+                        listLocalRewind: bridge.listLocalRewind,
+                        previewLocalRewind: bridge.previewLocalRewind,
+                        applyLocalRewind: bridge.applyLocalRewind,
                       }
                     : undefined;
                 })()}

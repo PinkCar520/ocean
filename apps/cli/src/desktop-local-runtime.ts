@@ -34,6 +34,11 @@ import {
   type DesktopSandboxStatus,
 } from './desktop-local-tools.js';
 import {
+  DesktopLocalRewind,
+  type RewindList,
+  type RewindPreview,
+} from './desktop-local-rewind.js';
+import {
   ensureDesktopWorktree,
   listDesktopWorktrees,
   removeDesktopWorktree,
@@ -42,6 +47,7 @@ import {
 } from './desktop-worktree.js';
 
 export type { DesktopWorktreeEntry, DesktopWorktreeInfo };
+export type { RewindList, RewindPreview } from './desktop-local-rewind.js';
 
 export type { DesktopLocalBranchResult, DesktopSandboxStatus };
 export { DESKTOP_LOCAL_TOOL_NAMES, queryDesktopLocalBranch };
@@ -126,6 +132,8 @@ export type DesktopLocalChatEvent =
       structuredDiff?: unknown;
       /** Workspace-relative file path for diff-card labelling. */
       path?: string;
+      /** Write-tool checkpoint id; the diff-card revert target. */
+      checkpointId?: string;
     }
   | {
       type: 'classifier';
@@ -160,6 +168,10 @@ export interface DesktopLocalChatInput {
   approve?: (request: DesktopLocalApprovalRequest) => Promise<DesktopLocalApprovalResponse>;
 }
 
+export type DesktopLocalRewindTarget =
+  | { turnIndex: number }
+  | { checkpointId: string };
+
 export interface DesktopLocalRuntimeStatus {
   /** Absent when no model is configured; see error. */
   model?: DesktopLocalModelInfo;
@@ -178,6 +190,15 @@ export interface DesktopLocalRuntime {
   loadHistory(
     sessionId: string, workspace?: string,
   ): Promise<DesktopLocalChatMessage[]>;
+  /** Turn checkpoints for rewind (#5); local-only, ~/.ocean/rewind. */
+  listRewind(sessionId: string, workspace: string): Promise<RewindList>;
+  previewRewind(
+    sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
+  ): Promise<RewindPreview>;
+  /** Turn target also truncates stored history at the fork point. */
+  applyRewind(
+    sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
+  ): Promise<RewindPreview & { retainedTurns?: number }>;
   runChat(
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
@@ -315,6 +336,21 @@ async function saveLocalHistory(
   } catch { /* best-effort local persistence */ }
 }
 
+/** Rewind truncation: same store and plain-text guard as save, but a
+ * failure surfaces instead of silently keeping the truncated turns. */
+async function truncateLocalHistory(
+  store: SessionStore | undefined, sessionId: string, workspace: string,
+  turns: readonly DesktopLocalChatMessage[],
+): Promise<void> {
+  if (!store) return;
+  const existing = await store.loadPersisted(sessionId, workspace);
+  if (textTurns(existing.messages) === undefined) {
+    throw new Error('Local history is not plain text; rewind cannot truncate it.');
+  }
+  await store.save(sessionId, workspace,
+    turns.map(turn => ({ role: turn.role, content: turn.content })));
+}
+
 export async function createDesktopLocalRuntime(
   deps: DesktopLocalRuntimeDeps = {},
 ): Promise<DesktopLocalRuntime> {
@@ -344,6 +380,12 @@ export async function createDesktopLocalRuntime(
     ?? (deps.runEphemeral ? undefined
       : new SessionStore(path.join(deps.home ?? homedir(), '.ocean', 'sessions')));
   const defaultWorkspace = deps.workspace ?? process.cwd();
+  // Turn checkpoint rewind (#5): manifest under ~/.ocean/rewind, file
+  // snapshots are the write tools' own ~/.ocean/checkpoints journals.
+  let rewindPromise: Promise<DesktopLocalRewind> | undefined;
+  const rewind = (): Promise<DesktopLocalRewind> =>
+    rewindPromise ??= resolveUserId().then(
+      userId => new DesktopLocalRewind(deps.home ?? homedir(), userId));
 
   const classifierStatus = (): DesktopLocalClassifierStatus => ({
     wired: true,
@@ -394,6 +436,43 @@ export async function createDesktopLocalRuntime(
         return await loadLocalHistory(sessionStore, sessionId, defaultWorkspace) ?? [];
       }
       return turns ?? [];
+    },
+    async listRewind(sessionId, workspace) {
+      return (await rewind()).list(sessionId, workspace);
+    },
+    async previewRewind(sessionId, workspace, target) {
+      const store = await rewind();
+      return 'turnIndex' in target
+        ? store.previewTurn(sessionId, workspace, target.turnIndex)
+        : store.previewCheckpoint(sessionId, workspace, target.checkpointId);
+    },
+    async applyRewind(sessionId, workspace, target) {
+      const store = await rewind();
+      if (!('turnIndex' in target)) {
+        return store.applyCheckpoint(sessionId, workspace, target.checkpointId);
+      }
+      // Fork semantics: files roll back to before the target turn and
+      // stored history truncates at that turn, leaving a fork marker.
+      // Preview first so a conflict touches neither files nor history.
+      const preview = await store.previewTurn(sessionId, workspace, target.turnIndex);
+      if (preview.conflicts.length > 0) {
+        throw new Error(
+          `Rewind conflict: ${preview.conflicts.join(', ')} changed outside the checkpoint journal.`);
+      }
+      const turns = await loadLocalHistory(sessionStore, sessionId, workspace) ?? [];
+      let userTurns = 0;
+      let retained = turns.length;
+      for (let i = 0; i < turns.length; i++) {
+        if (turns[i].role !== 'user') continue;
+        if (userTurns === target.turnIndex) { retained = i; break; }
+        userTurns++;
+      }
+      const result = await store.applyTurn({
+        sessionId, workspace, turnIndex: target.turnIndex, retainedTurns: retained,
+      });
+      await truncateLocalHistory(
+        sessionStore, sessionId, workspace, turns.slice(0, retained));
+      return { ...result, retainedTurns: retained };
     },
     async runChat(input, onEvent, signal) {
       const emit = (event: DesktopLocalChatEvent) => {
@@ -584,6 +663,20 @@ export async function createDesktopLocalRuntime(
           role: message.role,
           content: message.content,
         }));
+        // Open this turn's checkpoint record before the run (#5); the
+        // write tools snapshot each file's pre-turn content as they
+        // first touch it, and recordCheckpoint links those journals.
+        const turnIndex = priorTurns.filter(turn => turn.role === 'user').length;
+        const checkpointRecords: Promise<unknown>[] = [];
+        if (input.workspace !== undefined) {
+          await (await rewind()).beginTurn({
+            sessionId,
+            workspace: sessionWorkspace,
+            effectiveWorkspace: workspace,
+            turnIndex,
+            prompt: input.prompt,
+          }).catch(() => undefined);
+        }
         let result;
         try {
           result = await runEphemeral({
@@ -620,6 +713,20 @@ export async function createDesktopLocalRuntime(
           onToolResult: (name, toolResult, toolCallId) => {
             const record = toolResult as { error?: unknown; success?: unknown } | null;
             const structuredDiff = structuredDiffOf(toolResult);
+            const rawCheckpointId = (toolResult as {
+              data?: { checkpointId?: unknown };
+            } | null)?.data?.checkpointId;
+            const checkpointId = typeof rawCheckpointId === 'string'
+              && /^[a-f0-9-]{36}$/.test(rawCheckpointId) ? rawCheckpointId : undefined;
+            if (checkpointId && input.workspace !== undefined) {
+              checkpointRecords.push(rewind().then(store => store.recordCheckpoint({
+                sessionId,
+                workspace: sessionWorkspace,
+                turnIndex,
+                checkpointId,
+                filePath: toolCallId ? toolPaths.get(toolCallId) : undefined,
+              })).catch(() => undefined));
+            }
             emit({
               type: 'tool',
               name,
@@ -629,15 +736,18 @@ export async function createDesktopLocalRuntime(
               ...(toolCallId && toolPaths.has(toolCallId)
                 ? { path: toolPaths.get(toolCallId) } : {}),
               ...(structuredDiff !== undefined ? { structuredDiff } : {}),
+              ...(checkpointId ? { checkpointId } : {}),
             });
           },
           signal,
           });
         } catch (error) {
+          await Promise.all(checkpointRecords);
           await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
             [...priorTurns, { role: 'user', content: input.prompt }]);
           throw error;
         }
+        await Promise.all(checkpointRecords);
         await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
           [...priorTurns,
             { role: 'user', content: input.prompt },
@@ -686,7 +796,13 @@ export type DesktopLocalHostMessage =
       ruleScope?: 'session' | 'persistent';
     }
   | { type: 'local-branch'; requestId: string; workspacePath: string }
-  | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string };
+  | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string }
+  | { type: 'local-rewind-list'; requestId: string; sessionId: string; workspace: string }
+  | {
+      type: 'local-rewind-preview' | 'local-rewind-apply';
+      requestId: string; sessionId: string; workspace: string;
+      turnIndex?: number; checkpointId?: string;
+    };
 
 const MAX_PROMPT_CHARS = 200_000;
 const MAX_HISTORY_MESSAGES = 200;
@@ -716,7 +832,9 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
   return type === 'local-chat' || type === 'local-chat-cancel' || type === 'local-status'
     || type === 'local-approval-response' || type === 'local-branch'
     || type === 'local-worktrees' || type === 'local-worktree-remove'
-    || type === 'local-history';
+    || type === 'local-history'
+    || type === 'local-rewind-list' || type === 'local-rewind-preview'
+    || type === 'local-rewind-apply';
 }
 
 export function createDesktopLocalHostHandler(deps: {
@@ -842,6 +960,47 @@ export function createDesktopLocalHostHandler(deps: {
         deps.post({ type: 'local-history-result', requestId, turns });
       } catch {
         deps.post({ type: 'local-history-result', requestId, turns: [] });
+      }
+      return true;
+    }
+    if (message.type === 'local-rewind-list'
+        || message.type === 'local-rewind-preview'
+        || message.type === 'local-rewind-apply') {
+      const { sessionId, workspace, turnIndex, checkpointId } = data as {
+        sessionId?: unknown; workspace?: unknown;
+        turnIndex?: unknown; checkpointId?: unknown;
+      };
+      const targetValid = message.type === 'local-rewind-list'
+        || (Number.isInteger(turnIndex) && (turnIndex as number) >= 0
+          && (turnIndex as number) <= 100_000 && checkpointId === undefined)
+        || (typeof checkpointId === 'string'
+          && /^[a-f0-9-]{36}$/.test(checkpointId) && turnIndex === undefined);
+      if (!validRequestId(sessionId)
+          || typeof workspace !== 'string' || !workspace
+          || workspace.length > MAX_WORKSPACE_CHARS
+          || !path.isAbsolute(workspace) || !targetValid) {
+        deps.post({
+          type: 'local-rewind-result', requestId,
+          error: 'Invalid rewind request.',
+        });
+        return true;
+      }
+      try {
+        const local = await runtime();
+        const target: DesktopLocalRewindTarget = turnIndex !== undefined
+          ? { turnIndex: turnIndex as number }
+          : { checkpointId: checkpointId as string };
+        const result = message.type === 'local-rewind-list'
+          ? await local.listRewind(sessionId, workspace)
+          : message.type === 'local-rewind-preview'
+            ? await local.previewRewind(sessionId, workspace, target)
+            : await local.applyRewind(sessionId, workspace, target);
+        deps.post({ type: 'local-rewind-result', requestId, result });
+      } catch (error) {
+        deps.post({
+          type: 'local-rewind-result', requestId,
+          error: error instanceof Error ? error.message : 'Rewind failed.',
+        });
       }
       return true;
     }
