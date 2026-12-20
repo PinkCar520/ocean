@@ -3,8 +3,23 @@
 import { revalidatePath } from 'next/cache';
 import { mutateGateway } from '../../lib/server-gateway';
 
-export async function createSession(title: string, spaceId = 'work') {
-  const result = await mutateGateway<any>('/api/sessions', 'POST', { channel: 'web', title, spaceId });
+export async function createSession(
+  title: string,
+  spaceId = 'work',
+  _workspacePath?: string,
+  _workspaceSnapshot?: unknown,
+  stamps?: {
+    permissionMode?: 'manual' | 'auto';
+    executionEnvironment?: 'local' | 'cloud';
+  },
+) {
+  const result = await mutateGateway<any>('/api/sessions', 'POST', {
+    channel: 'web', title, spaceId,
+    ...(stamps?.permissionMode ? { permissionMode: stamps.permissionMode } : {}),
+    ...(stamps?.executionEnvironment
+      ? { executionEnvironment: stamps.executionEnvironment }
+      : {}),
+  });
   revalidatePath('/app', 'layout');
   return result;
 }

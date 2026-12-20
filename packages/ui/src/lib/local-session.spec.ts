@@ -3,6 +3,8 @@ import {
   applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
   localAuditEvents, LocalAuditReporter, localRunAssistantMessage,
   localTurnsToMessages, parseSessionEnvironments,
+  applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
+  resolveSessionEnvironment,
   type LocalAuditBatch, type LocalChatEvent,
 } from './local-session';
 
@@ -146,5 +148,48 @@ describe('local session state', () => {
     // Diff rides as the tool result diff field for the shared inline card.
     expect((tool?.output as any).diff.files[0].path).toBe('src/a.ts');
     expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'done' });
+  });
+});
+
+
+describe('local environment authority + title overlay (#3)', () => {
+  it('server mark wins over localStorage, which is only a fallback', () => {
+    expect(resolveSessionEnvironment({
+      serverEnvironment: 'local', storedEnvironment: 'cloud',
+    })).toBe('local');
+    expect(resolveSessionEnvironment({
+      serverEnvironment: 'cloud', storedEnvironment: 'local',
+      hasLocalHistory: true,
+    })).toBe('cloud');
+    expect(resolveSessionEnvironment({
+      serverEnvironment: null, storedEnvironment: 'local',
+    })).toBe('local');
+    expect(resolveSessionEnvironment({
+      serverEnvironment: undefined, hasLocalHistory: true,
+    })).toBe('local');
+    expect(resolveSessionEnvironment({})).toBe('cloud');
+  });
+
+  it('derives a deterministic title from the first line, 24 chars max', () => {
+    expect(deriveLocalTitle('  修复登录页闪退  \n第二行不算')).toBe('修复登录页闪退');
+    expect(deriveLocalTitle('a'.repeat(40))).toBe('a'.repeat(24));
+    expect(deriveLocalTitle('   \n正文')).toBe('');
+  });
+
+  it('overlay only replaces default titles of local-marked rows', () => {
+    const rows = [
+      { id: '1', title: 'New Chat', executionEnvironment: 'local' },
+      { id: '2', title: '已重命名', executionEnvironment: 'local' },
+      { id: '3', title: 'New Chat', executionEnvironment: 'cloud' },
+      { id: '4', title: '新对话', executionEnvironment: null },
+    ];
+    const merged = applyLocalTitleOverlay(rows, {
+      '1': '本地标题', '2': '不应覆盖', '3': '不应覆盖', '4': '不应覆盖',
+    });
+    expect(merged.map((r) => r.title)).toEqual([
+      '本地标题', '已重命名', 'New Chat', '新对话',
+    ]);
+    expect(parseLocalTitles('{"a":"标题","b":1}')).toEqual({ a: '标题' });
+    expect(parseLocalTitles('junk')).toEqual({});
   });
 });

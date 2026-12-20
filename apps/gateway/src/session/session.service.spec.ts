@@ -517,3 +517,100 @@ describe('SessionService unified list (spaceId=all)', () => {
     );
   });
 });
+
+describe('SessionService fork of synced CLI session (#1) + stamps (#2/#3)', () => {
+  const baseSource = {
+    id: 'session-1', userId: 'user-1', spaceId: 'work', status: 'active',
+    workspaceId: null, bindingRepositoryId: null, bindingEnvironment: null,
+    bindingBranch: null, bindingBranchVerified: false, boundAt: null,
+    workspace: null, bindingRepository: null,
+  };
+
+  it('synced source forks to a continuable web session with cli fields cleared', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue({
+      ...baseSource, title: 'CLI work', channel: 'cli',
+      cliSessionId: 'cli-1', cliSyncEnabled: true,
+      cliSyncedAt: new Date('2026-12-19T00:00:00Z'),
+      permissionMode: 'manual', executionEnvironment: 'local',
+    });
+    prisma.session.create.mockImplementation(
+      (args: { data: Record<string, unknown> }) =>
+        Promise.resolve({ id: 'fork-1', ...args.data }),
+    );
+    const fork = await service.forkSession('session-1', 'user-1');
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        title: 'CLI work (Fork)', channel: 'web',
+        cliSessionId: null, cliSyncEnabled: false, cliSyncedAt: null,
+        permissionMode: 'manual', executionEnvironment: null,
+      }),
+    });
+    expect(fork).toMatchObject({ title: 'CLI work (Fork)', channel: 'web' });
+  });
+
+  it('non-synced source keeps title and channel (regression)', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue({
+      ...baseSource, title: 'Plain', channel: 'web',
+      cliSessionId: null, cliSyncEnabled: false, cliSyncedAt: null,
+      permissionMode: 'auto', executionEnvironment: 'local',
+    });
+    prisma.session.create.mockImplementation(
+      (args: { data: Record<string, unknown> }) =>
+        Promise.resolve({ id: 'fork-1', ...args.data }),
+    );
+    await service.forkSession('session-1', 'user-1');
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        title: 'Plain', channel: 'web',
+        permissionMode: 'auto', executionEnvironment: null,
+      }),
+    });
+  });
+
+  it('createSession stamps permissionMode/executionEnvironment and list exposes them', async () => {
+    const { service, prisma } = createService();
+    prisma.session.create.mockImplementation(
+      (args: { data: Record<string, unknown> }) =>
+        Promise.resolve({ id: 's-new', ...args.data }),
+    );
+    await service.createSession(
+      'user-1', 'web', 'New Chat', undefined, 'work', undefined, undefined,
+      { permissionMode: 'manual', executionEnvironment: 'local' },
+    );
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        permissionMode: 'manual', executionEnvironment: 'local',
+      }),
+    });
+    await expect(service.createSession(
+      'user-1', 'web', 'New Chat', undefined, 'work', undefined, undefined,
+      { permissionMode: 'yolo' as never },
+    )).rejects.toThrow('Invalid permission mode');
+
+    prisma.session.findMany.mockResolvedValue([{
+      id: 's-new', title: 'T', channel: 'web', status: 'active',
+      activeSkillId: null, pinned: false, projectId: null, spaceId: 'work',
+      workspaceId: null, bindingRepositoryId: null, bindingEnvironment: null,
+      bindingBranch: null, bindingBranchVerified: false, boundAt: null,
+      workspace: null, bindingRepository: null,
+      cliSessionId: null, cliSyncEnabled: false, cliSyncedAt: null,
+      permissionMode: 'manual', executionEnvironment: 'local',
+      updatedAt: new Date(), createdAt: new Date(), _count: { messages: 0 },
+    }]);
+    const rows = await service.getSessions('user-1', 'work');
+    expect(rows[0]).toMatchObject({
+      permissionMode: 'manual', executionEnvironment: 'local',
+    });
+  });
+
+  it('updateSession persists a permissionMode switch', async () => {
+    const { service, prisma } = createService();
+    await service.updateSession('session-1', 'user-1', { permissionMode: 'auto' });
+    expect(prisma.session.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: { permissionMode: 'auto', updatedAt: expect.any(Date) },
+    });
+  });
+});

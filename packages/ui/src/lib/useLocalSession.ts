@@ -5,7 +5,8 @@ import {
   answerApproval, applyLocalEvent, initialLocalRunState, localAuditEvent,
   localAuditStorage, LocalAuditReporter, loadSessionEnvironments,
   localRunAssistantMessage, localTurnsToMessages, localUserMessage,
-  recordSessionEnvironment, LOCAL_AUDIT_PATH,
+  recordSessionEnvironment, resolveSessionEnvironment,
+  deriveLocalTitle, recordLocalTitle, LOCAL_AUDIT_PATH,
   type LocalChatEvent, type LocalFlowMessage, type LocalRunState,
   type LocalSessionBridge, type LocalTurn, type LocalWorktreeEntry,
   type SessionEnvironment,
@@ -20,6 +21,10 @@ interface UseLocalSessionProps {
   /** Workspace bound to this conversation, when one is selected. */
   workspacePath?: string;
   client: { post: <T>(url: string, data?: any) => Promise<T> };
+  /** Server execution mark (#3); authoritative over localStorage. */
+  serverEnvironment?: 'local' | 'cloud' | null;
+  /** Fired once when a local run settles (refresh the sidebar list). */
+  onRunSettled?: (sessionId: string) => void;
 }
 
 /**
@@ -33,6 +38,7 @@ interface UseLocalSessionProps {
  */
 export function useLocalSession({
   bridge, sessionId, spaceId, permissionMode, workspacePath, client,
+  serverEnvironment, onRunSettled,
 }: UseLocalSessionProps) {
   const [draftEnvironment, setDraftEnvironment] =
     useState<SessionEnvironment>('cloud');
@@ -51,13 +57,16 @@ export function useLocalSession({
   const turnsRef = useRef<LocalTurn[]>([]);
 
   const storedEnvironment = sessionId ? environments[sessionId] : undefined;
-  // Panel-era sessions have local history but no environment record:
-  // stored turns are the evidence they ran locally.
+  // Server mark is authoritative (#3); localStorage is the fallback for
+  // unstamped rows, stored local history the last-resort evidence.
   const environment: SessionEnvironment = !bridge ? 'cloud'
     : sessionId
-      ? storedEnvironment
-        ?? (historyLoadedFor === sessionId && historyTurns.length > 0
-          ? 'local' : 'cloud')
+      ? resolveSessionEnvironment({
+          serverEnvironment,
+          storedEnvironment,
+          hasLocalHistory:
+            historyLoadedFor === sessionId && historyTurns.length > 0,
+        })
       : draftEnvironment;
   const isLocal = environment === 'local';
   const running = runState.status === 'running';
@@ -157,6 +166,11 @@ export function useLocalSession({
     setTurnMessages((previous) => [...previous, userMessage]);
     setRunState({ ...initialLocalRunState, status: 'running' });
     const priorTurns = turnsRef.current;
+    // Deterministic sidebar title from the first user message (#3),
+    // kept in the local overlay; the server row is never renamed.
+    if (!priorTurns.some((turn) => turn.role === 'user')) {
+      recordLocalTitle(sessionId, deriveLocalTitle(prompt));
+    }
     turnsRef.current = [...priorTurns, { role: 'user', content: prompt }];
     try {
       await bridge.localChat({
@@ -189,7 +203,10 @@ export function useLocalSession({
     setTurnMessages((previous) => [
       ...previous, localRunAssistantMessage(messageId, runState),
     ]);
-  }, [runState]);
+    // Refresh the sidebar (updatedAt touched server-side by the audit
+    // report; title overlay merges on render).
+    if (sessionId) onRunSettled?.(sessionId);
+  }, [runState, sessionId, onRunSettled]);
 
   const cancel = useCallback(() => {
     if (bridge && requestRef.current) {

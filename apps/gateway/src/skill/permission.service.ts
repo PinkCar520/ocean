@@ -300,6 +300,16 @@ export class PermissionService {
   }
 
   /**
+   * User-layer home (~/.ocean/settings.json lives under it). The single
+   * source for where a workspace-less settings save lands (#2): the
+   * settings page mode is the new-session default, stored at user
+   * layer — never in the Gateway process cwd.
+   */
+  userHome(): string {
+    return this.policyHome ?? process.env.HOME ?? process.env.USERPROFILE ?? '';
+  }
+
+  /**
    * Get current permission mode.
    */
   getMode(workspacePath?: string): PermissionMode {

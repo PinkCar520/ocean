@@ -64,7 +64,11 @@ const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: 
 // Main Component
 // ──────────────────────────────────────────────
 
-export function PermissionManager({ token }: { token?: string | null }) {
+export function PermissionManager({ token, onModeSaved }: {
+  token?: string | null;
+  /** Settings mode is the new-session default (#2); hosts update state. */
+  onModeSaved?: (mode: PermissionMode) => void;
+}) {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
@@ -105,6 +109,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
     setError(null);
     try {
       await api.post('/api/permissions/settings', settings);
+      onModeSaved?.(settings.mode);
       await fetchSettings();
     } catch (err: any) {
       setError(err.message);

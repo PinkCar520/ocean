@@ -95,8 +95,10 @@ interface ChatInputProps {
   ) => void | Promise<unknown>;
   showWorkspaceFolder?: boolean;
   workspaceFolderEditable?: boolean;
-  /** Read-only conversation (CLI sync mirror): composer fully disabled. */
+  /** Read-only conversation (CLI sync mirror / Desktop local): disabled. */
   composerDisabled?: boolean;
+  /** Placeholder shown while disabled; defaults to the CLI-sync text. */
+  composerDisabledPlaceholder?: string;
   /** Local environment: cloud-only controls disabled with a reason. */
   localEnvironment?: boolean;
 }
@@ -143,6 +145,7 @@ export const ChatInput = React.memo(({
   showWorkspaceFolder = false,
   workspaceFolderEditable = false,
   composerDisabled = false,
+  composerDisabledPlaceholder,
   localEnvironment = false,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
@@ -304,7 +307,7 @@ export const ChatInput = React.memo(({
   // catalog, locale and autocomplete updates. Extension callbacks need the
   // current render's values without recreating the editor during input/IME.
   const placeholder = composerDisabled
-    ? t('chat.cli_sync_readonly_placeholder')
+    ? composerDisabledPlaceholder ?? t('chat.cli_sync_readonly_placeholder')
     : ghostText ? '' : isEmpty
       ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
       : t('chat.placeholder_reply', 'Write a message...');

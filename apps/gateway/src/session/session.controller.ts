@@ -52,6 +52,18 @@ export class SessionController {
   @HttpCode(HttpStatus.CREATED)
   async createSession(@Body() body: any, @Req() req: any) {
     const userId = req.user?.dbId;
+    if (
+      (body.permissionMode !== undefined &&
+        body.permissionMode !== 'manual' &&
+        body.permissionMode !== 'auto') ||
+      (body.executionEnvironment !== undefined &&
+        body.executionEnvironment !== 'local' &&
+        body.executionEnvironment !== 'cloud')
+    ) {
+      throw new BadRequestException(
+        'Invalid permissionMode or executionEnvironment',
+      );
+    }
     const session = await this.sessionService.createSession(
       userId,
       body.channel || 'web',
@@ -60,6 +72,10 @@ export class SessionController {
       body.spaceId,
       body.workspaceId,
       body.bindingBranch ?? body.branch,
+      {
+        permissionMode: body.permissionMode,
+        executionEnvironment: body.executionEnvironment,
+      },
     );
     return { success: true, data: session };
   }
@@ -186,11 +202,19 @@ export class SessionController {
         (body.projectId !== undefined && body.projectId !== null && (typeof body.projectId !== 'string' || !body.projectId.trim()))) {
       throw new BadRequestException('Invalid session pin or project');
     }
+    // 权限档白名单（#2）：只收 manual/auto，会话内切换 PATCH 回写本列。
+    if (body.permissionMode !== undefined &&
+        body.permissionMode !== 'manual' && body.permissionMode !== 'auto') {
+      throw new BadRequestException(
+        `Invalid permission mode: ${body.permissionMode}`,
+      );
+    }
     const session = await this.sessionService.updateSession(id, userId, {
       title: body.title,
       status: body.status,
       pinned: body.pinned,
       projectId: body.projectId,
+      permissionMode: body.permissionMode,
     });
     return { success: true, data: session };
   }

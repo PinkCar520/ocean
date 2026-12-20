@@ -50,6 +50,7 @@ import {
 } from './ui/dropdown-menu';
 import type { ConversationSummary } from '../lib/useConversations';
 import { cliSyncBadge } from '../lib/cli-sync';
+import { applyLocalTitleOverlay, loadLocalTitles } from '../lib/local-session';
 import { isLifeConversation } from '../lib/space-filter';
 
 interface SidebarProps {
@@ -562,8 +563,13 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Unified entry: one list across spaces, no scene filter.
-  const visibleConversations = conversations as ConversationSummary[];
+  // Unified entry: one list across spaces, no scene filter. Local
+  // sessions show their deterministic first-message title from the
+  // local overlay (#3); no execution-environment badge is rendered.
+  const visibleConversations = applyLocalTitleOverlay(
+    (conversations ?? []) as ConversationSummary[],
+    loadLocalTitles(),
+  );
 
   // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
   const recentChats = visibleConversations.slice(0, 12);

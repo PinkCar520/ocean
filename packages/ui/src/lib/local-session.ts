@@ -516,3 +516,90 @@ export function localRunAssistantMessage(
   if (state.text) parts.push({ type: 'text', text: state.text });
   return { id, role: 'assistant', content: state.text, parts };
 }
+
+/**
+ * Server environment mark is authoritative (#3): a session stamped
+ * 'local'/'cloud' on the server resolves to that even when the Desktop
+ * localStorage record disagrees (cleared storage, another machine).
+ * localStorage is only the fallback for unstamped legacy rows, then
+ * stored local history as last-resort evidence.
+ */
+export function resolveSessionEnvironment(input: {
+  serverEnvironment?: string | null;
+  storedEnvironment?: SessionEnvironment;
+  hasLocalHistory?: boolean;
+}): SessionEnvironment {
+  if (input.serverEnvironment === 'local'
+      || input.serverEnvironment === 'cloud') {
+    return input.serverEnvironment;
+  }
+  if (input.storedEnvironment) return input.storedEnvironment;
+  return input.hasLocalHistory ? 'local' : 'cloud';
+}
+
+/**
+ * Deterministic local title (#3): first line of the first user message,
+ * truncated to 24 characters. Local turns never sync, so the title
+ * lives in a localStorage overlay merged into the sidebar only — the
+ * server row keeps its default title and no badge is rendered.
+ */
+export function deriveLocalTitle(text: string): string {
+  const firstLine = text.split(/\r?\n/, 1)[0]?.trim() ?? '';
+  return [...firstLine].slice(0, 24).join('');
+}
+
+export const LOCAL_TITLE_OVERLAY_KEY = 'ocean_local_titles.v1';
+
+export function parseLocalTitles(
+  raw: string | null,
+): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, string> = {};
+    for (const [id, title] of Object.entries(parsed)) {
+      if (typeof title === 'string' && title.trim()) result[id] = title;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function loadLocalTitles(): Record<string, string> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    return parseLocalTitles(localStorage.getItem(LOCAL_TITLE_OVERLAY_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function recordLocalTitle(sessionId: string, title: string): void {
+  if (!title.trim()) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const all = loadLocalTitles();
+    if (all[sessionId]) return; // first message wins; later turns keep it
+    all[sessionId] = title;
+    localStorage.setItem(LOCAL_TITLE_OVERLAY_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable; title stays default */ }
+}
+
+const DEFAULT_SESSION_TITLES = new Set(['New Chat', '新对话']);
+
+/** Merge the local title overlay into sidebar rows. Only local-marked
+ * rows still carrying a default server title are overlaid, so an
+ * explicit rename (non-default server title) always wins. */
+export function applyLocalTitleOverlay<T extends {
+  id: string; title: string; executionEnvironment?: string | null;
+}>(conversations: readonly T[], titles: Record<string, string>): T[] {
+  return conversations.map((chat) => {
+    const overlay = titles[chat.id];
+    if (!overlay || chat.executionEnvironment !== 'local'
+        || !DEFAULT_SESSION_TITLES.has(chat.title)) {
+      return chat;
+    }
+    return { ...chat, title: overlay };
+  });
+}

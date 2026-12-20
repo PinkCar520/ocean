@@ -98,6 +98,8 @@ export class SessionService {
         cliSessionId: true,
         cliSyncEnabled: true,
         cliSyncedAt: true,
+        permissionMode: true,
+        executionEnvironment: true,
         ...WORKSPACE_BINDING_INCLUDE,
         updatedAt: true,
         createdAt: true,
@@ -124,6 +126,8 @@ export class SessionService {
       cliSync: s.cliSessionId
         ? { enabled: s.cliSyncEnabled, syncedAt: s.cliSyncedAt }
         : null,
+      permissionMode: s.permissionMode,
+      executionEnvironment: s.executionEnvironment,
       messageCount: s._count.messages,
       updatedAt: s.updatedAt,
       createdAt: s.createdAt,
@@ -138,7 +142,29 @@ export class SessionService {
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
     workspaceId?: string,
     bindingBranch?: string,
+    stamps: {
+      permissionMode?: 'manual' | 'auto';
+      executionEnvironment?: 'local' | 'cloud';
+    } = {},
   ) {
+    if (
+      stamps.permissionMode !== undefined &&
+      stamps.permissionMode !== 'manual' &&
+      stamps.permissionMode !== 'auto'
+    ) {
+      throw new BadRequestException(
+        `Invalid permission mode: ${stamps.permissionMode}`,
+      );
+    }
+    if (
+      stamps.executionEnvironment !== undefined &&
+      stamps.executionEnvironment !== 'local' &&
+      stamps.executionEnvironment !== 'cloud'
+    ) {
+      throw new BadRequestException(
+        `Invalid execution environment: ${stamps.executionEnvironment}`,
+      );
+    }
     await this.spaceService.requireAccessibleSpace(userId, spaceId);
     // 建会话时传 workspaceId 即 local 绑定（2.1；CLI 改传 workspaceId，
     // 不再传 workspacePath/workspaceSnapshot）。local 沿用 Work-only，
@@ -203,6 +229,8 @@ export class SessionService {
         status: 'active',
         activeSkillId,
         spaceId,
+        permissionMode: stamps.permissionMode ?? null,
+        executionEnvironment: stamps.executionEnvironment ?? null,
         ...binding,
       },
     });
@@ -277,14 +305,24 @@ export class SessionService {
       // Fork 继承绑定（复制 workspaceId + 绑定字段，含 stale 残留态），
       // 审计记 bind 且 via:'fork'。不重新校验目标成员资格/存在性：
       // 目标已删时 FK 已 SetNull，归一化自然呈 stale。
+      // 同步源 fork（#1）：副本是可继续的普通 Web 会话——channel='web'、
+      // 标题加 ' (Fork)'、显式清 cli 三字段，免得再被当成只读镜像或被
+      // 下一次同步覆盖。非同步源标题/channel 不变。
+      const syncedSource = Boolean(
+        source.cliSessionId && source.cliSyncEnabled,
+      );
       const fork = await tx.session.create({
         data: {
           userId,
           spaceId: source.spaceId,
-          title: source.title,
-          // Fork inherits the source channel; the copy is a plain Gateway
-          // session (no cliSessionId), never a synced CLI session.
-          channel: source.channel,
+          title: syncedSource ? `${source.title} (Fork)` : source.title,
+          channel: syncedSource ? 'web' : source.channel,
+          cliSessionId: null,
+          cliSyncEnabled: false,
+          cliSyncedAt: null,
+          // 权限档随会话走（#2）；本地标记不继承（#3）：fork 在云端继续。
+          permissionMode: source.permissionMode ?? null,
+          executionEnvironment: null,
           workspaceId: source.workspaceId,
           bindingRepositoryId: source.bindingRepositoryId,
           bindingEnvironment: source.bindingEnvironment,
@@ -343,7 +381,7 @@ export class SessionService {
   async updateSession(
     id: string,
     userId: string,
-    data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null },
+    data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' },
   ) {
     const session = await this.assertOwnership(id, userId);
     if (data.projectId) {

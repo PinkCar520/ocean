@@ -281,6 +281,13 @@ export class ChatController {
           'Synced CLI sessions are read-only; fork the session to continue it here',
         );
       }
+      // #3: a Desktop-local session runs on the user's machine only;
+      // the Gateway must never execute it (Web shows a read-only note).
+      if (session.executionEnvironment === 'local') {
+        throw new BadRequestException(
+          'Local sessions run on Desktop and cannot be continued here',
+        );
+      }
       resolvedSpaceId = session.spaceId;
       sessionBinding = session.binding ?? null;
       if (finalSkillIds && finalSkillIds.length > 0) {

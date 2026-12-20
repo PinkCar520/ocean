@@ -269,6 +269,22 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     };
   }, []);
 
+  // Settings-page mode = new-session default (#2), pulled from the
+  // Gateway; saving in settings updates it via callback.
+  const [defaultPermissionMode, setDefaultPermissionMode] =
+    useState<'manual' | 'auto'>('auto');
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void api.get<any>('/api/permissions/mode')
+      .then((data) => {
+        if (active && (data?.mode === 'manual' || data?.mode === 'auto')) {
+          setDefaultPermissionMode(data.mode);
+        }
+      })
+      .catch(() => { /* keep current default */ });
+    return () => { active = false; };
+  }, [token]);
   const [models, setModels] = useState<any[]>([]);
   const [selectedModelId, setSelectedModelId] = useState(() => localStorage.getItem('ocean_selected_model') || '');
   const [workspaceHostInfo, setWorkspaceHostInfo] = useState<WorkspaceHostInfo | null>(null);
@@ -656,6 +672,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 onMainTabChange={handleMainTabChange}
                 onOpenProject={openProject}
                 t={t}
+                initialPermissionMode={defaultPermissionMode}
               />
             </div>
           ) : activeTab === 'all_chats' ? (
@@ -711,6 +728,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           await refreshConversations();
           navigate('/');
         }}
+        onPermissionModeSaved={setDefaultPermissionMode}
       />
     </div>
   );

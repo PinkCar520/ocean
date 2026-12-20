@@ -150,6 +150,10 @@ describe('AuditService escalation records (unified entry phase one)', () => {
     const prisma = {
       auditLog: { create: jest.fn(async (args: any) => { rows.push(args.data); return { id: 'x' }; }) },
       membership: { findMany: jest.fn() },
+      session: {
+        findFirst: jest.fn(async () => ({ id: 's1' })),
+        update: jest.fn(async () => ({})),
+      },
     } as any;
     const space = { requireAccessibleSpace: jest.fn(async () => ({ id: 'work' })) } as any;
     const svc = new AuditService(prisma, space);
@@ -172,5 +176,32 @@ describe('AuditService escalation records (unified entry phase one)', () => {
     ]);
     expect(rows[2].inputJson).toMatchObject({ outcome: 'allow', source: 'desktop-local' });
     expect(rows.every((r) => r.sessionId === 's1' && r.runId === 'local-1')).toBe(true);
+    // #3: ownership checked and updatedAt touched for sidebar ordering.
+    expect(prisma.session.findFirst).toHaveBeenCalledWith({
+      where: { id: 's1', userId: 'u1', spaceId: 'work' },
+      select: { id: true },
+    });
+    expect(prisma.session.update).toHaveBeenCalledWith({
+      where: { id: 's1' }, data: { updatedAt: expect.any(Date) },
+    });
+  });
+
+  it('rejects a local run reported for another user session (#3)', async () => {
+    const prisma = {
+      auditLog: { create: jest.fn() },
+      membership: { findMany: jest.fn() },
+      session: {
+        findFirst: jest.fn(async () => null),
+        update: jest.fn(),
+      },
+    } as any;
+    const space = { requireAccessibleSpace: jest.fn(async () => ({ id: 'work' })) } as any;
+    const svc = new AuditService(prisma, space);
+    await expect(svc.recordLocalRun('u1', 'work', {
+      sessionId: 'other-session', runId: 'local-2',
+      events: [{ kind: 'run-started', toolCount: 1 }],
+    })).rejects.toThrow('does not belong');
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(prisma.session.update).not.toHaveBeenCalled();
   });
 });
