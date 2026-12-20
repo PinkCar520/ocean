@@ -29,9 +29,9 @@ it('without workspacePath saves to the user layer ~/.ocean and round-trips via g
   try {
     const controller = new PermissionController(new PermissionService(home));
     const saved = controller.saveSettings({ mode: 'manual' });
-    expect(saved.path).toBe(join(home, '.ocean', 'settings.json'));
-    expect(saved.path.startsWith(home)).toBe(true);
-    expect(readFileSync(saved.path, 'utf8')).toContain('"manual"');
+    const expectedPath = join(home, '.ocean', 'settings.json');
+    expect(saved.path).toBe(expectedPath);
+    expect(readFileSync(expectedPath, 'utf8')).toContain('"manual"');
     expect(controller.getMode()).toEqual({ mode: 'manual', autoPolicies: undefined });
     controller.saveSettings({ mode: 'auto' });
     expect(controller.getMode().mode).toBe('auto');

@@ -191,5 +191,8 @@ describe('local environment authority + title overlay (#3)', () => {
     ]);
     expect(parseLocalTitles('{"a":"标题","b":1}')).toEqual({ a: '标题' });
     expect(parseLocalTitles('junk')).toEqual({});
+    expect(parseLocalTitles('{"__proto__":{"polluted":true},"constructor":"x"}'))
+      .toEqual({});
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });

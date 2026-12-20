@@ -558,6 +558,8 @@ export function parseLocalTitles(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const result: Record<string, string> = {};
     for (const [id, title] of Object.entries(parsed)) {
+      // Keys come from stored JSON; never let them reach the prototype.
+      if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
       if (typeof title === 'string' && title.trim()) result[id] = title;
     }
     return result;
