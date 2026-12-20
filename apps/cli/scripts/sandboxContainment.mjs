@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { wrapWithSandbox, shellQuote } from '../dist/utils/sandbox/sandboxAdapter.js';
+import { wrapWithSandbox, shellQuote } from '@ocean/local-tools/utils/sandbox/sandboxAdapter.js';
 
 // Real OS containment acceptance for Ocean's own sandbox backends
 // (Landlock + seccomp supervisor on Linux, Seatbelt on macOS). Every

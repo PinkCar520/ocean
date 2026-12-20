@@ -22,6 +22,7 @@ const readOnly=new Map([
  ['/api/workspaces',data([])],
  ['/api/user/node-status',{isOnline:false,info:{}}],
  ['/api/approvals/pending',[]],
+ ['/api/audit',data([])],
  ['/api/auth/login-devices',{devices:[{id:'visual-device',userAgent:'Chrome/130 Linux',createdAt:date,lastActiveAt:date,location:null,current:true}]}],
  ['/api/permissions/settings',{mode:'default',rules:[],allow:[],deny:[],ask:[],maxMcpOutputTokens:25000}],
  ['/api/work/overview',{projectCount:0,myTasks:0,openTasks:0}],
