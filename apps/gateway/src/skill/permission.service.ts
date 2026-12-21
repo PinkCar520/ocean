@@ -191,16 +191,20 @@ export class PermissionService {
     if (source.invalid) hash.update('invalid managed settings path');
     if (source.required) hash.update('managed settings required');
     for (const file of [...source.files].sort()) {
+      let fd: number | undefined;
       try {
-        const info = fs.lstatSync(file);
-        if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024) {
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        const info = fs.fstatSync(fd);
+        if (!info.isFile() || info.size > 256 * 1024) {
           hash.update(`unsafe\0${file}\0`);
           continue;
         }
         hash.update(`${file}\0`);
-        hash.update(fs.readFileSync(file));
+        hash.update(fs.readFileSync(fd));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') hash.update(`error\0${file}\0`);
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
       }
     }
     return hash.digest('hex');

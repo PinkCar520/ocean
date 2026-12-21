@@ -17,6 +17,12 @@ import { PermissionService, isPermissionMode } from './permission.service';
 import { AuditService } from '../audit/audit.service';
 
 const AUTO_POLICY_KEYS = ['acceptEdits', 'dontAsk'];
+// Only these user-layer keys may be written through the settings API;
+// anything else in a patch is rejected instead of being merged blindly.
+const PATCHABLE_KEYS = [
+  'mode', 'autoPolicies', 'classifier', 'planning', 'version', 'rules',
+  'allow', 'deny', 'ask', 'permissions', 'mcp', 'maxMcpOutputTokens', 'sandbox',
+] as const;
 
 interface PermissionRequest {
   user?: { dbId?: string };
@@ -124,6 +130,10 @@ export class PermissionController {
       throw new BadRequestException('Expected { patch, expectedVersion }.');
     }
     const patchRecord = patch as Record<string, unknown>;
+    if (Object.keys(patchRecord).some(key => !(PATCHABLE_KEYS as readonly string[]).includes(key)
+      && key !== 'allowManagedPermissionRulesOnly')) {
+      throw new BadRequestException('Unknown permission settings field.');
+    }
     if (Object.hasOwn(patchRecord, 'allowManagedPermissionRulesOnly')) {
       throw new BadRequestException('allowManagedPermissionRulesOnly is managed-only and cannot be set from user settings.');
     }
@@ -159,7 +169,9 @@ export class PermissionController {
         ? row.settings as Record<string, unknown>
         : {};
       const merged: Record<string, unknown> = { ...current };
-      for (const [key, value] of Object.entries(patchRecord)) {
+      for (const key of PATCHABLE_KEYS) {
+        if (!Object.hasOwn(patchRecord, key)) continue;
+        const value = patchRecord[key];
         if (value === null) delete merged[key];
         else merged[key] = value;
       }
