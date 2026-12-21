@@ -16,7 +16,11 @@ import {
   ServiceUnavailableException,
   HttpException,
   HttpStatus,
+  Inject,
+  Optional,
 } from '@nestjs/common';
+import type { PrismaClient } from '@prisma/client';
+import { memoryGloballyEnabled } from '../life/memory-store';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
 import { speechProvider } from '../ai/speech.provider';
@@ -123,6 +127,7 @@ export class ChatController {
     private readonly rpcGateway: RpcGateway,
     private readonly sessionService: SessionService,
     private readonly chatService: ChatService,
+    @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: PrismaClient,
   ) {}
 
   @Get('sessions/:sessionId/pending-interaction')
@@ -282,6 +287,7 @@ export class ChatController {
     // 非会话打开时快照）；无会话按未绑定处理。
     let sessionBinding: ToolBindingContext = null;
     let sessionPermissionMode: 'manual' | 'auto' | 'bypass' | undefined;
+    let sessionMemoryEnabled: boolean | null | undefined;
     if (sessionId) {
       if (!dbUserId) throw new UnauthorizedException();
       const session = await this.sessionService.getSessionById(sessionId, dbUserId);
@@ -302,6 +308,7 @@ export class ChatController {
       }
       resolvedSpaceId = session.spaceId;
       sessionBinding = session.binding ?? null;
+      sessionMemoryEnabled = session.memoryEnabled;
       // A3: session mode comes from the Session row, never the request body.
       if (session.permissionMode === 'manual' || session.permissionMode === 'auto'
         || session.permissionMode === 'bypass') {
@@ -314,6 +321,21 @@ export class ChatController {
       }
     }
 
+    // Incognito (A5): no session row exists, so a sessionId alongside
+    // it is a client bug — reject instead of silently persisting.
+    if (body.incognito && sessionId) {
+      throw new BadRequestException(
+        'Incognito chat cannot carry a sessionId',
+      );
+    }
+    // Memory synthesis (A5): global switch && session switch &&
+    // not incognito. Stamped into Run metadata; the Worker re-checks
+    // the global switch at injection/tool time.
+    const memoryEnabled = !body.incognito
+      && sessionMemoryEnabled !== false
+      && (!dbUserId || !this.prisma
+        || await memoryGloballyEnabled(this.prisma, dbUserId));
+
     const intent = planningIntent(userMessage, body);
     // An unattended request cannot answer a review. Keep it read-only.
     const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
@@ -321,6 +343,8 @@ export class ChatController {
       ...(sessionPermissionMode && { interactionMode: sessionPermissionMode }),
       // Unified entry: escalation is invisible in the UI; absent means on.
       autoEscalation: body.autoEscalation !== false,
+      memoryEnabled,
+      ...(body.incognito && { incognito: true }),
       ...(intent !== 'execute' && !review && { planOnly: true }),
       ...(review && { reviewBeforeExecution: true }),
       userId: req.user?.workId || 'Anonymous',
@@ -415,6 +439,7 @@ export class ChatController {
               autoEscalation: body.autoEscalation !== false,
               explicitToolNames: body.toolNames,
               productCeiling: gatewayProductToolNames(),
+              memoryEnabled,
             }),
             body.nonInteractive === true && body.sdkApproval === true,
           );

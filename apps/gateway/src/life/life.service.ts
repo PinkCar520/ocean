@@ -1,6 +1,21 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
+import {
+  MemoryRejectedError,
+  forgetMemory,
+  listMemories,
+  memoryGloballyEnabled,
+  resetMemories,
+  saveMemory,
+  setMemoryGloballyEnabled,
+  updateMemory,
+} from './memory-store';
 
 export interface CreateMemoryDto {
   content: string;
@@ -9,9 +24,9 @@ export interface CreateMemoryDto {
 }
 
 /**
- * LifeService —— Phase 6 6e：Life 投影（个人记忆 / 隐私）。
+ * LifeService —— Life 投影（个人记忆 / 隐私）。
  * 数据归属用户专属 Life Space（life-<userId>），仅本人可读写；
- * 跨用户访问一律 Forbidden（同 Space 边界）。
+ * 记忆读写统一走 memory-store（管理 API / memory 工具 / 注入同一层）。
  */
 @Injectable()
 export class LifeService {
@@ -32,38 +47,69 @@ export class LifeService {
     return spaceId;
   }
 
-  /** 记忆列表（按时间倒序）。 */
-  async listMemories(userId: string) {
-    const spaceId = await this.guard(userId);
-    return this.prisma.lifeMemory.findMany({
-      where: { spaceId },
-      orderBy: { updatedAt: 'desc' },
-    });
+  private rethrow(error: unknown): never {
+    if (error instanceof MemoryRejectedError) {
+      throw new BadRequestException(error.message);
+    }
+    throw error;
   }
 
-  /** 新建个人记忆。 */
+  /** 记忆列表（按时间倒序）。 */
+  async listMemories(userId: string) {
+    await this.guard(userId);
+    return listMemories(this.prisma, userId);
+  }
+
+  /** 新建个人记忆（敏感类拒绝，与工具写回同口径）。 */
   async createMemory(userId: string, dto: CreateMemoryDto) {
-    const spaceId = await this.guard(userId);
-    return this.prisma.lifeMemory.create({
-      data: {
-        content: dto.content,
-        tags: dto.tags ?? [],
-        type: dto.type ?? 'note',
-        spaceId,
-      },
-    });
+    await this.guard(userId);
+    try {
+      const { memory } = await saveMemory(this.prisma, userId, dto);
+      return memory;
+    } catch (error) {
+      this.rethrow(error);
+    }
+  }
+
+  /** 编辑记忆（管理 UI）。 */
+  async updateMemory(userId: string, memoryId: string, dto: Partial<CreateMemoryDto>) {
+    await this.guard(userId);
+    try {
+      const updated = await updateMemory(this.prisma, userId, memoryId, dto);
+      if (!updated) throw new NotFoundException(`Memory ${memoryId} not found`);
+      return updated;
+    } catch (error) {
+      this.rethrow(error);
+    }
   }
 
   /** 删除记忆（仅本人 Life Space 内）。 */
   async deleteMemory(userId: string, memoryId: string) {
-    const spaceId = await this.guard(userId);
-    const memory = await this.prisma.lifeMemory.findFirst({
-      where: { id: memoryId, spaceId },
-      select: { id: true },
-    });
-    if (!memory) throw new NotFoundException(`Memory ${memoryId} not found`);
-    await this.prisma.lifeMemory.delete({ where: { id: memoryId } });
+    await this.guard(userId);
+    const { deleted } = await forgetMemory(this.prisma, userId, { id: memoryId });
+    if (!deleted) throw new NotFoundException(`Memory ${memoryId} not found`);
     return { deleted: true };
+  }
+
+  /** 重置：删除全部记忆（全局开关状态不变）。 */
+  async resetMemories(userId: string) {
+    await this.guard(userId);
+    return resetMemories(this.prisma, userId);
+  }
+
+  /** 全局开关：关 = 不读不写、存量保留。 */
+  async memorySettings(userId: string) {
+    return { memoryEnabled: await memoryGloballyEnabled(this.prisma, userId) };
+  }
+
+  async setMemorySettings(userId: string, memoryEnabled: boolean) {
+    return {
+      memoryEnabled: await setMemoryGloballyEnabled(
+        this.prisma,
+        userId,
+        memoryEnabled,
+      ),
+    };
   }
 
   /** 隐私概览：本人 Life Space 的授权（ContextGrant）与策略（PolicySet）。 */

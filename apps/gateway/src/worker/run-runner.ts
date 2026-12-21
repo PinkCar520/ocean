@@ -40,6 +40,7 @@ import { ToolRegistry } from '../tool/tool.registry';
 import { MetricsService } from '../obs/metrics.service';
 import { traceWorkerDelivery, traceWorkerModel } from '../tracing/worker-trace';
 import { traceContextCompaction, traceContextSummary, type ContextCompactionObservation } from '@ocean/core';
+import { MEMORY_TOOL_NAME, memoryInjectionBlock } from '../life/memory-store';
 import type { ToolCall } from '@ocean/contracts';
 
 /**
@@ -334,6 +335,22 @@ export class RunRunner {
         takeover.settings?.attachments,
       );
 
+      // Life memory (A5): recalled at the tail of each model request
+      // (never the prompt head — prefix-cache discipline), written back
+      // by the main model via the memory tool in-turn. Subagent runs,
+      // incognito and session/global-off runs neither read nor write.
+      // A memory read failure degrades to no-memory for this run
+      // (tool pruned below) instead of failing the user's request.
+      const memoryBlock = !takeover.policy
+        && takeover.settings?.memoryEnabled !== false
+        && takeover.settings?.incognito !== true
+        ? await memoryInjectionBlock(this.prisma, userId).catch(() => undefined)
+        : undefined;
+      if (!memoryBlock) {
+        const memoryIndex = tools.findIndex(tool => tool.name === MEMORY_TOOL_NAME);
+        if (memoryIndex !== -1) tools.splice(memoryIndex, 1);
+      }
+
       // Keep user-selected guidance at user authority, separate from system
       // policy and completed tool rounds. It remains available after retry.
       if (typeof takeover.selectedSkillGuidance === 'string') {
@@ -430,11 +447,16 @@ export class RunRunner {
         const projected = await this.compactCurrentToolHistory(
           runId, step.id, messages, historyLength, takeover.modelId, modelAbort.signal,
         );
+        // Tail injection: after history, current input and tool results,
+        // rebuilt fresh per request and never persisted into the Run.
+        const requestMessages = memoryBlock
+          ? [...projected, { role: 'user' as const, text: memoryBlock }]
+          : projected;
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
         const result = await traceWorkerModel({ runId, stepId: step.id }, modelAbort.signal, () => this.modelGateway.generate({
           ...(system && { system }),
           signal: modelAbort.signal,
-          messages: projected,
+          messages: requestMessages,
           tools,
           modelId: takeover.modelId,
           reasoningEffort: takeover.reasoningEffort,

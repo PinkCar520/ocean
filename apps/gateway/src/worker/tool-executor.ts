@@ -285,7 +285,12 @@ export class ToolExecutor {
         ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
-      if (effectiveTools !== undefined && !effectiveTools.includes(toolCall.name)) {
+      if (toolCall.name === 'memory'
+          && (runCheck.metadata as { memoryEnabled?: unknown; incognito?: unknown } | null)?.memoryEnabled === false) {
+        // A5 defense in depth: session/global-off and incognito runs
+        // never write memory, even if a stale tool scope lists it.
+        permissionDenial = 'Memory is turned off for this Run.';
+      } else if (effectiveTools !== undefined && !effectiveTools.includes(toolCall.name)) {
         permissionDenial = `Tool ${toolCall.name} is disabled for this Run.`;
       } else if (decision.action === 'deny') {
         permissionDenial = `Permission Denied: ${toolCall.name} (${decision.reason}${decision.ruleId ? `; ${decision.ruleId}` : ''}; policy ${decision.policyVersion})`;

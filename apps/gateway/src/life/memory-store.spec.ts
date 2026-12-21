@@ -1,0 +1,150 @@
+import {
+  MemoryRejectedError,
+  forgetMemory,
+  memoryGloballyEnabled,
+  memoryInjectionBlock,
+  resetMemories,
+  saveMemory,
+  setMemoryGloballyEnabled,
+  updateMemory,
+} from './memory-store';
+
+/** In-memory Prisma double covering exactly the store's queries. */
+function fakePrisma() {
+  const memories: any[] = [];
+  const preferences = new Map<string, any>();
+  let seq = 0;
+  const prisma: any = {
+    space: {
+      findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, type: 'life' })),
+    },
+    membership: {
+      findUnique: jest.fn(async () => ({ id: 'membership-1' })),
+      create: jest.fn(async () => ({})),
+    },
+    userPreference: {
+      findUnique: jest.fn(async ({ where }: any) => preferences.get(where.userId) ?? null),
+      upsert: jest.fn(async ({ where, create, update }: any) => {
+        const next = { ...(preferences.get(where.userId) ?? create), ...update };
+        preferences.set(where.userId, next);
+        return next;
+      }),
+    },
+    lifeMemory: {
+      findMany: jest.fn(async ({ where, take }: any) => {
+        let rows = memories.filter(
+          (row) =>
+            row.spaceId === where.spaceId &&
+            (!where.content?.contains ||
+              row.content.toLowerCase().includes(where.content.contains.toLowerCase())),
+        );
+        rows = [...rows].reverse();
+        return take ? rows.slice(0, take) : rows;
+      }),
+      findFirst: jest.fn(async ({ where }: any) =>
+        memories.find(
+          (row) =>
+            row.spaceId === where.spaceId &&
+            (where.id === undefined || row.id === where.id) &&
+            (where.content === undefined || row.content === where.content),
+        ) ?? null,
+      ),
+      create: jest.fn(async ({ data }: any) => {
+        const row = { id: `m${++seq}`, createdAt: new Date(), updatedAt: new Date(), ...data };
+        memories.push(row);
+        return row;
+      }),
+      count: jest.fn(async ({ where }: any) =>
+        memories.filter((row) => row.spaceId === where.spaceId).length,
+      ),
+      update: jest.fn(async ({ where, data }: any) => {
+        const row = memories.find((entry) => entry.id === where.id);
+        Object.assign(row, data);
+        return row;
+      }),
+      delete: jest.fn(async ({ where }: any) => {
+        const index = memories.findIndex((row) => row.id === where.id);
+        return memories.splice(index, 1)[0];
+      }),
+      deleteMany: jest.fn(async ({ where }: any) => {
+        const before = memories.length;
+        for (let i = memories.length - 1; i >= 0; i--) {
+          if (
+            memories[i].spaceId === where.spaceId &&
+            (!where.id?.in || where.id.in.includes(memories[i].id))
+          ) {
+            memories.splice(i, 1);
+          }
+        }
+        return { count: before - memories.length };
+      }),
+    },
+  };
+  return { prisma, memories };
+}
+
+describe('memory-store (A5)', () => {
+  it('saves into the user Life Space and deduplicates exact content', async () => {
+    const { prisma, memories } = fakePrisma();
+    const first = await saveMemory(prisma, 'u1', { content: '偏好中文回答', type: 'preference' });
+    expect(first.deduplicated).toBe(false);
+    expect(first.memory.spaceId).toBe('life-u1');
+    const again = await saveMemory(prisma, 'u1', { content: '偏好中文回答' });
+    expect(again.deduplicated).toBe(true);
+    expect(memories).toHaveLength(1);
+  });
+
+  it('refuses sensitive content and oversized content', async () => {
+    const { prisma } = fakePrisma();
+    await expect(saveMemory(prisma, 'u1', { content: 'password: hunter2' }))
+      .rejects.toBeInstanceOf(MemoryRejectedError);
+    await expect(saveMemory(prisma, 'u1', { content: 'x'.repeat(2001) }))
+      .rejects.toBeInstanceOf(MemoryRejectedError);
+    await expect(saveMemory(prisma, 'u1', { content: '  ' }))
+      .rejects.toBeInstanceOf(MemoryRejectedError);
+  });
+
+  it('forget by query deletes matching memories only in own space', async () => {
+    const { prisma } = fakePrisma();
+    await saveMemory(prisma, 'u1', { content: '住在南京' });
+    await saveMemory(prisma, 'u1', { content: '喜欢南京的秋天' });
+    await saveMemory(prisma, 'u2', { content: '住在南京' });
+    const result = await forgetMemory(prisma, 'u1', { query: '南京' });
+    expect(result.deleted).toBe(2);
+    const block = await memoryInjectionBlock(prisma, 'u2');
+    expect(block).toContain('住在南京');
+  });
+
+  it('update edits own memory and hides other users\u2019', async () => {
+    const { prisma } = fakePrisma();
+    const { memory } = await saveMemory(prisma, 'u1', { content: '旧事实' });
+    const updated = await updateMemory(prisma, 'u1', memory.id, { content: '新事实' });
+    expect(updated?.content).toBe('新事实');
+    expect(await updateMemory(prisma, 'u2', memory.id, { content: '篡改' })).toBeUndefined();
+  });
+
+  it('global switch defaults on, pause keeps stored memories, reset deletes', async () => {
+    const { prisma } = fakePrisma();
+    expect(await memoryGloballyEnabled(prisma, 'u1')).toBe(true);
+    await saveMemory(prisma, 'u1', { content: '一条记忆' });
+    await setMemoryGloballyEnabled(prisma, 'u1', false);
+    expect(await memoryGloballyEnabled(prisma, 'u1')).toBe(false);
+    expect(await memoryInjectionBlock(prisma, 'u1')).toBeUndefined();
+    await setMemoryGloballyEnabled(prisma, 'u1', true);
+    expect(await memoryInjectionBlock(prisma, 'u1')).toContain('一条记忆');
+    expect(await resetMemories(prisma, 'u1')).toEqual({ deleted: 1 });
+    expect(await memoryInjectionBlock(prisma, 'u1')).toContain('No memories saved yet');
+  });
+
+  it('injection block carries guidance and caps recalled chars', async () => {
+    const { prisma } = fakePrisma();
+    for (let i = 0; i < 10; i++) {
+      await saveMemory(prisma, 'u1', { content: `事实${i} ${'长'.repeat(900)}` });
+    }
+    const block = await memoryInjectionBlock(prisma, 'u1');
+    expect(block).toContain('[Ocean memory]');
+    expect(block).toContain('memory tool');
+    expect(block).toContain('older memories omitted');
+    expect(block!.length).toBeLessThan(8_000);
+  });
+});

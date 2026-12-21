@@ -21,6 +21,8 @@ interface UseChatSessionProps {
   onStreamFinished: (id: string) => Promise<void>;
   /** Phase 6 6b：当前 Space（新建会话的 Run 归属） */
   spaceId?: string;
+  /** Incognito draft (A5): no session, no history/memory persistence. */
+  incognito?: boolean;
 }
 
 export function useChatSession({
@@ -33,7 +35,7 @@ export function useChatSession({
   isSearchMode,
   isKnowledgeMode,
   onStreamFinished,
-  spaceId, transport: hostTransport = browserChatTransport
+  spaceId, incognito, transport: hostTransport = browserChatTransport
 }: UseChatSessionProps) {
   const initializedRef = useRef(false);
   const sessionIdRef = useRef(sessionId);
@@ -180,12 +182,13 @@ export function useChatSession({
         reasoningEffort,
         search: isSearchMode,
         knowledge: isKnowledgeMode,
-        sessionId: sessionId,
+        sessionId: incognito ? null : sessionId,
+        ...(incognito && { incognito: true }),
         spaceId,
-        parentId,
+        parentId: incognito ? null : parentId,
       }
     });
-  }, [sendMessage, token, selectedModelId, reasoningEffort, permissionMode, isSearchMode, isKnowledgeMode, sessionId, spaceId, currentLeafId]);
+  }, [sendMessage, token, selectedModelId, reasoningEffort, permissionMode, isSearchMode, isKnowledgeMode, sessionId, spaceId, currentLeafId, incognito]);
 
   // 切换分支
   const switchBranch = useCallback((nodeId: string) => {

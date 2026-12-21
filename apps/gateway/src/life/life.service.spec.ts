@@ -34,6 +34,19 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
           overrides.memoryFindFirst ??
           jest.fn().mockResolvedValue({ id: 'm1' }),
         delete: jest.fn().mockResolvedValue({ id: 'm1' }),
+        count: jest.fn().mockResolvedValue(0),
+        update: jest.fn().mockResolvedValue({ id: 'm1', content: 'edited' }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 3 }),
+      },
+      space: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'life-u1', type: 'life' }),
+      },
+      membership: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+      },
+      userPreference: {
+        findUnique: jest.fn().mockResolvedValue({ memoryEnabled: true }),
+        upsert: jest.fn().mockImplementation(async ({ update }: any) => update),
       },
       contextGrant: {
         findMany: jest
@@ -59,7 +72,7 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
   });
 
   it('createMemory：落本人 Life Space + 默认 note', async () => {
-    const svc = create();
+    const svc = create({ memoryFindFirst: jest.fn().mockResolvedValue(null) });
     const memory = await svc.createMemory('u1', { content: '记住这个' });
     expect((svc as any).prisma.lifeMemory.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -73,6 +86,22 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
     await expect(svc.deleteMemory('u1', 'other-mem')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('createMemory：敏感内容拒绝（400）', async () => {
+    const svc = create({ memoryFindFirst: jest.fn().mockResolvedValue(null) });
+    await expect(
+      svc.createMemory('u1', { content: 'password: hunter2' }),
+    ).rejects.toThrow(/sensitive|Refused/);
+  });
+
+  it('updateMemory/resetMemories/memorySettings：管理面', async () => {
+    const svc = create();
+    await expect(svc.updateMemory('u1', 'm1', { content: 'edited' }))
+      .resolves.toMatchObject({ content: 'edited' });
+    await expect(svc.resetMemories('u1')).resolves.toEqual({ deleted: 3 });
+    await expect(svc.memorySettings('u1')).resolves.toEqual({ memoryEnabled: true });
+    await expect(svc.setMemorySettings('u1', false)).resolves.toEqual({ memoryEnabled: false });
   });
 
   it('privacyOverview：返回本空间授权与策略', async () => {

@@ -2,14 +2,17 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
+  Put,
   Delete,
   Body,
   Param,
   Req,
+  BadRequestException,
 } from '@nestjs/common';
 import { LifeService } from './life.service';
 
-/** LifeController —— Phase 6 6e：Life 投影 API（个人记忆 / 隐私概览）。 */
+/** LifeController —— Life 投影 API（个人记忆管理 / 全局开关 / 隐私概览）。 */
 @Controller('api/life')
 export class LifeController {
   constructor(private readonly lifeService: LifeService) {}
@@ -39,6 +42,20 @@ export class LifeController {
     };
   }
 
+  @Patch('memories/:id')
+  async updateMemory(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    return {
+      success: true,
+      data: await this.lifeService.updateMemory(userId, id, {
+        content: body.content,
+        tags: body.tags,
+        type: body.type,
+      }),
+    };
+  }
+
   @Delete('memories/:id')
   async deleteMemory(@Param('id') id: string, @Req() req: any) {
     const userId = this.userId(req);
@@ -46,6 +63,34 @@ export class LifeController {
     return {
       success: true,
       data: await this.lifeService.deleteMemory(userId, id),
+    };
+  }
+
+  /** 重置记忆：删除全部（开关状态不变）。 */
+  @Delete('memories')
+  async resetMemories(@Req() req: any) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    return { success: true, data: await this.lifeService.resetMemories(userId) };
+  }
+
+  @Get('memory-settings')
+  async memorySettings(@Req() req: any) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    return { success: true, data: await this.lifeService.memorySettings(userId) };
+  }
+
+  @Put('memory-settings')
+  async setMemorySettings(@Body() body: any, @Req() req: any) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    if (typeof body?.memoryEnabled !== 'boolean') {
+      throw new BadRequestException('memoryEnabled must be a boolean');
+    }
+    return {
+      success: true,
+      data: await this.lifeService.setMemorySettings(userId, body.memoryEnabled),
     };
   }
 

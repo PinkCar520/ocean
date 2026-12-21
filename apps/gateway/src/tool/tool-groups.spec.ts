@@ -15,6 +15,7 @@ import {
   DECLARED_TOOL_NAMES,
   DEVICE_GROUP_TOOL_NAMES,
   WORK_TOOL_NAMES,
+  MEMORY_GROUP_TOOL_NAMES,
   resolveContextToolNames,
   SYSTEM_GROUP_TOOL_NAMES,
   toolNamesForBinding,
@@ -121,7 +122,7 @@ describe('resolveContextToolNames (判定点优先级)', () => {
   it('no explicit toolNames yields the full group plus system tools', () => {
     expect(
       resolveContextToolNames({ binding: localBinding, autoEscalation: true }),
-    ).toEqual([...CODE_LOCAL_TOOL_NAMES, ...SYSTEM_GROUP_TOOL_NAMES]);
+    ).toEqual([...CODE_LOCAL_TOOL_NAMES, ...SYSTEM_GROUP_TOOL_NAMES, ...MEMORY_GROUP_TOOL_NAMES]);
   });
 
   it('system planning tools ride the ceiling unless master switch off', () => {
@@ -133,8 +134,30 @@ describe('resolveContextToolNames (判定点优先级)', () => {
       expect(names).toContain(name);
     }
     expect(
-      resolveContextToolNames({ binding: null, autoEscalation: false }),
+      resolveContextToolNames({ binding: null, autoEscalation: false, memoryEnabled: false }),
     ).toEqual([]);
+  });
+
+  it('memory tool rides the ceiling in pure chat, gated by memoryEnabled only', () => {
+    // 总开关关（纯聊天）仍可记住/忘掉：记忆不是 work 升级。
+    expect(
+      resolveContextToolNames({ binding: null, autoEscalation: false }),
+    ).toEqual([...MEMORY_GROUP_TOOL_NAMES]);
+    // 全局/单会话/incognito 合成关 ⇒ 不放行；产品天花板可排除。
+    expect(
+      resolveContextToolNames({ binding: null, autoEscalation: true, memoryEnabled: false }),
+    ).not.toContain('memory');
+    expect(
+      resolveContextToolNames({ binding: null, autoEscalation: true, productCeiling: ['echo'] }),
+    ).toEqual(['echo']);
+    // 显式 toolNames 仍只能收窄。
+    expect(
+      resolveContextToolNames({
+        binding: null,
+        autoEscalation: true,
+        explicitToolNames: ['memory', 'NotebookRead'],
+      }),
+    ).toEqual(['memory']);
   });
 });
 

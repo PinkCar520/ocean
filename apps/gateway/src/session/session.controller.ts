@@ -59,10 +59,12 @@ export class SessionController {
         body.permissionMode !== 'bypass') ||
       (body.executionEnvironment !== undefined &&
         body.executionEnvironment !== 'local' &&
-        body.executionEnvironment !== 'cloud')
+        body.executionEnvironment !== 'cloud') ||
+      (body.memoryEnabled !== undefined &&
+        typeof body.memoryEnabled !== 'boolean')
     ) {
       throw new BadRequestException(
-        'Invalid permissionMode or executionEnvironment',
+        'Invalid permissionMode, executionEnvironment or memoryEnabled',
       );
     }
     const session = await this.sessionService.createSession(
@@ -76,6 +78,7 @@ export class SessionController {
       {
         permissionMode: body.permissionMode,
         executionEnvironment: body.executionEnvironment,
+        memoryEnabled: body.memoryEnabled,
       },
     );
     return { success: true, data: session };
@@ -211,12 +214,17 @@ export class SessionController {
         `Invalid permission mode: ${body.permissionMode}`,
       );
     }
+    if (body.memoryEnabled !== undefined && body.memoryEnabled !== null &&
+        typeof body.memoryEnabled !== 'boolean') {
+      throw new BadRequestException('Invalid memoryEnabled');
+    }
     const session = await this.sessionService.updateSession(id, userId, {
       title: body.title,
       status: body.status,
       pinned: body.pinned,
       projectId: body.projectId,
       permissionMode: body.permissionMode,
+      memoryEnabled: body.memoryEnabled,
     });
     return { success: true, data: session };
   }

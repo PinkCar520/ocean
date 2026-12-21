@@ -40,6 +40,9 @@ export const DESKTOP_LOCAL_TOOL_NAMES = [
   'grep',
   'glob',
   'local_git',
+  // Project memory (A5): same store/tool as the CLI, bound to the
+  // workspace; notes are recalled into the local system prompt tail.
+  'project_memory',
 ] as const;
 
 export type DesktopLocalToolName = typeof DESKTOP_LOCAL_TOOL_NAMES[number];

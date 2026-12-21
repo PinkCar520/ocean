@@ -219,6 +219,29 @@ export function ChatSession({
       selectMode({ scope: JSON.stringify([user?.id, spaceId, id]), mode: selection.mode });
     }
   }, [sessionId, modeScope, selection, user?.id, spaceId]);
+  // Memory controls (A5): incognito is a draft-only mode (no session
+  // row is ever created); the per-session switch stamps onto the new
+  // session row or PATCHes the existing one.
+  const [incognito, setIncognito] = useState(false);
+  const [draftMemoryOff, setDraftMemoryOff] = useState(false);
+  const [sessionMemoryOverride, setSessionMemoryOverride] = useState<{ scope: string; enabled: boolean }>();
+  const sessionMemoryEnabled = sessionMemoryOverride?.scope === modeScope
+    ? sessionMemoryOverride.enabled
+    : conversation?.memoryEnabled !== false;
+  const toggleSessionMemory = useCallback((enabled: boolean) => {
+    if (!sessionId) {
+      setDraftMemoryOff(!enabled);
+      return;
+    }
+    setSessionMemoryOverride({ scope: modeScope, enabled });
+    void host.transport.api.patch(
+      `/api/sessions/${encodeURIComponent(sessionId)}`,
+      { memoryEnabled: enabled },
+    ).catch(() => {
+      setSessionMemoryOverride(undefined);
+      globalToast(t('chat.memory_save_failed'));
+    });
+  }, [sessionId, modeScope, host, t]);
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   // Auto may route to a DeepSeek model off-peak, so the effort menu
@@ -234,7 +257,8 @@ export function ChatSession({
     sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
-    isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
+    isSearchMode, isKnowledgeMode, onStreamFinished, spaceId,
+    incognito: incognito && !sessionId,
   });
 
   // Local environment (Desktop only): the local conversation is this
@@ -275,10 +299,11 @@ export function ChatSession({
           ...(localBridge
             ? { executionEnvironment: local.draftEnvironment }
             : {}),
+          ...(draftMemoryOff ? { memoryEnabled: false } : {}),
         },
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot,
-      permissionMode, localBridge, local.draftEnvironment],
+      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff],
   );
   const messages = local.isLocal ? local.messages : cloudMessages;
 
@@ -390,7 +415,8 @@ export function ChatSession({
   } = useChatInput({
     sendMessage, createSession: createSessionForWorkspace, onSessionCreated: (id: string) => { bindDraftMode(id); local.bindEnvironment(id); }, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
-    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext
+    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext,
+    incognito: incognito && !sessionId && !local.isLocal,
   });
 
   // Composer routing by session environment: local sessions run on the
@@ -913,6 +939,11 @@ export function ChatSession({
           </p>
         )}
 
+        {incognito && !sessionId && (
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
+            {t('chat.incognito_active')}
+          </p>
+        )}
         {permissionNextTurn && (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {t('chat.permission_next_turn')}
@@ -1000,14 +1031,38 @@ export function ChatSession({
               branchNotFoundCount={countBranchNotFound(data)}
             />
           )}
-          environmentExtra={localBridge && !sessionId
-            && local.draftEnvironment === 'local' && localWorkspacePath ? (
-              <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <input type="checkbox" checked={local.worktree}
-                  onChange={(event) => local.setWorktree(event.target.checked)} />
-                {t('chat.local.worktree_toggle')}
-              </label>
-            ) : undefined}
+          environmentExtra={(
+            <>
+              {!local.isLocal && !composerReadOnly && (
+                <>
+                  <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                    title={t('chat.memory_toggle_desc')}>
+                    <input type="checkbox"
+                      checked={sessionId ? sessionMemoryEnabled : !draftMemoryOff}
+                      disabled={incognito && !sessionId}
+                      onChange={(event) => toggleSessionMemory(event.target.checked)} />
+                    {t('chat.memory_toggle')}
+                  </label>
+                  {!sessionId && (
+                    <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                      title={t('chat.incognito_desc')}>
+                      <input type="checkbox" checked={incognito}
+                        onChange={(event) => setIncognito(event.target.checked)} />
+                      {t('chat.incognito')}
+                    </label>
+                  )}
+                </>
+              )}
+              {localBridge && !sessionId
+                && local.draftEnvironment === 'local' && localWorkspacePath && (
+                <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <input type="checkbox" checked={local.worktree}
+                    onChange={(event) => local.setWorktree(event.target.checked)} />
+                  {t('chat.local.worktree_toggle')}
+                </label>
+              )}
+            </>
+          )}
         />
         </div>
       </div>

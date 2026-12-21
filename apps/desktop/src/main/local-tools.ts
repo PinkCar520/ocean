@@ -20,5 +20,8 @@ export const desktopHostedToolNames = [
   'NotebookEdit',
   'grep',
   'glob',
-  'local_git'
-] as const satisfies readonly LocalToolName[]
+  'local_git',
+  'project_memory'
+] as const
+// project_memory is host-registered (CLI memory tool), not part of the
+// shared @ocean/local-tools surface above.

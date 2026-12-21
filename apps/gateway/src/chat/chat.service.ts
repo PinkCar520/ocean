@@ -110,6 +110,9 @@ export class ChatService {
     ctx: {
       interactionMode?: 'manual' | 'auto' | 'bypass';
       autoEscalation?: boolean;
+      /** A5 memory synthesis stamped by the controller. */
+      memoryEnabled?: boolean;
+      incognito?: boolean;
       planOnly?: boolean;
       reviewBeforeExecution?: boolean;
       userId: string;
@@ -149,7 +152,9 @@ export class ChatService {
       priority: 'interactive',
       metadata: { sessionId, modelId, ...(ctx.planOnly && { planOnly: true }),
         ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }),
-        ...(ctx.autoEscalation !== undefined && { autoEscalation: ctx.autoEscalation }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(ctx.attachments?.length && { attachments: ctx.attachments }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+        ...(ctx.autoEscalation !== undefined && { autoEscalation: ctx.autoEscalation }),
+        ...(ctx.memoryEnabled !== undefined && { memoryEnabled: ctx.memoryEnabled }),
+        ...(ctx.incognito && { incognito: true }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(ctx.attachments?.length && { attachments: ctx.attachments }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;
@@ -202,7 +207,9 @@ export class ChatService {
           });
         } else if (event.type === 'tool.requested') {
           toolCalls.set(event.toolCall.id, event.toolCall);
-          if (!escalated && ctx.autoEscalation !== false && !isRunInquiryTool(event.toolCall.name)) {
+          // Memory write-back is not a work escalation (A5).
+          if (!escalated && ctx.autoEscalation !== false && !isRunInquiryTool(event.toolCall.name)
+              && event.toolCall.name !== 'memory') {
             escalated = true;
             onChunk({ type: 'data-conversation-escalation', transient: true, data: {
               kind: 'escalate', from: 'chat', to: 'work', trigger: 'model',
