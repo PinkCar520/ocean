@@ -5,6 +5,7 @@ import { SegmentedControl } from "../../ui/segmented-control";
 import { useSettings } from '../SettingsContext';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../ui/select';
 import { api } from '../../../lib/api-client';
+import { AUTO_MODEL_ID, validateModelSelection } from '../../../lib/model-selection';
 
 export function GeneralTab() {
   const { t, i18n } = useTranslation();
@@ -14,10 +15,15 @@ export function GeneralTab() {
   const { userProfile, updatePreferences } = useSettings();
   const languagePreference = userProfile?.preferences?.language;
 
-  const preferredModel = userProfile?.preferences?.defaultModel || 'deepseek-v3';
+  // Auto is the default preference; a stored concrete preference that
+  // left the catalog displays as auto (matching initial selection).
+  const storedPreference = userProfile?.preferences?.defaultModel || AUTO_MODEL_ID;
   const currentTheme = userProfile?.preferences?.theme || 'light';
 
   const [models, setModels] = useState<any[]>([]);
+  const preferredModel = models.length > 0
+    ? validateModelSelection(storedPreference, models.map(m => m.id))
+    : storedPreference;
 
   useEffect(() => {
     const fetchModels = async () => {
@@ -55,6 +61,9 @@ export function GeneralTab() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start">
+                <SelectItem value={AUTO_MODEL_ID}>
+                  {t('chat.model_auto')} · {t('chat.model_auto_desc')}
+                </SelectItem>
                 {models.length > 0 ? (
                 models.map(m => (
                   <SelectItem key={m.id} value={m.id}>{m.name || m.id}</SelectItem>

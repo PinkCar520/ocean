@@ -6,7 +6,7 @@ jest.mock('@ai-sdk/deepseek', () => ({
 
 import { chatImageMiddleware } from '@ocean/core';
 import { createDeepSeek } from '@ai-sdk/deepseek';
-import { createChatModel, createChatProviderOptions } from './model.factory';
+import { createChatModel, createChatProviderOptions, resolveChatModelSelection } from './model.factory';
 
 it('uses the official DeepSeek provider with configured endpoint and model options', () => {
   const values: Record<string, string> = {
@@ -78,4 +78,60 @@ it('resolves comma-separated defaults, provider aliases and exact secondary IDs 
   expect(createChatProviderOptions(config as never, 'other')).toBeUndefined();
   expect(() => createChatModel(config as never, 'unconfigured')).toThrow('Requested model is not configured');
   expect(() => createChatProviderOptions(config as never, 'gemini')).toThrow('No model configured');
+});
+
+describe('resolveChatModelSelection peak routing (A2 auto)', () => {
+  const base: Record<string, string> = {
+    DEFAULT_AI_PROVIDER: 'deepseek',
+    DEEPSEEK_API_KEY: 'ds-key',
+    DEEPSEEK_MODEL: 'deepseek-flash',
+    OPENAI_API_KEY: 'oa-key',
+    OPENAI_MODEL: 'gpt-6-luna',
+  };
+  const configOf = (values: Record<string, string>) =>
+    ({ get: (key: string) => values[key] }) as never;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    // Thursday 2026-12-17 10:00 Beijing = peak window.
+    jest.setSystemTime(new Date('2026-12-17T02:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('routes auto (undefined) to the peak model and reports the actual selection', () => {
+    expect(resolveChatModelSelection(configOf(base))).toEqual({
+      provider: 'openai', modelId: 'gpt-6-luna', priceTier: 'peak',
+    });
+    // Provider options follow the same selection: no DeepSeek options.
+    const selection = resolveChatModelSelection(configOf(base));
+    expect(createChatProviderOptions(configOf(base), undefined, 'high', selection))
+      .toBeUndefined();
+  });
+
+  it('never reroutes an explicit model selection', () => {
+    expect(resolveChatModelSelection(configOf(base), 'deepseek-flash')).toEqual({
+      provider: 'deepseek', modelId: 'deepseek-flash', priceTier: 'peak',
+    });
+  });
+
+  it('stays on the default model off-peak', () => {
+    jest.setSystemTime(new Date('2026-12-17T04:30:00Z')); // 12:30 Beijing
+    expect(resolveChatModelSelection(configOf(base))).toEqual({
+      provider: 'deepseek', modelId: 'deepseek-flash', priceTier: 'offPeak',
+    });
+  });
+
+  it('does not reroute when peakPricing is disabled', () => {
+    const values = { ...base, OCEAN_MODEL_ROUTING: '{"peakPricing":false}' };
+    expect(resolveChatModelSelection(configOf(values))).toEqual({
+      provider: 'deepseek', modelId: 'deepseek-flash', priceTier: 'offPeak',
+    });
+  });
+
+  it('does not reroute when the peak provider is not configured', () => {
+    const { OPENAI_API_KEY: _dropped, ...values } = base;
+    expect(resolveChatModelSelection(configOf(values))).toEqual({
+      provider: 'deepseek', modelId: 'deepseek-flash', priceTier: 'peak',
+    });
+  });
 });

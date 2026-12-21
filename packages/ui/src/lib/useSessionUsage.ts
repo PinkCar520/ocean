@@ -3,9 +3,13 @@
 import { useEffect, useState } from 'react';
 import type { SessionTokenUsage } from '../components/chat/TokenUsageIndicators';
 import { api } from './api-client';
+import { wireModelId } from './model-selection';
 export function sessionUsagePath(sessionId: string | null, modelId: string, leafId: string | null) {
   if (!sessionId) return null;
-  const query = new URLSearchParams({ modelId });
+  // Auto omits modelId: the server prices each call by the model that
+  // actually served it and takes context from the latest call.
+  const wire = wireModelId(modelId);
+  const query = new URLSearchParams(wire ? { modelId: wire } : {});
   if (leafId) query.set('leafId', leafId);
   return '/api/chat/sessions/' + encodeURIComponent(sessionId) + '/usage?' + query;
 }

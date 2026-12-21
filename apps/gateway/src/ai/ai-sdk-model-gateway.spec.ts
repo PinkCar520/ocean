@@ -4,6 +4,9 @@ jest.mock('./model.factory', () => ({
   createChatProviderOptions: jest.fn(() => ({
     deepseek: { thinking: { type: 'enabled' }, reasoningEffort: 'high' },
   })),
+  resolveChatModelSelection: jest.fn(() => ({
+    provider: 'deepseek', modelId: 'deepseek-flash', priceTier: 'offPeak',
+  })),
 }));
 import { toUiMessage } from './ai-sdk-model-gateway';
 
@@ -60,6 +63,8 @@ it('preserves provider input/output and cache usage without inventing missing co
  ]);
  expect(result.contextBreakdown?.systemTokens).toBeGreaterThan(0);
  expect(result.usage).toEqual({ inputTokens: 20, outputTokens: 3, totalTokens: 23, cacheReadTokens: 12, cacheWriteTokens: 4 });
+ // The actual serving model is reported for step output / cost accounting.
+ expect(result.model).toEqual({ provider: 'deepseek', modelId: 'deepseek-flash', priceTier: 'offPeak' });
  expect(streamText).toHaveBeenCalledWith(expect.objectContaining({
   system: 'System instructions',
   providerOptions: { deepseek: { thinking: { type: 'enabled' }, reasoningEffort: 'high' } },

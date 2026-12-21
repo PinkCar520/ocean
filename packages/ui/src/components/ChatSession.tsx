@@ -17,6 +17,7 @@ import type { ConversationSummary, CreateSessionStamps } from '../lib/useConvers
 import { derivePermissionMode } from '../lib/permission-mode';
 import { isPlanningActive } from '../lib/plan-state';
 import { useSessionUsage } from '../lib/useSessionUsage';
+import { isAutoModelId } from '../lib/model-selection';
 import { useSessionModes } from '../lib/useSessionModes';
 import { getBranchMetadata, getSiblings } from '../lib/message-tree';
 import { browserChatHost, type ChatHost } from '../lib/chat-host';
@@ -220,7 +221,10 @@ export function ChatSession({
   }, [sessionId, modeScope, selection, user?.id, spaceId]);
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
-  const supportsReasoningEffort = selectedModel?.provider === 'deepseek';
+  // Auto may route to a DeepSeek model off-peak, so the effort menu
+  // stays available; the Gateway only applies it for DeepSeek.
+  const supportsReasoningEffort = isAutoModelId(selectedModelId)
+    || selectedModel?.provider === 'deepseek';
   const reasoningEffort = supportsReasoningEffort ? selectedReasoningEffort : undefined;
 
   // ── Hooks ──

@@ -218,6 +218,8 @@
     "reasoning_effort_high": "高",
     "reasoning_effort_max": "最高",
     "available_models": "模型",
+    "model_auto": "自动",
+    "model_auto_desc": "按峰谷时段自动路由",
     "workspace": "工作区",
     "workspace_device": "本机",
     "workspace_select": "选择工作区",

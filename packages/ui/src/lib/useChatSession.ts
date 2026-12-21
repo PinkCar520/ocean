@@ -7,6 +7,7 @@ import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
 import { browserChatTransport, type ChatTransport } from './chat-host';
 import { getActivePath, getLatestDescendant } from './message-tree';
 import { mergeDisplayMessages } from './display-messages';
+import { wireModelId } from './model-selection';
 interface UseChatSessionProps {
   transport?: ChatTransport;
   sessionId: string | null;
@@ -174,7 +175,8 @@ export function useChatSession({
       body: {
         ...options.body,
         ...(permissionMode && { interactionMode: permissionMode === 'auto' || permissionMode === 'bypass' ? permissionMode : 'manual' }),
-        modelId: selectedModelId,
+        // Auto sends no modelId so the Gateway routes by peak/off-peak.
+        modelId: wireModelId(selectedModelId),
         reasoningEffort,
         search: isSearchMode,
         knowledge: isKnowledgeMode,

@@ -222,6 +222,8 @@
     "reasoning_effort_high": "High",
     "reasoning_effort_max": "Max",
     "available_models": "Model",
+    "model_auto": "Auto",
+    "model_auto_desc": "Routes automatically by peak/off-peak pricing",
     "workspace": "Workspace",
     "workspace_device": "This computer",
     "workspace_select": "Select workspace",

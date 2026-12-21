@@ -6,7 +6,7 @@ import {
 } from '@ai-sdk/deepseek';
 import { createOpenAI } from '@ai-sdk/openai';
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
-import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, parseModelRoutingConfig, applyPeakRouting, MODEL_PROVIDER_IDS, type ModelProviderId } from '@ocean/core';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, parseModelRoutingConfig, applyPeakRouting, priceTierAt, priceCalendarFromConfig, MODEL_PROVIDER_IDS, type ModelProviderId, type PriceTier } from '@ocean/core';
 import { CHAT_PROVIDER_API_KEY_ENV, DEFAULT_CHAT_PROVIDER, type ChatProviderId } from '../config/chat-provider.env';
 
 interface ChatModelConfig {
@@ -18,7 +18,21 @@ interface ChatModelConfig {
 interface ResolvedChatModel {
   provider: string;
   modelId?: string;
+  priceTier: PriceTier;
   config: ChatModelConfig;
+}
+
+/**
+ * The model that will actually serve a request, resolved once: auto
+ * (modelId undefined) applies peak/off-peak routing, an explicit model
+ * is locked. Callers that also build the model pass this selection back
+ * into createChatModel/createChatProviderOptions so routing, provider
+ * options and cost accounting can never disagree across a peak boundary.
+ */
+export interface ChatModelSelection {
+  provider: string;
+  modelId?: string;
+  priceTier: PriceTier;
 }
 
 function chatModelConfigs(config: ConfigService): Record<string, ChatModelConfig> & Record<ChatProviderId, ChatModelConfig> {
@@ -70,22 +84,46 @@ function resolveChatModel(
   // explicit model selection is never rerouted.
   const configured = new Set(MODEL_PROVIDER_IDS.filter((provider): provider is ModelProviderId =>
     provider === 'local' ? Boolean(configs[provider].model) : Boolean(configs[provider].apiKey)));
+  const routing = parseModelRoutingConfig(config.get('OCEAN_MODEL_ROUTING'));
+  const now = new Date();
   const selected = modelId === undefined
-    ? applyPeakRouting(resolved, parseModelRoutingConfig(config.get('OCEAN_MODEL_ROUTING')), new Date(), configured)
+    ? applyPeakRouting(resolved, routing, now, configured)
     : resolved;
   return {
     provider: selected.provider,
     modelId: selected.id,
+    // Billing tier at call time; peakPricing off means off-peak prices.
+    priceTier: routing.peakPricing
+      ? priceTierAt(now, priceCalendarFromConfig(routing))
+      : 'offPeak',
     config: configs[selected.provider],
   };
+}
+
+export function resolveChatModelSelection(
+  config: ConfigService,
+  modelId?: string,
+): ChatModelSelection {
+  const { provider, modelId: resolvedModelId, priceTier } = resolveChatModel(config, modelId);
+  return { provider, modelId: resolvedModelId, priceTier };
+}
+
+function resolveWithSelection(
+  config: ConfigService,
+  modelId: string | undefined,
+  selection?: ChatModelSelection,
+): ResolvedChatModel {
+  if (!selection) return resolveChatModel(config, modelId);
+  return { ...selection, config: chatModelConfigs(config)[selection.provider] };
 }
 
 export function createChatProviderOptions(
   config: ConfigService,
   modelId?: string,
   reasoningEffort: ReasoningEffort = 'high',
+  selection?: ChatModelSelection,
 ): { deepseek: DeepSeekLanguageModelChatOptions } | undefined {
-  if (resolveChatModel(config, modelId).provider !== 'deepseek') return undefined;
+  if (resolveWithSelection(config, modelId, selection).provider !== 'deepseek') return undefined;
 
   return {
     deepseek: {
@@ -101,8 +139,8 @@ export function createChatProviderOptions(
  * 从 SkillOrchestrator.getModel 提取，供 SkillOrchestrator（Web 直驱链路）与
  * Worker 的 ModelGateway（Run 链路）共同复用，避免两套 provider 配置漂移。
  */
-export function createChatModel(config: ConfigService, modelId?: string, observation?: LanguageModelMiddleware): any {
-  return buildChatModel(resolveChatModel(config, modelId), observation);
+export function createChatModel(config: ConfigService, modelId?: string, observation?: LanguageModelMiddleware, selection?: ChatModelSelection): any {
+  return buildChatModel(resolveWithSelection(config, modelId, selection), observation);
 }
 
 /** Provider that would serve `modelId` (catalog lookup), else the default. */
@@ -123,7 +161,7 @@ export function createChatModelForProvider(config: ConfigService, provider: stri
   const conf = chatModelConfigs(config)[provider];
   if (!conf || (provider === 'local' ? !conf.model : !conf.apiKey))
     throw new Error(`Classifier provider "${provider}" is not configured`);
-  return buildChatModel({ provider, modelId, config: conf });
+  return buildChatModel({ provider, modelId, priceTier: 'offPeak', config: conf });
 }
 
 function buildChatModel(resolved: ResolvedChatModel, observation?: LanguageModelMiddleware): any {

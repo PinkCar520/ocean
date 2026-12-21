@@ -879,27 +879,30 @@ export class RunService {
 
   async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
     const records = await this.prisma.$queryRaw<Array<{
-      modelId: string | null; userMessageId: string | null; summary: boolean; usage: Prisma.JsonValue; breakdown?: Prisma.JsonValue; at: Date;
+      modelId: string | null; priceTier: string | null; userMessageId: string | null; summary: boolean; usage: Prisma.JsonValue; breakdown?: Prisma.JsonValue; at: Date;
     }>>`
       WITH runs AS (
         SELECT id, metadata, "createdAt" FROM agent_runs
         WHERE "userId" = ${userId} AND metadata->>'sessionId' = ${sessionId}
       ), calls AS (
-        SELECT r.metadata->>'modelId' AS "modelId", r.metadata->>'chatUserMessageId' AS "userMessageId",
+        SELECT COALESCE(s.output->'model'->>'modelId', r.metadata->>'modelId') AS "modelId",
+          s.output->'model'->>'priceTier' AS "priceTier", r.metadata->>'chatUserMessageId' AS "userMessageId",
           false AS summary, s.output->'usage' AS usage, s.output->'contextBreakdown' AS breakdown, COALESCE(s."completedAt", s."startedAt") AS at, s.id
         FROM runs r JOIN run_steps s ON s."runId" = r.id
         WHERE s.kind = 'model_call' AND s.status IN ('succeeded', 'failed', 'interrupted')
         UNION ALL
-        SELECT metadata->>'modelId', metadata->>'chatUserMessageId', true,
+        SELECT COALESCE(metadata->'chatCompaction'->'model'->>'modelId', metadata->>'modelId'),
+          metadata->'chatCompaction'->'model'->>'priceTier', metadata->>'chatUserMessageId', true,
           metadata->'chatCompaction'->'usage', NULL::jsonb, "createdAt", id
         FROM runs WHERE metadata->'chatCompaction' ? 'usage'
         UNION ALL
-        SELECT r.metadata->>'modelId', r.metadata->>'chatUserMessageId', true,
+        SELECT COALESCE(s.checkpoint->'toolContextCompaction'->'model'->>'modelId', r.metadata->>'modelId'),
+          s.checkpoint->'toolContextCompaction'->'model'->>'priceTier', r.metadata->>'chatUserMessageId', true,
           s.checkpoint->'toolContextCompaction'->'usage', NULL::jsonb, s."startedAt", s.id
         FROM runs r JOIN run_steps s ON s."runId" = r.id
         WHERE s.kind = 'model_call' AND s.checkpoint->'toolContextCompaction' ? 'usage'
       )
-      SELECT "modelId", "userMessageId", summary, usage, breakdown, at FROM calls ORDER BY at DESC, id DESC
+      SELECT "modelId", "priceTier", "userMessageId", summary, usage, breakdown, at FROM calls ORDER BY at DESC, id DESC
     `;
     const branch = new Set(branchUserIds);
     const totals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0, estimatedCostUsd: 0, unknownCostCalls: 0 };
@@ -919,25 +922,33 @@ export class RunService {
       }
       if (valid(inputTokens) && valid(outputTokens)) totals.measuredCalls++;
       else totals.unknownCalls++;
-      // Per-call tier (call timestamp, not query time) so runs crossing a
-      // peak boundary price correctly. inputTokens includes cache reads;
-      // estimateCost wants the uncached portion. Unknown model or missing
-      // cache split counts as unknown cost, never guessed.
+      // Per-call tier recorded at resolution time (call timestamp as
+      // fallback for old rows) so runs crossing a peak boundary price
+      // correctly. inputTokens includes cache reads; estimateCost wants
+      // the uncached portion. Unknown model or missing cache split
+      // counts as unknown cost, never guessed.
+      const tier = record.priceTier === 'peak' || record.priceTier === 'offPeak'
+        ? record.priceTier
+        : priceTierAt(new Date(record.at), calendar);
       const cost = record.modelId && valid(inputTokens) && valid(outputTokens)
         && valid(cacheReadTokens) && cacheReadTokens <= inputTokens
         ? estimateCost(record.modelId, {
             cachedInputTokens: cacheReadTokens,
             inputTokens: inputTokens - cacheReadTokens,
             outputTokens,
-          }, priceTierAt(new Date(record.at), calendar))
+          }, tier)
         : undefined;
       if (cost === undefined) totals.unknownCostCalls++;
       else totals.estimatedCostUsd += cost;
-      if (!foundCurrentCall && !record.summary && modelId && record.modelId === modelId &&
+      // Explicit selection: context from its latest call. Auto (no
+      // modelId): context from the latest non-summary call on the
+      // branch, whichever model actually served it. Records arrive
+      // newest first.
+      if (!foundCurrentCall && !record.summary && (!modelId || record.modelId === modelId) &&
           record.userMessageId && branch.has(record.userMessageId)) {
         foundCurrentCall = true;
         if (valid(inputTokens)) {
-          const contextWindow = ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(modelId) ? 1_000_000 : null;
+          const contextWindow = record.modelId && ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(record.modelId) ? 1_000_000 : null;
           context = { promptTokens: inputTokens, estimatedTokens: inputTokens + (valid(outputTokens) ? outputTokens : 0), contextWindow };
           const breakdown = record.breakdown;
           if (breakdown && typeof breakdown === 'object' && !Array.isArray(breakdown)) {
