@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  ChevronRight, CircleUserRound, CreditCard,
+  Brain, ChevronRight, CircleUserRound, CreditCard,
   MonitorSmartphone, Shield, Sparkles, X, Search,
   ShieldCheck, RefreshCw
 } from 'lucide-react';
@@ -16,6 +16,7 @@ import type { SettingsDialogProps } from './types';
 import { GeneralTab } from './tabs/GeneralTab';
 import { InstructionsTab } from './tabs/InstructionsTab';
 import { PermissionsTab } from './tabs/PermissionsTab';
+import { MemoryTab } from './tabs/MemoryTab';
 import { AccountTab } from './tabs/AccountTab';
 import { BillingTab } from './tabs/BillingTab';
 
@@ -29,6 +30,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
     { id: 'account', label: t('user_center.tabs.account'), icon: CircleUserRound },
     { id: 'instructions', label: t('user_center.tabs.instructions', 'Custom Instructions'), icon: Sparkles },
     { id: 'permissions', label: t('user_center.tabs.permissions', 'Permissions'), icon: Shield },
+    { id: 'memory', label: t('user_center.tabs.memory', 'Memory'), icon: Brain },
     { id: 'billing', label: t('user_center.tabs.billing'), icon: CreditCard },
   ];
 
@@ -103,6 +105,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
                 {activeTab === 'account' && <AccountTab onSignOut={onSignOut} />}
                 {activeTab === 'instructions' && <InstructionsTab />}
                 {activeTab === 'permissions' && <PermissionsTab onPermissionModeSaved={onPermissionModeSaved} />}
+                {activeTab === 'memory' && <MemoryTab />}
                 {activeTab === 'billing' && <BillingTab onConversationsCleared={onConversationsCleared} />}
               </motion.div>
             </AnimatePresence>

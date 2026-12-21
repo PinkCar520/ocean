@@ -389,10 +389,10 @@ describe('desktop local host message dispatch', () => {
 });
 
 describe('desktop local runtime with a bound workspace', () => {
-  function workspaceRuntime(runEphemeral: unknown, classify?: unknown) {
+  function workspaceRuntime(runEphemeral: unknown, classify?: unknown, home?: string) {
     return createDesktopLocalRuntime({
       env: {},
-      home: mkdtempSync(join(tmpdir(), 'ocean-desktop-home-')),
+      home: home ?? mkdtempSync(join(tmpdir(), 'ocean-desktop-home-')),
       router: fakeRouter(),
       classify: (classify ?? vi.fn(async () => ({ verdict: 'allow', reason: 'ok' }))) as never,
       runEphemeral: runEphemeral as never,
@@ -436,7 +436,7 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(seen.tools).toEqual([
         'bash', 'powershell', 'file_read', 'NotebookRead', 'file_write',
         'file_edit', 'file_patch', 'NotebookEdit', 'grep', 'glob', 'local_git',
-        'EnterPlanMode', 'ExitPlanMode',
+        'project_memory', 'EnterPlanMode', 'ExitPlanMode',
       ]);
       expect(seen.decision).toBe('ask');
       expect(seen.approved).toBe(true);
@@ -468,6 +468,44 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(JSON.stringify(resultEvent)).not.toContain('secret');
     } finally {
       rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('project memory is recalled into the prompt tail and writable via the tool (A5)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      const { updateProjectMemory } = await import(
+        '@ocean/local-tools/utils/project-context.js');
+      await updateProjectMemory(workspace, 'lang', '偏好中文回答', home);
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.systemPrompt = options.systemPrompt;
+        seen.tools = Object.keys(options.tools);
+        // Auto write-back path: the tool executes without approval.
+        seen.saved = await options.tools.project_memory.execute(
+          { action: 'save', key: 'city', text: '住在南京' }, { toolCallId: 'call-1' });
+        seen.refused = await options.tools.project_memory.execute(
+          { action: 'save', key: 'secret', text: 'password: hunter2' }, { toolCallId: 'call-2' });
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral, undefined, home);
+      await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'manual' },
+        () => {},
+      );
+      expect(seen.tools).toContain('project_memory');
+      expect(seen.systemPrompt).toContain('## Project memory');
+      expect(seen.systemPrompt).toContain('偏好中文回答');
+      // Tail placement: recalled notes after the stable prompt prefix.
+      expect((seen.systemPrompt as string).indexOf('## Project memory'))
+        .toBeGreaterThan((seen.systemPrompt as string).indexOf('Tool calls may require'));
+      expect(seen.saved).toMatchObject({ saved: true });
+      expect(seen.refused).toMatchObject({ saved: false });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

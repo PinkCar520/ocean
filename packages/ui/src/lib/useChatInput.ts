@@ -37,6 +37,8 @@ interface UseChatInputProps {
   /** Overwrite-style generative-UI context (ui/update-model-context),
    * consumed once and attached to the next outgoing message. */
   consumePendingUiContext?: () => string | null;
+  /** Incognito draft (A5): send without creating a session row. */
+  incognito?: boolean;
 }
 
 export function useChatInput({
@@ -53,7 +55,7 @@ export function useChatInput({
   sessionIdRef,
   setIsLocalThinking,
   userScrolledUpRef,
-  isLoading, client = api, consumePendingUiContext
+  isLoading, client = api, consumePendingUiContext, incognito
 }: UseChatInputProps) {
   const [localInput, setLocalInput] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<{ name: string; provider: string; desc?: string; icon?: any } | null>(null);
@@ -191,7 +193,7 @@ export function useChatInput({
     if ((!localInput.trim() && attachments.length === 0) || isLoading) return;
 
     let activeSessionId = sessionIdRef.current;
-    if (!activeSessionId) {
+    if (!activeSessionId && !incognito) {
       setIsLocalThinking(true);
       const newId = await createSession(workspacePath);
       if (!newId) {
@@ -251,7 +253,8 @@ export function useChatInput({
           reasoningEffort,
           search: isSearchMode,
           knowledge: isKnowledgeMode,
-          sessionId: activeSessionId,
+          sessionId: incognito ? null : activeSessionId,
+          ...(incognito && { incognito: true }),
         }
       });
     } catch (err) {
@@ -277,7 +280,8 @@ export function useChatInput({
     selectedModelId,
     reasoningEffort,
     isSearchMode, 
-    isKnowledgeMode
+    isKnowledgeMode,
+    incognito
   ]);
 
   // Handle auto-resize

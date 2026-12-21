@@ -67,6 +67,8 @@ function createRunner(
       output?: unknown;
     }>;
     hooks?: { run: jest.Mock };
+    /** A5: stored life memories + global switch for injection tests. */
+    memory?: { enabled: boolean; contents: string[] };
   } = {},
 ) {
   const {
@@ -83,6 +85,16 @@ function createRunner(
     ),
     agentRun: { findFirst: jest.fn() },
     userPermissionSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+    userPreference: {
+      findUnique: jest.fn().mockResolvedValue(
+        opts.memory ? { memoryEnabled: opts.memory.enabled } : null),
+    },
+    lifeMemory: {
+      findMany: jest.fn().mockResolvedValue(
+        (opts.memory?.contents ?? []).map((content, index) => ({
+          id: `m${index}`, content, type: 'note',
+        }))),
+    },
     runStep: { findMany: jest.fn().mockResolvedValue(historySteps), findFirst: jest.fn().mockResolvedValue(null) },
   };
   const gateway: ModelGateway & { generate: jest.Mock } = {
@@ -102,7 +114,14 @@ function createRunner(
     enqueueToolRequested: jest.fn().mockResolvedValue(undefined),
     enqueueRunRequested: jest.fn().mockResolvedValue(undefined),
   };
-  const registry = { list: jest.fn().mockReturnValue([]) };
+  const registry = {
+    list: jest.fn().mockReturnValue(opts.memory ? [{
+      name: 'memory',
+      description: 'memory tool',
+      inputSchema: z.object({ action: z.string() }),
+      execute: jest.fn(),
+    }] : []),
+  };
   const metrics = { inc: jest.fn() };
   const runner = new RunRunner(
     prisma as never,
@@ -449,7 +468,11 @@ describe('RunRunner', () => {
     });
     expect(gateway.generate).toHaveBeenCalledWith(
       expect.objectContaining({
-        messages: [{ role: 'user', text: '你好' }],
+        // A5: memory guidance rides at the request tail.
+        messages: [
+          { role: 'user', text: '你好' },
+          { role: 'user', text: expect.stringContaining('[Ocean memory]') },
+        ],
         tools: [],
       }),
     );
@@ -888,6 +911,7 @@ describe('RunRunner', () => {
             ],
           },
           { role: 'tool', toolCallId: 'tc_1', toolName: 'echo', result: { text: '查一下' } },
+          { role: 'user', text: expect.stringContaining('[Ocean memory]') },
         ],
       }),
     );
@@ -1155,4 +1179,52 @@ it('resolves current and historical attachment refs into model messages (A1)', a
     else process.env.OCEAN_UPLOADS_DIR = previous;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+describe('life memory tail injection (A5)', () => {
+  const baseRun = {
+    id: 'run_1', userId: 'user_1', status: 'queued',
+    input: 'user: 你好', spaceId: 'work',
+  };
+
+  it('appends recalled memories after the current input and advertises the tool', async () => {
+    const { runner, gateway } = createRunner(
+      { ...baseRun, metadata: { memoryEnabled: true } },
+      { memory: { enabled: true, contents: ['偏好中文回答'] } },
+    );
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    const request = gateway.generate.mock.calls[0][0];
+    const texts = request.messages.map((message: { text?: string }) => message.text ?? '');
+    // Tail position: memory block is the last message, after user input.
+    expect(texts.at(-1)).toContain('[Ocean memory]');
+    expect(texts.at(-1)).toContain('偏好中文回答');
+    expect(texts.findIndex((text: string) => text.includes('你好')))
+      .toBeLessThan(texts.length - 1);
+    expect(request.tools.map((tool: { name: string }) => tool.name)).toContain('memory');
+  });
+
+  it('session-off and incognito runs neither inject nor advertise the tool', async () => {
+    for (const metadata of [{ memoryEnabled: false }, { memoryEnabled: false, incognito: true }]) {
+      const { runner, gateway } = createRunner(
+        { ...baseRun, metadata },
+        { memory: { enabled: true, contents: ['偏好中文回答'] } },
+      );
+      await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+      const request = gateway.generate.mock.calls[0][0];
+      expect(JSON.stringify(request.messages)).not.toContain('[Ocean memory]');
+      expect(request.tools.map((tool: { name: string }) => tool.name)).not.toContain('memory');
+    }
+  });
+
+  it('global switch off wins over a stamped-on run', async () => {
+    const { runner, gateway } = createRunner(
+      { ...baseRun, metadata: { memoryEnabled: true } },
+      { memory: { enabled: false, contents: ['偏好中文回答'] } },
+    );
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    const request = gateway.generate.mock.calls[0][0];
+    expect(JSON.stringify(request.messages)).not.toContain('[Ocean memory]');
+    expect(request.tools.map((tool: { name: string }) => tool.name)).not.toContain('memory');
+  });
 });

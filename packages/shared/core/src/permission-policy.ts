@@ -344,6 +344,17 @@ export function evaluateToolDecision(
       : decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'planning');
   }
 
+  // Life memory (A5): the model's own bounded, user-visible memory
+  // store. Automatic write-back must not prompt per save (reference
+  // chat memory does not), so valid memory actions are allowed in
+  // every mode. Explicit deny/ask rules above and the planning
+  // restriction still win; content is bounded and sensitive classes
+  // are refused by the tool itself.
+  if (toolName === 'memory' && args && typeof args === 'object'
+      && ['list', 'save', 'forget'].includes((args as { action?: unknown }).action as string)) {
+    return decision('allow', 'Life memory internal resource.', policyVersion, 'mode', 'internal:lifeMemory');
+  }
+
   const allow = matchingRules.find((rule) => rule.action === 'allow');
   if (allow) return matchingRuleDecision(allow, policyVersion);
 
@@ -603,6 +614,7 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
   ].includes(toolName)) return true;
 
   if (toolName === 'project_memory') return args?.action === 'list';
+  if (toolName === 'memory') return args?.action === 'list';
 
   if (toolName === 'local_git' && typeof args?.action === 'string') {
     return ['status', 'diff', 'log', 'branch', 'show', 'worktree_list'].includes(args.action);

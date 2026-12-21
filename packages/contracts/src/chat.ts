@@ -50,6 +50,9 @@ export const chatRequestSchema = z
     // Unified entry: main model may escalate chat to a work task.
     // Absent/true = allowed (default on); false = chat only, no tools.
     autoEscalation: z.boolean().optional(),
+    // Incognito (A5): no session row, no history persistence, no memory
+    // read/write. Client keeps the transcript and resends it each turn.
+    incognito: z.boolean().optional(),
     planOnly: z.boolean().optional(),
     reviewBeforeExecution: z.boolean().optional(),
     model: z.string().min(1).optional(),

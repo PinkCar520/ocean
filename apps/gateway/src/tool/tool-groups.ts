@@ -75,6 +75,15 @@ export const SYSTEM_GROUP_TOOL_NAMES = [
   'AskUserQuestion',
 ] as const;
 
+/**
+ * 生活记忆工具（A5）：与系统工具同级随天花板放行——记忆不是
+ * work 升级，总开关（autoEscalation）关时纯聊天仍可记住/忘掉；
+ * 由记忆开关（全局/单会话/incognito，resolve 入参 memoryEnabled）
+ * 独立门控。写语义只作用于本人 Life Space，不作用于绑定仓库，
+ * 故 code-cloud 上下文同样放行。
+ */
+export const MEMORY_GROUP_TOOL_NAMES = ['memory'] as const;
+
 /** device 组：经 device RPC 到 Desktop host 的本地文件面。 */
 export const DEVICE_GROUP_TOOL_NAMES = [
   'NotebookRead',
@@ -122,6 +131,7 @@ export const DECLARED_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...WORK_TOOL_NAMES,
   ...CODE_CLOUD_TOOL_NAMES,
   ...CODE_LOCAL_TOOL_NAMES,
+  ...MEMORY_GROUP_TOOL_NAMES,
 ]);
 
 /**
@@ -177,6 +187,8 @@ export interface ResolveContextToolNamesInput {
   explicitToolNames?: string[];
   /** 部署级产品天花板（OCEAN_GATEWAY_TOOL_NAMES）；undefined 表示不限。 */
   productCeiling?: string[];
+  /** 记忆开关合成结果（全局 && 单会话 && 非 incognito）；缺省开。 */
+  memoryEnabled?: boolean;
 }
 
 /**
@@ -197,11 +209,19 @@ export function resolveContextToolNames(
           input.productCeiling.includes(name),
       )
     : [];
+  const memory = input.memoryEnabled === false
+    ? []
+    : MEMORY_GROUP_TOOL_NAMES.filter(
+        (name) =>
+          input.productCeiling === undefined ||
+          input.productCeiling.includes(name),
+      );
   const ceiling = [
     ...(input.productCeiling === undefined
       ? group
       : group.filter((name) => input.productCeiling!.includes(name))),
     ...system,
+    ...memory,
   ];
   if (input.explicitToolNames === undefined) return ceiling;
   const allowed = new Set(ceiling);

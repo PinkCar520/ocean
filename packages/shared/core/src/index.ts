@@ -53,6 +53,7 @@ export type {
   ResolveAutoDecisionOptions,
 } from './auto-classifier.js';
 export { SessionPermissionGrants, canonicalPermissionInput } from './session-permission-grants.js';
+export { sensitiveMemoryReason } from './sensitive-memory.js';
 
 export interface BugDetail {
   id: string;
@@ -121,6 +122,10 @@ export interface SkillContext {
   interactionMode?: 'manual' | 'auto' | 'bypass';
   /** Unified entry: main model may escalate chat to a work task. */
   autoEscalation?: boolean;
+  /** Life memory synthesis for this run (A5): global && session && !incognito. */
+  memoryEnabled?: boolean;
+  /** Incognito run (A5): no history persistence, no memory read/write. */
+  incognito?: boolean;
   planOnly?: boolean;
   reviewBeforeExecution?: boolean;
   /** 当前用户工号 */

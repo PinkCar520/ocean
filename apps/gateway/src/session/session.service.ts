@@ -100,6 +100,7 @@ export class SessionService {
         cliSyncedAt: true,
         permissionMode: true,
         executionEnvironment: true,
+        memoryEnabled: true,
         ...WORKSPACE_BINDING_INCLUDE,
         updatedAt: true,
         createdAt: true,
@@ -128,6 +129,7 @@ export class SessionService {
         : null,
       permissionMode: s.permissionMode,
       executionEnvironment: s.executionEnvironment,
+      memoryEnabled: s.memoryEnabled,
       messageCount: s._count.messages,
       updatedAt: s.updatedAt,
       createdAt: s.createdAt,
@@ -145,6 +147,7 @@ export class SessionService {
     stamps: {
       permissionMode?: 'manual' | 'auto' | 'bypass';
       executionEnvironment?: 'local' | 'cloud';
+      memoryEnabled?: boolean;
     } = {},
   ) {
     if (
@@ -232,6 +235,7 @@ export class SessionService {
         spaceId,
         permissionMode: stamps.permissionMode ?? null,
         executionEnvironment: stamps.executionEnvironment ?? null,
+        memoryEnabled: stamps.memoryEnabled ?? null,
         ...binding,
       },
     });
@@ -324,6 +328,7 @@ export class SessionService {
           // 权限档随会话走（#2）；本地标记不继承（#3）：fork 在云端继续。
           permissionMode: source.permissionMode ?? null,
           executionEnvironment: null,
+          memoryEnabled: source.memoryEnabled ?? null,
           workspaceId: source.workspaceId,
           bindingRepositoryId: source.bindingRepositoryId,
           bindingEnvironment: source.bindingEnvironment,
@@ -382,7 +387,7 @@ export class SessionService {
   async updateSession(
     id: string,
     userId: string,
-    data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' | 'bypass' },
+    data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' | 'bypass'; memoryEnabled?: boolean | null },
   ) {
     const session = await this.assertOwnership(id, userId);
     if (data.projectId) {

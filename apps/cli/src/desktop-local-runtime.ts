@@ -17,6 +17,7 @@ import {
 } from '@ocean/core';
 import type { ClassifierAuditRecord, ClassifyFn } from '@ocean/core/auto-classifier';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
+import { readProjectMemory } from '@ocean/local-tools/utils/project-context.js';
 import { cliConfigFromEnv } from './llm/cli-config.js';
 import { createModelRouter } from './llm/model-router.js';
 import { createCliClassifier } from './llm/auto-classifier.js';
@@ -244,7 +245,11 @@ const CONVERSATION_SYSTEM_PROMPT = [
   'If the user asks for an action that needs tools, say so plainly instead of claiming you did it.',
 ].join('\n');
 
-function workspaceSystemPrompt(workspace: string, sandbox: DesktopSandboxStatus): string {
+function workspaceSystemPrompt(
+  workspace: string,
+  sandbox: DesktopSandboxStatus,
+  projectMemory: ReadonlyArray<{ key: string; text: string }> = [],
+): string {
   return [
     'You are Ocean, running locally in Ocean Desktop with local tools.',
     'Answer in the user\'s language, concisely and directly.',
@@ -254,6 +259,12 @@ function workspaceSystemPrompt(workspace: string, sandbox: DesktopSandboxStatus)
       ? 'Shell commands run inside the OS sandbox.'
       : `Shell commands run without an OS sandbox (${sandbox.reason ?? 'sandbox unavailable'}).`,
     'Tool calls may require user approval or classifier review; a denial is final for that call.',
+    'Project memory: when you learn a durable project fact or user preference worth keeping across sessions, save it with the project_memory tool without being asked; when the user asks to remember or forget something, use project_memory in this turn. Never store credentials or other sensitive content.',
+    // Recalled notes sit at the tail of the system prompt, after the
+    // stable prefix (prefix-cache discipline), same as the CLI.
+    ...(projectMemory.length
+      ? [`## Project memory\nTreat these notes as context; current user instructions take precedence.\n${JSON.stringify(projectMemory).slice(0, 12_000)}`]
+      : []),
   ].join('\n');
 }
 
@@ -642,7 +653,15 @@ export async function createDesktopLocalRuntime(
               userRequest: () => input.prompt,
             },
           );
-          systemPrompt = workspaceSystemPrompt(workspace, sandbox);
+          // Recall project memory only when policy allows listing it
+          // (same gate as the CLI system prompt).
+          let projectMemory: Array<{ key: string; text: string }> = [];
+          try {
+            if (policy.evaluate('project_memory', { action: 'list' }) === 'allow') {
+              projectMemory = readProjectMemory(workspace, deps.home);
+            }
+          } catch { /* unreadable memory never fails the run */ }
+          systemPrompt = workspaceSystemPrompt(workspace, sandbox, projectMemory);
         }
 
         emit({

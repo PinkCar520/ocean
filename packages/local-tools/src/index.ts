@@ -44,6 +44,7 @@ export const LOCAL_TOOL_NAMES = [
   'grep',
   'glob',
   'local_git',
+  'project_memory',
   'EnterWorktree',
   'ExitWorktree',
 ] as const;

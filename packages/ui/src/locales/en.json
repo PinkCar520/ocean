@@ -90,14 +90,26 @@
   },
   "chat": {
     "add_context": "Add context",
-    "permission_mode": {"manual": "Manual", "auto": "Auto", "bypass": "Bypass", "unknown": "Unknown"},
+    "permission_mode": {
+      "manual": "Manual",
+      "auto": "Auto",
+      "bypass": "Bypass",
+      "unknown": "Unknown"
+    },
     "planning_marker": "Planning — read-only exploration; execution starts after you approve the plan",
     "bypass_warning": "All approvals skipped — Allow everything mode runs operations without asking.",
     "permission_next_turn": "Permission mode applies from your next message",
-    "menu_add_files": "Add files or photos", "menu_add_project": "Add to project", "menu_local_project": "Local Project",
-    "menu_new_project": "Start a new project", "menu_moved_project": "Chat moved to {{name}}", "menu_skills": "Skills",
-    "menu_manage_skills": "Manage skills", "menu_add_skill": "Add skill", "menu_add_plugins": "Add plugins...",
-    "menu_web_search": "Web search", "menu_knowledge": "Knowledge base",
+    "menu_add_files": "Add files or photos",
+    "menu_add_project": "Add to project",
+    "menu_local_project": "Local Project",
+    "menu_new_project": "Start a new project",
+    "menu_moved_project": "Chat moved to {{name}}",
+    "menu_skills": "Skills",
+    "menu_manage_skills": "Manage skills",
+    "menu_add_skill": "Add skill",
+    "menu_add_plugins": "Add plugins...",
+    "menu_web_search": "Web search",
+    "menu_knowledge": "Knowledge base",
     "project_created": "Project created: {{name}}",
     "plan_review": {
       "title": "Review the plan",
@@ -423,7 +435,13 @@
         "interrupted": "Interrupted",
         "pending_confirmation": "Pending confirmation"
       }
-    }
+    },
+    "memory_toggle": "Memory",
+    "memory_toggle_desc": "Whether this chat reads and writes life memory",
+    "memory_save_failed": "Failed to save the memory switch",
+    "incognito": "Incognito",
+    "incognito_desc": "Incognito chat: no history saved, no memory read or written",
+    "incognito_active": "Incognito chat: this conversation is not saved to history and memory is neither read nor written."
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -749,7 +767,8 @@
       "account": "Account",
       "billing": "Usage & Quota",
       "instructions": "Custom Instructions",
-      "permissions": "Permissions"
+      "permissions": "Permissions",
+      "memory": "Memory"
     },
     "general": {
       "title": "Platform Preferences",
@@ -831,7 +850,24 @@
       "qwen_turbo": "Qwen Turbo",
       "gpt4o_mini": "GPT-4o Mini"
     },
-    "logout": "Sign Out"
+    "logout": "Sign Out",
+    "memory": {
+      "title": "Memory",
+      "enabled": "Generate memory",
+      "enabled_desc": "When on, Ocean automatically saves preferences, decisions and facts worth keeping across chats and recalls them later. When off, memory is neither read nor written; saved memories are kept. Sensitive content (IDs, accounts, finances) is never saved.",
+      "on": "On",
+      "off": "Off",
+      "add_placeholder": "Add a memory…",
+      "add": "Add",
+      "edit": "Edit memory",
+      "delete": "Delete memory",
+      "empty": "No saved memories yet. Say “remember…” in chat, or add one here.",
+      "reset": "Reset memory",
+      "reset_desc": "Delete every saved memory. This cannot be undone. The global switch stays as-is.",
+      "reset_confirm": "Delete all memories? This cannot be undone.",
+      "load_failed": "Failed to load memory",
+      "save_failed": "Save failed"
+    }
   },
   "all_chats": {
     "title": "Chat history",

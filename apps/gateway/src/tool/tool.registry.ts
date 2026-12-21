@@ -10,6 +10,7 @@ import { TOOL_REGISTRY, Tool } from './tool.types';
 import { DeviceRpcBroker } from './device-rpc.broker';
 import { createDeviceTools } from './device.tools';
 import { createCodeReadTools } from './code-read.tools';
+import { createMemoryTool } from './memory.tools';
 
 @Injectable()
 export class ToolRegistry {
@@ -30,6 +31,8 @@ export class ToolRegistry {
     // code.* 只读代码工具：目标仓库来自会话绑定，需要 DB 解析
     // run → session → binding（与 checkpoint/device 同一机制）。
     if (prisma) for (const tool of createCodeReadTools(prisma)) this.register(tool);
+    // memory 生活记忆工具（A5）：读写本人 Life Space，需要 DB。
+    if (prisma) this.register(createMemoryTool(prisma));
   }
 
   register(tool: Tool): void {

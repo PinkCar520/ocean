@@ -20,5 +20,6 @@ export const desktopHostedToolNames = [
   'NotebookEdit',
   'grep',
   'glob',
-  'local_git'
+  'local_git',
+  'project_memory'
 ] as const satisfies readonly LocalToolName[]

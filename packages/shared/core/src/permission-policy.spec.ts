@@ -43,3 +43,31 @@ describe('Bypass permission tier', () => {
   });
 
 });
+
+describe('Life memory tool grant (A5)', () => {
+  it('allows list/save/forget without prompting in manual and auto', () => {
+    for (const mode of ['manual', 'auto'] as const) {
+      for (const action of ['list', 'save', 'forget']) {
+        expect(evaluateToolDecision('memory', [], { action }, mode))
+          .toMatchObject({ action: 'allow', ruleId: 'internal:lifeMemory' });
+      }
+    }
+  });
+
+  it('keeps explicit deny/ask rules and planning ahead of the grant', () => {
+    const deny = normalizeRules({ deny: ['memory'] });
+    expect(evaluateToolDecision('memory', deny, { action: 'save' }, 'auto').action).toBe('deny');
+    const ask = normalizeRules({ ask: ['memory'] });
+    expect(evaluateToolDecision('memory', ask, { action: 'save' }, 'manual').action).toBe('ask');
+    // Planning: list stays readable, save/forget are blocked.
+    expect(evaluateToolDecision('memory', [], { action: 'list' }, 'auto', 'unversioned', undefined,
+      { planning: true }).action).toBe('allow');
+    expect(evaluateToolDecision('memory', [], { action: 'save' }, 'auto', 'unversioned', undefined,
+      { planning: true }).action).toBe('deny');
+  });
+
+  it('does not grant unknown actions', () => {
+    expect(evaluateToolDecision('memory', [], { action: 'wipe' }, 'manual').action).toBe('ask');
+    expect(evaluateToolDecision('memory', [], {}, 'manual').action).toBe('ask');
+  });
+});

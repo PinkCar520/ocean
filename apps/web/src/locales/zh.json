@@ -78,7 +78,13 @@
     "branch": {
       "current": "当前分支",
       "total": "总分支"
-    }
+    },
+    "memory_toggle": "记忆",
+    "memory_toggle_desc": "本会话是否读取和写入生活记忆",
+    "memory_save_failed": "记忆开关保存失败",
+    "incognito": "无痕",
+    "incognito_desc": "无痕对话：不保存历史、不读不写记忆",
+    "incognito_active": "无痕对话中：本次对话不会保存到历史，也不会读取或写入记忆。"
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -381,7 +387,8 @@
       "profile": "身份档案",
       "billing": "用量与配额",
       "instructions": "自定义指令",
-      "permissions": "权限与安全"
+      "permissions": "权限与安全",
+      "memory": "记忆"
     },
     "general": {
       "title": "平台偏好",
@@ -430,7 +437,24 @@
       "qwen_turbo": "通义千问 Turbo",
       "gpt4o_mini": "GPT-4o Mini"
     },
-    "logout": "退出登录"
+    "logout": "退出登录",
+    "memory": {
+      "title": "记忆",
+      "enabled": "生成记忆",
+      "enabled_desc": "开启时，Ocean 会在对话中自动记住值得跨会话保留的偏好、决定和事实，并在后续对话中引用。关闭后不读不写，已保存的记忆保留。敏感内容（证件、账号、财务）永不保存。",
+      "on": "开",
+      "off": "关",
+      "add_placeholder": "添加一条记忆…",
+      "add": "添加",
+      "edit": "编辑记忆",
+      "delete": "删除记忆",
+      "empty": "还没有保存的记忆。对话中说「记住…」，或在这里手动添加。",
+      "reset": "重置记忆",
+      "reset_desc": "删除全部已保存的记忆，此操作不可撤销。全局开关状态不变。",
+      "reset_confirm": "确定删除全部记忆吗？此操作不可撤销。",
+      "load_failed": "记忆加载失败",
+      "save_failed": "保存失败"
+    }
   },
   "all_chats": {
     "title": "全部对话记录",

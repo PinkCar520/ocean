@@ -86,14 +86,26 @@
   },
   "chat": {
     "add_context": "添加上下文",
-    "permission_mode": {"manual": "手动", "auto": "自动", "bypass": "全部允许", "unknown": "未知"},
+    "permission_mode": {
+      "manual": "手动",
+      "auto": "自动",
+      "bypass": "全部允许",
+      "unknown": "未知"
+    },
     "planning_marker": "规划中，只读探索 — 批准计划后开始执行",
     "bypass_warning": "已跳过全部审批——全部允许模式下操作不再逐项确认。",
     "permission_next_turn": "权限将在下一条消息生效",
-    "menu_add_files": "添加文件或照片", "menu_add_project": "加入项目", "menu_local_project": "本地项目",
-    "menu_new_project": "新建项目", "menu_moved_project": "对话已移至 {{name}}", "menu_skills": "技能",
-    "menu_manage_skills": "管理技能", "menu_add_skill": "添加技能", "menu_add_plugins": "添加插件…",
-    "menu_web_search": "联网搜索", "menu_knowledge": "知识库",
+    "menu_add_files": "添加文件或照片",
+    "menu_add_project": "加入项目",
+    "menu_local_project": "本地项目",
+    "menu_new_project": "新建项目",
+    "menu_moved_project": "对话已移至 {{name}}",
+    "menu_skills": "技能",
+    "menu_manage_skills": "管理技能",
+    "menu_add_skill": "添加技能",
+    "menu_add_plugins": "添加插件…",
+    "menu_web_search": "联网搜索",
+    "menu_knowledge": "知识库",
     "project_created": "已创建项目：{{name}}",
     "plan_review": {
       "title": "请审阅计划",
@@ -438,7 +450,13 @@
         "interrupted": "已中断",
         "pending_confirmation": "待确认"
       }
-    }
+    },
+    "memory_toggle": "记忆",
+    "memory_toggle_desc": "本会话是否读取和写入生活记忆",
+    "memory_save_failed": "记忆开关保存失败",
+    "incognito": "无痕",
+    "incognito_desc": "无痕对话：不保存历史、不读不写记忆",
+    "incognito_active": "无痕对话中：本次对话不会保存到历史，也不会读取或写入记忆。"
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -765,7 +783,8 @@
       "account": "账户",
       "billing": "用量与配额",
       "instructions": "自定义指令",
-      "permissions": "权限与安全"
+      "permissions": "权限与安全",
+      "memory": "记忆"
     },
     "general": {
       "title": "平台偏好",
@@ -847,7 +866,24 @@
       "qwen_turbo": "通义千问 Turbo",
       "gpt4o_mini": "GPT-4o Mini"
     },
-    "logout": "退出登录"
+    "logout": "退出登录",
+    "memory": {
+      "title": "记忆",
+      "enabled": "生成记忆",
+      "enabled_desc": "开启时，Ocean 会在对话中自动记住值得跨会话保留的偏好、决定和事实，并在后续对话中引用。关闭后不读不写，已保存的记忆保留。敏感内容（证件、账号、财务）永不保存。",
+      "on": "开",
+      "off": "关",
+      "add_placeholder": "添加一条记忆…",
+      "add": "添加",
+      "edit": "编辑记忆",
+      "delete": "删除记忆",
+      "empty": "还没有保存的记忆。对话中说「记住…」，或在这里手动添加。",
+      "reset": "重置记忆",
+      "reset_desc": "删除全部已保存的记忆，此操作不可撤销。全局开关状态不变。",
+      "reset_confirm": "确定删除全部记忆吗？此操作不可撤销。",
+      "load_failed": "记忆加载失败",
+      "save_failed": "保存失败"
+    }
   },
   "all_chats": {
     "title": "历史会话",

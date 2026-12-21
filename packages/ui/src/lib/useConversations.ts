@@ -30,11 +30,14 @@ export interface ConversationSummary {
   permissionMode?: 'manual' | 'auto' | 'bypass' | null;
   /** Server execution mark (#3); 'local' = Desktop-only, no sidebar badge. */
   executionEnvironment?: 'local' | 'cloud' | null;
+  /** Per-session memory switch (A5); null/absent = follow global. */
+  memoryEnabled?: boolean | null;
 }
 
 export interface CreateSessionStamps {
   permissionMode?: 'manual' | 'auto' | 'bypass';
   executionEnvironment?: 'local' | 'cloud';
+  memoryEnabled?: boolean;
 }
 
 interface UseConversationsArgs {
@@ -220,6 +223,7 @@ export function useConversations({
           workspaceSnapshot: workspaceSnapshot ?? null,
           permissionMode: stamps?.permissionMode ?? null,
           executionEnvironment: stamps?.executionEnvironment ?? null,
+          memoryEnabled: stamps?.memoryEnabled ?? null,
           messageCount: 0,
           updatedAt: new Date().toISOString(),
           createdAt: new Date().toISOString(),
