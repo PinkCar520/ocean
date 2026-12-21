@@ -253,8 +253,9 @@ async function verifyRunInteractions(page,testInfo){
  page.on('pageerror',e=>errors.push(e.message));
  await page.getByRole('button',{name:'Test run interactions'}).click();
  const approval=page.getByRole('region',{name:'chat.run_approval.title'});
- const approve=approval.getByRole('button',{name:'chat.run_approval.approve'});
+ const approve=approval.getByRole('button',{name:'chat.run_approval.approve',exact:true});
  await expect(approval.getByText('fixture-tool',{exact:true})).toBeVisible();
+ await expect(approval.getByRole('button',{name:'chat.run_approval.approve_persistent',exact:true})).toBeVisible();
  await approve.click();
  await expect(approval.getByRole('alert')).toBeVisible();
  await approve.click();
