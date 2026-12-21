@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { countTextTokens, createHostedPlan, applyHostedPlanFileTool } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { z } from 'zod';
@@ -1103,4 +1106,44 @@ it('submits the exact stored draft through ExitPlanMode without accepting model-
   const forged = createRunner(run,{generateResult:{text:'',toolCalls:[{id:'exit',name:'ExitPlanMode',input:{plan:'Forged'}}]}});
   await expect(forged.runner.execute(job)).resolves.toMatchObject({status:'failed'});
   expect(forged.outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
+
+it('resolves current and historical attachment refs into model messages (A1)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ocean-runner-uploads-'));
+  const previous = process.env.OCEAN_UPLOADS_DIR;
+  process.env.OCEAN_UPLOADS_DIR = dir;
+  try {
+    writeFileSync(join(dir, 'u1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(dir, 'u0.md'), '# earlier notes');
+    const { runner, gateway } = createRunner({
+      id: 'run_1', userId: 'user_1', status: 'queued', input: 'user: look at this',
+      metadata: {
+        sessionId: 'session_1', chatUserMessageId: 'user-2',
+        attachments: [{ name: 'photo.png', contentType: 'image/png', url: '/public/uploads/u1.png' }],
+        chatHistory: [
+          { id: 'user-1', role: 'user', text: 'earlier', attachments: [
+            { name: 'notes.md', contentType: 'text/markdown', url: '/public/uploads/u0.md' },
+          ] },
+          { id: 'assistant-1', parentId: 'user-1', role: 'assistant', text: 'answer' },
+        ],
+      },
+    });
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    const messages = gateway.generate.mock.calls[0][0].messages;
+    const userMessages = messages.filter((message: { role: string }) => message.role === 'user');
+    // Historical turn replays its extracted text attachment.
+    expect(userMessages).toContainEqual(expect.objectContaining({
+      text: 'earlier',
+      attachments: [{ kind: 'text', name: 'notes.md', mediaType: 'text/markdown', text: '# earlier notes' }],
+    }));
+    // Current turn carries the image as a base64 file attachment.
+    expect(userMessages).toContainEqual(expect.objectContaining({
+      text: 'user: look at this',
+      attachments: [expect.objectContaining({ kind: 'file', name: 'photo.png', mediaType: 'image/png' })],
+    }));
+  } finally {
+    if (previous === undefined) delete process.env.OCEAN_UPLOADS_DIR;
+    else process.env.OCEAN_UPLOADS_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

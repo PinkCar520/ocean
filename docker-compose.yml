@@ -54,6 +54,10 @@ services:
     restart: always
     env_file:
       - .env
+    # A1: Worker resolves cloud attachment refs from the Gateway uploads
+    # volume (read-only; only Gateway writes uploads).
+    volumes:
+      - ocean_gateway_uploads:/app/apps/gateway/public/uploads:ro
     environment:
       - NODE_ENV=production
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}

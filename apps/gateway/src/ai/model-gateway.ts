@@ -24,9 +24,18 @@ export interface ModelToolCall {
   input: Record<string, unknown>;
 }
 
+/**
+ * A resolved user attachment (A1): multimodal files (image/PDF) ride as
+ * base64 file parts; text-like files are extracted to text; anything
+ * else degrades to a text note so the model at least knows it exists.
+ */
+export type ModelAttachment =
+  | { kind: 'file'; name: string; mediaType: string; dataBase64: string }
+  | { kind: 'text'; name: string; mediaType: string; text: string };
+
 /** 与实现无关的对话消息（网关内部转换为 provider 原生格式）。 */
 export type ModelMessage =
-  | { role: 'user'; text: string }
+  | { role: 'user'; text: string; attachments?: ModelAttachment[] }
   | { role: 'assistant'; text?: string; reasoning?: string; toolCalls?: ModelToolCall[] }
   | { role: 'tool'; toolCallId: string; toolName: string; result: unknown };
 

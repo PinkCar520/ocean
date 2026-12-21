@@ -56,6 +56,8 @@ interface StoredChatMessage {
   content: string;
   parentId?: string | null;
   parts?: unknown;
+  /** Raw DB JSON (attachment refs); the Worker resolver validates each ref. */
+  experimental_attachments?: unknown;
 }
 
 interface ChatRequestContext {
@@ -311,6 +313,11 @@ export class ChatController {
       source: 'web',
       userMessage,
       skillIds: finalSkillIds,
+      // A1: attachment refs ride into Run metadata; the Worker resolves
+      // them to file/text parts so the model actually sees the upload.
+      ...(lastUserMessage?.experimental_attachments?.length
+        ? { attachments: lastUserMessage.experimental_attachments }
+        : {}),
       // @ts-ignore
       search: body.search,
       // @ts-ignore
@@ -368,10 +375,15 @@ export class ChatController {
             body.reasoningEffort,
             historyForRun && userMessageId ? {
               userMessageId,
-              messages: historyForRun.map(({ id, parentId, role, content, parts }) => ({
+              messages: historyForRun.map(({ id, parentId, role, content, parts, experimental_attachments }) => ({
                 id, parentId,
                 role, text: content.slice(0, 8_000),
                 runId: Array.isArray(parts) ? parts.find(part => part?.type === 'text')?.completedRunId : undefined,
+                // Historical attachments replay by reference too (A1);
+                // cap the raw DB value, the resolver validates each ref.
+                ...(Array.isArray(experimental_attachments) && experimental_attachments.length
+                  ? { attachments: experimental_attachments.slice(0, 10) }
+                  : {}),
               })),
             } : undefined,
             body.nonInteractive,

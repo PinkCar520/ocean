@@ -193,6 +193,71 @@ describe('ChatController contract boundaries', () => {
     expect(responseBody).not.toContain('0:');
     expect(response.setHeaders.mock.calls[0][0].get('x-vercel-ai-ui-message-stream')).toBe('v1');
   });
+
+  it('passes current and historical attachment refs toward the Run (A1)', async () => {
+    const historyAttachments = [{ name: 'old.png', contentType: 'image/png', url: '/public/uploads/u0.png' }];
+    const attachments = [{ name: 'photo.png', contentType: 'image/png', url: '/public/uploads/u1.png' }];
+    const history = [
+      { id: 'user-1', role: 'user', content: 'first', experimental_attachments: historyAttachments },
+      { id: 'assistant-1', role: 'assistant', content: 'answer', parentId: 'user-1' },
+    ];
+    const sessionService = {
+      getSessionById: jest.fn().mockResolvedValue({ spaceId: 'work' }),
+      getMessages: jest.fn().mockResolvedValue(history),
+      addMessage: jest.fn().mockResolvedValue('user-2'),
+      updateSession: jest.fn(),
+    };
+    const chatService = {
+      isRunMode: jest.fn().mockReturnValue(true),
+      runChatStream: jest.fn(async (...args: any[]) => {
+        const onChunk = args[4] as (chunk: unknown) => void;
+        onChunk({ type: 'start' });
+        onChunk({ type: 'finish', finishReason: 'stop' });
+        return '';
+      }),
+    };
+    const controller = new ChatController(
+      {} as never, {} as never, {} as never,
+      sessionService as never, chatService as never,
+    );
+    const response = {
+      setHeaders: jest.fn(), writeHead: jest.fn(), once: jest.fn(), off: jest.fn(),
+      destroyed: false, writableFinished: false,
+      write: jest.fn(() => true),
+      end: jest.fn(function (this: { writableFinished: boolean }) { this.writableFinished = true; }),
+    };
+    await controller.handleChatStream(
+      {
+        sessionId: 'session-1',
+        parentId: 'assistant-1',
+        messages: [{
+          role: 'user',
+          parts: [{ type: 'text', text: 'look at this' }],
+          experimental_attachments: attachments,
+        }],
+      },
+      { user: { dbId: 'user-db', workId: 'user-work' } },
+      response as never,
+    );
+    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ attachments });
+    expect((chatService.runChatStream.mock.calls[0][6] as { messages: unknown[] }).messages).toEqual([
+      { id: 'user-1', parentId: undefined, role: 'user', text: 'first', runId: undefined, attachments: historyAttachments },
+      { id: 'assistant-1', parentId: 'user-1', role: 'assistant', text: 'answer', runId: undefined },
+    ]);
+    expect(sessionService.addMessage).toHaveBeenCalledWith('session-1',
+      expect.objectContaining({ attachments }));
+  });
+
+  it('rejects an external attachment url at ingress (A1)', async () => {
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never);
+    await expect(controller.handleChatStream(
+      { messages: [{ role: 'user', content: 'x', experimental_attachments: [
+        { name: 'x.png', contentType: 'image/png', url: 'https://evil.example/x.png' },
+      ] }] },
+      { user: { dbId: 'user-db' } },
+      {} as never,
+    )).rejects.toBeInstanceOf(BadRequestException);
+  });
 });
 
 

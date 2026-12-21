@@ -19,7 +19,11 @@ export class SimModelGateway implements ModelGateway {
   async generate(req: ModelGenerateRequest): Promise<ModelGenerateResult> {
     const { messages, tools, onDelta } = req;
     const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-    const input = lastUser && 'text' in lastUser ? lastUser.text : '';
+    const attachmentNames = lastUser?.role === 'user'
+      ? (lastUser.attachments ?? []).map((attachment) => attachment.name)
+      : [];
+    const input = (lastUser && 'text' in lastUser ? lastUser.text : '')
+      + (attachmentNames.length ? ` [attachments: ${attachmentNames.join(', ')}]` : '');
 
     // 工具循环演示：显式触发、存在可用工具、且历史中尚无工具结果时
     // 请求一次 echo（有 tool 结果说明循环已在回喂阶段，避免无限触发）。

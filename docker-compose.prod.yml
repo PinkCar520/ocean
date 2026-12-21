@@ -51,6 +51,10 @@ services:
     secrets:
       - *database-url-secret
       - worker_env
+    # A1: Worker resolves cloud attachment refs from the Gateway uploads
+    # volume (read-only; only Gateway writes uploads).
+    volumes:
+      - ocean_gateway_uploads:/app/apps/gateway/public/uploads:ro
     environment:
       - NODE_ENV=production
       - NODE_OPTIONS=--require=/app/load-production-env.cjs
