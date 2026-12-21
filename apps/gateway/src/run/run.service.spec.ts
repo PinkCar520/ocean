@@ -9,6 +9,9 @@ describe('RunService', () => {
   const events = new Map<string, any[]>();
   const approvals = new Map<string, any>();
   const steps = new Map<string, any>();
+  const sessions = new Map<string, any>();
+  const permissionRows = new Map<string, any>();
+  const auditRows: any[] = [];
   let nextRun = 1;
 
   function seedApproval(opts: {
@@ -120,6 +123,33 @@ describe('RunService', () => {
     $queryRaw: jest.fn().mockResolvedValue([]),
     agentRun,
     runEvent,
+    session: {
+      findFirst: jest.fn(async ({ where }: any) => {
+        const row = sessions.get(where.id);
+        return row && row.userId === where.userId ? row : null;
+      }),
+    },
+    userPermissionSettings: {
+      findUnique: jest.fn(async ({ where }: any) => permissionRows.get(where.userId) ?? null),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const row = permissionRows.get(where.userId);
+        if (!row || row.version !== where.version) return { count: 0 };
+        permissionRows.set(where.userId, { ...row, ...data });
+        return { count: 1 };
+      }),
+      create: jest.fn(async ({ data }: any) => {
+        if (permissionRows.has(data.userId)) {
+          const error = new Error('unique') as Error & { code: string };
+          error.code = 'P2002';
+          throw error;
+        }
+        permissionRows.set(data.userId, { ...data });
+        return data;
+      }),
+    },
+    auditLog: {
+      create: jest.fn(async ({ data }: any) => { auditRows.push(data); return { id: `audit_${auditRows.length}` }; }),
+    },
     skill: { findMany: jest.fn() },
     outboxEvent: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -203,6 +233,8 @@ describe('RunService', () => {
       load: jest.fn(),
     } as never,
     metrics as never,
+    undefined as never,
+    { record: async (data: any, tx: any) => tx.auditLog.create({ data }) } as never,
   );
 
   beforeEach(() => {
@@ -210,6 +242,10 @@ describe('RunService', () => {
     events.clear();
     approvals.clear();
     steps.clear();
+    sessions.clear();
+    permissionRows.clear();
+    auditRows.length = 0;
+    (service as any).permissions.invalidateCache();
     nextRun = 1;
     jest.clearAllMocks();
   });
@@ -315,12 +351,13 @@ describe('RunService', () => {
       options:[{label:'A',description:'First'},{label:'B',description:'Second'}]}]}};
     const answer = {status:'answered',answers:{'Which target?':'A'}};
     const step = {id:'step',status:'started',input:call,checkpoint:{inquiry:true,questionPolicyVersion:'v1'},output:undefined as unknown};
-    const run = {status:'waiting_for_input',priority:'interactive',metadata:{sessionId:'s',chatUserMessageId:'m',interactionMode}};
+    const run = {status:'waiting_for_input',priority:'interactive',metadata:{sessionId:'s',chatUserMessageId:'m',interactionMode,interactionModeSource:'session'}};
     const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
       runStep:{findFirst:jest.fn().mockResolvedValue(step),update:jest.fn(async ({data})=>{step.status=data.status;step.output=data.output;})},
       runEvent:{findFirst:jest.fn().mockResolvedValue(null),create:jest.fn()}};
     const outbox = {enqueueRunRequested:jest.fn()};
-    const permissions = {getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'manual'),
+    const permissions = {ensureUserPolicy:jest.fn().mockResolvedValue({}),getPlanPolicyVersion:jest.fn().mockReturnValue('v1'),
+      getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'manual'),
       getAutoPolicies:jest.fn().mockReturnValue(undefined),
       evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',policyVersion:'v2'})};
     const service = new RunService({$transaction:async (callback:any)=>callback(tx)} as never,outbox as never,
@@ -348,7 +385,7 @@ describe('RunService', () => {
     const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
       runStep:{findFirst:jest.fn().mockResolvedValue(step),updateMany:jest.fn().mockResolvedValue({count:1})}};
     const outbox = {enqueueRunRequested:jest.fn()};
-    const permissions = {getMode:jest.fn().mockReturnValue('manual'),getAutoPolicies:jest.fn().mockReturnValue(undefined),evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',source:'mode',policyVersion:'v1'})};
+    const permissions = {ensureUserPolicy:jest.fn().mockResolvedValue({}),getPlanPolicyVersion:jest.fn().mockReturnValue('v1'),getMode:jest.fn().mockReturnValue('manual'),getAutoPolicies:jest.fn().mockReturnValue(undefined),evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',source:'mode',policyVersion:'v1'})};
     const service = new RunService({$transaction:async (cb:any)=>cb(tx)} as never,outbox as never,{} as never,{} as never,{} as never,permissions as never);
     const body = {interactionMode:'auto',digest};
     tx.agentRun.findFirst.mockResolvedValueOnce(null);
@@ -357,7 +394,10 @@ describe('RunService', () => {
     await expect(service.selectPlanReviewMode('r','owner','review',{...body,interactionMode:'forged-mode'})).rejects.toThrow('Invalid');
     await expect(service.selectPlanReviewMode('r','owner','review',body)).resolves.toEqual({interactionMode:'auto'});
     expect(tx.agentRun.updateMany).toHaveBeenCalledWith({where:{id:'r',userId:'owner',status:'waiting_for_input',metadata:{equals:metadata}},
-      data:{metadata:{...metadata,interactionMode:'auto'}}});
+      data:{metadata:{...metadata,interactionMode:'auto',interactionModeSource:'plan-review'}}});
+    // Bypass is a selectable plan-review execution mode too.
+    await expect(service.selectPlanReviewMode('r','owner','review',{interactionMode:'bypass',digest}))
+      .resolves.toEqual({interactionMode:'bypass'});
     expect(tx.runStep.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{status:'started'}}));
     expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
     tx.agentRun.updateMany.mockResolvedValueOnce({count:0});
@@ -809,6 +849,92 @@ describe('RunService', () => {
     ).rejects.toThrow(/not found/);
     expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
   });
+  it('stamps the session permission mode server-side and discards forged client modes (A3)', async () => {
+    sessions.set('s1', { id: 's1', userId: 'user_1', permissionMode: 'manual', executionEnvironment: 'cloud', cliSessionId: null, cliSyncEnabled: false });
+    const forged = await service.create('user_1', {
+      space: { id: 'work', type: 'work' }, input: 'hi',
+      metadata: { sessionId: 's1', interactionMode: 'bypass', interactionModeSource: 'session' },
+    });
+    expect(forged.run.metadata).toMatchObject({ interactionMode: 'manual', interactionModeSource: 'session' });
+
+    // Another user's session, a local session, and a CLI-sync mirror stamp nothing.
+    sessions.set('s2', { id: 's2', userId: 'other', permissionMode: 'bypass', executionEnvironment: 'cloud', cliSessionId: null, cliSyncEnabled: false });
+    sessions.set('s3', { id: 's3', userId: 'user_1', permissionMode: 'bypass', executionEnvironment: 'local', cliSessionId: null, cliSyncEnabled: false });
+    sessions.set('s4', { id: 's4', userId: 'user_1', permissionMode: 'bypass', executionEnvironment: 'cloud', cliSessionId: 'cli-1', cliSyncEnabled: true });
+    for (const sessionId of ['s2', 's3', 's4']) {
+      const created = await service.create('user_1', {
+        space: { id: 'work', type: 'work' }, input: 'hi',
+        metadata: { sessionId, interactionMode: 'bypass' },
+      });
+      expect(created.run.metadata).not.toHaveProperty('interactionMode');
+      expect(created.run.metadata).not.toHaveProperty('interactionModeSource');
+    }
+    // No session at all: forged mode is dropped, not trusted.
+    const bare = await service.create('user_1', {
+      space: { id: 'work', type: 'work' }, input: 'hi',
+      metadata: { interactionMode: 'bypass', interactionModeSource: 'session' },
+    });
+    expect(bare.run.metadata).not.toHaveProperty('interactionMode');
+  });
+
+  it('persistent approval appends an allow rule to the approver own row, deduplicated and audited (A4)', async () => {
+    permissionRows.set('user_1', { userId: 'user_1', settings: { mode: 'manual', allow: ['echo'] }, version: 4 });
+    permissionRows.set('other', { userId: 'other', settings: { mode: 'manual' }, version: 1 });
+    const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'notify' });
+    const runId = snapshot.run.id;
+    runs.get(runId).status = 'waiting_for_approval';
+    runs.get(runId).spaceId = 'work';
+    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'notify.send', input: { to: 'alice' } } });
+    await service.decideApproval(runId, approvalId, 'user_1', 'approved', 'persistent');
+    expect(approvals.get(approvalId)).toMatchObject({ status: 'approved', scope: 'persistent' });
+    expect(permissionRows.get('user_1')).toEqual({
+      userId: 'user_1', version: 5,
+      settings: { mode: 'manual', allow: ['echo'], rules: [{ action: 'allow', pattern: 'notify.send' }] },
+    });
+    expect(permissionRows.get('other').version).toBe(1);
+    expect(auditRows).toEqual([expect.objectContaining({
+      actorUserId: 'user_1', action: 'permission.rule_added', spaceId: 'work', runId,
+      toolName: 'notify.send',
+      inputJson: expect.objectContaining({ pattern: 'notify.send', version: 5 }),
+    })]);
+
+    // A second persistent approval for the same tool deduplicates: no new
+    // rule, no version bump, no second audit row.
+    const second = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'notify again' });
+    runs.get(second.run.id).status = 'waiting_for_approval';
+    runs.get(second.run.id).spaceId = 'work';
+    const secondApproval = seedApproval({ runId: second.run.id, status: 'pending', stepInput: { id: 'tc_2', name: 'notify.send', input: { to: 'bob' } } });
+    await service.decideApproval(second.run.id, secondApproval, 'user_1', 'approved', 'persistent');
+    expect(permissionRows.get('user_1').version).toBe(5);
+    expect(permissionRows.get('user_1').settings.rules).toHaveLength(1);
+    expect(auditRows).toHaveLength(1);
+  });
+
+  it('persistent approval is forbidden under allowManagedPermissionRulesOnly (A4)', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-managed-run-'));
+    const file = path.join(root, 'managed.json');
+    fs.writeFileSync(file, JSON.stringify({ allowManagedPermissionRulesOnly: true }));
+    const original = process.env.OCEAN_MANAGED_SETTINGS_PATH;
+    process.env.OCEAN_MANAGED_SETTINGS_PATH = file;
+    try {
+      const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'notify' });
+      const runId = snapshot.run.id;
+      runs.get(runId).status = 'waiting_for_approval';
+      const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'notify.send', input: {} } });
+      await expect(service.decideApproval(runId, approvalId, 'user_1', 'approved', 'persistent'))
+        .rejects.toThrow(/allowManagedPermissionRulesOnly/);
+      expect(approvals.get(approvalId).status).toBe('pending');
+      expect(permissionRows.has('user_1')).toBe(false);
+    } finally {
+      if (original === undefined) delete process.env.OCEAN_MANAGED_SETTINGS_PATH;
+      else process.env.OCEAN_MANAGED_SETTINGS_PATH = original;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
 });
 
 describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', () => {
@@ -985,4 +1111,5 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
       ForbiddenException,
     );
   });
+
 });

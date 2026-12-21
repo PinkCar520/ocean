@@ -767,17 +767,3 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
     return permissionRuleMatches({ action: 'allow', pattern, regex: wildcardToRegex(pattern), origin }, toolName, args, mcpServer);
   } catch { return false; }
 }
-
-/** Untrusted remote interaction intent is a restriction of the host decision,
- * never evidence of native filesystem authority. Native hosts evaluate their
- * selected product policy directly with proven workspace scope. */
-export function restrictInteractionDecision(host:PermissionDecision,selection:unknown):PermissionDecision {
-  if(selection===undefined)return host;
-  if(selection!=='manual'&&selection!=='auto'&&selection!=='bypass')return {...host,action:'deny',source:'invalid',reason:'Invalid Run permission selection.'};
-  // A bypass selection keeps the host grant; manual/auto selections still
-  // restrict a host bypass grant (and manual restricts every mode grant).
-  if(selection==='bypass')return host;
-  if(selection==='auto'&&host.ruleId!=='mode:bypass')return host;
-  if(host.action!=='allow'||host.source!=='mode'||!(host.ruleId?.startsWith('mode:')||host.ruleId?.startsWith('auto:')))return host;
-  return {...host,action:'ask',source:'mode',ruleId:'mode:'+selection,reason:'This interaction requires confirmation for automatic Host grants.'};
-}

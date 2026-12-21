@@ -82,6 +82,7 @@ function createRunner(
       cb(tx),
     ),
     agentRun: { findFirst: jest.fn() },
+    userPermissionSettings: { findUnique: jest.fn().mockResolvedValue(null) },
     runStep: { findMany: jest.fn().mockResolvedValue(historySteps), findFirst: jest.fn().mockResolvedValue(null) },
   };
   const gateway: ModelGateway & { generate: jest.Mock } = {
@@ -112,6 +113,14 @@ function createRunner(
     (opts.hooks ?? { run: jest.fn().mockResolvedValue({ blocked: false, reason: '' }) }) as never,
   );
   return { runner, prisma, tx, gateway, outbox, metrics, registry };
+}
+
+async function planPolicyVersion(): Promise<string> {
+  const service = new PermissionService(undefined, undefined, {
+    userPermissionSettings: { findUnique: async () => null },
+  } as never);
+  await service.ensureUserPolicy('user_1');
+  return service.getPlanPolicyVersion('user_1');
 }
 
 function eventTypes(tx: { runEvent: { create: jest.Mock } }): string[] {
@@ -1007,7 +1016,7 @@ describe('RunRunner', () => {
 });
 
 it('initializes explicit review through the same private plan document before the model turn', async () => {
-  const policyVersion = new PermissionService().getPolicyVersion();
+  const policyVersion = await planPolicyVersion();
   const plan = createHostedPlan('run_1', 's', policyVersion);
   const run = {
     id: 'run_1', userId: 'user_1', status: 'queued', input: 'review first',
@@ -1069,7 +1078,7 @@ it.each(['mixed','unattended','only'])('rejects %s plan proposals before dispatc
 });
 
 it('writes a private plan document and resumes through the durable Run without a device delivery', async () => {
-  const policyVersion = new PermissionService().getPolicyVersion();
+  const policyVersion = await planPolicyVersion();
   const plan = createHostedPlan('run_1', 's', policyVersion);
   const call = { id: 'write', name: 'Write', input: { path: plan.path, content: 'Inspect, change and test.' } };
   const { runner, tx, gateway, outbox } = createRunner({
@@ -1090,7 +1099,7 @@ it('writes a private plan document and resumes through the durable Run without a
 });
 
 it('submits the exact stored draft through ExitPlanMode without accepting model-provided plan content', async () => {
-  const policyVersion = new PermissionService().getPolicyVersion();
+  const policyVersion = await planPolicyVersion();
   const empty = createHostedPlan('run_1', 's', policyVersion);
   const plan = applyHostedPlanFileTool(empty, 'Write', { path:empty.path, content:'Verified draft' }).plan;
   const run = {id:'run_1',userId:'user_1',status:'queued',input:'review first',

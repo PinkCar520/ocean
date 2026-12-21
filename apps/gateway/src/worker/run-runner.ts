@@ -3,6 +3,7 @@ import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelected
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { AskUserQuestionTool, canAskUserQuestion, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
+import { runInteractionMode } from './run-permission';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { estimateAttachmentRefTokens, estimateAttachmentTokens, resolveAttachmentRefs } from './attachment-resolver';
 import { createPlanReview } from '../run/plan-review';
@@ -107,7 +108,7 @@ export class RunRunner {
     private readonly metrics: MetricsService,
     private readonly hooks: GatewayHooks = GatewayHooks.load(),
     @Optional() private readonly core?: GatewayCoreLifecycle,
-    @Optional() private readonly permissions: PermissionService = new PermissionService(),
+    @Optional() private readonly permissions: PermissionService = new PermissionService(undefined, undefined, prisma),
   ) {}
 
   private readonly executionDriver = new AgentExecutionDriver();
@@ -143,6 +144,8 @@ export class RunRunner {
 
   private async executeOwned(job: LeasedRunJob): Promise<RunExecutionResult> {
     const { runId, userId } = job.payload;
+    // A4: load the run owner's own policy before any synchronous evaluation.
+    await this.permissions.ensureUserPolicy(userId);
 
     try {
       // 1) 接管：置 running（幂等处理崩溃遗留）
@@ -224,15 +227,16 @@ export class RunRunner {
         const metadata = run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
           ? run.metadata
           : undefined;
+        const sessionMode = runInteractionMode(run.metadata);
         const toolScope = runToolNamesSchema.safeParse(metadata?.toolNames);
         if (!toolScope.success) throw new Error('Invalid Run tool scope.');
         assertSelectedSkillBindings(metadata);
         await assertSubagentSkillPreloads(tx, userId, run.parentRunId, metadata,
-          slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug }));
+          slug => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode));
         const activationVerified = await assertSelectedSkillActivationApproved(tx, metadata, runId, userId);
-        selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
+        selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision(userId, 'activate_skill', { skill_name: slug }, undefined, sessionMode), activationVerified);
         const registrySkills = this.core
-          ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
+          ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode)) : [];
         const ceiling = intersectGatewayToolNames(toolScope.data);
         let settings = run.parentRunId ? undefined : metadata;
         let hostedPlan = metadata?.hostedPlan === undefined ? undefined : readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
@@ -241,8 +245,9 @@ export class RunRunner {
           // planning. Persist its document before the first model call.
           hostedPlan = initializeExplicitHostedPlan({
             runId, context: { metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: planningUnrestricted(ceiling) },
-            policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
-            decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
+            policy: { mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode) },
+            decision: { ...this.permissions.evaluateToolDecision(userId, EnterPlanModeTool.name, {}, undefined, sessionMode),
+              policyVersion: this.permissions.getPlanPolicyVersion(userId) },
           });
           if (hostedPlan) {
             const { approvedPlanDigest: _prior, ...retained } = settings;
@@ -262,7 +267,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          hostedPlan, unrestrictedPlanning: planningUnrestricted(ceiling),
+          hostedPlan, sessionMode, unrestrictedPlanning: planningUnrestricted(ceiling),
           toolNames: planningToolScope(ceiling, metadata?.planOnly || metadata?.reviewBeforeExecution),
         };
       });
@@ -324,6 +329,8 @@ export class RunRunner {
         takeover.settings?.nonInteractive !== true && typeof takeover.settings?.chatUserMessageId === 'string',
         takeover.settings?.maxTurns,
         takeover.toolNames,
+        userId,
+        takeover.sessionMode,
         takeover.settings?.attachments,
       );
 
@@ -335,23 +342,26 @@ export class RunRunner {
             + takeover.selectedSkillGuidance });
       }
 
+      const sessionMode = takeover.sessionMode;
       const planningContext = { metadata: takeover.settings, isSubagent: Boolean(takeover.policy),
         unrestricted: takeover.unrestrictedPlanning };
       const interactivePlanning = hostedPlanningSessionAvailable(planningContext);
       const plan = takeover.hostedPlan;
       if (interactivePlanning) {
         if (plan) {
-          const exitDecision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
-          const block = hostedPlanningTransitionBlock(planningContext, 'exit', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, exitDecision, plan.policyVersion);
+          const exitDecision = { ...this.permissions.evaluateToolDecision(userId, ExitPlanModeV2Tool.name, {}, undefined, sessionMode),
+            policyVersion: this.permissions.getPlanPolicyVersion(userId) };
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', { mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode) }, exitDecision, plan.policyVersion);
           if (block) throw new Error(block);
           tools.push(ExitPlanModeV2Tool, ...hostedPlanFileTools);
           if (!tools.some(tool => tool.name === AskUserQuestionTool.name) &&
-              canAskUserQuestion({ activeSession: interactivePlanning, mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(),
-                action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action }))
+              canAskUserQuestion({ activeSession: interactivePlanning, mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode),
+                action: this.permissions.evaluateToolDecision(userId, AskUserQuestionTool.name, {}, undefined, sessionMode).action }))
             tools.push(AskUserQuestionTool);
         } else if (!takeover.settings?.reviewBeforeExecution) {
-          const entryDecision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          if (!hostedPlanningTransitionBlock(planningContext, 'enter', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, entryDecision))
+          const entryDecision = { ...this.permissions.evaluateToolDecision(userId, EnterPlanModeTool.name, {}, undefined, sessionMode),
+            policyVersion: this.permissions.getPlanPolicyVersion(userId) };
+          if (!hostedPlanningTransitionBlock(planningContext, 'enter', { mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode) }, entryDecision))
             tools.push(EnterPlanModeTool);
         }
       }
@@ -365,7 +375,7 @@ export class RunRunner {
       const activationIndex = tools.findIndex(tool => tool.name === REGISTRY_SKILL_TOOL);
       if (activationIndex !== -1) {
         const catalog = this.core && !takeover.policy ? await registrySkillCatalog(this.prisma, userId,
-          slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
+          slug => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode)) : [];
         if (catalog.length) messages.unshift({ role: 'user', text: 'Available registry Skills (metadata only; use activate_skill with exact name and revision):\n' + JSON.stringify(catalog) });
         else tools.splice(activationIndex, 1);
       }
@@ -472,15 +482,17 @@ export class RunRunner {
         let localPlanFile = false;
         if (planningCall.name === EnterPlanModeTool.name) {
           if (plan || !EnterPlanModeTool.inputSchema.safeParse(input).success) throw new Error('Invalid plan entry.');
-          const decision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          const block = hostedPlanningTransitionBlock(planningContext, 'enter', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, decision);
+          const decision = { ...this.permissions.evaluateToolDecision(userId, EnterPlanModeTool.name, {}, undefined, sessionMode),
+            policyVersion: this.permissions.getPlanPolicyVersion(userId) };
+          const block = hostedPlanningTransitionBlock(planningContext, 'enter', { mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode) }, decision);
           if (block) throw new Error(block);
           input = createPlanEntry(decision.policyVersion);
         } else if (planningCall.name === ExitPlanModeV2Tool.name) {
           if (!plan?.content?.trim() || !ExitPlanModeV2Tool.inputSchema.safeParse(input).success)
             throw new Error('Write the complete private plan before requesting approval.');
-          const decision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
-          const block = hostedPlanningTransitionBlock(planningContext, 'exit', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, decision, plan.policyVersion);
+          const decision = { ...this.permissions.evaluateToolDecision(userId, ExitPlanModeV2Tool.name, {}, undefined, sessionMode),
+            policyVersion: this.permissions.getPlanPolicyVersion(userId) };
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', { mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode) }, decision, plan.policyVersion);
           if (block) throw new Error(block);
           input = createPlanReview(runId, plan.content, planningCall.id).input;
         } else {
@@ -490,7 +502,7 @@ export class RunRunner {
         const call = { id: planningCall.id, name: planningCall.name, input, idempotencyKey: planningCall.id };
         await this.submitToolCall(runId, userId, takeover.priority, step, call, {
           text: fullText, toolCalls, ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }), ...(actualModel && { model: actualModel }),
-        }, reasoning, localPlanFile);
+        }, reasoning, localPlanFile, sessionMode);
         return { jobId: job.id, runId, status: 'succeeded' };
       }
       if (plan && !toolCalls.length) throw new Error('Use ExitPlanMode to request approval of the saved private plan.');
@@ -546,6 +558,8 @@ export class RunRunner {
           // this model step after preceding tool results have committed.
           { text: fullText, toolCalls, ...(providerUsage ? { usage: providerUsage } : {}), ...(contextBreakdown && { contextBreakdown }), ...(actualModel && { model: actualModel }) },
           reasoning,
+          false,
+          sessionMode,
         );
         return { jobId: job.id, runId, status: 'succeeded' };
       }
@@ -1047,6 +1061,8 @@ export class RunRunner {
     allowInquiry = false,
     maxRequestedTurns?: unknown,
     toolNames?: readonly unknown[],
+    userId = '',
+    sessionMode?: ReturnType<typeof runInteractionMode>,
     attachmentRefs?: unknown,
   ): Promise<{ messages: ModelMessage[]; tools: ModelToolSpec[] }> {
     const steps = await this.prisma.runStep.findMany({
@@ -1143,8 +1159,8 @@ export class RunRunner {
       }));
 
     if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL) || toolNames.includes(AskUserQuestionTool.name)) &&
-        canAskUserQuestion({ activeSession: allowInquiry, mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(),
-          action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action })) tools.push({
+        canAskUserQuestion({ activeSession: allowInquiry, mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode),
+          action: this.permissions.evaluateToolDecision(userId, AskUserQuestionTool.name, {}, undefined, sessionMode).action })) tools.push({
       name: AskUserQuestionTool.name,
       inputSchema: AskUserQuestionTool.inputSchema,
       description: AskUserQuestionTool.description,
@@ -1259,6 +1275,7 @@ export class RunRunner {
     output: { text: string; toolCalls: ModelToolCall[]; usage?: ModelGenerateResult['usage']; contextBreakdown?: ModelGenerateResult['contextBreakdown']; model?: ModelGenerateResult['model'] },
     reasoning?: string,
     localPlanFile = false,
+    sessionMode?: ReturnType<typeof runInteractionMode>,
   ): Promise<void> {
     const message = toolRequestedMessageSchema.parse({
       version: 1,
@@ -1341,8 +1358,8 @@ export class RunRunner {
         if (this.core && !modelCall) throw new Error('Missing original inquiry model call');
         let questionPolicyVersion: string | undefined;
         if (toolCall.name === AskUserQuestionTool.name) {
-          const decision = this.permissions.evaluateToolDecision(toolCall.name, undefined, toolCall.input);
-          if (!canAskUserQuestion({ activeSession: true, mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(), action: decision.action }))
+          const decision = this.permissions.evaluateToolDecision(userId, toolCall.name, toolCall.input, undefined, sessionMode);
+          if (!canAskUserQuestion({ activeSession: true, mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode), action: decision.action }))
             throw new Error('User questions are unavailable in this session.');
           questionPolicyVersion = decision.policyVersion;
         }
@@ -1367,7 +1384,8 @@ export class RunRunner {
         if (stateBlock || !metadata) throw new Error(stateBlock ?? 'Private planning is no longer authorized.');
         const plan = readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
         const permissionName = toolCall.name === 'Read' ? 'file_read' : toolCall.name === 'Write' ? 'file_write' : 'file_edit';
-        const decision = this.permissions.evaluateToolDecision(permissionName, undefined, { path: plan.path });
+        const decision = { ...this.permissions.evaluateToolDecision(userId, permissionName, { path: plan.path }, undefined, sessionMode),
+          policyVersion: this.permissions.getPlanPolicyVersion(userId) };
         const accessBlock = hostedPlanAccessBlock(context, plan, decision);
         if (accessBlock) throw new Error(accessBlock);
         if (this.core) {

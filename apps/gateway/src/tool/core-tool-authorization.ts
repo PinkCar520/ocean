@@ -1,22 +1,28 @@
 import type { ToolAuthorization, ToolPolicyContext } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
+import type { PermissionMode } from '../skill/permission.types';
 
-/** Gateway's existing layered policy is authoritative for shared Tool Runtime. */
+/** Gateway's per-user layered policy is authoritative for shared Tool Runtime. */
 export function createGatewayToolAuthorization(
   permissions: PermissionService,
-  workspace?: string,
+  userId: string,
   approve?: (context: ToolPolicyContext) => Promise<boolean>,
   /** User's original request text (never model reasoning or tool output). */
   userRequest?: string | (() => string | undefined),
+  sessionMode?: PermissionMode,
 ): ToolAuthorization {
   return {
     evaluate: async context => (await permissions.resolveAutoDecision(
-      context.toolName, workspace, context.input, {
+      userId, context.toolName, context.input, {
         sessionKey: context.runId,
+        sessionMode,
         userRequest: typeof userRequest === 'function' ? userRequest() : userRequest,
       },
     )).action,
-    policyVersion: async () => permissions.getPolicyVersion(workspace),
+    policyVersion: async () => {
+      await permissions.ensureUserPolicy(userId);
+      return permissions.getPolicyVersion(userId, sessionMode);
+    },
     approve,
   };
 }

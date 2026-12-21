@@ -27,6 +27,8 @@ export interface ApprovalCardProps {
   approveAlwaysLabel?: string;
   approveRuleSessionLabel?: string;
   approveRulePersistentLabel?: string;
+  /** Which always-allow scopes to offer; defaults to both. */
+  approveAlwaysScopes?: Array<'session' | 'persistent'>;
   onReject?: (feedback?: string) => void;
   /** When set, a deny-feedback field is shown and passed to onReject. */
   rejectFeedbackLabel?: string;
@@ -51,6 +53,7 @@ export function ApprovalCard({
   approveAlwaysLabel,
   approveRuleSessionLabel,
   approveRulePersistentLabel,
+  approveAlwaysScopes,
   onReject,
   rejectFeedbackLabel,
   expiresAt,
@@ -251,16 +254,20 @@ export function ApprovalCard({
                 <span className="text-center text-[11px] font-bold text-muted-foreground">
                   {approveAlwaysLabel ?? t('chat.local.approval_always')}
                 </span>
+                {(!approveAlwaysScopes || approveAlwaysScopes.includes('session')) && (
                 <button type="button" disabled={submitting}
                   onClick={() => onApproveAlways('session')}
                   className="disabled:cursor-not-allowed disabled:opacity-50 py-1.5 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border">
                   {approveRuleSessionLabel ?? t('chat.local.approval_rule_session')}
                 </button>
+                )}
+                {(!approveAlwaysScopes || approveAlwaysScopes.includes('persistent')) && (
                 <button type="button" disabled={submitting}
                   onClick={() => onApproveAlways('persistent')}
                   className="disabled:cursor-not-allowed disabled:opacity-50 py-1.5 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border">
                   {approveRulePersistentLabel ?? t('chat.local.approval_rule_persistent')}
                 </button>
+                )}
               </span>
             )}
           </div>

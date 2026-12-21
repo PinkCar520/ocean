@@ -240,7 +240,7 @@ export function useLocalSession({
 
   const answer = useCallback((
     approvalId: string, toolName: string, approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto'; ruleScope?: 'session' | 'persistent' },
+    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent' },
   ) => {
     const requestId = requestRef.current;
     if (!bridge || !requestId) return;

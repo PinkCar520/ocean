@@ -781,7 +781,7 @@ export function ChatSession({
                       });
                     } else {
                       local.answerApproval(ask.approvalId, ask.toolName, true, {
-                        mode: answers.mode === 'manual' ? 'manual' : 'auto',
+                        mode: answers.mode === 'manual' || answers.mode === 'bypass' ? answers.mode : 'auto',
                       });
                     }
                   }}
@@ -960,16 +960,12 @@ export function ChatSession({
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
           onOpenProject={onOpenProject}
-          initialPermissionMode={reviewMode ? (reviewMode === 'auto' ? 'auto' : 'manual') : permissionMode}
+          initialPermissionMode={reviewMode ?? permissionMode}
           onPermissionModeChange={mode => {
-            // Plan review approval only selects Manual/Auto; the session
-            // permission tier itself may also be Bypass.
-            const next = pendingInquiry?.planReview
-              ? (mode === 'auto' ? 'auto' : 'manual')
-              : (mode === 'auto' || mode === 'bypass' ? mode : 'manual');
+            const next = mode === 'auto' || mode === 'bypass' ? mode : 'manual';
             if (pendingInquiry?.planReview) {
               // Plan review: transient only, never PATCH the session (#2).
-              void runInteraction.changeReviewMode(next === 'auto' ? 'auto' : 'manual').catch(error => globalToast(String(error)));
+              void runInteraction.changeReviewMode(next).catch(error => globalToast(String(error)));
               return;
             }
             selectMode({ scope: modeScope, mode: next });

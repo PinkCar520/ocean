@@ -110,13 +110,14 @@ export class InteractiveManager {
     return tool({
       ...toolDef,
       execute: async (args: any) => {
-        // 权限判定：如果是自动放行的工具，直接执行
-        if (this.permissionService.isAutoAllowed(toolName, undefined, args)) {
+        // 权限判定（操作者本人 user 层 + managed）：自动放行直接执行
+        await this.permissionService.ensureUserPolicy(userId);
+        if (this.permissionService.isAutoAllowed(userId, toolName, args)) {
           return originalExecute(args);
         }
 
         // 权限判定：如果是明确拒绝的工具，直接抛错
-        if (this.permissionService.isDenied(toolName, undefined, args)) {
+        if (this.permissionService.isDenied(userId, toolName, args)) {
           throw new Error(`Permission Denied: ${toolName}`);
         }
 

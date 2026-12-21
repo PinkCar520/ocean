@@ -46,6 +46,7 @@ function createExecutor(
     hooks?: { run: jest.Mock };
     sessionGrant?: Record<string, any> | null;
     runs?: { cancelInTransaction: jest.Mock };
+    permissionSettings?: Record<string, unknown> | null;
   } = {},
 ) {
   const defaultRun = { id: 'run_1', userId: 'user_1', status: 'queued' };
@@ -102,6 +103,11 @@ function createExecutor(
         if (where?.scope === 'session') return options.sessionGrant ?? null;
         return options.approval ? { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', expiresAt: new Date(Date.now() + 60000), toolName: 'approval.tool', args: { text: 'hi' }, ...options.approval } : null;
       }),
+    },
+    userPermissionSettings: {
+      findUnique: jest.fn(async () => options.permissionSettings === undefined
+        ? null
+        : { userId: 'user_1', settings: options.permissionSettings, version: 1 }),
     },
   };
 
@@ -322,7 +328,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
       });
       const name = scenario === 'undeclared' ? 'other.tool' : 'command.tool';
       registry.register({ name, description: 'test command tool', requiresApproval: scenario === 'mandatory', execute: toolExecute });
-      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: unknown) => ({
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((_userId: unknown, tool: unknown) => ({
         action: tool === 'activate_skill' ? (scenario === 'revoked' ? 'deny' : 'allow') : 'ask',
         reason: 'fixture', policyVersion: 'host-v1',
         source: tool === 'activate_skill' || scenario === 'explicit-ask' ? 'rule' : 'default',
@@ -355,7 +361,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
         run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata },
       });
       registry.register({ name: 'bash', description: 'test shell', execute: toolExecute });
-      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: unknown) => ({
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((_userId: unknown, tool: unknown) => ({
         action: tool === 'activate_skill' ? 'allow' : 'ask', source: tool === 'activate_skill' ? 'rule' : 'default',
         reason: 'fixture', policyVersion: 'host-v1',
       } as any));
@@ -415,7 +421,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     const { executor, audit } = createExecutor();
     await executor.execute(toolJob());
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      authorization: expect.stringMatching(/^policy:read-only:sha256-[a-f0-9]{64}$/),
+      authorization: expect.stringMatching(/^policy:read-only:sha256-[a-f0-9]{64}:mode:auto$/),
     }));
   });
 
@@ -921,6 +927,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
       },
       runStep: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
       runApproval: { findFirst: jest.fn().mockResolvedValue(null) },
+      userPermissionSettings: { findUnique: jest.fn().mockResolvedValue(null) },
     };
     const executor = new ToolExecutor(
       prisma as never,
@@ -968,4 +975,42 @@ it.each(['manual','auto'].flatMap(mode => ['planOnly', 'reviewBeforeExecution'].
   const result = await executor.execute(toolJob({ name: 'echo' }));
   expect(toolExecute).not.toHaveBeenCalled();
   expect(result).toMatchObject({ status: 'failed', retryable: false });
+});
+
+it('manual session mode parks for approval even when the user layer is auto (A3 leak regression)', async () => {
+  const { executor, toolExecute, tx } = createExecutor({
+    run: { id: 'run_1', userId: 'user_1', status: 'queued',
+      metadata: { sessionId: 's1', interactionMode: 'manual', interactionModeSource: 'session' } },
+    permissionSettings: { mode: 'auto' },
+  });
+  const result = await executor.execute(toolJob({ name: 'approval.tool' }));
+  expect(result).toMatchObject({ status: 'succeeded' });
+  expect(toolExecute).not.toHaveBeenCalled();
+  expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
+});
+
+it('bypass session mode executes even when the user layer is manual (A3)', async () => {
+  const { executor, toolExecute, audit } = createExecutor({
+    run: { id: 'run_1', userId: 'user_1', status: 'queued',
+      metadata: { sessionId: 's1', interactionMode: 'bypass', interactionModeSource: 'session' } },
+    permissionSettings: { mode: 'manual' },
+  });
+  const result = await executor.execute(toolJob({ name: 'echo' }));
+  expect(result).toMatchObject({ status: 'succeeded' });
+  expect(toolExecute).toHaveBeenCalledTimes(1);
+  expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'tool.execute',
+    authorization: expect.stringContaining(':mode:bypass'),
+  }));
+});
+
+it('forged interactionMode without a trusted source is ignored (A3)', async () => {
+  const { executor, toolExecute, tx } = createExecutor({
+    run: { id: 'run_1', userId: 'user_1', status: 'queued',
+      metadata: { interactionMode: 'bypass' } },
+    permissionSettings: { mode: 'manual' },
+  });
+  await executor.execute(toolJob({ name: 'approval.tool' }));
+  expect(toolExecute).not.toHaveBeenCalled();
+  expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
 });

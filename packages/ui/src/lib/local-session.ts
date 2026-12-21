@@ -93,7 +93,7 @@ export interface LocalSessionBridge {
   cancelLocalChat: (requestId: string) => Promise<void>;
   respondLocalApproval: (
     requestId: string, approvalId: string, approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto'; ruleScope?: 'session' | 'persistent' },
+    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent' },
   ) => Promise<boolean>;
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void,

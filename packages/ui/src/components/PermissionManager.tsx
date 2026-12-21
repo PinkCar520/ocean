@@ -33,6 +33,17 @@ interface PermissionSettings {
   ask: string[];
 }
 
+interface EffectiveRule extends PermissionRule {
+  skill?: string;
+  source: 'user' | 'managed';
+}
+
+interface EffectiveSettings {
+  mode: PermissionMode;
+  allowManagedPermissionRulesOnly: boolean;
+  rules: EffectiveRule[];
+}
+
 const DEFAULT_SETTINGS: PermissionSettings = {
   mode: 'auto',
   maxMcpOutputTokens: 25000,
@@ -71,6 +82,12 @@ export function PermissionManager({ token, onModeSaved }: {
 }) {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
+  // Raw user layer as stored (unknown fields preserved on save), the
+  // optimistic-concurrency version, and the read-only effective view
+  // (user layer under administrator managed settings).
+  const [rawUser, setRawUser] = useState<Record<string, unknown>>({});
+  const [version, setVersion] = useState(0);
+  const [effective, setEffective] = useState<EffectiveSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editingRule, setEditingRule] = useState<number | null>(null);
@@ -89,13 +106,25 @@ export function PermissionManager({ token, onModeSaved }: {
     setError(null);
     try {
       const data = await api.get<any>('/api/permissions/settings');
+      const user = (data.user ?? {}) as Record<string, any>;
+      setRawUser(user);
+      setVersion(typeof data.version === 'number' ? data.version : 0);
+      setEffective(data.effective ? {
+        mode: data.effective.mode,
+        allowManagedPermissionRulesOnly: data.effective.allowManagedPermissionRulesOnly === true,
+        rules: data.effective.rules || [],
+      } : null);
+      // Edit only the caller's own user layer; managed rules stay read-only
+      // in the effective view and are never written back (no flattening).
       setSettings({
-        mode: data.mode === 'auto' || data.mode === 'bypass' ? data.mode : 'manual',
-        maxMcpOutputTokens: data.maxMcpOutputTokens || 25000,
-        rules: data.rules || [],
-        allow: data.allow || [],
-        deny: data.deny || [],
-        ask: data.ask || [],
+        mode: user.mode === 'auto' || user.mode === 'bypass' || user.mode === 'manual'
+          ? user.mode
+          : (data.effective?.mode ?? 'auto'),
+        maxMcpOutputTokens: user.maxMcpOutputTokens || data.effective?.maxMcpOutputTokens || 25000,
+        rules: user.rules || [],
+        allow: user.allow || [],
+        deny: user.deny || [],
+        ask: user.ask || [],
       });
     } catch (err: any) {
       setError(err.message);
@@ -108,11 +137,17 @@ export function PermissionManager({ token, onModeSaved }: {
     setSaving(true);
     setError(null);
     try {
-      await api.post('/api/permissions/settings', settings);
+      const patch = { ...rawUser, ...settings };
+      const saved = await api.post<any>('/api/permissions/settings', {
+        patch, expectedVersion: version,
+      });
+      if (typeof saved?.version === 'number') setVersion(saved.version);
       onModeSaved?.(settings.mode);
       await fetchSettings();
     } catch (err: any) {
-      setError(err.message);
+      setError(err.status === 409
+        ? t('permissions.conflict', 'Settings changed elsewhere. Refresh to load the latest version before saving.')
+        : err.message);
     } finally {
       setSaving(false);
     }
@@ -404,6 +439,40 @@ export function PermissionManager({ token, onModeSaved }: {
           ))}
         </div>
       </section>
+
+      {/* Effective policy (read-only): user layer under managed settings */}
+      {effective && (
+        <section className="bg-card border border-border rounded-2xl p-4 space-y-3">
+          <h4 className="font-medium text-foreground">
+            {t('permissions.effective.title', 'Effective policy')}
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            {t('permissions.effective.mode', 'Effective mode')}: {effective.mode}
+            {effective.allowManagedPermissionRulesOnly
+              ? ` · ${t('permissions.effective.managed_only', 'Only administrator (managed) rules apply')}`
+              : ''}
+          </p>
+          <div className="space-y-2">
+            {effective.rules.filter(rule => rule.source === 'managed').map((rule, index) => (
+              <div key={index} className="flex items-center gap-3 p-3 bg-muted rounded-xl opacity-80">
+                <span className={cn('px-2 py-1 rounded text-xs font-medium flex items-center gap-1', ACTION_COLORS[rule.action].bg, ACTION_COLORS[rule.action].text)}>
+                  {ACTION_COLORS[rule.action].icon}
+                  {t(`permissions.actions.${rule.action}`).toUpperCase()}
+                </span>
+                <code className="flex-1 text-sm font-mono text-foreground">{rule.pattern}</code>
+                <span className="text-xs text-muted-foreground">
+                  {t('permissions.effective.managed_source', 'managed (read-only)')}
+                </span>
+              </div>
+            ))}
+            {effective.rules.every(rule => rule.source !== 'managed') && (
+              <p className="text-xs text-muted-foreground">
+                {t('permissions.effective.no_managed', 'No administrator (managed) rules.')}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Test Tool Evaluation */}
       <section className="bg-card border border-border rounded-2xl p-4 space-y-4">

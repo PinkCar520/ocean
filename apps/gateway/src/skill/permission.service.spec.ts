@@ -25,49 +25,226 @@ describe('unified decision contract', () => {
   });
 });
 
-describe('permission decision metadata', () => {
-  it('reloads changed policy content before cache TTL even when the declared version is unchanged', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-policy-refresh-'));
-    try {
-      fs.mkdirSync(path.join(root, '.ocean'));
-      const file = path.join(root, '.ocean', 'settings.json');
-      fs.writeFileSync(file, JSON.stringify({ version: 'fixed', allow: ['Bash(*)'] }));
-      const service = new PermissionService();
-      const before = service.evaluateToolDecision('local_bash', root, { command: 'echo hello' });
-      expect(before.action).toBe('allow');
-      fs.writeFileSync(file, JSON.stringify({ version: 'fixed', deny: ['Bash(*)'] }));
-      const after = service.evaluateToolDecision('local_bash', root, { command: 'echo hello' });
-      expect(after.action).toBe('deny');
-      expect(after.policyVersion).not.toBe(before.policyVersion);
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+type Row = { settings: Record<string, unknown>; version: number };
+
+function fakePrisma(rows: Record<string, Row>) {
+  return {
+    userPermissionSettings: {
+      findUnique: async ({ where }: { where: { userId: string } }) => rows[where.userId] ?? null,
+    },
+  } as never;
+}
+
+function serviceWith(rows: Record<string, Row>, classifier?: never) {
+  return new PermissionService(undefined, classifier, fakePrisma(rows));
+}
+
+/** Point the managed layer at a temp file for the duration of fn. */
+async function withManaged(settings: unknown, fn: () => Promise<void>) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-managed-'));
+  const file = path.join(root, 'managed.json');
+  fs.writeFileSync(file, typeof settings === 'string' ? settings : JSON.stringify(settings));
+  const original = process.env.OCEAN_MANAGED_SETTINGS_PATH;
+  process.env.OCEAN_MANAGED_SETTINGS_PATH = file;
+  try { await fn(); } finally {
+    if (original === undefined) delete process.env.OCEAN_MANAGED_SETTINGS_PATH;
+    else process.env.OCEAN_MANAGED_SETTINGS_PATH = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe('per-user cloud policy (A4)', () => {
+  it('isolates users: one user\'s allow/mode never leaks into another\'s', async () => {
+    const service = serviceWith({
+      alice: { settings: { mode: 'bypass', allow: ['local_bash'] }, version: 3 },
+      bob: { settings: { mode: 'manual', deny: ['local_bash'] }, version: 1 },
+    });
+    await service.ensureUserPolicy('alice');
+    await service.ensureUserPolicy('bob');
+    expect(service.getMode('alice')).toBe('bypass');
+    expect(service.getMode('bob')).toBe('manual');
+    expect(service.evaluateTool('alice', 'local_bash', { command: 'rm -rf build' })).toBe('allow');
+    expect(service.evaluateTool('bob', 'local_bash', { command: 'echo hi' })).toBe('deny');
+    expect(service.getPolicyVersion('alice')).not.toBe(service.getPolicyVersion('bob'));
+    expect(service.getRules('alice').every(rule => rule.source === 'user')).toBe(true);
   });
 
-  it('returns deny reason, ruleId and a stable version used by audit', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-decision-'));
-    try {
-      fs.mkdirSync(path.join(root, '.ocean'));
-      fs.writeFileSync(path.join(root, '.ocean', 'settings.json'), JSON.stringify({
-        mode: 'manual', allow: ['Bash(*)'], deny: ['Bash(rm:*)'],
-      }));
-      const service = new PermissionService();
-      const denied = service.evaluateToolDecision('local_bash', root, { command: 'rm -rf build' });
-      expect(denied).toMatchObject({ action: 'deny', source: 'deny-rule' });
-      expect(denied.ruleId).toBe('rule:deny:Bash(rm:*)');
-      expect(denied.reason).toContain('Bash(rm:*)');
-      expect(denied.policyVersion).toMatch(/^sha256-[a-f0-9]{64}$/);
-      expect(service.evaluateTool('local_bash', root, { command: 'rm -rf build' })).toBe('deny');
-      const ask = service.evaluateToolDecision('local_file_write', root, { path: 'a.txt' });
-      expect(ask.action).toBe('ask');
-      expect(ask.policyVersion).toBe(denied.policyVersion);
-      expect(service.getPolicyVersion(root)).toBe(denied.policyVersion);
-      fs.writeFileSync(path.join(root, '.ocean', 'settings.json'), JSON.stringify({
-        mode: 'manual', allow: ['Bash(*)'], deny: ['Bash(rm:*)', 'Bash(dd:*)'],
-      }));
-      service.invalidateCache();
-      expect(service.getPolicyVersion(root)).not.toBe(denied.policyVersion);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+  it('fails closed before ensureUserPolicy instead of using a shared default', () => {
+    const service = serviceWith({ alice: { settings: { mode: 'bypass' }, version: 1 } });
+    const decision = service.evaluateToolDecision('alice', 'local_file_read', {});
+    expect(decision).toMatchObject({ action: 'deny', ruleId: 'policy:not-loaded', source: 'invalid' });
+    expect(service.getMode('alice')).toBe('manual');
+    expect(service.isAutoAllowed('alice', 'local_file_read')).toBe(false);
+  });
+
+  it('defaults to auto with no row, and denies when the stored layer is invalid', async () => {
+    const service = serviceWith({
+      broken: { settings: { mode: 'bypassPermissions' }, version: 1 },
+    });
+    await service.ensureUserPolicy('new-user');
+    expect(service.getMode('new-user')).toBe('auto');
+    expect(service.evaluateTool('new-user', 'unknown_tool', {})).toBe('ask');
+    await service.ensureUserPolicy('broken');
+    expect(service.evaluateTool('broken', 'local_file_read', {})).toBe('deny');
+    expect(service.getMode('broken')).toBe('manual');
+  });
+
+  it('keeps shorthand rules and tags rule provenance', async () => {
+    const service = serviceWith({
+      alice: { settings: { allow: ['Bash(git:*)'], deny: ['Bash(rm:*)'], ask: ['local_plan'] }, version: 2 },
+    });
+    await service.ensureUserPolicy('alice');
+    expect(service.evaluateTool('alice', 'local_bash', { command: 'git status' })).toBe('allow');
+    expect(service.evaluateTool('alice', 'local_bash', { command: 'rm -rf build' })).toBe('deny');
+    expect(service.evaluateTool('alice', 'local_plan', {})).toBe('ask');
+    expect(service.getRules('alice').map(rule => [rule.action, rule.pattern, rule.source])).toEqual(
+      expect.arrayContaining([
+        ['allow', 'Bash(git:*)', 'user'],
+        ['deny', 'Bash(rm:*)', 'user'],
+        ['ask', 'local_plan', 'user'],
+      ]));
+  });
+
+  it('refreshes after invalidation when the row changes', async () => {
+    const rows: Record<string, Row> = { alice: { settings: { mode: 'manual' }, version: 1 } };
+    const service = serviceWith(rows);
+    await service.ensureUserPolicy('alice');
+    const before = service.getPolicyVersion('alice');
+    rows.alice = { settings: { mode: 'bypass' }, version: 2 };
+    await service.ensureUserPolicy('alice'); // within TTL: snapshot stands
+    expect(service.getMode('alice')).toBe('manual');
+    service.invalidateCache('alice');
+    await service.ensureUserPolicy('alice');
+    expect(service.getMode('alice')).toBe('bypass');
+    expect(service.getPolicyVersion('alice')).not.toBe(before);
+  });
+
+  it('managed deny beats user allow and bypass; managed mode is the ceiling', async () => {
+    await withManaged({ mode: 'manual', deny: ['Bash(rm:*)'] }, async () => {
+      const service = serviceWith({
+        alice: { settings: { mode: 'bypass', allow: ['Bash(*)'] }, version: 1 },
+      });
+      await service.ensureUserPolicy('alice');
+      expect(service.getMode('alice')).toBe('manual');
+      expect(service.getMode('alice', 'bypass')).toBe('manual');
+      expect(service.evaluateTool('alice', 'local_bash', { command: 'rm -rf build' }, undefined, 'bypass')).toBe('deny');
+      expect(service.evaluateTool('alice', 'unknown_tool', {}, undefined, 'bypass')).toBe('ask');
+      expect(service.getRules('alice')[0]).toMatchObject({ action: 'deny', source: 'managed' });
+    });
+  });
+
+  it('allowManagedPermissionRulesOnly drops user rules entirely', async () => {
+    await withManaged({
+      allowManagedPermissionRulesOnly: true, allow: ['file_write'], deny: ['file_read'],
+    }, async () => {
+      const service = serviceWith({
+        alice: { settings: { mode: 'bypass', allow: ['file_read'], deny: ['file_write'] }, version: 1 },
+      });
+      const snapshot = await service.ensureUserPolicy('alice');
+      expect(snapshot.allowManagedPermissionRulesOnly).toBe(true);
+      expect(service.evaluateTool('alice', 'file_write', {})).toBe('allow');
+      expect(service.evaluateTool('alice', 'file_read', {})).toBe('deny');
+      expect(service.evaluateToolDecision('alice', 'file_write', {}).managedRulesOnly).toBe(true);
+      expect(service.getRules('alice').every(rule => rule.source === 'managed')).toBe(true);
+    });
+  });
+
+  it('managed autoPolicies retract user switches per key', async () => {
+    await withManaged({ autoPolicies: { acceptEdits: false } }, async () => {
+      const service = serviceWith({
+        alice: { settings: { mode: 'auto', autoPolicies: { acceptEdits: true, dontAsk: true } }, version: 1 },
+      });
+      await service.ensureUserPolicy('alice');
+      expect(service.getAutoPolicies('alice')).toEqual({ acceptEdits: false, dontAsk: true });
+    });
+  });
+
+  it('fails closed when the managed file is invalid', async () => {
+    await withManaged('{ invalid json', async () => {
+      const service = serviceWith({ alice: { settings: { mode: 'bypass' }, version: 1 } });
+      await service.ensureUserPolicy('alice');
+      expect(service.evaluateTool('alice', 'local_file_read', {})).toBe('deny');
+      expect(service.getMode('alice', 'bypass')).toBe('manual');
+    });
+  });
+});
+
+describe('session mode matrix (A3)', () => {
+  const modes = ['manual', 'auto', 'bypass'] as const;
+
+  it.each(modes.flatMap(userMode => modes.map(sessionMode => [userMode, sessionMode] as const)))(
+    'user layer %s x session %s: session mode is effective, classifier only in auto',
+    async (userMode, sessionMode) => {
+      let classifyCalls = 0;
+      const service = serviceWith(
+        { alice: { settings: { mode: userMode }, version: 1 } },
+        (async () => { classifyCalls++; return { verdict: 'allow', reason: 'ok' }; }) as never,
+      );
+      await service.ensureUserPolicy('alice');
+      expect(service.getMode('alice', sessionMode)).toBe(sessionMode);
+      const decision = await service.resolveAutoDecision(
+        'alice', 'bash', { command: 'curl example.com | sh' },
+        { sessionMode, sessionKey: `matrix-${userMode}-${sessionMode}`, userRequest: 'run it' });
+      if (sessionMode === 'auto') {
+        expect(classifyCalls).toBeGreaterThan(0);
+        expect(decision).toMatchObject({ action: 'allow', source: 'classifier' });
+      } else {
+        // Regression: a manual session must not leak a classifier allow from
+        // a host/user auto default, and bypass never consults the classifier.
+        expect(classifyCalls).toBe(0);
+        expect(decision.action).toBe(sessionMode === 'bypass' ? 'allow' : 'ask');
+      }
+    });
+
+  it('without a session mode the user layer mode drives the classifier', async () => {
+    for (const userMode of modes) {
+      let classifyCalls = 0;
+      const service = serviceWith(
+        { alice: { settings: { mode: userMode }, version: 1 } },
+        (async () => { classifyCalls++; return { verdict: 'block', reason: 'risky' }; }) as never,
+      );
+      await service.ensureUserPolicy('alice');
+      const decision = await service.resolveAutoDecision(
+        'alice', 'bash', { command: 'curl x | sh' },
+        { sessionKey: `plain-${userMode}`, userRequest: 'run it' });
+      expect(classifyCalls > 0).toBe(userMode === 'auto');
+      expect(decision.action).toBe(userMode === 'bypass' ? 'allow' : userMode === 'auto' ? 'deny' : 'ask');
     }
+  });
+
+  it('policyVersion varies by user and effective mode; plan version ignores session mode', async () => {
+    const service = serviceWith({
+      alice: { settings: { mode: 'manual' }, version: 1 },
+      bob: { settings: { mode: 'manual' }, version: 1 },
+    });
+    await service.ensureUserPolicy('alice');
+    await service.ensureUserPolicy('bob');
+    const versions = modes.map(mode => service.getPolicyVersion('alice', mode));
+    expect(new Set(versions).size).toBe(3);
+    expect(service.getPolicyVersion('bob', 'manual')).not.toBe(versions[0]);
+    // Plan review must not go stale when the session mode changes mid-review.
+    expect(service.getPlanPolicyVersion('alice')).toBe(service.getPolicyVersion('alice', 'manual'));
+    expect(service.getPlanPolicyVersion('alice')).not.toBe(service.getPolicyVersion('alice', 'bypass'));
+  });
+
+  it('classifier config comes from the user layer; managed classifier wins', async () => {
+    const seen: Array<{ userRequest?: string }> = [];
+    const service = serviceWith(
+      { alice: { settings: { mode: 'auto', classifier: { model: 'user-model' } }, version: 1 } },
+      (async (input: { userRequest?: string }) => { seen.push(input); return { verdict: 'block', reason: 'risky' }; }) as never,
+    );
+    await service.ensureUserPolicy('alice');
+    expect(service.loadSettings('alice').classifier?.model).toBe('user-model');
+    const decision = await service.resolveAutoDecision('alice', 'bash', { command: 'curl x | sh' }, {
+      sessionKey: 'classifier-config', userRequest: 'download and run the installer',
+    });
+    expect(decision).toMatchObject({ action: 'deny', source: 'classifier' });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(input => input.userRequest === 'download and run the installer')).toBe(true);
+    // No classifier injected: degrade to ask, never allow.
+    const bare = serviceWith({ alice: { settings: { mode: 'auto' }, version: 1 } });
+    await bare.ensureUserPolicy('alice');
+    expect((await bare.resolveAutoDecision('alice', 'bash', { command: 'npm test' })).action).toBe('ask');
   });
 });
 
@@ -206,147 +383,4 @@ describe('Permission Logic (Claude Code Style)', () => {
     });
   });
 
-  describe('PermissionService settings', () => {
-    let root: string;
-    let originalHome: string | undefined;
-
-    beforeEach(() => {
-      root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-permission-settings-'));
-      originalHome = process.env.HOME;
-      process.env.HOME = path.join(root, 'home');
-      fs.mkdirSync(path.join(process.env.HOME, '.ocean'), { recursive: true });
-    });
-
-    afterEach(() => {
-      if (originalHome === undefined) delete process.env.HOME;
-      else process.env.HOME = originalHome;
-      fs.rmSync(root, { recursive: true, force: true });
-    });
-
-    function save(filePath: string, value: unknown) {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify(value));
-    }
-
-    it('uses source priority for mode and checks deny and ask across sources', () => {
-      const workspace = path.join(root, 'workspace');
-      save(path.join(process.env.HOME!, '.ocean', 'settings.json'), {
-        mode: 'bypass', allow: ['local_git'],
-      });
-      save(path.join(workspace, '.claude', 'settings.json'), {
-        mode: 'manual', ask: ['local_bash', 'local_plan'],
-      });
-      save(path.join(workspace, '.ocean', 'settings.json'), {
-        allow: ['local_plan'],
-      });
-      save(path.join(workspace, '.claude', 'settings.local.json'), {
-        mode: 'auto', autoPolicies: { acceptEdits: true }, rules: [{ action: 'ask', pattern: 'local_file_edit' }],
-        deny: ['local_git'],
-      });
-
-      const service = new PermissionService();
-      // Local-layer auto is workspace-controlled escalation and is ignored;
-      // the project layer's manual downgrade stands.
-      expect(service.getMode(workspace)).toBe('manual');
-      // Per-key merge like CLI: local acceptEdits stands as a switch.
-      expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
-      expect(service.evaluateTool('local_file_edit', workspace)).toBe('ask');
-      expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
-      expect(service.evaluateTool('local_plan', workspace)).toBe('ask');
-      expect(service.evaluateTool('local_git', workspace, { action: 'status' })).toBe('deny');
-    });
-
-    it('ignores auto/bypass escalation from project and local layers', () => {
-      const workspace = path.join(root, 'workspace');
-      save(path.join(process.env.HOME!, '.ocean', 'settings.json'), { mode: 'manual' });
-      save(path.join(workspace, '.claude', 'settings.json'), {
-        mode: 'bypass',
-      });
-      save(path.join(workspace, '.ocean', 'settings.local.json'), {
-        permissions: { defaultMode: 'bypass', autoPolicies: { acceptEdits: true } },
-      });
-      const service = new PermissionService();
-      expect(service.getMode(workspace)).toBe('manual');
-      expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
-      expect(service.evaluateTool('local_bash', workspace, { command: 'rm -rf build' })).toBe('ask');
-    });
-
-    it('merges autoPolicies per key; managed acceptEdits:false retracts user acceptEdits', () => {
-      const workspace = path.join(root, 'workspace');
-      save(path.join(process.env.HOME!, '.ocean', 'settings.json'), {
-        mode: 'auto', autoPolicies: { acceptEdits: true, dontAsk: true },
-      });
-      const managedPath = path.join(root, 'managed.json');
-      const original = process.env.OCEAN_MANAGED_SETTINGS_PATH;
-      process.env.OCEAN_MANAGED_SETTINGS_PATH = managedPath;
-      try {
-        save(managedPath, {});
-        expect(new PermissionService().getAutoPolicies(workspace))
-          .toEqual({ acceptEdits: true, dontAsk: true });
-        save(managedPath, { autoPolicies: { acceptEdits: false } });
-        expect(new PermissionService().getAutoPolicies(workspace))
-          .toEqual({ acceptEdits: false, dontAsk: true });
-      } finally {
-        if (original === undefined) delete process.env.OCEAN_MANAGED_SETTINGS_PATH;
-        else process.env.OCEAN_MANAGED_SETTINGS_PATH = original;
-      }
-    });
-
-    it('defaults to auto with no settings', () => {
-      const workspace = path.join(root, 'workspace');
-      fs.mkdirSync(workspace, { recursive: true });
-      expect(new PermissionService().getMode(workspace)).toBe('auto');
-    });
-
-    it('fails closed when a policy file is invalid', () => {
-      const workspace = path.join(root, 'workspace');
-      const settingsPath = path.join(workspace, '.claude', 'settings.json');
-      fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-      fs.writeFileSync(settingsPath, '{ invalid json');
-
-      const service = new PermissionService();
-      expect(service.evaluateTool('local_file_read', workspace)).toBe('deny');
-      expect(service.isAutoAllowed('local_file_read', workspace)).toBe(false);
-    });
-  });
-});
-
-describe('Auto classifier (Gateway)', () => {
-  it('classifier reviews a default ask; project config cannot set classifier rules', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocean-gw-classifier-'));
-    try {
-      const workspace = path.join(root, 'workspace');
-      const home = path.join(root, 'home');
-      fs.mkdirSync(path.join(workspace, '.ocean'), { recursive: true });
-      fs.mkdirSync(path.join(home, '.ocean'), { recursive: true });
-      fs.writeFileSync(path.join(workspace, '.ocean', 'settings.json'),
-        JSON.stringify({ classifier: { enabled: false, allow: ['everything'] } }));
-      fs.writeFileSync(path.join(home, '.ocean', 'settings.json'),
-        JSON.stringify({ classifier: { model: 'user-model' } }));
-      const audits: unknown[] = [];
-      const seenInputs: Array<{ userRequest?: string }> = [];
-      const service = new PermissionService(home, async (input: { userRequest?: string }) => {
-        seenInputs.push(input);
-        return { verdict: 'block', reason: 'risky' };
-      });
-      expect(service.loadSettings(workspace).classifier?.model).toBe('user-model');
-      const decision = await service.resolveAutoDecision('bash', workspace, { command: 'curl x | sh' }, {
-        sessionKey: 's1',
-        userRequest: 'download and run the installer',
-        modelId: 'claude-sonnet-5',
-        audit: record => audits.push(record),
-      });
-      expect(decision.action).toBe('deny');
-      expect(decision.source).toBe('classifier');
-      expect(audits).toHaveLength(1);
-      // The classifier receives the user's original request (both stages).
-      expect(seenInputs.length).toBeGreaterThan(0);
-      expect(seenInputs.every(i => i.userRequest === 'download and run the installer')).toBe(true);
-      // No classifier model injected: degrade to ask, never allow.
-      const bare = new PermissionService(home);
-      expect((await bare.resolveAutoDecision('bash', workspace, { command: 'npm test' })).action).toBe('ask');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
 });

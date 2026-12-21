@@ -136,11 +136,11 @@ function createWindow(): void {
         typeof reply.approved !== 'boolean' ||
         (reply.feedback !== undefined &&
           (typeof reply.feedback !== 'string' || reply.feedback.length > 2000)) ||
-        (reply.mode !== undefined && reply.mode !== 'manual' && reply.mode !== 'auto') ||
+        (reply.mode !== undefined && reply.mode !== 'manual' && reply.mode !== 'auto' && reply.mode !== 'bypass') ||
         (reply.ruleScope !== undefined && reply.ruleScope !== 'session' && reply.ruleScope !== 'persistent')) return false
     return workspaceHost.respondLocalApproval(reply.requestId, reply.approvalId, reply.approved, {
       feedback: reply.feedback as string | undefined,
-      mode: reply.mode as 'manual' | 'auto' | undefined,
+      mode: reply.mode as 'manual' | 'auto' | 'bypass' | undefined,
       ruleScope: reply.ruleScope as 'session' | 'persistent' | undefined
     })
   })

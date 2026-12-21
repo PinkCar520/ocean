@@ -2,7 +2,7 @@ import type { UIInquiryStep } from '../types/ui-protocol';
 import type { api } from './api-client';
 
 export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown> };
-export type RunInquiry = { interactionMode?: 'manual' | 'auto'; planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
+export type RunInquiry = { interactionMode?: 'manual' | 'auto' | 'bypass'; planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
 export type RunInteraction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
 export type InteractionApi = Pick<typeof api, 'get' | 'post'>;
 export type ResponseState = 'sending' | 'sent' | 'error';
@@ -44,9 +44,10 @@ export function createResponseGate() {
     },
   };
 }
-export function decideApproval(client: InteractionApi, approval: RunApproval, status: 'approved' | 'denied') {
+export function decideApproval(client: InteractionApi, approval: RunApproval, status: 'approved' | 'denied',
+  scope: 'once' | 'session' | 'persistent' = 'once') {
   return client.post('/api/runs/' + encodeURIComponent(approval.runId) + '/approvals/' + encodeURIComponent(approval.id) + '/decide', {
-    decision: status === 'approved' ? 'approved' : 'rejected', scope: 'once',
+    decision: status === 'approved' ? 'approved' : 'rejected', scope,
   });
 }
 export function answerInquiry(client: InteractionApi, inquiry: RunInquiry, answers?: Record<string, string | string[]>) {
@@ -54,8 +55,8 @@ export function answerInquiry(client: InteractionApi, inquiry: RunInquiry, answe
     answers ? { status: 'answered', answers } : { status: 'dismissed' });
 }
 
-export function selectPlanReviewMode(client: InteractionApi, inquiry: RunInquiry, interactionMode: 'manual' | 'auto') {
-  return client.post<{interactionMode:'manual'|'auto'}>('/api/runs/' + encodeURIComponent(inquiry.runId) +
+export function selectPlanReviewMode(client: InteractionApi, inquiry: RunInquiry, interactionMode: 'manual' | 'auto' | 'bypass') {
+  return client.post<{interactionMode:'manual'|'auto'|'bypass'}>('/api/runs/' + encodeURIComponent(inquiry.runId) +
     '/inquiries/' + encodeURIComponent(inquiry.toolCallId) + '/mode', {interactionMode,digest:inquiry.planReview?.digest});
 }
 

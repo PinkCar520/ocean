@@ -119,8 +119,8 @@ export function selectHostedPlanReviewMode(input: {
   runId: string; reviewId: string; context: HostedPlanningContext;
   review: {text: string; digest: string}; selection: unknown;
   policy: { mode: PermissionMode; autoPolicies?: AutoPolicies }; decision: PermissionDecision;
-}): Rejected | {ok: true; interactionMode: 'manual' | 'auto'} {
-  if (input.selection !== 'manual' && input.selection !== 'auto') return rejected('invalid','Invalid interaction mode.');
+}): Rejected | {ok: true; interactionMode: PermissionMode} {
+  if (input.selection !== 'manual' && input.selection !== 'auto' && input.selection !== 'bypass') return rejected('invalid','Invalid interaction mode.');
   let plan: HostedPlanState;
   try { plan = readHostedPlan(input.context.metadata?.hostedPlan,input.runId,input.context.metadata?.sessionId); }
   catch { return rejected('stale','Private plan identity or content changed.'); }

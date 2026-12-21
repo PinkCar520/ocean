@@ -4,7 +4,6 @@ import {
   normalizeRules,
   parsePermissionSettings,
   parsePermissionSettingsUpdate,
-  restrictInteractionDecision,
   stripWorkspaceEscalation,
 } from './permission-policy.js';
 
@@ -43,12 +42,4 @@ describe('Bypass permission tier', () => {
       .permissions?.defaultMode).toBeUndefined();
   });
 
-  it('restricts a host bypass grant for manual/auto selections only', () => {
-    const host = evaluateToolDecision('file_write', [], { path: 'a.txt' }, 'bypass');
-    expect(restrictInteractionDecision(host, 'bypass')).toBe(host);
-    expect(restrictInteractionDecision(host, 'auto').action).toBe('ask');
-    expect(restrictInteractionDecision(host, 'manual').action).toBe('ask');
-    expect(restrictInteractionDecision(host, undefined)).toBe(host);
-    expect(restrictInteractionDecision(host, 'forged').action).toBe('deny');
-  });
 });

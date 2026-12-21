@@ -1,6 +1,7 @@
-import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, stripWorkspaceEscalation, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, resolveAutoDecision as resolveCoreAutoDecision, AutoClassifierSession, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord } from '@ocean/core';
+import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, resolveAutoDecision as resolveCoreAutoDecision, AutoClassifierSession, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord } from '@ocean/core';
 import { AUTO_CLASSIFIER } from './auto-classifier.token';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import type { PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -11,209 +12,326 @@ import {
   AutoPolicies,
   NormalizedRule,
   normalizeRules,
-  evaluateTool,
 } from './permission.types';
 
 /**
- * Default settings when no settings.json is found.
- * 与 CLI 一致默认 auto（2026-12-15 决定）；无 autoPolicies 时写入仍需确认。
+ * Cloud permission policy (A3+A4).
+ *
+ * Layers, lowest to highest: the caller's own user layer (DB row
+ * UserPermissionSettings, one per user — never a shared file), then the
+ * administrator managed layer (files on the gateway/worker host). There is
+ * no project/local file layer in the cloud: a Run has no workspace
+ * filesystem, and the old Gateway-global ~/.ocean/settings.json was shared
+ * by every user and not even shared between the gateway and worker
+ * containers, so it is retired without migration (development stage).
+ *
+ * Effective mode for a Run: managed mode (ceiling, when set) ?? session
+ * mode (Session.permissionMode, stamped server-side onto the Run) ??
+ * user-layer mode ?? 'auto'. Deny/ask rules from any layer win over the
+ * mode, including bypass; allowManagedPermissionRulesOnly drops the user
+ * layer's rules entirely.
+ *
+ * Synchronous evaluation reads a per-user snapshot loaded by
+ * ensureUserPolicy() at async entry points. A cache miss fails closed
+ * (deny, "policy not loaded") instead of falling back to a shared default.
  */
-const DEFAULT_SETTINGS: PermissionSettings = {
-  mode: 'auto',
-  maxMcpOutputTokens: 25_000,
-};
 
-/**
- * PermissionService
- *
- * Loads and evaluates permission rules from settings.json files.
- * Supports user, workspace and workspace-local configuration layers.
- * Workspace-local rules override project and user rules; deny matches always win.
- *
- * Rules are evaluated top-down, first match wins.
- * Supports wildcard patterns: `mcp__issues:*`, `Bash(git:*)`, `Edit(src/**)`
- */
+export type PermissionRuleSource = 'user' | 'managed';
+export interface SourcedRule extends NormalizedRule {
+  source: PermissionRuleSource;
+}
+
+export interface UserPolicySnapshot {
+  userId: string;
+  /** UserPermissionSettings.version; 0 when the user has no row yet. */
+  rowVersion: number;
+  /** Raw user layer exactly as stored ({} when no row). Never flattened. */
+  userSettings: Record<string, unknown>;
+  /** Merged managed layer ({} when no managed settings are deployed). */
+  managedSettings: PermissionSettings;
+  allowManagedPermissionRulesOnly: boolean;
+  /** Effective rules with provenance, managed first. */
+  rules: SourcedRule[];
+  loadedAt: number;
+}
+
+interface CachedSnapshot extends UserPolicySnapshot {
+  managedFingerprint: string;
+  /** Parsed layers kept for effective-settings derivation. */
+  userParsed: PermissionSettings;
+  invalid: boolean;
+}
+
+const DEFAULT_MAX_MCP_OUTPUT_TOKENS = 25_000;
+export const PERMISSION_MODES: readonly PermissionMode[] = ['manual', 'auto', 'bypass'];
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === 'manual' || value === 'auto' || value === 'bypass';
+}
+
 @Injectable()
 export class PermissionService {
   private readonly logger = new Logger(PermissionService.name);
 
   constructor(
+    // Retained for test-construction compatibility; the cloud policy no
+    // longer reads a user-home settings file.
     @Optional() @Inject('PERMISSION_USER_HOME') private readonly policyHome?: string,
     @Optional() @Inject(AUTO_CLASSIFIER) private readonly classifier?: ClassifyFn & { withModel?: (settingsModel?: string, runModelId?: string) => ClassifyFn; resolveModelLabel?: (settingsModel?: string, runModelId?: string) => string | undefined },
+    @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: PrismaClient,
   ) {}
 
   /** Session-scoped classifier circuit breakers, keyed by host session id. */
   private readonly classifierSessions = new Map<string, AutoClassifierSession>();
 
-  /** Cache is isolated per workspace so one project's policy cannot leak into another. */
-  private readonly cache = new Map<
-    string,
-    { settings: PermissionSettings; rules: NormalizedRule[]; loadedAt: number; policyVersion: string }
-  >();
+  /** Per-user snapshots; one user's policy can never leak into another's. */
+  private readonly cache = new Map<string, CachedSnapshot>();
   private readonly CACHE_TTL_MS = 5_000; // 5 second cache
 
   /**
-   * Load and merge settings from all layers.
-   * Returns merged settings with higher priority layers overriding lower ones.
+   * Load (or refresh) the caller's policy snapshot: their DB user layer
+   * merged under the managed file layer. Call at every async entry point
+   * before synchronous evaluation. Refreshes when the snapshot is older
+   * than the TTL or the managed files changed on disk.
    */
-  loadSettings(workspacePath?: string): PermissionSettings {
-    const now = Date.now();
-    const cacheKey = workspacePath
-      ? path.resolve(workspacePath)
-      : '__default__';
-    const cached = this.cache.get(cacheKey);
-    if (cached && now - cached.loadedAt < this.CACHE_TTL_MS
-      && cached.policyVersion === this.computePolicyVersion(workspacePath)) {
-      return cached.settings;
+  async ensureUserPolicy(userId: string): Promise<UserPolicySnapshot> {
+    const fingerprint = this.managedFingerprint();
+    const cached = this.cache.get(userId);
+    if (cached && Date.now() - cached.loadedAt < this.CACHE_TTL_MS
+      && cached.managedFingerprint === fingerprint) {
+      return cached;
     }
-
-    const layers: Array<{ settings: PermissionSettings; sourceRoot: string; source?: 'user' | 'project' | 'local' | 'managed' }> = [];
-
-    // User-level settings are the lowest-priority layer.
-    const userHome = this.policyHome ?? process.env.HOME ?? process.env.USERPROFILE ?? '';
-    if (userHome) {
-      for (const filePath of [
-        path.join(userHome, '.claude', 'settings.json'),
-        path.join(userHome, '.ocean', 'settings.json'),
-      ]) {
-        const userSettings = this.tryLoadJson(filePath);
-        if (userSettings) {
-          this.logger.debug(`Loaded user permission settings from ${filePath}`);
-          layers.push({ settings: userSettings, sourceRoot: path.dirname(filePath), source: 'user' });
-        }
-      }
+    let row: { settings: unknown; version: number } | null = null;
+    let invalid = false;
+    if (this.prisma?.userPermissionSettings) {
+      row = await this.prisma.userPermissionSettings.findUnique({
+        where: { userId },
+        select: { settings: true, version: true },
+      });
+    } else {
+      // No DB handle means the user layer cannot be proven; fail closed
+      // rather than evaluating against a shared default.
+      invalid = true;
     }
+    const snapshot = this.buildSnapshot(userId, row, fingerprint, invalid);
+    this.cache.set(userId, snapshot);
+    return snapshot;
+  }
 
-    // Project-level settings are shared with the workspace.
-    if (workspacePath) {
-      for (const filePath of [
-        path.join(workspacePath, '.claude', 'settings.json'),
-        path.join(workspacePath, '.ocean', 'settings.json'),
-      ]) {
-        const projectSettings = this.tryLoadJson(filePath);
-        if (projectSettings) {
-          this.logger.debug(`Loaded project permission settings from ${filePath}`);
-          layers.push({ settings: stripWorkspaceEscalation(projectSettings), sourceRoot: workspacePath, source: 'project' });
-        }
-      }
-    }
+  /** Drop one user's snapshot (settings saved / rule appended), or all. */
+  invalidateCache(userId?: string): void {
+    if (userId === undefined) this.cache.clear();
+    else this.cache.delete(userId);
+  }
 
-    // Local overrides live inside the active workspace, never in the Gateway cwd.
-    if (workspacePath) {
-      for (const filePath of [
-        path.join(workspacePath, '.claude', 'settings.local.json'),
-        path.join(workspacePath, '.ocean', 'settings.local.json'),
-      ]) {
-        const localSettings = this.tryLoadJson(filePath);
-        if (localSettings) {
-          this.logger.debug(`Loaded workspace-local permission settings from ${filePath}`);
-          layers.push({ settings: stripWorkspaceEscalation(localSettings), sourceRoot: workspacePath, source: 'local' });
-        }
-      }
-    }
+  private buildSnapshot(
+    userId: string,
+    row: { settings: unknown; version: number } | null,
+    managedFingerprint: string,
+    forceInvalid: boolean,
+  ): CachedSnapshot {
+    const managedLayers = this.loadManagedLayers();
+    const managed = mergeManagedPermissionSettings(managedLayers);
+    const allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;
 
-    const managedSource = getManagedPermissionPaths();
-    const managedLayers: typeof layers = [];
-    const managedRoot = workspacePath ?? process.cwd();
-    for (const file of managedSource.files) {
+    const rawUser = row && row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
+      ? row.settings as Record<string, unknown>
+      : {};
+    const userParsed = row ? parsePermissionSettings(rawUser) : {};
+    // A stored user layer that no longer validates must not silently widen.
+    const invalid = forceInvalid || (row !== null && userParsed === null);
+
+    const origin = { settingsRoot: process.cwd() };
+    const managedRules = managedLayers.flatMap(layer =>
+      normalizeRules(layer, origin).map(rule => ({ ...rule, source: 'managed' as const })));
+    const userRules = invalid || allowManagedPermissionRulesOnly || !userParsed
+      ? []
+      : normalizeRules(userParsed, origin).map(rule => ({ ...rule, source: 'user' as const }));
+    const invalidRules = invalid
+      ? normalizeRules({ rules: [{ action: 'deny', pattern: '*', comment: 'Permission policy unavailable; denying by default.' }] }, origin)
+        .map(rule => ({ ...rule, source: 'user' as const }))
+      : [];
+    const rules = uniquePermissionRuleIds([...invalidRules, ...managedRules, ...userRules]) as SourcedRule[];
+    // uniquePermissionRuleIds preserves order/extra fields; re-attach source
+    // defensively in case a future core version rebuilds rule objects.
+    rules.forEach((rule, index) => {
+      rule.source = index < invalidRules.length ? 'user'
+        : index < invalidRules.length + managedRules.length ? 'managed' : 'user';
+    });
+
+    return {
+      userId,
+      rowVersion: row?.version ?? 0,
+      userSettings: rawUser,
+      managedSettings: managed,
+      allowManagedPermissionRulesOnly,
+      rules,
+      loadedAt: Date.now(),
+      managedFingerprint,
+      userParsed: userParsed ?? {},
+      invalid,
+    };
+  }
+
+  private loadManagedLayers(): PermissionSettings[] {
+    const source = getManagedPermissionPaths();
+    const layers: PermissionSettings[] = [];
+    for (const file of source.files) {
       const value = this.tryLoadJson(file);
-      if (value) managedLayers.push({ settings: value, sourceRoot: managedRoot, source: 'managed' });
-      else if (managedSource.required) managedLayers.push({ settings: { rules: [{ action: 'deny', pattern: '*' }] }, sourceRoot: managedRoot });
+      if (value) layers.push(value);
+      else if (source.required) layers.push({ rules: [{ action: 'deny', pattern: '*' }] });
     }
-    if (managedSource.invalid) managedLayers.push({ settings: { rules: [{ action: 'deny', pattern: '*' }] }, sourceRoot: managedRoot });
-    const managed = mergeManagedPermissionSettings(managedLayers.map(layer => layer.settings));
-    layers.push(...managedLayers);
+    if (source.invalid) layers.push({ rules: [{ action: 'deny', pattern: '*' }] });
+    return layers;
+  }
 
-    // Merge layers (later overrides earlier)
-    let merged: PermissionSettings = { ...DEFAULT_SETTINGS };
-    for (const { settings: layer } of layers) {
-      merged = this.mergeSettings(merged, layer);
+  /** Fingerprint the managed files so approvals pin what the user saw. */
+  private managedFingerprint(): string {
+    const source = getManagedPermissionPaths();
+    const hash = createHash('sha256');
+    if (source.invalid) hash.update('invalid managed settings path');
+    if (source.required) hash.update('managed settings required');
+    for (const file of [...source.files].sort()) {
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        const info = fs.fstatSync(fd);
+        if (!info.isFile() || info.size > 256 * 1024) {
+          hash.update(`unsafe\0${file}\0`);
+          continue;
+        }
+        hash.update(`${file}\0`);
+        hash.update(fs.readFileSync(fd));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') hash.update(`error\0${file}\0`);
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
     }
+    return hash.digest('hex');
+  }
 
-    merged.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;
-    // Classifier rules are security-sensitive: only user/managed layers may
-    // set them; project/local layers were already stripped on load.
-    merged.classifier = managed.classifier
-      ?? [...layers].reverse().find(layer => layer.source === 'user' && layer.settings.classifier)?.settings.classifier;
-
-    // Keep source priority: workspace-local, project, then user. A matching deny
-    // is checked across the entire set before any allow/ask rule is considered.
-    const rules = uniquePermissionRuleIds((managed.allowManagedPermissionRulesOnly ? managedLayers : layers).slice().reverse().flatMap(({ settings: layer, sourceRoot }) => normalizeRules(layer, {
-      settingsRoot: sourceRoot, workspaceRoot: workspacePath, homeRoot: userHome || undefined,
-    })));
-    this.cache.set(cacheKey, { settings: merged, rules, loadedAt: now, policyVersion: this.computePolicyVersion(workspacePath) });
-
-    this.logger.log(
-      `Permission settings loaded. Mode: ${merged.mode}, Rules: ${rules.length}`,
-    );
-    return merged;
+  private snapshot(userId: string): CachedSnapshot | undefined {
+    return this.cache.get(userId);
   }
 
   /**
-   * Evaluate a tool against loaded rules.
-   * Returns the permission action for the tool.
+   * Effective settings for one user under an optional session mode.
+   * Mode resolution: managed (ceiling) ?? session ?? user layer ?? 'auto'.
+   * Returns undefined when the policy was never loaded (fail closed).
    */
+  effectiveSettings(userId: string, sessionMode?: PermissionMode): PermissionSettings | undefined {
+    const snap = this.snapshot(userId);
+    if (!snap) return undefined;
+    if (snap.invalid) {
+      return {
+        mode: 'manual',
+        rules: [{ action: 'deny', pattern: '*', comment: 'Permission policy unavailable; denying by default.' }],
+        allowManagedPermissionRulesOnly: snap.allowManagedPermissionRulesOnly,
+      };
+    }
+    const managed = snap.managedSettings;
+    const user = snap.userParsed;
+    const autoPolicies = user.autoPolicies || managed.autoPolicies
+      ? { ...user.autoPolicies, ...managed.autoPolicies }
+      : undefined;
+    return {
+      mode: managed.mode ?? sessionMode ?? user.mode ?? 'auto',
+      ...(autoPolicies !== undefined && { autoPolicies }),
+      planning: managed.planning ?? user.planning ?? false,
+      classifier: managed.classifier ?? user.classifier,
+      allowManagedPermissionRulesOnly: snap.allowManagedPermissionRulesOnly,
+      maxMcpOutputTokens: managed.maxMcpOutputTokens ?? user.maxMcpOutputTokens ?? DEFAULT_MAX_MCP_OUTPUT_TOKENS,
+      mcp: { servers: { ...(user.mcp?.servers ?? {}), ...(managed.mcp?.servers ?? {}) } },
+    };
+  }
+
+  /**
+   * Merged effective settings (compatibility name for loadSettings).
+   * Fail-closed deny-all when the user's policy was not loaded.
+   */
+  loadSettings(userId: string, sessionMode?: PermissionMode): PermissionSettings {
+    return this.effectiveSettings(userId, sessionMode) ?? {
+      mode: 'manual',
+      rules: [{ action: 'deny', pattern: '*', comment: 'Permission policy not loaded; denying by default.' }],
+    };
+  }
+
   evaluateTool(
+    userId: string,
     toolName: string,
-    workspacePath?: string,
-    args?: any,
+    args?: unknown,
     mcpServer?: string,
+    sessionMode?: PermissionMode,
   ): PermissionAction {
-    return this.evaluateToolDecision(toolName, workspacePath, args, mcpServer).action;
+    return this.evaluateToolDecision(userId, toolName, args, mcpServer, sessionMode).action;
   }
 
   /** Full decision used by Worker audit/denial messages. */
   evaluateToolDecision(
+    userId: string,
     toolName: string,
-    workspacePath?: string,
-    args?: any,
+    args?: unknown,
     mcpServer?: string,
+    sessionMode?: PermissionMode,
   ): PermissionDecision {
-    const settings = this.loadSettings(workspacePath);
-    const cacheKey = workspacePath ? path.resolve(workspacePath) : '__default__';
-    const decision = evaluatePermissionDecision(toolName, settings, this.rulesFor(workspacePath), args, mcpServer, {
-      policyVersion: this.cache.get(cacheKey)?.policyVersion,
+    const snap = this.snapshot(userId);
+    if (!snap) {
+      return {
+        action: 'deny',
+        reason: 'Permission policy not loaded for this user; denying by default.',
+        ruleId: 'policy:not-loaded',
+        policyVersion: this.unloadedPolicyVersion(userId),
+        source: 'invalid',
+      };
+    }
+    const settings = this.effectiveSettings(userId, sessionMode)!;
+    const decision = evaluatePermissionDecision(toolName, settings, snap.rules, args, mcpServer, {
+      policyVersion: this.policyVersion(snap, settings.mode ?? 'auto'),
     });
-    return settings.allowManagedPermissionRulesOnly ? { ...decision, managedRulesOnly: true } : decision;
+    return snap.allowManagedPermissionRulesOnly ? { ...decision, managedRulesOnly: true } : decision;
   }
 
   /**
-   * Async Auto layer: a default ask in Auto mode is reviewed by the injected
-   * classifier model; Manual/Bypass, explicit rules, planning, dontAsk and
-   * missing-model cases return the rule decision unchanged (ask).
+   * Async Auto layer: a default ask in effective Auto mode is reviewed by
+   * the injected classifier model. Manual/Bypass sessions, explicit rules,
+   * planning, dontAsk and missing-model cases return the rule decision
+   * unchanged — the classifier follows the effective (session) mode, so a
+   * manual session never leaks a classifier allow from a host auto default.
    */
   async resolveAutoDecision(
+    userId: string,
     toolName: string,
-    workspacePath: string | undefined,
     args: unknown,
     options: {
       decision?: PermissionDecision;
       mcpServer?: string;
       sessionKey?: string;
+      sessionMode?: PermissionMode;
       userRequest?: string;
       /** Run's main model id, selects the classifier provider tier. */
       modelId?: string;
       audit?: (record: ClassifierAuditRecord) => void;
     } = {},
   ): Promise<PermissionDecision> {
-    const settings = this.loadSettings(workspacePath);
+    await this.ensureUserPolicy(userId);
+    const settings = this.loadSettings(userId, options.sessionMode);
     const decision = options.decision
-      ?? this.evaluateToolDecision(toolName, workspacePath, args, options.mcpServer);
+      ?? this.evaluateToolDecision(userId, toolName, args, options.mcpServer, options.sessionMode);
     const sessionKey = options.sessionKey ?? '__default__';
     let session = this.classifierSessions.get(sessionKey);
     if (!session) {
       session = new AutoClassifierSession();
       this.classifierSessions.set(sessionKey, session);
     }
+    const snap = this.snapshot(userId);
     return resolveCoreAutoDecision({
       decision,
       settings,
       input: {
         toolName,
         toolInput: args ?? {},
-        workspacePath,
         userRequest: options.userRequest,
-        ruleSummary: this.rulesFor(workspacePath)
+        ruleSummary: (snap?.rules ?? [])
           .map(rule => `${rule.action} ${rule.pattern}`)
           .slice(0, 64)
           .join('\n') || undefined,
@@ -233,125 +351,74 @@ export class PermissionService {
     });
   }
 
-  getPolicyVersion(workspacePath?: string): string {
-    this.loadSettings(workspacePath);
-    const cacheKey = workspacePath ? path.resolve(workspacePath) : '__default__';
-    return this.cache.get(cacheKey)?.policyVersion ?? permissionPolicyVersion(this.loadSettings(workspacePath), this.rulesFor(workspacePath));
+  /**
+   * Policy fingerprint pinning user + row version + managed files +
+   * effective mode, so approvals/audit record exactly what decided.
+   */
+  getPolicyVersion(userId: string, sessionMode?: PermissionMode): string {
+    const snap = this.snapshot(userId);
+    if (!snap) return this.unloadedPolicyVersion(userId);
+    const mode = this.effectiveSettings(userId, sessionMode)?.mode ?? 'auto';
+    return this.policyVersion(snap, mode);
   }
 
-  /** Fingerprint the exact policy files so approvals pin what the user saw. */
-  private computePolicyVersion(workspacePath: string | undefined): string {
-    const userHome = this.policyHome ?? process.env.HOME ?? process.env.USERPROFILE ?? '';
-    const managedSource = getManagedPermissionPaths();
-    const files = [
-      ...managedSource.files,
-      ...(userHome ? [path.join(userHome, '.claude', 'settings.json'), path.join(userHome, '.ocean', 'settings.json')] : []),
-      ...(workspacePath ? [
-        path.join(workspacePath, '.claude', 'settings.json'),
-        path.join(workspacePath, '.ocean', 'settings.json'),
-        path.join(workspacePath, '.claude', 'settings.local.json'),
-        path.join(workspacePath, '.ocean', 'settings.local.json'),
-      ] : []),
-    ].sort();
+  /**
+   * Plan-review fingerprint: like getPolicyVersion but normalized without
+   * the session mode, so switching Manual/Auto/Bypass while a plan review
+   * is pending does not falsely report the review as stale (mirrors the
+   * local planReviewPolicyVersion). Rule/managed/user-layer changes still
+   * invalidate the review.
+   */
+  getPlanPolicyVersion(userId: string): string {
+    const snap = this.snapshot(userId);
+    if (!snap) return this.unloadedPolicyVersion(userId);
+    const mode = snap.managedSettings.mode ?? snap.userParsed.mode ?? 'auto';
+    return this.policyVersion(snap, snap.invalid ? 'manual' : mode);
+  }
+
+  private policyVersion(snap: CachedSnapshot, effectiveMode: PermissionMode): string {
     const hash = createHash('sha256');
-    if (managedSource.invalid) hash.update('invalid managed settings path');
-    for (const file of files) {
-      try {
-        const info = fs.lstatSync(file);
-        if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024) {
-          hash.update(`unsafe\0${file}\0`);
-          continue;
-        }
-        hash.update(`${file}\0`);
-        hash.update(fs.readFileSync(file));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') hash.update(`error\0${file}\0`);
-      }
-    }
+    hash.update(JSON.stringify([
+      snap.userId, snap.rowVersion, snap.managedFingerprint, effectiveMode, snap.invalid,
+    ]));
     return `sha256-${hash.digest('hex')}`;
   }
 
-  /**
-   * Check if a tool should be auto-allowed (no approval needed).
-   */
-  isAutoAllowed(toolName: string, workspacePath?: string, args?: any): boolean {
-    const action = this.evaluateTool(toolName, workspacePath, args);
-    return action === 'allow';
+  private unloadedPolicyVersion(userId: string): string {
+    return `policy-not-loaded-${createHash('sha256').update(userId).digest('hex').slice(0, 16)}`;
   }
 
-  /**
-   * Check if a tool is explicitly denied.
-   */
-  isDenied(toolName: string, workspacePath?: string, args?: any): boolean {
-    const action = this.evaluateTool(toolName, workspacePath, args);
-    return action === 'deny';
+  isAutoAllowed(userId: string, toolName: string, args?: unknown, sessionMode?: PermissionMode): boolean {
+    return this.evaluateTool(userId, toolName, args, undefined, sessionMode) === 'allow';
   }
 
-  /**
-   * Check if a tool requires user approval.
-   */
-  requiresApproval(
-    toolName: string,
-    workspacePath?: string,
-    args?: any,
-  ): boolean {
-    const action = this.evaluateTool(toolName, workspacePath, args);
-    return action === 'ask';
+  isDenied(userId: string, toolName: string, args?: unknown, sessionMode?: PermissionMode): boolean {
+    return this.evaluateTool(userId, toolName, args, undefined, sessionMode) === 'deny';
   }
 
-  /**
-   * User-layer home (~/.ocean/settings.json lives under it). The single
-   * source for where a workspace-less settings save lands (#2): the
-   * settings page mode is the new-session default, stored at user
-   * layer — never in the Gateway process cwd.
-   */
-  userHome(): string {
-    return this.policyHome ?? process.env.HOME ?? process.env.USERPROFILE ?? '';
+  requiresApproval(userId: string, toolName: string, args?: unknown, sessionMode?: PermissionMode): boolean {
+    return this.evaluateTool(userId, toolName, args, undefined, sessionMode) === 'ask';
   }
 
-  /**
-   * Get current permission mode.
-   */
-  getMode(workspacePath?: string): PermissionMode {
-    return this.loadSettings(workspacePath).mode ?? 'auto';
+  /** Effective permission mode for the user under an optional session mode. */
+  getMode(userId: string, sessionMode?: PermissionMode): PermissionMode {
+    return this.loadSettings(userId, sessionMode).mode ?? 'auto';
   }
 
   /** Auto sub-policies configured alongside mode: 'auto', if any. */
-  getAutoPolicies(workspacePath?: string): AutoPolicies | undefined {
-    const autoPolicies = this.loadSettings(workspacePath).autoPolicies;
+  getAutoPolicies(userId: string, sessionMode?: PermissionMode): AutoPolicies | undefined {
+    const autoPolicies = this.loadSettings(userId, sessionMode).autoPolicies;
     return autoPolicies ? { ...autoPolicies } : undefined;
   }
 
-  /**
-   * Get max MCP output tokens setting.
-   */
-  getMaxMcpOutputTokens(workspacePath?: string): number {
-    return this.loadSettings(workspacePath).maxMcpOutputTokens ?? 25_000;
+  getMaxMcpOutputTokens(userId: string): number {
+    return this.loadSettings(userId).maxMcpOutputTokens ?? DEFAULT_MAX_MCP_OUTPUT_TOKENS;
   }
 
-  /**
-   * Get the raw rules for inspection/debugging.
-   */
-  getRules(workspacePath?: string): NormalizedRule[] {
-    this.loadSettings(workspacePath);
-    return this.rulesFor(workspacePath);
+  /** Effective rules with provenance for inspection/settings UI. */
+  getRules(userId: string): SourcedRule[] {
+    return this.snapshot(userId)?.rules ?? [];
   }
-
-  /** Clear the in-memory projection after settings are changed on disk. */
-  invalidateCache(): void {
-    this.cache.clear();
-  }
-
-  private rulesFor(workspacePath?: string): NormalizedRule[] {
-    const cacheKey = workspacePath
-      ? path.resolve(workspacePath)
-      : '__default__';
-    return this.cache.get(cacheKey)?.rules ?? [];
-  }
-
-  // ──────────────────────────────────────────────
-  // Private helpers
-  // ──────────────────────────────────────────────
 
   private tryLoadJson(filePath: string): PermissionSettings | null {
     try {
@@ -369,42 +436,12 @@ export class PermissionService {
       return value;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      this.logger.error(`Failed to load permission settings from ${filePath}: ${(error as Error).message}`);
-      // A broken policy file must not silently fall back to a more permissive layer.
+      this.logger.error(`Failed to load managed permission settings from ${filePath}: ${(error as Error).message}`);
+      // A broken managed policy file must not silently fall back to a more permissive layer.
       return {
         mode: 'manual',
-        rules: [{ action: 'deny', pattern: '*', comment: 'Invalid settings file; repair it before running tools.' }],
+        rules: [{ action: 'deny', pattern: '*', comment: 'Invalid managed settings file; repair it before running tools.' }],
       };
     }
-  }
-
-  /**
-   * Merge two settings objects. Source overrides target.
-   */
-  private mergeSettings(
-    target: PermissionSettings,
-    source: PermissionSettings,
-  ): PermissionSettings {
-    return {
-      ...target,
-      ...source,
-      // Source is higher priority, so its non-deny rules appear first.
-      rules: [...(source.rules || []), ...(target.rules || [])],
-      allow: [...(source.allow || []), ...(target.allow || [])],
-      deny: [...(source.deny || []), ...(target.deny || [])],
-      ask: [...(source.ask || []), ...(target.ask || [])],
-      // Per-key merge like CLI: each switch is a scalar, highest layer that
-      // sets it wins; managed retracts a switch by writing it false.
-      autoPolicies: target.autoPolicies || source.autoPolicies
-        ? { ...target.autoPolicies, ...source.autoPolicies }
-        : undefined,
-      // Deep merge MCP server settings
-      mcp: {
-        servers: {
-          ...(target.mcp?.servers || {}),
-          ...(source.mcp?.servers || {}),
-        },
-      },
-    };
   }
 }

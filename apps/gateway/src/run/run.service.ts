@@ -1,6 +1,9 @@
 import { intersectGatewayToolNames, planningUnrestricted } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
-import { PermissionService } from '../skill/permission.service';
+import { PermissionService, isPermissionMode } from '../skill/permission.service';
+import { runInteractionMode } from '../worker/run-permission';
+import { AuditService } from '../audit/audit.service';
+import { isPermissionSettings } from '@ocean/core';
 import { isDeepStrictEqual } from 'node:util';
 import { isRunInquiryTool, runInquiryResponseSchema, parseStoredRunInquiry } from './run-inquiry';
 import {
@@ -10,6 +13,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
@@ -57,7 +61,8 @@ export class RunService {
     private readonly spaceService: SpaceService,
     private readonly artifactStore: ArtifactStore,
     private readonly metrics: MetricsService,
-    private readonly permissions: PermissionService = new PermissionService(),
+    private readonly permissions: PermissionService = new PermissionService(undefined, undefined, prisma),
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   async list(userId: string, spaceId?: string, priority?: CreateRunRequest['priority']): Promise<AgentRun[]> {
@@ -224,9 +229,34 @@ export class RunService {
     const requested = runToolNamesSchema.safeParse(request.metadata?.toolNames);
     if (!requested.success) throw new BadRequestException('Invalid Run tool scope.');
     const effective = intersectGatewayToolNames(requested.data);
-    const metadata = effective === undefined ? request.metadata : { ...request.metadata, toolNames: effective };
+    // A3: the session permission mode is server-owned. Any client-supplied
+    // interactionMode is discarded here (the single Run-creation choke
+    // point); the mode is stamped only from the caller's own non-local,
+    // non-CLI-sync Session row.
+    const { interactionMode: _forgedMode, interactionModeSource: _forgedSource, ...clientMetadata } =
+      (request.metadata ?? {}) as Record<string, unknown>;
+    let sessionMode: 'manual' | 'auto' | 'bypass' | undefined;
+    if (typeof clientMetadata.sessionId === 'string' && clientMetadata.sessionId) {
+      const session = await transaction.session.findFirst({
+        where: { id: clientMetadata.sessionId, userId },
+        select: { permissionMode: true, executionEnvironment: true, cliSessionId: true, cliSyncEnabled: true },
+      });
+      if (session && session.executionEnvironment !== 'local'
+        && !(session.cliSessionId && session.cliSyncEnabled)
+        && isPermissionMode(session.permissionMode)) {
+        sessionMode = session.permissionMode;
+      }
+    }
+    const stamped = {
+      ...clientMetadata,
+      ...(sessionMode && { interactionMode: sessionMode, interactionModeSource: 'session' }),
+    };
+    const metadata = (request.metadata === undefined && !sessionMode && effective === undefined
+      ? undefined
+      : effective === undefined ? stamped : { ...stamped, toolNames: effective }) as typeof request.metadata;
+    await this.permissions.ensureUserPolicy(userId);
     const selected = await selectedRunSkillMetadata(transaction, userId, metadata,
-      slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
+      slug => this.permissions.evaluateToolDecision(userId, 'activate_skill', { skill_name: slug }, undefined, sessionMode));
     const prepared = selected && typeof selected === 'object' && !Array.isArray(selected) &&
       (selected as Prisma.InputJsonObject).selectedSkillActivationPolicyVersion !== undefined
       ? { ...(selected as Prisma.InputJsonObject), selectedSkillActivationApprovalId: crypto.randomUUID() } : selected;
@@ -356,7 +386,7 @@ export class RunService {
       return inquiry.success ? {
         kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data,
           ...(call.data.name === ExitPlanModeV2Tool.name && { interactionMode:
-            (run.metadata as Prisma.JsonObject | null)?.interactionMode === 'auto' ? 'auto' : 'manual' }) },
+            runInteractionMode(run.metadata) ?? 'manual' }) },
       } : null;
     }
     const approval = await this.prisma.runApproval.findFirst({
@@ -372,8 +402,9 @@ export class RunService {
         Object.keys(body).length !== 2 || !Object.hasOwn(body,'interactionMode') || !Object.hasOwn(body,'digest'))
       throw new BadRequestException('Invalid plan mode selection');
     const { interactionMode, digest } = body as {interactionMode: unknown; digest: unknown};
-    if ((interactionMode !== 'manual' && interactionMode !== 'auto') || typeof digest !== 'string')
+    if (!isPermissionMode(interactionMode) || typeof digest !== 'string')
       throw new BadRequestException('Invalid plan mode selection');
+    await this.permissions.ensureUserPolicy(userId);
     return this.prisma.$transaction(async tx => {
       const run = await tx.agentRun.findFirst({where:{id:runId,userId}});
       if (!run) throw new NotFoundException('Run not found');
@@ -388,8 +419,9 @@ export class RunService {
       const metadata = run.metadata as Prisma.JsonObject | null;
       const selection = selectHostedPlanReviewMode({runId,reviewId:toolCallId,review:inquiry.data.planReview,
         context:{metadata,isSubagent:false,unrestricted:planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)))},
-        selection:interactionMode,policy:{mode:this.permissions.getMode(),autoPolicies:this.permissions.getAutoPolicies()},
-        decision:this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name,undefined,{})});
+        selection:interactionMode,policy:{mode:this.permissions.getMode(userId,interactionMode),autoPolicies:this.permissions.getAutoPolicies(userId,interactionMode)},
+        decision:{...this.permissions.evaluateToolDecision(userId,ExitPlanModeV2Tool.name,{},undefined,interactionMode),
+          policyVersion:this.permissions.getPlanPolicyVersion(userId)}});
       if (!selection.ok || !metadata) throw new ConflictException('Plan review or policy has changed.');
       // Serialize against the same pending step used by answerInquiry; do not
       // settle it or enqueue anything. CAS prevents overwriting newer metadata.
@@ -398,7 +430,7 @@ export class RunService {
       if (pending.count !== 1) throw new ConflictException('Plan review is no longer pending.');
       const changed = await tx.agentRun.updateMany({where:{id:runId,userId,status:'waiting_for_input',
         metadata:{equals:metadata as Prisma.InputJsonValue}},
-        data:{metadata:{...metadata,interactionMode:selection.interactionMode} as Prisma.InputJsonObject}});
+        data:{metadata:{...metadata,interactionMode:selection.interactionMode,interactionModeSource:'plan-review'} as Prisma.InputJsonObject}});
       if (changed.count !== 1) throw new ConflictException('Plan review or selection changed; retry.');
       return {interactionMode:selection.interactionMode};
     });
@@ -407,6 +439,7 @@ export class RunService {
   async answerInquiry(runId: string, userId: string, toolCallId: string, body: unknown) {
     const response = runInquiryResponseSchema.safeParse(body);
     if (!response.success) throw new BadRequestException('Invalid inquiry response');
+    await this.permissions.ensureUserPolicy(userId);
     return this.prisma.$transaction(async tx => {
       const run = await tx.agentRun.findFirst({ where: { id: runId, userId } });
       if (!run) throw new NotFoundException('Run not found');
@@ -433,9 +466,11 @@ export class RunService {
         if (call.data.name !== EnterPlanModeTool.name) throw new ConflictException('Invalid plan entry tool.');
         const context = { metadata, isSubagent: Boolean(run.parentRunId),
           unrestricted: planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))) };
+        const sessionMode = runInteractionMode(metadata);
         const resolution = resolveHostedPlanEntry({
-          runId, context, policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
-          decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
+          runId, context, policy: { mode: this.permissions.getMode(userId, sessionMode), autoPolicies: this.permissions.getAutoPolicies(userId, sessionMode) },
+          decision: { ...this.permissions.evaluateToolDecision(userId, EnterPlanModeTool.name, {}, undefined, sessionMode),
+            policyVersion: this.permissions.getPlanPolicyVersion(userId) },
           expectedVersion: inquiry.planEntry.policyVersion, response: response.data,
         });
         if (!resolution.ok) {
@@ -464,8 +499,9 @@ export class RunService {
             runId, reviewId: call.data.id, review: inquiry.planReview, response: response.data,
             context: { metadata, isSubagent: Boolean(run.parentRunId),
               unrestricted: planningUnrestricted(intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))) },
-            policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
-            decision: this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {}),
+            policy: { mode: this.permissions.getMode(userId, runInteractionMode(metadata)), autoPolicies: this.permissions.getAutoPolicies(userId, runInteractionMode(metadata)) },
+            decision: { ...this.permissions.evaluateToolDecision(userId, ExitPlanModeV2Tool.name, {}, undefined, runInteractionMode(metadata)),
+              policyVersion: this.permissions.getPlanPolicyVersion(userId) },
           })
           : resolvePlanReview({
             runId, reviewId: call.data.id, plan: inquiry.planReview,
@@ -497,14 +533,14 @@ export class RunService {
         if (!resolveUserQuestions(call.data.input, response.data)) throw new BadRequestException('Answers must match the pending questions');
         const metadata = run.metadata as Prisma.JsonObject | null;
         const checkpoint = step.checkpoint as Prisma.JsonObject | null;
-        const decision = this.permissions.evaluateToolDecision(call.data.name, undefined, call.data.input);
+        const decision = this.permissions.evaluateToolDecision(userId, call.data.name, call.data.input, undefined, runInteractionMode(metadata));
         const expectedVersion = checkpoint?.questionPolicyVersion;
         if (expectedVersion !== undefined && typeof expectedVersion !== 'string')
           throw new ConflictException('Invalid inquiry policy version.');
         if (!canAskUserQuestion({
           activeSession: !!metadata && typeof metadata.sessionId === 'string' &&
             typeof metadata.chatUserMessageId === 'string' && !metadata.nonInteractive && !run.parentRunId,
-          mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(), action: decision.action, policyVersion: decision.policyVersion,
+          mode: this.permissions.getMode(userId, runInteractionMode(metadata)), autoPolicies: this.permissions.getAutoPolicies(userId, runInteractionMode(metadata)), action: decision.action, policyVersion: decision.policyVersion,
           expectedVersion: typeof expectedVersion === 'string' ? expectedVersion : undefined,
         })) throw new ConflictException('User question permission changed or interaction is unavailable.');
       } else if (response.data.status === 'answered') {
@@ -1138,14 +1174,16 @@ export class RunService {
     approvalId: string,
     userId: string,
     decision: 'approved' | 'rejected',
-    scope: 'once' | 'session' = 'once',
+    scope: 'once' | 'session' | 'persistent' = 'once',
     updatedInput?: Record<string, unknown>,
     continueOnDeny = false,
   ): Promise<RunSnapshot> {
-    if (scope !== 'once' && scope !== 'session') throw new BadRequestException('Invalid approval scope');
+    if (scope !== 'once' && scope !== 'session' && scope !== 'persistent') throw new BadRequestException('Invalid approval scope');
+    if (scope === 'persistent' && decision !== 'approved')
+      throw new BadRequestException('Persistent approval scope requires an approved decision');
     const run = await this.prisma.agentRun.findUnique({
       where: { id: runId },
-      select: { id: true, userId: true, priority: true, status: true, metadata: true },
+      select: { id: true, userId: true, priority: true, status: true, metadata: true, spaceId: true },
     });
     if (!run) throw new NotFoundException(`Run ${runId} not found`);
     if (run.userId !== userId)
@@ -1179,6 +1217,14 @@ export class RunService {
     if (scope === 'session' && !approval.sessionId) {
       throw new BadRequestException('Session approval requires a session-scoped request');
     }
+    const policySnapshot = await this.permissions.ensureUserPolicy(userId);
+    if (scope === 'persistent' && policySnapshot.allowManagedPermissionRulesOnly) {
+      throw new ForbiddenException(
+        'Persistent approval is disabled: managed settings allow only administrator permission rules (allowManagedPermissionRulesOnly).');
+    }
+    if (scope === 'persistent' && !this.audit) {
+      throw new BadRequestException('Persistent approval audit is unavailable.');
+    }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
     const resumeTool = decision === 'approved' || continueOnDeny;
     let committed: { state: 'approved' | 'rejected' | 'expired'; start: Date; end: Date; cancelledCount?: number; childEvidence?: CancelledSubagentEvidence[] } | undefined;
@@ -1198,7 +1244,7 @@ export class RunService {
             current.argsHash !== activation.argsHash || canonicalPermissionInput(current.args) !== canonicalPermissionInput(activation.toolCall.input))
           throw new BadRequestException('Skill activation binding changed.');
         if (decision === 'approved') {
-          try { validateSkillActivationPolicy(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug })); }
+          try { validateSkillActivationPolicy(metadata, slug => this.permissions.evaluateToolDecision(userId, 'activate_skill', { skill_name: slug }, undefined, runInteractionMode(metadata))); }
           catch { throw new BadRequestException('Skill activation policy changed; start a new Run.'); }
         }
       }
@@ -1219,6 +1265,15 @@ export class RunService {
         data: { status: decision, scope, decidedBy: userId, decidedAt: now },
       });
       if (!claimed.count) throw new Error('Approval changed during decision.');
+
+      // Cloud "always allow": append an allow rule (pattern = tool name,
+      // same granularity as local persistent approval) to the approver's
+      // own user layer, deduplicated, audited in this transaction.
+      if (scope === 'persistent') {
+        await this.appendPersistentAllowRule(transaction, userId, current.toolName, {
+          spaceId: run.spaceId, runId, approvalId,
+        });
+      }
 
       // approval 步骤收尾（step id = approval id）+ checkpoint（resume 数据基础）
       const stepStatus = decision === 'approved' ? 'succeeded' : 'failed';
@@ -1264,6 +1319,7 @@ export class RunService {
       }
       committed = { state: decision, start: current.createdAt, end: now };
     });
+    if (committed && scope === 'persistent') this.permissions.invalidateCache(userId);
     if (committed) {
       recordApprovalLifecycle('gateway', { runId }, committed.state, approvalId, committed.start, committed.end);
       recordApprovalCancellation('gateway', { runId }, committed.cancelledCount ?? 0);
@@ -1271,6 +1327,68 @@ export class RunService {
     }
 
     return this.get(runId, userId);
+  }
+
+  /**
+   * Append {action:'allow', pattern:toolName} to the approver's own
+   * UserPermissionSettings row (deduplicated against rules[] and the
+   * allow shorthand), bumping version and writing the audit record in the
+   * caller's transaction. Returns whether a rule was actually added.
+   */
+  private async appendPersistentAllowRule(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    toolName: string,
+    context: { spaceId: string; runId: string; approvalId: string },
+  ): Promise<boolean> {
+    const row = await tx.userPermissionSettings.findUnique({ where: { userId } });
+    const current = row && row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
+      ? row.settings as Record<string, unknown>
+      : {};
+    const rules = Array.isArray(current.rules) ? current.rules as Array<Record<string, unknown>> : [];
+    const allowShorthand = Array.isArray(current.allow) ? current.allow as unknown[] : [];
+    const nestedAllow = current.permissions && typeof current.permissions === 'object'
+      && Array.isArray((current.permissions as Record<string, unknown>).allow)
+      ? (current.permissions as Record<string, unknown>).allow as unknown[]
+      : [];
+    const alreadyAllowed = rules.some(rule => rule?.action === 'allow' && rule?.pattern === toolName)
+      || allowShorthand.includes(toolName) || nestedAllow.includes(toolName);
+    if (alreadyAllowed) return false;
+    const merged: Record<string, unknown> = { ...current, rules: [...rules, { action: 'allow', pattern: toolName }] };
+    if (!isPermissionSettings(merged)) {
+      throw new BadRequestException('Stored permission settings are invalid; repair them before persistent approval.');
+    }
+    const nextVersion = (row?.version ?? 0) + 1;
+    if (row) {
+      const updated = await tx.userPermissionSettings.updateMany({
+        where: { userId, version: row.version },
+        data: { settings: merged as Prisma.InputJsonObject, version: nextVersion },
+      });
+      if (updated.count !== 1) throw new ConflictException('Permission settings changed; retry the approval.');
+    } else {
+      try {
+        await tx.userPermissionSettings.create({
+          data: { userId, settings: merged as Prisma.InputJsonObject, version: nextVersion },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new ConflictException('Permission settings changed; retry the approval.');
+        }
+        throw error;
+      }
+    }
+    await this.audit!.record({
+      actorUserId: userId,
+      action: 'permission.rule_added',
+      spaceId: context.spaceId,
+      runId: context.runId,
+      toolName,
+      inputJson: {
+        action: 'allow', pattern: toolName, source: 'persistent-approval',
+        approvalId: context.approvalId, version: nextVersion,
+      },
+    }, tx);
+    return true;
   }
 
   private toContract(run: {
