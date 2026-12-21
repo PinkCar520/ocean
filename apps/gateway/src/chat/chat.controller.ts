@@ -50,6 +50,15 @@ import {
 
 const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 
+/**
+ * A2 defense: clients send no modelId for the auto selection, but a
+ * literal 'auto' must mean the same thing (Gateway-resolved model,
+ * peak/off-peak routing) instead of an unknown configured model.
+ */
+export function normalizeAutoModelId(modelId: string | undefined): string | undefined {
+  return modelId === 'auto' ? undefined : modelId;
+}
+
 interface StoredChatMessage {
   id: string;
   role: ChatMessage['role'];
@@ -141,7 +150,7 @@ export class ChatController {
     if (!userId) throw new UnauthorizedException();
     const history = await this.sessionService.getMessages(sessionId, userId);
     const branch = messagePath(history, leafId || history.at(-1)?.id);
-    return this.chatService.getSessionTokenUsage(sessionId, userId, modelId,
+    return this.chatService.getSessionTokenUsage(sessionId, userId, normalizeAutoModelId(modelId),
       branch.filter(message => message.role === 'user').map(message => message.id));
   }
 
@@ -234,7 +243,7 @@ export class ChatController {
       (Array.isArray(messages) && messages.length > 0
         ? messageText(messages.at(-1))
         : '');
-    const modelId: string | undefined = body.modelId || body.model;
+    const modelId: string | undefined = normalizeAutoModelId(body.modelId || body.model);
 
     console.log(
       `[Gateway] [${requestId}] Run mode. Employee: ${req.user?.workId} (${req.user?.dbId}), session: ${sessionId || 'none'}, msg: "${userMessage.slice(0, 60)}..."`,
@@ -445,7 +454,7 @@ export class ChatController {
     }
     const { message, modelId } = parsedBody.data;
 
-    const title = await this.skillOrchestrator.generateTitle(message, modelId);
+    const title = await this.skillOrchestrator.generateTitle(message, normalizeAutoModelId(modelId));
     return { success: true, title };
   }
 

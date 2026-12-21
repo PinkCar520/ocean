@@ -6,6 +6,7 @@ import { assertModelResponseComplete, countTextTokens, traceProviderAttempt, rec
 import {
   createChatModel,
   createChatProviderOptions,
+  resolveChatModelSelection,
 } from './model.factory';
 import { ModelRequestRejectedError } from './model-gateway';
 import type {
@@ -134,6 +135,10 @@ export class AiSdkModelGateway implements ModelGateway {
         }
       },
     };
+    // Resolve once: auto (no modelId) routes by peak/off-peak here, and
+    // the same selection builds the model, provider options and the
+    // reported actual model for cost accounting.
+    const selection = resolveChatModelSelection(this.config, modelId);
     const options: Record<string, unknown> = {
       onError: ({ error }: { error: unknown }) => {
         // The SDK reports the typed HTTP response here; its text stream may
@@ -147,13 +152,13 @@ export class AiSdkModelGateway implements ModelGateway {
           console.error('MODEL_PROVIDER_STREAM_FAILED');
         }
       },
-      model: createChatModel(this.config, modelId, observation),
+      model: createChatModel(this.config, modelId, observation, selection),
       abortSignal: req.signal,
       maxOutputTokens: req.maxOutputTokens,
       messages: sdkMessages,
       ...(req.system !== undefined && { system: req.system }),
     };
-    const providerOptions = createChatProviderOptions(this.config, modelId, req.reasoningEffort);
+    const providerOptions = createChatProviderOptions(this.config, modelId, req.reasoningEffort, selection);
     if (providerOptions) options.providerOptions = providerOptions;
     if (tools && tools.length > 0) {
       const toolSet = Object.fromEntries(
@@ -216,6 +221,7 @@ export class AiSdkModelGateway implements ModelGateway {
       }
     }
     assertStreamHealthy();
-    return { text, toolCalls, ...(contextBreakdown && { contextBreakdown }), ...(reasoning ? { reasoning } : {}), ...(usage ? { usage } : {}) };
+    return { text, toolCalls, ...(contextBreakdown && { contextBreakdown }), ...(reasoning ? { reasoning } : {}), ...(usage ? { usage } : {}),
+      ...(selection.modelId && { model: { provider: selection.provider, modelId: selection.modelId, priceTier: selection.priceTier } }) };
   }
 }

@@ -41,7 +41,7 @@ jest.mock('ai', () => ({
   },
 }));
 
-import { ChatController } from './chat.controller';
+import { ChatController, normalizeAutoModelId } from './chat.controller';
 import type { ChatService } from './chat.service';
 
 describe('ChatController contract boundaries', () => {
@@ -639,5 +639,13 @@ describe('ChatController local-session hard gate (#3)', () => {
     )).rejects.toBeInstanceOf(BadRequestException);
     expect(response.writeHead).not.toHaveBeenCalled();
     expect(chatService.runChatStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('auto model normalization (A2)', () => {
+  it("treats a literal 'auto' modelId/model as no explicit model", () => {
+    expect(normalizeAutoModelId('auto')).toBeUndefined();
+    expect(normalizeAutoModelId(undefined)).toBeUndefined();
+    expect(normalizeAutoModelId('deepseek-flash')).toBe('deepseek-flash');
   });
 });

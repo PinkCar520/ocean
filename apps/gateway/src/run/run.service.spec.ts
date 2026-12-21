@@ -260,6 +260,25 @@ describe('RunService', () => {
     });
   });
 
+  it('prices auto runs by the actual step-output model and takes context from the latest non-summary call', async () => {
+    const at = new Date('2026-12-17T02:00:00Z'); // Thu 10:00 Beijing, peak
+    prisma.$queryRaw.mockResolvedValueOnce([
+      // Newest is a summary call: priced, but never the context source.
+      { modelId: 'deepseek-flash', priceTier: 'offPeak', userMessageId: 'current', summary: true, at, usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0 } },
+      // Auto routed to Luna at peak; metadata has no modelId for auto.
+      { modelId: 'gpt-6-luna', priceTier: 'peak', userMessageId: 'current', summary: false, at, usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 40 } },
+      { modelId: 'deepseek-flash', priceTier: 'peak', userMessageId: 'previous', summary: false, at, usage: { inputTokens: 50, outputTokens: 5, cacheReadTokens: 0 } },
+    ]);
+    expect(await service.getSessionTokenUsage('session', 'owner', undefined, ['current', 'previous'])).toEqual({
+      context: { promptTokens: 100, estimatedTokens: 110, contextWindow: null },
+      totals: { inputTokens: 160, outputTokens: 17, cacheReadTokens: 40, cacheTrackedInputTokens: 160, unknownCalls: 0, measuredCalls: 3, estimatedCostUsd: 0.0000351, unknownCostCalls: 0 },
+    });
+    // The query prefers the actual model on step output over metadata.
+    const sql = (prisma.$queryRaw.mock.calls.at(-1)?.[0] as string[]).join('?');
+    expect(sql).toContain("s.output->'model'->>'modelId'");
+    expect(sql).toContain("r.metadata->>'modelId'");
+  });
+
   it('validates inquiry ownership and answers, then resumes exactly once', async () => {
     const step = { id: 'step', status: 'started', input: {
       id: 'call', name: 'ask_user', input: { inquiries: [

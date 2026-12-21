@@ -1,8 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles, Cloud, Cpu } from 'lucide-react';
 import type { ChatTransport } from '@ocean/ui/chat';
+import {
+  MODEL_SELECTION_STORAGE_KEY,
+  resolveInitialModelSelection,
+  validateModelSelection,
+} from '@ocean/ui/lib/model-selection';
 
 const MODEL_ICONS: Record<string, any> = { Sparkles, Cloud, Cpu, Zap: Sparkles };
 function formatModels(models: any[]) {
@@ -10,6 +15,14 @@ function formatModels(models: any[]) {
     ...model,
     icon: MODEL_ICONS[model.icon] || Sparkles,
   }));
+}
+
+function readStoredModelId(): string | null {
+  try {
+    return localStorage.getItem(MODEL_SELECTION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function useWorkspaceModels({ initialModels, preferredModelId, token, isServerBootstrapped, client }: {
@@ -20,22 +33,48 @@ export function useWorkspaceModels({ initialModels, preferredModelId, token, isS
   client: ChatTransport['api'];
 }) {
   const [models, setModels] = useState<any[]>(() => formatModels(initialModels));
-  const initialModelId = (() => {
-    return initialModels.some((model: any) => model.id === preferredModelId)
-      ? preferredModelId
-      : initialModels[0]?.id || '';
-  })();
-  const [selectedModelId, setSelectedModelId] = useState(initialModelId);
+  // A2: auto is the default; only an explicit pick locks a concrete
+  // model. A stored v2 choice wins over the settings preference; it is
+  // applied after mount so server and first client render agree.
+  const [selectedModelId, setSelectedModelIdState] = useState(() =>
+    validateModelSelection(
+      resolveInitialModelSelection({ preferredModelId }),
+      initialModels.map((model: any) => model.id),
+    ));
+  // The settings preference applies only until the user picks a model
+  // themselves (a stored v2 choice already counts as their pick).
+  const userPickedRef = useRef(false);
   useEffect(() => {
-    const savedModelId = localStorage.getItem('ocean_selected_model') || '';
-    if (initialModels.some((model: any) => model.id === savedModelId)) {
-      setSelectedModelId(savedModelId);
+    const storedModelId = readStoredModelId();
+    if (storedModelId) {
+      userPickedRef.current = true;
+      // One-time sync from localStorage after mount (hydration-safe).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedModelIdState(
+        validateModelSelection(storedModelId, initialModels.map((model: any) => model.id)));
     }
-  }, [initialModels]);
+    // Mount only: the stored choice is read once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const setSelectedModelId = useCallback((modelId: string) => {
+    userPickedRef.current = true;
+    setSelectedModelIdState(modelId);
+  }, []);
 
   useEffect(() => {
-    if (selectedModelId) {
-      localStorage.setItem('ocean_selected_model', selectedModelId);
+    if (!userPickedRef.current && preferredModelId) {
+      setSelectedModelIdState(
+        validateModelSelection(preferredModelId, models.map((model: any) => model.id)));
+    }
+    // Only the preference arriving matters; catalog changes validate below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredModelId]);
+
+  useEffect(() => {
+    if (userPickedRef.current && selectedModelId) {
+      try {
+        localStorage.setItem(MODEL_SELECTION_STORAGE_KEY, selectedModelId);
+      } catch { /* storage unavailable */ }
     }
   }, [selectedModelId]);
 
@@ -52,21 +91,17 @@ export function useWorkspaceModels({ initialModels, preferredModelId, token, isS
         const formattedModels = formatModels(data);
 
         setModels(formattedModels);
-        if (formattedModels.length > 0) {
-          setSelectedModelId((currentModelId: string) => {
-            if (formattedModels.some((model: any) => model.id === currentModelId)) return currentModelId;
-                    return formattedModels.some((model: any) => model.id === preferredModelId)
-              ? preferredModelId
-              : formattedModels[0].id;
-          });
-        }
+        // Catalog validation only checks concrete selections; auto
+        // stays auto and an invalid concrete pick falls back to auto.
+        setSelectedModelIdState(current =>
+          validateModelSelection(current, formattedModels.map((model: any) => model.id)));
       } catch (err) {
         if (!cancelled) console.error('Failed to fetch models:', err);
       }
     };
     if (token && !isServerBootstrapped) fetchModels();
     return () => { cancelled = true; controller.abort(); };
-  }, [token, isServerBootstrapped, preferredModelId, client]);
+  }, [token, isServerBootstrapped, client]);
 
   return { models, selectedModelId, setSelectedModelId };
 }

@@ -26,5 +26,7 @@ describe('chat host boundary',()=>{
   it('encodes usage identity and does not request a new session',()=>{
     expect(sessionUsagePath(null,'model',null)).toBeNull();
     expect(sessionUsagePath('a/b','m+1','leaf?')).toBe('/api/chat/sessions/a%2Fb/usage?modelId=m%2B1&leafId=leaf%3F');
+    expect(sessionUsagePath('s','auto','leaf')).toBe('/api/chat/sessions/s/usage?leafId=leaf');
+    expect(sessionUsagePath('s','auto',null)).toBe('/api/chat/sessions/s/usage?');
   });
 });

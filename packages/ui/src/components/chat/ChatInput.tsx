@@ -16,6 +16,7 @@ import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
 import { EnvironmentSelector } from './EnvironmentSelector';
 import { beautifyModelName } from '../../lib/chat-utils';
+import { AUTO_MODEL_ID, isAutoModelId } from '../../lib/model-selection';
 import { useProjects } from '../../lib/useProjects';
 import { useInstalledSkills } from '../../lib/useInstalledSkills';
 import { ProjectCreateModal } from '../ProjectCreateModal';
@@ -113,6 +114,39 @@ interface ChatInputProps {
   environmentExtra?: React.ReactNode;
 }
 
+/**
+ * Model menu entries: "Auto" first (no modelId on the wire, the Gateway
+ * routes by peak/off-peak), then the concrete catalog models, picking
+ * one of which locks it.
+ */
+export function ModelSelectionMenuItems({ models, selectedModelId, setSelectedModelId, t }: {
+  models: any[];
+  selectedModelId: string;
+  setSelectedModelId: (id: string) => void;
+  t: any;
+}) {
+  const entries = [
+    { id: AUTO_MODEL_ID, name: t('chat.model_auto'), provider: t('chat.model_auto_desc') },
+    ...models.map((m: any) => ({ id: m.id, name: beautifyModelName(m.name), provider: m.provider })),
+  ];
+  return (
+    <>
+      {entries.map((entry) => (
+        <DropdownMenuItem key={entry.id} data-model-id={entry.id} onSelect={(event) => {
+          event.preventDefault();
+          setSelectedModelId(entry.id);
+        }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
+          <div className="flex flex-col">
+            <span className="text-[14px] font-bold text-foreground">{entry.name}</span>
+            <span className="text-[11px] text-muted-foreground font-medium">{entry.provider}</span>
+          </div>
+          {selectedModelId === entry.id && <Check className="w-4 h-4 text-primary shrink-0" />}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
 export const ChatInput = React.memo(({
   client = api,
   localInput,
@@ -162,7 +196,9 @@ export const ChatInput = React.memo(({
   environmentExtra,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
-  const activeDisplayName = beautifyModelName(activeModel.name);
+  const activeDisplayName = isAutoModelId(selectedModelId)
+    ? t('chat.model_auto')
+    : beautifyModelName(activeModel.name);
 
   const [isFocused, setIsFocused] = useState(false);
   const composerLayoutRef = useRef<HTMLDivElement>(null);
@@ -1046,21 +1082,12 @@ export const ChatInput = React.memo(({
     <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
     <DropdownMenuSeparator className="bg-border/40" />
     <div className="max-h-[300px] overflow-y-auto no-scrollbar">
-      {models.map((m) => {
-        const displayName = beautifyModelName(m.name);
-        return (
-          <DropdownMenuItem key={m.id} onSelect={(event) => {
-            event.preventDefault();
-            setSelectedModelId(m.id);
-          }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
-            <div className="flex flex-col">
-              <span className="text-[14px] font-bold text-foreground">{displayName}</span>
-              <span className="text-[11px] text-muted-foreground font-medium">{m.provider}</span>
-            </div>
-            {selectedModelId === m.id && <Check className="w-4 h-4 text-primary shrink-0" />}
-          </DropdownMenuItem>
-        );
-      })}
+      <ModelSelectionMenuItems
+        models={models}
+        selectedModelId={selectedModelId}
+        setSelectedModelId={setSelectedModelId}
+        t={t}
+      />
     </div>
     {onReasoningEffortChange && (
       <>

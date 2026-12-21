@@ -59,6 +59,9 @@ export interface ModelGenerateRequest {
 }
 
 export interface ModelGenerateResult {
+  /** Model that actually served the call (auto routing resolved), for
+   * step output and cost accounting. Absent for simulated gateways. */
+  model?: { provider: string; modelId: string; priceTier: 'peak' | 'offPeak' };
   contextBreakdown?: { systemTokens: number; toolTokens: number; messageTokens: number };
   usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
   text: string;

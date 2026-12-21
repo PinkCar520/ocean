@@ -4,6 +4,7 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { api } from './api-client';
+import { wireModelId } from './model-selection';
 
 export interface PendingAttachment {
   id: string;
@@ -245,7 +246,8 @@ export function useChatInput({
       await sendMessage(userMessage as any, {
         headers,
         body: {
-          modelId: selectedModelId,
+          // Auto sends no modelId so the Gateway routes by peak/off-peak.
+          modelId: wireModelId(selectedModelId),
           reasoningEffort,
           search: isSearchMode,
           knowledge: isKnowledgeMode,

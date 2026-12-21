@@ -17,6 +17,11 @@ import {
 import { ChatSession, useIdentityChatHost, resolveDesktopApiInput, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
+import {
+  MODEL_SELECTION_STORAGE_KEY,
+  resolveInitialModelSelection,
+  validateModelSelection,
+} from '@ocean/ui/lib/model-selection';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
 import { SkillLibrary } from '@ocean/ui/components/SkillLibrary';
 import { KnowledgeBase } from '@ocean/ui/components/KnowledgeBase';
@@ -317,7 +322,20 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     return () => { active = false; };
   }, [token]);
   const [models, setModels] = useState<any[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState(() => localStorage.getItem('ocean_selected_model') || '');
+  // A2: auto is the default; only an explicit pick locks a concrete
+  // model. A stored v2 choice wins over the settings preference.
+  const [storedModelId] = useState(() => {
+    try { return localStorage.getItem(MODEL_SELECTION_STORAGE_KEY); } catch { return null; }
+  });
+  const [selectedModelId, setSelectedModelIdState] = useState(() =>
+    resolveInitialModelSelection({ storedModelId }));
+  // The settings preference applies only until the user picks a model
+  // themselves (a stored v2 choice already counts as their pick).
+  const userPickedModelRef = useRef(Boolean(storedModelId));
+  const setSelectedModelId = useCallback((modelId: string) => {
+    userPickedModelRef.current = true;
+    setSelectedModelIdState(modelId);
+  }, []);
   const [workspaceHostInfo, setWorkspaceHostInfo] = useState<WorkspaceHostInfo | null>(null);
   const [workspaceHostHealth, setWorkspaceHostHealth] = useState<WorkspaceHostHealth>('starting');
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
@@ -538,8 +556,19 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
   };
 
   useEffect(() => {
-    if (selectedModelId) {
-      localStorage.setItem('ocean_selected_model', selectedModelId);
+    if (!userPickedModelRef.current && user?.preferences?.defaultModel) {
+      setSelectedModelIdState(
+        validateModelSelection(user.preferences.defaultModel, models.map((m: any) => m.id)));
+    }
+    // Only the preference arriving matters; catalog changes validate below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.preferences?.defaultModel]);
+
+  useEffect(() => {
+    if (userPickedModelRef.current && selectedModelId) {
+      try {
+        localStorage.setItem(MODEL_SELECTION_STORAGE_KEY, selectedModelId);
+      } catch { /* storage unavailable */ }
     }
   }, [selectedModelId]);
 
@@ -563,16 +592,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
 
         setModels(formattedModels);
 
-        if (formattedModels.length > 0) {
-          setSelectedModelId((currentModelId) => {
-            const currentExists = formattedModels.some((m: any) => m.id === currentModelId);
-            if (currentExists) return currentModelId;
-
-            const preferredModelId = user?.preferences?.defaultModel;
-            const preferredExists = formattedModels.some((m: any) => m.id === preferredModelId);
-            return preferredExists ? preferredModelId : formattedModels[0].id;
-          });
-        }
+        // Catalog validation only checks concrete selections; auto
+        // stays auto and an invalid concrete pick falls back to auto.
+        setSelectedModelIdState((currentModelId) =>
+          validateModelSelection(currentModelId, formattedModels.map((m: any) => m.id)));
       } catch (err) {
         console.error('Failed to fetch models:', err);
       }

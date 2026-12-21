@@ -42,6 +42,8 @@
     "reasoning_effort_high": "High",
     "reasoning_effort_max": "Max",
     "available_models": "Model",
+    "model_auto": "Auto",
+    "model_auto_desc": "Routes automatically by peak/off-peak pricing",
     "thinking": "Thinking",
     "thinking_done": "Completed",
     "reasoning": "Reasoning Process",
