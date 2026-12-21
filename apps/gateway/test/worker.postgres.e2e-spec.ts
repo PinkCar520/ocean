@@ -1630,7 +1630,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   { prompt: '/plan --review 先给方案，等我批准再改', intent: 'review' },
  ].map(scenario => ({channel, interactionMode, ...scenario})))))(
   'ADR-011 ingress $channel / $interactionMode / $prompt', async ({ channel, interactionMode, prompt, intent }) => {
-   const session = await db.session.create({ data: { userId, spaceId, channel, title: 'Planning ingress' } });
+   // A3: the session mode lives on the Session row; the chat body value
+   // below is ignored by the Gateway and kept only as a forged-mode probe.
+   const session = await db.session.create({ data: { userId, spaceId, channel, title: 'Planning ingress', permissionMode: interactionMode } });
    const before = providerContract.requests.length;
    const marker = intent === 'enter' ? 'OCEAN_BROWSER_PLAN_ENTRY' : intent === 'review' ? 'OCEAN_BROWSER_PLAN' : 'OCEAN_BROWSER_STREAM';
    const server = request(app.getHttpServer());
@@ -1688,11 +1690,11 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }, 30000);
 
  async function pendingPlan(host: string, credential: string, interactionMode: 'manual' | 'auto') {
-  const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Plan recovery' } });
+  const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Plan recovery', permissionMode: interactionMode } });
   const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'OCEAN_BROWSER_PLAN ' + host } });
   const response = await request(app.getHttpServer()).post('/api/runs').auth(credential, { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: message.content,
-    metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId, interactionMode, reviewBeforeExecution: true } }).expect(201);
+    metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId, reviewBeforeExecution: true } }).expect(201);
   const runId = response.body.run.id;
   await waitFor(runId, 'waiting_for_input');
   const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
@@ -2808,19 +2810,28 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); registry.register(echo); }
  }, 20000);
 
- it('reloads a real policy file and requires fresh approval before executing an approved call', async () => {
+ it('reloads the per-user policy row and requires fresh approval before executing an approved call', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });
-  const directory = resolve(policyHome, '.ocean'); mkdirSync(directory, { recursive: true });
-  const file = resolve(directory, 'settings.json');
+  // A4: the user layer is the caller's DB row, saved through the Gateway
+  // while the Worker (a separate process/container, its own cache) holds
+  // the pending approval. Writing the row directly simulates that save;
+  // the Worker must observe the new row version on its next ensure and
+  // supersede the approval pinned to the old policyVersion.
+  const saveSettings = async (settings: { version: string; mode: string; ask?: string[] }) => {
+   const row = await db.userPermissionSettings.findUnique({ where: { userId } });
+   const version = (row?.version ?? 0) + 1;
+   await db.userPermissionSettings.upsert({ where: { userId },
+    create: { userId, settings, version }, update: { settings, version } });
+  };
   try {
-   writeFileSync(file, JSON.stringify({ version: 'unchanged-label', mode: 'manual' }));
+   await saveSettings({ version: 'unchanged-label', mode: 'manual' });
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
-    .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 policy file change' }).expect(201);
+    .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 policy row change' }).expect(201);
    const runId = response.body.run?.id ?? response.body.id;
    worker.start(); await waitFor(runId, 'waiting_for_approval'); worker.stop();
    const old = await db.runApproval.findFirstOrThrow({ where: { runId, status: 'pending' } });
-   writeFileSync(file, JSON.stringify({ version: 'unchanged-label', mode: 'manual', ask: ['echo'] }));
+   await saveSettings({ version: 'unchanged-label', mode: 'manual', ask: ['echo'] });
    await request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${old.id}/decide`)
     .auth(auth(), { type: 'bearer' }).send({ decision: 'approved' }).expect(201);
    worker.start(); await waitFor(runId, 'waiting_for_approval');
@@ -2831,7 +2842,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${fresh.id}/decide`)
     .auth(auth(), { type: 'bearer' }).send({ decision: 'approved' }).expect(201);
    await waitFor(runId, 'succeeded');
-  } finally { worker.stop(); registry.register(echo); rmSync(file, { force: true }); }
+  } finally {
+   worker.stop(); registry.register(echo);
+   await db.userPermissionSettings.deleteMany({ where: { userId } });
+  }
  }, 20000);
 
  it('rejects a stale chat branch before writing a message or Run and keeps deliberate branching', async () => {

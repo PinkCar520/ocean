@@ -29,7 +29,7 @@ async function approve(page, host, testInfo, errors) {
   await expect(region.getByText('echo', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('persisted-approval.png'), animations: 'disabled' });
   const response = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/runs\/[^/]+\/approvals\/[^/]+\/decide$/.test(new URL(r.url()).pathname));
-  await region.getByRole('button', { name: 'chat.run_approval.approve' }).click();
+  await region.getByRole('button', { name: 'chat.run_approval.approve', exact: true }).click();
   const result = await response;
   expect(result.status()).toBe(201);
   expect(result.request().postDataJSON()).toEqual({ decision: 'approved', scope: 'once' });

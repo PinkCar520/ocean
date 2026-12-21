@@ -85,21 +85,24 @@ export class PermissionService {
 
   /** Per-user snapshots; one user's policy can never leak into another's. */
   private readonly cache = new Map<string, CachedSnapshot>();
-  private readonly CACHE_TTL_MS = 5_000; // 5 second cache
 
   /**
    * Load (or refresh) the caller's policy snapshot: their DB user layer
    * merged under the managed file layer. Call at every async entry point
-   * before synchronous evaluation. Refreshes when the snapshot is older
-   * than the TTL or the managed files changed on disk.
+   * before synchronous evaluation.
+   *
+   * The row is re-read on every call (one primary-key lookup) and the
+   * parsed snapshot is reused only when the row version, the stored
+   * settings and the managed fingerprint all still match. Settings are
+   * saved through the Gateway while approvals execute in the Worker —
+   * separate containers with separate caches — so a time-based cache
+   * would let an approved call execute under a policy the user already
+   * tightened, defeating the policyVersion pin on the approval. The
+   * managed layer is likewise fingerprinted per call, as the retired
+   * file layer was.
    */
   async ensureUserPolicy(userId: string): Promise<UserPolicySnapshot> {
     const fingerprint = this.managedFingerprint();
-    const cached = this.cache.get(userId);
-    if (cached && Date.now() - cached.loadedAt < this.CACHE_TTL_MS
-      && cached.managedFingerprint === fingerprint) {
-      return cached;
-    }
     let row: { settings: unknown; version: number } | null = null;
     let invalid = false;
     if (this.prisma?.userPermissionSettings) {
@@ -111,6 +114,15 @@ export class PermissionService {
       // No DB handle means the user layer cannot be proven; fail closed
       // rather than evaluating against a shared default.
       invalid = true;
+    }
+    const cached = this.cache.get(userId);
+    const rawUser = row && row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
+      ? row.settings as Record<string, unknown>
+      : {};
+    if (cached && cached.managedFingerprint === fingerprint
+      && cached.rowVersion === (row?.version ?? 0)
+      && JSON.stringify(cached.userSettings) === JSON.stringify(rawUser)) {
+      return cached;
     }
     const snapshot = this.buildSnapshot(userId, row, fingerprint, invalid);
     this.cache.set(userId, snapshot);

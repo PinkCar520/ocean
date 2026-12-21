@@ -105,18 +105,22 @@ describe('per-user cloud policy (A4)', () => {
       ]));
   });
 
-  it('refreshes after invalidation when the row changes', async () => {
+  it('refreshes on the next ensure when the row changes in another process', async () => {
     const rows: Record<string, Row> = { alice: { settings: { mode: 'manual' }, version: 1 } };
     const service = serviceWith(rows);
     await service.ensureUserPolicy('alice');
     const before = service.getPolicyVersion('alice');
+    // Settings saved through the Gateway land in the DB row; the Worker's
+    // own cache is never invalidated, so ensure must observe the new row
+    // version immediately — an approval pinned to the old policyVersion
+    // has to be superseded, not executed under the tightened policy.
     rows.alice = { settings: { mode: 'bypass' }, version: 2 };
-    await service.ensureUserPolicy('alice'); // within TTL: snapshot stands
-    expect(service.getMode('alice')).toBe('manual');
-    service.invalidateCache('alice');
     await service.ensureUserPolicy('alice');
     expect(service.getMode('alice')).toBe('bypass');
     expect(service.getPolicyVersion('alice')).not.toBe(before);
+    service.invalidateCache('alice');
+    await service.ensureUserPolicy('alice');
+    expect(service.getMode('alice')).toBe('bypass');
   });
 
   it('managed deny beats user allow and bypass; managed mode is the ceiling', async () => {
