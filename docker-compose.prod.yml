@@ -30,6 +30,16 @@ services:
       - REDIS_PORT=6379
       - GATEWAY_ROOT=/app
       - OCEAN_INFERENCE_URL=http://inference:8000
+      # Managed (administrator) permission settings (A4): user-layer settings
+      # live in the DB per user; the managed layer is a host file that must
+      # be identical for gateway and worker. No managed file ships in the
+      # repo (only .ocean/managed-settings.example.json), so nothing is
+      # mounted by default. To deploy one, mount it read-only into BOTH
+      # services and set the path, e.g.:
+      #   volumes: ["./managed-settings.json:/etc/ocean/managed-settings.json:ro"]
+      #   OCEAN_MANAGED_SETTINGS_PATH=/etc/ocean/managed-settings.json
+      # A configured-but-missing path fails closed (deny-all), by design.
+      - OCEAN_MANAGED_SETTINGS_PATH=${OCEAN_MANAGED_SETTINGS_PATH:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/metrics').then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))"]
       interval: 5s
@@ -63,6 +73,16 @@ services:
       - REDIS_PORT=6379
       - GATEWAY_ROOT=/app
       - OCEAN_INFERENCE_URL=http://inference:8000
+      # Managed (administrator) permission settings (A4): user-layer settings
+      # live in the DB per user; the managed layer is a host file that must
+      # be identical for gateway and worker. No managed file ships in the
+      # repo (only .ocean/managed-settings.example.json), so nothing is
+      # mounted by default. To deploy one, mount it read-only into BOTH
+      # services and set the path, e.g.:
+      #   volumes: ["./managed-settings.json:/etc/ocean/managed-settings.json:ro"]
+      #   OCEAN_MANAGED_SETTINGS_PATH=/etc/ocean/managed-settings.json
+      # A configured-but-missing path fails closed (deny-all), by design.
+      - OCEAN_MANAGED_SETTINGS_PATH=${OCEAN_MANAGED_SETTINGS_PATH:-}
       - WORKER_LOG_LEVEL=log
       - WORKER_READY_PORT=3001
     command: ["node", "dist/apps/gateway/src/worker/main"]

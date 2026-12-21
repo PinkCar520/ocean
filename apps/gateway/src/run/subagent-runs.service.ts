@@ -2,6 +2,7 @@ import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { childPolicy, configuredSubagentSkills } from './subagent-policy';
 import { preloadRegistrySubagentSkills, findRegistrySkill, registrySkillReceipt, type RegistryForkBinding } from './registry-skill-activation';
 import { PermissionService } from '../skill/permission.service';
+import { runInteractionMode } from '../worker/run-permission';
 import { AgentExecutionEngine, canonicalPermissionInput, replayRuntime, recordSubagentLifecycle } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { assertSelectedSkillBindings } from './selected-run-skills';
@@ -23,7 +24,7 @@ export class SubagentRunsService {
   constructor(
     @Inject('PRISMA_CLIENT') private readonly db: PrismaClient,
     private readonly outbox: OutboxService,
-    private readonly permissions: PermissionService = new PermissionService(),
+    private readonly permissions: PermissionService = new PermissionService(undefined, undefined, db),
   ) {}
   async create(
     parentId: string,
@@ -61,11 +62,14 @@ export class SubagentRunsService {
     const parent = await tx.agentRun.findUnique({ where: { id: parentId } });
     if (!parent || parent.userId !== userId)
       throw new NotFoundException('Parent Run not found');
+    await this.permissions.ensureUserPolicy(userId);
+    // A3: child inherits the parent's server-verified session mode.
+    const parentMode = runInteractionMode(parent.metadata);
     let forkReceipt: ReturnType<typeof registrySkillReceipt> | undefined;
     if (fork) {
       if (!modelDelegation || parent.parentRunId) throw new BadRequestException('Fork Skill requires a top-level model invocation');
       const item = await findRegistrySkill(tx, userId, fork.input);
-      const decision = this.permissions.evaluateToolDecision('activate_skill', undefined, fork.input);
+      const decision = this.permissions.evaluateToolDecision(userId, 'activate_skill', fork.input, undefined, parentMode);
       if (!item?.forkAgent || item.id !== fork.skillId || item.forkAgent !== input.agent || decision.action === 'deny' || decision.policyVersion !== fork.policyVersion)
         throw new BadRequestException('Fork Skill revision or authorization changed');
       forkReceipt = registrySkillReceipt(item, fork.input);
@@ -117,7 +121,7 @@ export class SubagentRunsService {
     if (forkReceipt?.allowedTools !== undefined) policy.skillToolScopes = [...(policy.skillToolScopes ?? []), [...forkReceipt.allowedTools]];
     if (forkReceipt?.requiresApproval !== undefined) policy.skillApprovalTools = [...new Set([...(policy.skillApprovalTools ?? []), ...forkReceipt.requiresApproval])];
     const preload = await preloadRegistrySubagentSkills(tx, userId, configuredSubagentSkills(input.agent),
-      inheritedTools, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
+      inheritedTools, slug => this.permissions.evaluateToolDecision(userId, 'activate_skill', { skill_name: slug }, undefined, parentMode));
     const child = await tx.agentRun.create({
       data: {
         userId,
@@ -132,6 +136,7 @@ export class SubagentRunsService {
           subagentPolicy: policy as any,
           ...(fork && { registryFork: fork as unknown as Prisma.InputJsonObject }),
           ...(parentSettings?.nonInteractive === true && { nonInteractive: true }),
+          ...(parentMode && { interactionMode: parentMode, interactionModeSource: 'subagent' }),
           ...(inheritedTools !== undefined && { toolNames: inheritedTools }),
           ...preload,
         },

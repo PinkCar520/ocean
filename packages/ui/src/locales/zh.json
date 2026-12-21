@@ -102,7 +102,8 @@
       "revise": "要求修改",
       "cancel": "取消任务",
       "approve_auto": "批准并自动执行",
-      "approve_manual": "批准，逐个审批"
+      "approve_manual": "批准，逐个审批",
+      "approve_bypass": "批准并跳过审批执行"
     },
     "run_inquiry": {
       "title": "需要你补充信息",
@@ -116,6 +117,8 @@
       "arguments": "操作参数",
       "deny": "拒绝",
       "approve": "允许一次",
+      "approve_always": "始终允许",
+      "approve_persistent": "持久规则（写入我的云端设置）",
       "error": "无法提交审批，请重试。"
     },
     "thumbnails": {

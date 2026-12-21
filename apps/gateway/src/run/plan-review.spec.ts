@@ -9,7 +9,7 @@ function fixture() {
   const tx = {
     agentRun: {
       findFirst: jest.fn().mockResolvedValue({ status:'waiting_for_input', priority:'interactive',
-        metadata:{ sessionId:'s', interactionMode:'auto', reviewBeforeExecution:true } }),
+        metadata:{ sessionId:'s', interactionMode:'auto',interactionModeSource:'session', reviewBeforeExecution:true } }),
       updateMany: jest.fn().mockResolvedValue({count:1}),
     },
     runStep: { findFirst: jest.fn().mockResolvedValue(step), updateMany: jest.fn().mockResolvedValue({count:1}) },
@@ -45,7 +45,7 @@ it('approves only this version, preserves the selection and queues once', async 
   const answers = {digest,decision:'approve'};
   await answer(answers);
   expect(tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{status:'queued',
-    metadata:{interactionMode:'auto',sessionId:'s',reviewBeforeExecution:false,approvedPlanDigest:digest}}}));
+    metadata:{interactionMode:'auto',interactionModeSource:'session',sessionId:'s',reviewBeforeExecution:false,approvedPlanDigest:digest}}}));
   Object.assign(step,{status:'succeeded',output:{answers,status:'answered'}});
   await answer(answers);
   await expect(answer({digest,decision:'revise',feedback:'more tests'})).rejects.toThrow('already reviewed');
@@ -75,7 +75,7 @@ it('rejects client-supplied evidence of approval', async () => {
 
 describe('canonical hosted plan transitions', () => {
   const policyVersion = 'policy-v1';
-  const initial = { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto' };
+  const initial = { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', interactionModeSource: 'session' };
   function hostedFixture(call: { id: string; name: string; input: Record<string, unknown> }, metadata: Record<string, unknown>) {
     const tx = {
       agentRun: { findFirst: jest.fn().mockResolvedValue({ status: 'waiting_for_input', priority: 'interactive', metadata }),
@@ -84,7 +84,7 @@ describe('canonical hosted plan transitions', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       runEvent: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
     };
-    const permissions = { evaluateToolDecision: jest.fn().mockReturnValue({ action: 'ask', policyVersion }), getMode: jest.fn().mockReturnValue('auto'), getAutoPolicies: jest.fn().mockReturnValue(undefined) };
+    const permissions = { ensureUserPolicy: jest.fn().mockResolvedValue({}), getPlanPolicyVersion: jest.fn().mockReturnValue(policyVersion), evaluateToolDecision: jest.fn().mockReturnValue({ action: 'ask', policyVersion }), getMode: jest.fn().mockReturnValue('auto'), getAutoPolicies: jest.fn().mockReturnValue(undefined) };
     const outbox = { enqueueRunRequested: jest.fn() };
     const service = new RunService({ $transaction: async (cb: any) => cb(tx) } as never, outbox as never,
       {} as never, {} as never, {} as never, permissions as never);
@@ -108,7 +108,7 @@ describe('canonical hosted plan transitions', () => {
   });
   it('rejects drifted entry policy and client-assigned plan state', async () => {
     const { service, tx, answer, permissions, outbox } = hostedFixture({ id: 'enter', name: 'EnterPlanMode', input: createPlanEntry(policyVersion) }, initial);
-    permissions.evaluateToolDecision.mockReturnValue({ action: 'ask', policyVersion: 'changed' });
+    permissions.getPlanPolicyVersion.mockReturnValue('changed');
     await expect(answer({ [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_APPROVE })).rejects.toThrow('permission changed');
     await expect(service.createInTransaction(tx as never, 'user',
       { metadata: { hostedPlan: createHostedPlan('r', 's', policyVersion) } } as never, { id: 's', type: 'personal' }))
@@ -136,7 +136,7 @@ describe('canonical hosted plan transitions', () => {
 it('does not release an unattended legacy review into execution', async () => {
   const {tx, answer, digest, outbox} = fixture();
   tx.agentRun.findFirst.mockResolvedValue({status:'waiting_for_input',priority:'interactive',
-    metadata:{sessionId:'s',interactionMode:'auto',reviewBeforeExecution:true,nonInteractive:true}});
+    metadata:{sessionId:'s',interactionMode:'auto',interactionModeSource:'session',reviewBeforeExecution:true,nonInteractive:true}});
   await expect(answer({digest,decision:'approve'})).rejects.toThrow('unattended');
   expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
 });

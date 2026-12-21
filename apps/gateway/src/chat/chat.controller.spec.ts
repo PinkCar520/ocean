@@ -99,7 +99,7 @@ describe('ChatController contract boundaries', () => {
       },
     ];
     const sessionService = {
-      getSessionById: jest.fn().mockResolvedValue({ spaceId: 'work' }),
+      getSessionById: jest.fn().mockResolvedValue({ spaceId: 'work', permissionMode: 'manual' }),
       getMessages: jest.fn().mockResolvedValue(history),
       addMessage: jest
         .fn()
@@ -158,7 +158,8 @@ describe('ChatController contract boundaries', () => {
     await controller.handleChatStream(
       {
         modelId: 'deepseek-flash',
-        interactionMode: 'auto',
+        // Forged client mode: the controller must use the Session row instead.
+        interactionMode: 'bypass',
         sessionId: 'session-1',
         parentId: 'assistant-1',
         messages: [
@@ -172,7 +173,7 @@ describe('ChatController contract boundaries', () => {
       response as never,
     );
 
-    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ interactionMode: 'auto', ...constraint });
+    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ interactionMode: 'manual', ...constraint });
     expect(chatService.runChatStream.mock.calls[0][0]).toEqual([
       { role: 'user', content: prompt },
     ]);

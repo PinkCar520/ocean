@@ -880,7 +880,7 @@ export function createDesktopLocalHostHandler(deps: {
       if (validRequestId(approvalId) && typeof approved === 'boolean'
           && (feedback === undefined
             || (typeof feedback === 'string' && feedback.length <= 2000))
-          && (mode === undefined || mode === 'manual' || mode === 'auto')
+          && (mode === undefined || mode === 'manual' || mode === 'auto' || mode === 'bypass')
           && (ruleScope === undefined || ruleScope === 'session'
             || ruleScope === 'persistent')) {
         pendingApprovals.get(`${requestId}:${approvalId}`)?.({

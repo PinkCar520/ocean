@@ -4,7 +4,7 @@
  * 查询侧强制：spaceId 必须调用者可访问；actorUserId 过滤仅限本人。
  */
 import { Injectable, Inject, Optional, ForbiddenException } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 
 export const ESCALATION_ACTION = 'conversation.escalation';
@@ -66,8 +66,13 @@ export class AuditService {
     @Optional() private readonly spaceService?: SpaceService,
   ) {}
 
-  async record(data: AuditRecordInput): Promise<{ id: string }> {
-    return this.prisma.auditLog.create({
+  /**
+   * Record an audit entry. Pass a transaction client to make the audit row
+   * commit or roll back together with the change it describes (permission
+   * settings updates must not persist without their audit record).
+   */
+  async record(data: AuditRecordInput, client?: Prisma.TransactionClient): Promise<{ id: string }> {
+    return (client ?? this.prisma).auditLog.create({
       data: {
         actorUserId: data.actorUserId,
         action: data.action,

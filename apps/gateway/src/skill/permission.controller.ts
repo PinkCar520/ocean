@@ -1,66 +1,91 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
+  Inject,
+  Optional,
   Post,
   Query,
+  Req,
+  UnauthorizedException,
 } from '@nestjs/common';
-import * as fs from 'fs';
-import * as path from 'path';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { isPermissionSettings } from '@ocean/core';
-import { PermissionService } from './permission.service';
-import { PermissionSettings, PermissionMode } from './permission.types';
+import { PermissionService, isPermissionMode } from './permission.service';
+import { AuditService } from '../audit/audit.service';
 
-const PERMISSION_MODES: PermissionMode[] = ['manual', 'auto', 'bypass'];
 const AUTO_POLICY_KEYS = ['acceptEdits', 'dontAsk'];
 
+interface PermissionRequest {
+  user?: { dbId?: string };
+}
+
+/**
+ * Cloud permission settings API (A4). Every endpoint acts on the caller's
+ * own user layer (DB row) only — there is no workspacePath file access and
+ * no shared global settings file. GET returns the raw user layer plus the
+ * effective (user under managed) projection with rule provenance; POST
+ * merges a patch into the caller's row under optimistic concurrency and
+ * audits the change in the same transaction.
+ */
 @Controller('api/permissions')
 export class PermissionController {
-  constructor(private readonly permissionService: PermissionService) {}
+  constructor(
+    private readonly permissionService: PermissionService,
+    @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: PrismaClient,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
-  /**
-   * GET /api/permissions/settings
-   * Get current loaded permission settings.
-   */
+  private userId(req: PermissionRequest, query: Record<string, unknown>): string {
+    if (query && Object.hasOwn(query, 'workspacePath')) {
+      throw new BadRequestException('workspacePath is not supported: cloud permission settings are per-user.');
+    }
+    const userId = req?.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    return userId;
+  }
+
+  /** GET /api/permissions/settings — own raw user layer + effective view. */
   @Get('settings')
-  getSettings(@Query('workspacePath') workspacePath?: string) {
-    const settings = this.permissionService.loadSettings(workspacePath);
-    const rules = this.permissionService.getRules(workspacePath);
-
+  async getSettings(@Req() req: PermissionRequest, @Query() query: Record<string, unknown>) {
+    const userId = this.userId(req, query);
+    const snapshot = await this.permissionService.ensureUserPolicy(userId);
+    const effective = this.permissionService.loadSettings(userId);
     return {
-      mode: settings.mode,
-      autoPolicies: settings.autoPolicies,
-      planning: settings.planning,
-      maxMcpOutputTokens: settings.maxMcpOutputTokens,
-      rules: rules.map((r) => ({
-        action: r.action,
-        pattern: r.pattern,
-        skill: r.skill,
-        comment: r.comment,
-      })),
+      user: snapshot.userSettings,
+      effective: {
+        mode: effective.mode,
+        autoPolicies: effective.autoPolicies,
+        planning: effective.planning,
+        maxMcpOutputTokens: effective.maxMcpOutputTokens,
+        allowManagedPermissionRulesOnly: snapshot.allowManagedPermissionRulesOnly,
+        rules: snapshot.rules.map(rule => ({
+          action: rule.action,
+          pattern: rule.pattern,
+          skill: rule.skill,
+          comment: rule.comment,
+          source: rule.source,
+        })),
+      },
+      version: snapshot.rowVersion,
     };
   }
 
-  /**
-   * GET /api/permissions/evaluate
-   * Evaluate a specific tool against current rules.
-   * Query params: toolName (required), workspacePath (optional)
-   */
+  /** GET /api/permissions/evaluate?toolName= — evaluate against own policy. */
   @Get('evaluate')
-  evaluateTool(
-    @Query('toolName') toolName: string,
-    @Query('workspacePath') workspacePath?: string,
+  async evaluateTool(
+    @Req() req: PermissionRequest,
+    @Query() query: Record<string, unknown>,
   ) {
-    if (!toolName) {
-      return { error: 'toolName query parameter is required' };
+    const userId = this.userId(req, query);
+    const toolName = query.toolName;
+    if (typeof toolName !== 'string' || !toolName) {
+      throw new BadRequestException('toolName query parameter is required');
     }
-
-    const decision = this.permissionService.evaluateToolDecision(
-      toolName,
-      workspacePath,
-      null,
-    );
+    await this.permissionService.ensureUserPolicy(userId);
+    const decision = this.permissionService.evaluateToolDecision(userId, toolName, null);
     return {
       toolName,
       action: decision.action,
@@ -75,70 +100,129 @@ export class PermissionController {
   }
 
   /**
-   * POST /api/permissions/settings
-   * Save settings.json: with workspacePath to that workspace's .ocean
-   * directory; without it to the user layer ~/.ocean/settings.json
-   * (#2 — the settings-page mode is the new-session default; the
-   * Gateway cwd is never a settings location).
+   * POST /api/permissions/settings — merge a user-layer patch into the
+   * caller's own row. Body: { patch, expectedVersion }. Unknown fields in
+   * the stored layer are preserved; a null patch value unsets a key.
+   * Managed-only fields cannot be written from the user layer.
    */
   @Post('settings')
-  saveSettings(
-    @Body() patch: PermissionSettings,
-    @Query('workspacePath') workspacePath?: string,
+  async saveSettings(
+    @Req() req: PermissionRequest,
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
   ) {
-    const userHome = this.permissionService.userHome();
-    if (!workspacePath && !userHome) {
-      throw new BadRequestException('User settings home is unavailable.');
+    const userId = this.userId(req, query);
+    if (!this.prisma || !this.audit) {
+      throw new BadRequestException('Permission settings storage is unavailable.');
     }
-    const targetDir = workspacePath
-      ? path.join(workspacePath, '.ocean')
-      : path.join(userHome, '.ocean');
-
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('Invalid permission settings body.');
     }
-
-    if (patch.mode && !PERMISSION_MODES.includes(patch.mode)) {
-      throw new BadRequestException(`Invalid permission mode: ${patch.mode}`);
+    const { patch, expectedVersion, ...rest } = body as Record<string, unknown>;
+    if (Object.keys(rest).length > 0 || !patch || typeof patch !== 'object' || Array.isArray(patch)
+      || !Number.isInteger(expectedVersion) || (expectedVersion as number) < 0) {
+      throw new BadRequestException('Expected { patch, expectedVersion }.');
     }
-    if (patch.autoPolicies !== undefined) {
-      const autoPolicies: unknown = patch.autoPolicies;
+    const patchRecord = patch as Record<string, unknown>;
+    if (Object.hasOwn(patchRecord, 'allowManagedPermissionRulesOnly')) {
+      throw new BadRequestException('allowManagedPermissionRulesOnly is managed-only and cannot be set from user settings.');
+    }
+    if (patchRecord.mode !== undefined && patchRecord.mode !== null && !isPermissionMode(patchRecord.mode)) {
+      throw new BadRequestException(`Invalid permission mode: ${patchRecord.mode}`);
+    }
+    if (patchRecord.autoPolicies !== undefined && patchRecord.autoPolicies !== null) {
+      const autoPolicies: unknown = patchRecord.autoPolicies;
       if (!autoPolicies || typeof autoPolicies !== 'object' || Array.isArray(autoPolicies) ||
           Object.entries(autoPolicies).some(([key, value]) =>
             !AUTO_POLICY_KEYS.includes(key) || typeof value !== 'boolean')) {
         throw new BadRequestException('Invalid autoPolicies: expected boolean acceptEdits/dontAsk flags.');
       }
     }
-    if (patch.planning !== undefined && typeof patch.planning !== 'boolean') {
+    if (patchRecord.planning !== undefined && patchRecord.planning !== null
+      && typeof patchRecord.planning !== 'boolean') {
       throw new BadRequestException('Invalid planning: expected a boolean.');
     }
-
-    // A workspace edit must never persist settings inherited from another source.
-    const filePath = path.join(targetDir, 'settings.json');
-    let current: unknown = {};
-    try {
-      current = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw new BadRequestException('Workspace settings could not be read.');
-      }
-    }
-    if (!isPermissionSettings(current) || !isPermissionSettings(patch)) {
+    if (!isPermissionSettings(Object.fromEntries(
+      Object.entries(patchRecord).filter(([, value]) => value !== null)))) {
       throw new BadRequestException('Invalid permission settings.');
     }
-    const settings = { ...current, ...patch };
-    fs.writeFileSync(filePath, JSON.stringify(settings, null, 2), 'utf-8');
-    this.permissionService.invalidateCache();
 
-    return { success: true, path: filePath, settings, effectiveMode: this.permissionService.getMode(workspacePath) };
+    const prisma = this.prisma;
+    const audit = this.audit;
+    const saved = await prisma.$transaction(async tx => {
+      const row = await tx.userPermissionSettings.findUnique({ where: { userId } });
+      const currentVersion = row?.version ?? 0;
+      if (expectedVersion !== currentVersion) {
+        throw new ConflictException('Permission settings changed; refresh and retry.');
+      }
+      const current = row && row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
+        ? row.settings as Record<string, unknown>
+        : {};
+      const merged: Record<string, unknown> = { ...current };
+      for (const [key, value] of Object.entries(patchRecord)) {
+        if (value === null) delete merged[key];
+        else merged[key] = value;
+      }
+      if (!isPermissionSettings(merged)) {
+        throw new BadRequestException('Invalid permission settings.');
+      }
+      const nextVersion = currentVersion + 1;
+      if (row) {
+        const updated = await tx.userPermissionSettings.updateMany({
+          where: { userId, version: currentVersion },
+          data: { settings: merged as Prisma.InputJsonObject, version: nextVersion },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException('Permission settings changed; refresh and retry.');
+        }
+      } else {
+        try {
+          await tx.userPermissionSettings.create({
+            data: { userId, settings: merged as Prisma.InputJsonObject, version: nextVersion },
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            throw new ConflictException('Permission settings changed; refresh and retry.');
+          }
+          throw error;
+        }
+      }
+      // Audit in the same transaction: a settings change without its audit
+      // record must roll back, never persist silently. Diff metadata only.
+      await audit.record({
+        actorUserId: userId,
+        action: 'permission.settings_updated',
+        spaceId: 'work',
+        inputJson: {
+          changedKeys: Object.keys(patchRecord).sort(),
+          fromVersion: currentVersion,
+          toVersion: nextVersion,
+          ...(patchRecord.mode !== undefined && {
+            mode: { from: current.mode ?? null, to: patchRecord.mode },
+          }),
+        },
+      }, tx);
+      return { settings: merged, version: nextVersion };
+    });
+
+    this.permissionService.invalidateCache(userId);
+    await this.permissionService.ensureUserPolicy(userId);
+    return {
+      success: true,
+      user: saved.settings,
+      version: saved.version,
+      effectiveMode: this.permissionService.getMode(userId),
+    };
   }
 
-  /**
-   * GET /api/permissions/mode
-   * Get current permission mode.
-   */
+  /** GET /api/permissions/mode — caller's effective mode (new-session default). */
   @Get('mode')
-  getMode(@Query('workspacePath') workspacePath?: string) {
-    return { mode: this.permissionService.getMode(workspacePath), autoPolicies: this.permissionService.getAutoPolicies(workspacePath) };
+  async getMode(@Req() req: PermissionRequest, @Query() query: Record<string, unknown>) {
+    const userId = this.userId(req, query);
+    await this.permissionService.ensureUserPolicy(userId);
+    return {
+      mode: this.permissionService.getMode(userId),
+      autoPolicies: this.permissionService.getAutoPolicies(userId),
+    };
   }
 }

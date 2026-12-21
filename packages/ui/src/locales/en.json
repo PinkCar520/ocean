@@ -106,7 +106,8 @@
       "revise": "Request changes",
       "cancel": "Cancel task",
       "approve_auto": "Approve and run automatically",
-      "approve_manual": "Approve, ask for each action"
+      "approve_manual": "Approve, ask for each action",
+      "approve_bypass": "Approve and bypass approvals"
     },
     "run_inquiry": {
       "title": "Input needed",
@@ -120,6 +121,8 @@
       "arguments": "Arguments",
       "deny": "Deny",
       "approve": "Allow once",
+      "approve_always": "Always allow",
+      "approve_persistent": "Persistent rule (my cloud settings)",
       "error": "Could not submit your decision. Try again."
     },
     "thumbnails": {

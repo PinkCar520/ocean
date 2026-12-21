@@ -110,7 +110,8 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
       expect.objectContaining({
         space: { id: 'work', type: 'work' },
         priority: 'interactive',
-        metadata: { sessionId: 'session_1', modelId: 'model-x', interactionMode: 'auto', planOnly: true },
+        // interactionMode is stamped by RunService from the Session row, never forwarded.
+        metadata: { sessionId: 'session_1', modelId: 'model-x', planOnly: true },
       }),
     );
     expect(run.create.mock.calls[0][1].input).toContain('user: 你好');

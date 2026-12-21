@@ -45,6 +45,10 @@ export function RunInteractionPanel({ interaction, t }: {
                 submitting={approvalState === 'sending' || approvalState === 'sent'}
                 responseError={approvalState === 'error'}
                 onApprove={() => void handleApprovalResponse('approved')}
+                approveAlwaysLabel={t('chat.run_approval.approve_always')}
+                approveRulePersistentLabel={t('chat.run_approval.approve_persistent')}
+                approveAlwaysScopes={['persistent']}
+                onApproveAlways={(ruleScope) => void handleApprovalResponse('approved', ruleScope)}
                 onReject={() => void handleApprovalResponse('denied')}
                 className="mt-0 max-w-none shadow-none"
               />

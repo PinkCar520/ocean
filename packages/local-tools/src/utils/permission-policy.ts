@@ -699,7 +699,7 @@ export class PermissionPolicy {
     const { mode: reviewSelection, ...reviewSettings } = session.settings;
     const reviewVersion = !invalid && session.planning && !managed.allowManagedPermissionRulesOnly &&
       (selectedMode === 'manual' || selectedMode === 'auto' || selectedMode === 'bypass') &&
-      (reviewSelection === undefined || reviewSelection === 'manual' || reviewSelection === 'auto')
+      (reviewSelection === undefined || reviewSelection === 'manual' || reviewSelection === 'auto' || reviewSelection === 'bypass')
       ? 'plan-review-' + this.computePolicyVersion([...paths, ...managedPaths], sessionMode,
           JSON.stringify([reviewSettings, optionAutoPolicies ?? null, [...additionalWorkingDirectories.keys()].sort(), true]))
       : undefined;

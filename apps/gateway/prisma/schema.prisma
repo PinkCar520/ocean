@@ -23,6 +23,7 @@ model User {
 
   // 关联信息
   preferences        UserPreference?
+  permissionSettings UserPermissionSettings?
   credentials        UserCredential[]
   sessions           Session[]
   receivedChatShares ConversationShare[]
@@ -355,6 +356,20 @@ model UserPreference {
   @@map("user_preferences")
 }
 
+// 云端权限 user 层（A4）：每用户一行，settings 为原始 user 层 JSON
+// （mode/autoPolicies/planning/rules/allow/deny/ask 简写原样保留，不拍平
+// managed 层）；version 为乐观并发计数，设置页保存与「始终允许」追加规则
+// 都以 version+1 推进。旧 Gateway 全局 ~/.ocean/settings.json 已废弃不迁移。
+model UserPermissionSettings {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  settings  Json
+  version   Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  @@map("user_permission_settings")
+}
+
 // API Key 管理（用于 CLI / 第三方应用认证）
 model ApiKey {
   id     String @id @default(uuid())
@@ -468,7 +483,7 @@ model Session {
 
   // 权限单一事实源：设置页 mode 是新会话默认值，建会话时盖章到会话行；
   // 会话内切换 PATCH 回写本列。null = 旧行/未盖章，读取时回落设置默认值。
-  permissionMode String? // 'manual' | 'auto'
+  permissionMode String? // 'manual' | 'auto' | 'bypass'
   // Desktop 本地执行标记（服务端权威）：'local' 会话只在 Desktop 本机运行，
   // Web 只读、Gateway chat 硬门控；'cloud' 为云端；null = 未标记（旧行）。
   executionEnvironment String? // 'local' | 'cloud'

@@ -21,6 +21,8 @@ export function PlanReviewCard({ plan, submit, t }: {
         disabled={!!feedback.trim()} onClick={() => void submit({ decision: 'approve', digest: plan.digest, mode: 'auto' })}>{label('approve_auto')}</button>
       <button type="button" className="rounded-md border border-border px-3 py-2 disabled:opacity-40"
         disabled={!!feedback.trim()} onClick={() => void submit({ decision: 'approve', digest: plan.digest, mode: 'manual' })}>{label('approve_manual')}</button>
+      <button type="button" className="rounded-md border border-destructive/50 px-3 py-2 text-destructive disabled:opacity-40"
+        disabled={!!feedback.trim()} onClick={() => void submit({ decision: 'approve', digest: plan.digest, mode: 'bypass' })}>{label('approve_bypass')}</button>
       <button type="button" className="rounded-md border border-border px-3 py-2 disabled:opacity-40"
         disabled={!feedback.trim()} onClick={() => void submit({ decision: 'revise', digest: plan.digest, feedback: feedback.trim() })}>{label('revise')}</button>
       <button type="button" className="text-muted-foreground" onClick={() => void submit()}>{label('cancel')}</button>

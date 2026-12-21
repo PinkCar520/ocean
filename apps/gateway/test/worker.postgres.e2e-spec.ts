@@ -176,7 +176,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const spaces = new SpaceService(db);
   const service = runService = new RunService(db, outbox, spaces, artifacts, metrics);
   schedules = new RunScheduleService(db, spaces, service);
-  const subagents = new SubagentRunsService(db, outbox, new PermissionService(policyHome));
+  const subagents = new SubagentRunsService(db, outbox, new PermissionService(policyHome, undefined, db));
   providerContract = await startProviderContract();
   const provider = new AiSdkModelGateway(new ConfigService({
    DEFAULT_AI_PROVIDER: 'local',
@@ -249,7 +249,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    },
   }, outbox, registry, metrics, hooks, core);
   worker = new WorkerService(runRunner,
-   new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
+   new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome, undefined, db), hooks, subagents, service, core), outbox, db, subagents);
   const catalogConfig = new ConfigService();
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
@@ -1172,8 +1172,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    for (const secret of [slug, owned.id, 'DYNAMIC_GUIDANCE', 'FOREIGN_CATALOG_SECRET', 'MANUAL_CATALOG_SECRET']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
    // Restoring the durable binding must not consult a newer body or widen the
    // original empty scope. Withdrawal still invalidates its visibility.
-   const policy = new PermissionService(policyHome);
-   const authorize = (name: string) => policy.evaluateToolDecision('activate_skill', undefined, { skill_name: name });
+   const policy = new PermissionService(policyHome, undefined, db);
+   await policy.ensureUserPolicy(userId);
+   const authorize = (name: string) => policy.evaluateToolDecision(userId, 'activate_skill', { skill_name: name });
    await db.skill.update({ where: { id: owned.id }, data: { content: 'NEW_UNBOUND_DYNAMIC_GUIDANCE', manifest: {} } });
    expect(await activeRegistrySkills(db, runId, userId, authorize)).toMatchObject([{ id: owned.id, instructions: 'DYNAMIC_GUIDANCE two files', allowedTools: [] }]);
    await db.skill.delete({ where: { id: owned.id } });

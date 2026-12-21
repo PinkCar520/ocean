@@ -147,7 +147,7 @@ export class ChatService {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
-      metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }),
+      metadata: { sessionId, modelId, ...(ctx.planOnly && { planOnly: true }),
         ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }),
         ...(ctx.autoEscalation !== undefined && { autoEscalation: ctx.autoEscalation }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(ctx.attachments?.length && { attachments: ctx.attachments }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
@@ -225,7 +225,7 @@ export class ChatService {
               inquiryPending = true;
               onChunk({ type: 'data-run-inquiry', transient: true,
                 data: { runId, toolCallId: event.toolCall.id, ...inquiry.data,
-                  ...(event.toolCall.name === 'ExitPlanMode' && {interactionMode:ctx.interactionMode === 'auto' ? 'auto' : 'manual'}) } });
+                  ...(event.toolCall.name === 'ExitPlanMode' && {interactionMode:ctx.interactionMode ?? 'manual'}) } });
             }
           }
         } else if (event.type === 'tool.completed' && nonInteractive) {

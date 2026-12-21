@@ -146,7 +146,7 @@ const api = {
     requestId: string,
     approvalId: string,
     approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto'; ruleScope?: 'session' | 'persistent' }
+    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent' }
   ): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-approval-response', {
       requestId,

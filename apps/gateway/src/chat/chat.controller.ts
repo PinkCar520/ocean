@@ -281,6 +281,7 @@ export class ChatController {
     // 工具按上下文加载：绑定读 Session 当前值（每条消息发送时判定，
     // 非会话打开时快照）；无会话按未绑定处理。
     let sessionBinding: ToolBindingContext = null;
+    let sessionPermissionMode: 'manual' | 'auto' | 'bypass' | undefined;
     if (sessionId) {
       if (!dbUserId) throw new UnauthorizedException();
       const session = await this.sessionService.getSessionById(sessionId, dbUserId);
@@ -301,6 +302,11 @@ export class ChatController {
       }
       resolvedSpaceId = session.spaceId;
       sessionBinding = session.binding ?? null;
+      // A3: session mode comes from the Session row, never the request body.
+      if (session.permissionMode === 'manual' || session.permissionMode === 'auto'
+        || session.permissionMode === 'bypass') {
+        sessionPermissionMode = session.permissionMode;
+      }
       if (finalSkillIds && finalSkillIds.length > 0) {
         selectedSessionSkill = finalSkillIds[0];
       } else if (session.activeSkillId) {
@@ -312,7 +318,7 @@ export class ChatController {
     // An unattended request cannot answer a review. Keep it read-only.
     const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
     const ctx: SkillContext = {
-      ...(body.interactionMode && { interactionMode: body.interactionMode }),
+      ...(sessionPermissionMode && { interactionMode: sessionPermissionMode }),
       // Unified entry: escalation is invisible in the UI; absent means on.
       autoEscalation: body.autoEscalation !== false,
       ...(intent !== 'execute' && !review && { planOnly: true }),
