@@ -22,8 +22,24 @@ import type {
  * 且带 toolName + output({type,value})。不可用顶层 toolCalls/字符串 content。 */
 export function toUiMessage(message: ModelMessage) {
   switch (message.role) {
-    case 'user':
-      return { role: 'user' as const, content: message.text };
+    case 'user': {
+      if (!message.attachments?.length) return { role: 'user' as const, content: message.text };
+      const parts: unknown[] = [];
+      if (message.text) parts.push({ type: 'text', text: message.text });
+      for (const attachment of message.attachments) {
+        if (attachment.kind === 'file') {
+          parts.push({
+            type: 'file',
+            mediaType: attachment.mediaType,
+            data: { type: 'data', data: attachment.dataBase64 },
+            filename: attachment.name,
+          });
+        } else {
+          parts.push({ type: 'text', text: `[Attachment: ${attachment.name}]\n${attachment.text}` });
+        }
+      }
+      return { role: 'user' as const, content: parts };
+    }
     case 'assistant': {
       const parts: unknown[] = [];
       if (message.reasoning) parts.push({ type: 'reasoning', text: message.reasoning });

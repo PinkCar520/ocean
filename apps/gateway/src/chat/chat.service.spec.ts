@@ -299,6 +299,33 @@ describe('Run speech text projection', () => {
   });
 });
 
+describe('ChatService attachment refs (A1)', () => {
+  it('puts current and historical attachment refs (no bytes) into Run metadata', async () => {
+    const run = runServiceMock() as any;
+    const service = new ChatService(configOf('true'), run);
+    const attachments = [{ name: 'photo.png', contentType: 'image/png', url: '/public/uploads/u1.png' }];
+    const historyAttachments = [{ name: 'old.md', contentType: 'text/markdown', url: '/public/uploads/u0.md' }];
+    const pending = service.runChatStream(
+      [{ role: 'user', content: 'look' }],
+      { userId: 'u1', userMessage: 'look', attachments },
+      'model-x',
+      'session_1',
+      () => {},
+      undefined,
+      { userMessageId: 'user-2', messages: [
+        { id: 'user-1', role: 'user', text: 'earlier', attachments: historyAttachments },
+        { id: 'assistant-1', parentId: 'user-1', role: 'assistant', text: 'answer' },
+      ] },
+    );
+    run._eventsByRun.get('run_1').push({ sequence: 9, type: 'run.status_changed', status: 'succeeded' });
+    await pending;
+    const metadata = run.create.mock.calls[0][1].metadata;
+    expect(metadata.attachments).toEqual(attachments);
+    expect(metadata.chatHistory[0].attachments).toEqual(historyAttachments);
+    expect(JSON.stringify(metadata)).not.toContain('base64');
+  });
+});
+
 describe('ChatService unified-entry escalation', () => {
   const toolEvent = (sequence: number, name: string) => ({
     sequence, type: 'tool.requested', toolCall: { id: `tc${sequence}`, name, input: {} },

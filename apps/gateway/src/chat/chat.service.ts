@@ -1,5 +1,5 @@
 import { isRunInquiryTool, parseStoredRunInquiry } from '../run/run-inquiry';
-import type { ReasoningEffort } from '@ocean/contracts';
+import type { AttachmentRef, ReasoningEffort } from '@ocean/contracts';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AuditService } from '../audit/audit.service';
 import { ConfigService } from '@nestjs/config';
@@ -116,6 +116,8 @@ export class ChatService {
       dbId?: string;
       userMessage?: string;
       skillIds?: string[];
+      /** Attachment refs only (no bytes); Worker resolves them (A1). */
+      attachments?: AttachmentRef[];
       search?: boolean;
       knowledge?: boolean;
       spaceId?: string;
@@ -124,7 +126,7 @@ export class ChatService {
     sessionId: string | undefined,
     onChunk: (chunk: UIMessageChunk) => void,
     reasoningEffort?: ReasoningEffort,
-    history?: { userMessageId: string; messages: { id: string; parentId?: string | null; role: string; text: string; runId?: string }[] },
+    history?: { userMessageId: string; messages: { id: string; parentId?: string | null; role: string; text: string; runId?: string; attachments?: unknown }[] },
     nonInteractive?: boolean,
     signal?: AbortSignal,
     maxTurns?: number,
@@ -147,7 +149,7 @@ export class ChatService {
       priority: 'interactive',
       metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }),
         ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }),
-        ...(ctx.autoEscalation !== undefined && { autoEscalation: ctx.autoEscalation }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+        ...(ctx.autoEscalation !== undefined && { autoEscalation: ctx.autoEscalation }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(ctx.attachments?.length && { attachments: ctx.attachments }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;

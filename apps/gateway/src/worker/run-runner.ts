@@ -4,6 +4,7 @@ import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assert
 import { AskUserQuestionTool, canAskUserQuestion, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
+import { estimateAttachmentRefTokens, estimateAttachmentTokens, resolveAttachmentRefs } from './attachment-resolver';
 import { createPlanReview } from '../run/plan-review';
 import { queueCoreInquiry } from '../run/core-inquiry';
 import { createPlanEntry, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
@@ -323,6 +324,7 @@ export class RunRunner {
         takeover.settings?.nonInteractive !== true && typeof takeover.settings?.chatUserMessageId === 'string',
         takeover.settings?.maxTurns,
         takeover.toolNames,
+        takeover.settings?.attachments,
       );
 
       // Keep user-selected guidance at user authority, separate from system
@@ -674,7 +676,23 @@ export class RunRunner {
       report({ strategy: 'none', budgetTokens: budget, accounting: 'local_estimate' });
       return messages;
     }
-    const size = (value: unknown) => countTextTokens(JSON.stringify(value));
+    // Attachment base64 must not count as text tokens (A1): strip the
+    // payload and add a bounded per-attachment estimate instead.
+    const size = (value: unknown) => {
+      let attachmentTokens = 0;
+      const json = JSON.stringify(value, function (key, entry) {
+        if (key === 'attachments' && Array.isArray(entry)) {
+          for (const attachment of entry) attachmentTokens += estimateAttachmentTokens(attachment);
+          return entry.map(attachment => ({ kind: attachment.kind, name: attachment.name, mediaType: attachment.mediaType }));
+        }
+        if ((key === 'dataBase64' || key === 'base64') && typeof entry === 'string') {
+          attachmentTokens += 1600;
+          return entry.length;
+        }
+        return entry;
+      });
+      return countTextTokens(json) + attachmentTokens;
+    };
     const before = size(messages);
     if (before < budget) {
       report({ strategy: 'none', beforeTokens: before, afterTokens: before, budgetTokens: budget, accounting: 'local_estimate' });
@@ -724,7 +742,9 @@ export class RunRunner {
     const { start, end } = selection;
     const archived = messages.slice(start, end);
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([1, runId, modelId ?? null, budget, messages.slice(0, end)]))
+      .update(JSON.stringify([1, runId, modelId ?? null, budget, messages.slice(0, end)], (key, entry) =>
+        // Identity by attachment metadata + payload length, not megabytes of base64.
+        key === 'dataBase64' && typeof entry === 'string' ? entry.length : entry))
       .digest('hex');
     // This checkpoint is server-owned, not request metadata. The preceding
     // failed/started model step can supply it after transport/process retry.
@@ -795,13 +815,21 @@ export class RunRunner {
     const configured = Number(process.env.WORKER_CHAT_CONTEXT_TOKENS ?? '32768');
     if (!Number.isSafeInteger(configured) || configured < 8192) throw new Error('Invalid WORKER_CHAT_CONTEXT_TOKENS');
     // Reserve space for model output, tool definitions and the current tool loop.
-    const historyBudget = Math.max(0, Math.floor(configured / 2) - countTextTokens(input));
+    const historyBudget = Math.max(0, Math.floor(configured / 2) - countTextTokens(input)
+      - estimateAttachmentRefTokens(metadata.attachments));
+    // History rows carry attachment refs only; budget for what restore
+    // will expand them into, not the size of the ref JSON (A1).
+    const rowTokens = (row: Prisma.JsonValue) => countTextTokens(JSON.stringify(row))
+      + (row && typeof row === 'object' && !Array.isArray(row)
+        ? estimateAttachmentRefTokens(row.attachments) : 0);
+    const historyTokens = (rows: Prisma.JsonArray): number =>
+      rows.reduce<number>((sum, row) => sum + rowTokens(row), 0);
     // Summaries belong to a specific immutable Session history prefix.
     // Never reuse them after a conversation edit, fork or context-budget change.
     const fingerprint = (boundary: number) => createHash('sha256')
       .update(JSON.stringify(history.slice(0, boundary).map(row =>
         row && typeof row === 'object' && !Array.isArray(row)
-          ? [row.id, row.parentId, row.role, row.text, row.runId] : null,
+          ? [row.id, row.parentId, row.role, row.text, row.runId, row.attachments ?? null] : null,
       ))).digest('hex');
     const cached = metadata.chatCompaction;
     if (cached && typeof cached === 'object' && !Array.isArray(cached) &&
@@ -812,9 +840,9 @@ export class RunRunner {
         cached.budgetTokens === historyBudget &&
         cached.sessionId === metadata.sessionId) {
       const rows = history.slice(cached.boundary);
-      const after = countTextTokens(JSON.stringify(rows)) + countTextTokens(cached.summary);
-      if (after < historyBudget && after < countTextTokens(JSON.stringify(history))) {
-        const before = countTextTokens(JSON.stringify(history));
+      const after = historyTokens(rows) + countTextTokens(cached.summary);
+      if (after < historyBudget && after < historyTokens(history)) {
+        const before = historyTokens(history);
         validateCachedCompaction(before, after, historyBudget, history, cached.boundary);
         report({ strategy: 'cached', beforeTokens: before, afterTokens: after, budgetTokens: historyBudget,
           accounting: 'local_estimate', cachedContext: true });
@@ -852,7 +880,7 @@ export class RunRunner {
     // Walk back one user turn at a time, retaining the question with its replies.
     for (let index = history.length - 1; index >= previousBoundary; index--) {
       const row = history[index];
-      retainedTokens += countTextTokens(JSON.stringify(row));
+      retainedTokens += rowTokens(row);
       if (retainedTokens > historyBudget - Math.min(1024, Math.floor(historyBudget / 4))) break;
       if (row && typeof row === 'object' && !Array.isArray(row) && row.role === 'user') boundary = index;
     }
@@ -867,7 +895,11 @@ export class RunRunner {
       let summaryInputTokens = 0;
       for (const row of omitted.reverse()) {
         if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.text !== 'string') continue;
-        const line = `${row.role}: ${row.text.slice(0, 2000)}`;
+        const attachmentNames = Array.isArray(row.attachments)
+          ? row.attachments.flatMap(ref => ref && typeof ref === 'object' && !Array.isArray(ref) && typeof ref.name === 'string' ? [ref.name] : [])
+          : [];
+        const line = `${row.role}: ${row.text.slice(0, 2000)}`
+          + (attachmentNames.length ? ` [attachments: ${attachmentNames.join(', ')}]` : '');
         summaryInputTokens += countTextTokens(line);
         if (summaryInputTokens > Math.floor(configured / 4)) break;
         excerpts.unshift(line);
@@ -900,8 +932,8 @@ export class RunRunner {
       }
     }
     signal?.throwIfAborted();
-    const afterTokens = countTextTokens(JSON.stringify(rows)) + countTextTokens(summary);
-    const beforeTokens = countTextTokens(JSON.stringify(history));
+    const afterTokens = historyTokens(rows) + countTextTokens(summary);
+    const beforeTokens = historyTokens(history);
     // The current user prompt and system policy are outside chatHistory and
     // must never be discarded as a side effect of summarizing older turns.
     if (boundary > 0) {
@@ -938,7 +970,12 @@ export class RunRunner {
     for (const row of recent.reverse()) {
       if (!row || typeof row !== 'object' || Array.isArray(row) ||
           (row.role !== 'user' && row.role !== 'assistant') || typeof row.text !== 'string') continue;
-      const fallback: ModelMessage = { role: row.role, text: row.text.slice(0, 8_000) };
+      // A1: historical user attachments replay by reference, resolved
+      // the same way as the current turn's.
+      const attachments = row.role === 'user' ? resolveAttachmentRefs(row.attachments) : [];
+      const fallback: ModelMessage = row.role === 'user'
+        ? { role: 'user', text: row.text.slice(0, 8_000), ...(attachments.length && { attachments }) }
+        : { role: 'assistant', text: row.text.slice(0, 8_000) };
       let replay: ModelMessage[] | undefined;
       if (row.role === 'assistant' && modelId && typeof row.runId === 'string' && typeof row.parentId === 'string' &&
           userIds.has(row.parentId) && toolBudget > 0) {
@@ -1004,6 +1041,7 @@ export class RunRunner {
     allowInquiry = false,
     maxRequestedTurns?: unknown,
     toolNames?: readonly unknown[],
+    attachmentRefs?: unknown,
   ): Promise<{ messages: ModelMessage[]; tools: ModelToolSpec[] }> {
     const steps = await this.prisma.runStep.findMany({
       where: { runId },
@@ -1067,7 +1105,10 @@ export class RunRunner {
     // assistant/tool 历史开头时同样需要原始指令上下文）
     const first = messages[0];
     if (!first || first.role !== 'user') {
-      messages.unshift({ role: 'user', text: runInput });
+      // A1: resolve this Run's attachment refs onto the initial user
+      // message (rebuilt identically on every continuation).
+      const attachments = resolveAttachmentRefs(attachmentRefs);
+      messages.unshift({ role: 'user', text: runInput, ...(attachments.length && { attachments }) });
     }
 
     messages.push(...teamMessages);

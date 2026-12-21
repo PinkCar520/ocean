@@ -25,6 +25,28 @@ it('feeds device image reads back as multimodal tool content', () => {
   ] } });
 });
 
+it('feeds user attachments as file and text parts (A1)', () => {
+  const message = toUiMessage({ role: 'user', text: 'what is this?', attachments: [
+    { kind: 'file', name: 'photo.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' },
+    { kind: 'file', name: 'doc.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERi0=' },
+    { kind: 'text', name: 'notes.md', mediaType: 'text/markdown', text: '# hi' },
+  ] });
+  expect(message).toEqual({ role: 'user', content: [
+    { type: 'text', text: 'what is this?' },
+    { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'aGVsbG8=' }, filename: 'photo.png' },
+    { type: 'file', mediaType: 'application/pdf', data: { type: 'data', data: 'JVBERi0=' }, filename: 'doc.pdf' },
+    { type: 'text', text: '[Attachment: notes.md]\n# hi' },
+  ] });
+});
+
+it('omits the empty text part when a user message is attachment-only', () => {
+  const message = toUiMessage({ role: 'user', text: '', attachments: [
+    { kind: 'text', name: 'a.txt', mediaType: 'text/plain', text: 'body' },
+  ] });
+  expect(message).toEqual({ role: 'user', content: [{ type: 'text', text: '[Attachment: a.txt]\nbody' }] });
+  expect(toUiMessage({ role: 'user', text: 'plain' })).toEqual({ role: 'user', content: 'plain' });
+});
+
 it('preserves provider input/output and cache usage without inventing missing counters', async () => {
  const { streamText } = require('ai');
  const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');

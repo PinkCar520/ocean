@@ -8,6 +8,21 @@ export const chatMessagePartSchema = z
   })
   .passthrough();
 
+/**
+ * A cloud attachment is referenced, never inlined, at ingress: the bytes
+ * already landed on Gateway disk via POST /api/upload and the Worker
+ * resolves the reference when building the model request (A1). The url
+ * must be a local upload path — external URLs would be an SSRF vector
+ * and `..` segments a path-traversal vector, so both are rejected here.
+ */
+export const attachmentRefSchema = z.object({
+  name: z.string().min(1).max(255),
+  contentType: z.string().min(1).max(255),
+  url: z.string().regex(/^\/public\/uploads\/[A-Za-z0-9._-]+$/),
+});
+
+export type AttachmentRef = z.infer<typeof attachmentRefSchema>;
+
 export const chatMessageSchema = z
   .object({
     id: z.string().optional(),
@@ -15,7 +30,7 @@ export const chatMessageSchema = z
     content: z.string().optional(),
     parts: z.array(chatMessagePartSchema).optional(),
     parentId: z.string().nullable().optional(),
-    experimental_attachments: z.array(z.unknown()).optional(),
+    experimental_attachments: z.array(attachmentRefSchema).max(10).optional(),
   })
   .passthrough();
 
