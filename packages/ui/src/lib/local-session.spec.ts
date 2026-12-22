@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
   insertForkMarker, localAuditEvents, LocalAuditReporter,
-  localRunAssistantMessage, localTurnIndexOf, localTurnsToMessages,
+  localInquirySteps, localRunAssistantMessage, localTurnIndexOf, localTurnsToMessages,
   parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
   resolveSessionEnvironment,
@@ -237,5 +237,23 @@ describe('local environment authority + title overlay (#3)', () => {
     expect(localTurnIndexOf(marked, marked[2].id)).toBe(-1);
     expect(localTurnIndexOf(marked, 'missing')).toBe(-1);
     expect(insertForkMarker('s1', history, undefined)).toEqual(history);
+  });
+  it('maps AskUserQuestion input to wizard steps, rejects other tools (A6)', () => {
+    const input = { questions: [
+      { question: 'Which?', header: 'Pick', multiSelect: false,
+        options: [{ label: 'A', description: 'first' }, { label: 'B', description: 'second' }] },
+      { question: 'Extras?', header: 'More', multiSelect: true,
+        options: [{ label: 'X', description: 'x' }] },
+    ] };
+    expect(localInquirySteps('AskUserQuestion', input)).toEqual([
+      { id: 'q1', header: 'Pick', question: 'Which?', type: 'single_select',
+        options: ['A', 'B'],
+        optionDetails: [{ label: 'A', description: 'first' }, { label: 'B', description: 'second' }] },
+      { id: 'q2', header: 'More', question: 'Extras?', type: 'multi_select',
+        options: ['X'], optionDetails: [{ label: 'X', description: 'x' }] },
+    ]);
+    expect(localInquirySteps('bash', input)).toBeUndefined();
+    expect(localInquirySteps('AskUserQuestion', { questions: [] })).toBeUndefined();
+    expect(localInquirySteps('AskUserQuestion', null)).toBeUndefined();
   });
 });

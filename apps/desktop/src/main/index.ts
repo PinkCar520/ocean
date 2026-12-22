@@ -129,6 +129,7 @@ function createWindow(): void {
     const reply = response as {
       requestId?: unknown; approvalId?: unknown; approved?: unknown
       feedback?: unknown; mode?: unknown; ruleScope?: unknown
+      inquiryResponse?: unknown
     } | null
     if (!reply || typeof reply.requestId !== 'string' || !reply.requestId ||
         reply.requestId.length > 128 || typeof reply.approvalId !== 'string' ||
@@ -137,11 +138,15 @@ function createWindow(): void {
         (reply.feedback !== undefined &&
           (typeof reply.feedback !== 'string' || reply.feedback.length > 2000)) ||
         (reply.mode !== undefined && reply.mode !== 'manual' && reply.mode !== 'auto' && reply.mode !== 'bypass') ||
-        (reply.ruleScope !== undefined && reply.ruleScope !== 'session' && reply.ruleScope !== 'persistent')) return false
+        (reply.ruleScope !== undefined && reply.ruleScope !== 'session' && reply.ruleScope !== 'persistent') ||
+        (reply.inquiryResponse !== undefined &&
+          (typeof reply.inquiryResponse !== 'object' || reply.inquiryResponse === null ||
+            JSON.stringify(reply.inquiryResponse).length > 16384))) return false
     return workspaceHost.respondLocalApproval(reply.requestId, reply.approvalId, reply.approved, {
       feedback: reply.feedback as string | undefined,
       mode: reply.mode as 'manual' | 'auto' | 'bypass' | undefined,
-      ruleScope: reply.ruleScope as 'session' | 'persistent' | undefined
+      ruleScope: reply.ruleScope as 'session' | 'persistent' | undefined,
+      inquiryResponse: reply.inquiryResponse
     })
   })
   ipcMain.handle('workspace-host-local-branch', (event, workspacePath: unknown) => {

@@ -146,7 +146,7 @@ const api = {
     requestId: string,
     approvalId: string,
     approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent' }
+    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent'; inquiryResponse?: unknown }
   ): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-approval-response', {
       requestId,
@@ -154,7 +154,8 @@ const api = {
       approved,
       feedback: options?.feedback,
       mode: options?.mode,
-      ruleScope: options?.ruleScope
+      ruleScope: options?.ruleScope,
+      inquiryResponse: options?.inquiryResponse
     }),
   // Turn checkpoint rewind (#5): preview lists restore/remove/conflicts
   // before apply touches any file.
