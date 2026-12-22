@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerInquiry, createResponseGate, decideApproval, selectPlanReviewMode, interactionPath, latestRunEvent, responseKey, startInteractionRecovery,
+import { answerInquiry, createResponseGate, decideApproval, formatApprovalCountdown, selectPlanReviewMode, interactionPath, latestRunEvent, responseKey, startInteractionRecovery,
   type InteractionApi, type RunApproval, type RunInteraction } from './run-interaction';
 
 const approval: RunApproval = { id:'a/1',runId:'r?1',toolName:'fixture',args:{} };
@@ -82,10 +82,20 @@ describe('run interaction protocol',()=>{
   it('posts persistent scope for cloud always-allow and bypass plan-review selection',async()=>{
     const post=vi.fn().mockResolvedValue({});
     const api=client(vi.fn(),post);
+    await decideApproval(api,approval,'denied','once','  use email instead  ');
+    expect(post).toHaveBeenNthCalledWith(1,'/api/runs/r%3F1/approvals/a%2F1/decide',
+      {decision:'rejected',scope:'once',feedback:'use email instead'});
+    post.mockClear();
     await decideApproval(api,approval,'approved','persistent');
     expect(post).toHaveBeenNthCalledWith(1,'/api/runs/r%3F1/approvals/a%2F1/decide',{decision:'approved',scope:'persistent'});
     const inquiry={runId:'r?1',toolCallId:'q/1',inquiries:[],planReview:{digest:'d1'}} as never;
     await selectPlanReviewMode(api,inquiry,'bypass');
     expect(post).toHaveBeenNthCalledWith(2,'/api/runs/r%3F1/inquiries/q%2F1/mode',{interactionMode:'bypass',digest:'d1'});
+  });
+  it('formats the approval countdown as a clock',()=>{
+    expect(formatApprovalCountdown(86399)).toBe('23:59:59');
+    expect(formatApprovalCountdown(65)).toBe('1:05');
+    expect(formatApprovalCountdown(0)).toBe('0:00');
+    expect(formatApprovalCountdown(-5)).toBe('0:00');
   });
 });

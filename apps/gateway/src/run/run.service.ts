@@ -3,7 +3,7 @@ import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkill
 import { PermissionService, isPermissionMode } from '../skill/permission.service';
 import { runInteractionMode } from '../worker/run-permission';
 import { AuditService } from '../audit/audit.service';
-import { isPermissionSettings } from '@ocean/core';
+import { isPermissionSettings, preciseAllowRulePattern } from '@ocean/core';
 import { isDeepStrictEqual } from 'node:util';
 import { isRunInquiryTool, runInquiryResponseSchema, parseStoredRunInquiry } from './run-inquiry';
 import {
@@ -295,6 +295,7 @@ export class RunService {
       // Do not publish a model delivery until the user approves the frozen
       // command list. Existing RunApproval and expiry/cancellation own this gate.
       const now = run.createdAt;
+      const approvalExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
       await transaction.runStep.create({ data: {
         id: activation.approvalId, runId: run.id, seq: 1, kind: 'approval', status: 'started',
         input: activation.toolCall as Prisma.InputJsonObject,
@@ -303,7 +304,7 @@ export class RunService {
         id: activation.approvalId, runId: run.id, userId, toolCallId: activation.toolCall.id,
         toolName: activation.toolCall.name, args: activation.toolCall.input as Prisma.InputJsonObject,
         source: 'run', scope: 'once', policyVersion: activation.version, argsHash: activation.argsHash,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        expiresAt: approvalExpiresAt,
       } });
       const waiting = await transaction.agentRun.update({ where: { id: run.id }, data: { status: 'waiting_for_approval' } });
       const events = [event,
@@ -311,7 +312,8 @@ export class RunService {
           type: 'run.step_started', step: { id: activation.approvalId, runId: run.id, seq: 1, kind: 'approval', status: 'started', input: activation.toolCall, startedAt: now.toISOString() } }),
         runEventSchema.parse({ id: crypto.randomUUID(), runId: run.id, sequence: 2, occurredAt: now.toISOString(),
           type: 'approval.requested', approval: { id: activation.approvalId, runId: run.id, toolCallId: activation.toolCall.id,
-            status: 'pending', scope: 'once', policyVersion: activation.version } }),
+            status: 'pending', scope: 'once', policyVersion: activation.version,
+            expiresAt: approvalExpiresAt.toISOString() } }),
         runEventSchema.parse({ id: crypto.randomUUID(), runId: run.id, sequence: 3, occurredAt: now.toISOString(),
           type: 'run.status_changed', status: 'waiting_for_approval' }),
       ];
@@ -391,9 +393,12 @@ export class RunService {
     }
     const approval = await this.prisma.runApproval.findFirst({
       where: { runId: run.id, userId, status: 'pending', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
-      orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true },
+      orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true, expiresAt: true },
     });
-    return approval ? { kind: 'approval', data: { runId: run.id, ...approval } } : null;
+    // expiresAt as epoch ms, the ApprovalCard countdown input (A8).
+    return approval ? { kind: 'approval', data: { runId: run.id, id: approval.id,
+      toolName: approval.toolName, args: approval.args,
+      ...(approval.expiresAt ? { expiresAt: approval.expiresAt.getTime() } : {}) } } : null;
   }
 
   /** Owner-only transport for a mode selection, never a plan approval. */
@@ -1177,7 +1182,13 @@ export class RunService {
     scope: 'once' | 'session' | 'persistent' = 'once',
     updatedInput?: Record<string, unknown>,
     continueOnDeny = false,
+    feedback?: string,
   ): Promise<RunSnapshot> {
+    const denyFeedback = feedback?.trim() ? feedback.trim().slice(0, 2000) : undefined;
+    if (feedback !== undefined && !denyFeedback)
+      throw new BadRequestException('Approval feedback must not be empty.');
+    if (denyFeedback && (decision !== 'rejected' || scope !== 'once' || updatedInput !== undefined))
+      throw new BadRequestException('Approval feedback requires a rejected one-time decision.');
     if (scope !== 'once' && scope !== 'session' && scope !== 'persistent') throw new BadRequestException('Invalid approval scope');
     if (scope === 'persistent' && decision !== 'approved')
       throw new BadRequestException('Persistent approval scope requires an approved decision');
@@ -1203,7 +1214,7 @@ export class RunService {
     }
     const metadata = run.metadata as Prisma.JsonObject | null;
     const activation = approval.toolName === SKILL_ACTIVATION_APPROVAL ? selectedSkillActivationRequest(metadata, runId) : undefined;
-    if (approval.toolName === SKILL_ACTIVATION_APPROVAL && (!activation || activation.approvalId !== approvalId || scope !== 'once' || updatedInput !== undefined || continueOnDeny))
+    if (approval.toolName === SKILL_ACTIVATION_APPROVAL && (!activation || activation.approvalId !== approvalId || scope !== 'once' || updatedInput !== undefined || continueOnDeny || denyFeedback))
       throw new BadRequestException('Invalid Skill activation approval.');
     const oneTimeSDKDecision = scope === 'once' && metadata?.sdkApproval === true && metadata?.nonInteractive === true;
     if (continueOnDeny && (decision !== 'rejected' || !oneTimeSDKDecision || updatedInput !== undefined)) {
@@ -1226,7 +1237,10 @@ export class RunService {
       throw new BadRequestException('Persistent approval audit is unavailable.');
     }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
-    const resumeTool = decision === 'approved' || continueOnDeny;
+    // A8: rejected + feedback resumes like the Desktop-local explicit
+    // denial — the Worker settles the call as a tool error carrying the
+    // feedback to the model. Rejected without feedback still cancels.
+    const resumeTool = decision === 'approved' || continueOnDeny || !!denyFeedback;
     let committed: { state: 'approved' | 'rejected' | 'expired'; start: Date; end: Date; cancelledCount?: number; childEvidence?: CancelledSubagentEvidence[] } | undefined;
     await this.prisma.$transaction(async (transaction) => {
       if (!await this.lockWaitingApprovalRun(transaction, runId, userId)) return;
@@ -1262,15 +1276,17 @@ export class RunService {
 
       const claimed = await transaction.runApproval.updateMany({
         where: { id: approvalId, runId, userId, status: 'pending' },
-        data: { status: decision, scope, decidedBy: userId, decidedAt: now },
+        data: { status: decision, scope, decidedBy: userId, decidedAt: now,
+          ...(denyFeedback ? { feedback: denyFeedback } : {}) },
       });
       if (!claimed.count) throw new Error('Approval changed during decision.');
 
-      // Cloud "always allow": append an allow rule (pattern = tool name,
-      // same granularity as local persistent approval) to the approver's
-      // own user layer, deduplicated, audited in this transaction.
+      // Cloud "always allow": append a precise allow rule for this exact
+      // operation (A8: readable specifier or argsHash, never the whole
+      // tool name) to the approver's own user layer, deduplicated,
+      // audited in this transaction.
       if (scope === 'persistent') {
-        await this.appendPersistentAllowRule(transaction, userId, current.toolName, {
+        await this.appendPersistentAllowRule(transaction, userId, current.toolName, current.args, {
           spaceId: run.spaceId, runId, approvalId,
         });
       }
@@ -1285,7 +1301,8 @@ export class RunService {
           checkpoint: {
             approval: decision,
             scope,
-            ...(continueOnDeny && { continueOnDeny: true }),
+            ...((continueOnDeny || denyFeedback) && { continueOnDeny: true }),
+            ...(denyFeedback ? { feedback: denyFeedback } : {}),
             ...(updatedInput !== undefined && { updatedInput: updatedInput as Prisma.InputJsonObject }),
             policyVersion: approval.policyVersion ?? null,
             ruleId: approval.policyRuleId ?? null,
@@ -1298,7 +1315,7 @@ export class RunService {
         type: 'run.step_completed',
         step: {
           id: approvalId, runId, seq: stepRow.seq, kind: 'approval', status: stepStatus,
-          input: stepRow.input, output: { decision },
+          input: stepRow.input, output: { decision, ...(denyFeedback ? { feedback: denyFeedback } : {}) },
           startedAt: stepRow.startedAt.toISOString(), completedAt: now.toISOString(),
         },
       });
@@ -1330,17 +1347,21 @@ export class RunService {
   }
 
   /**
-   * Append {action:'allow', pattern:toolName} to the approver's own
-   * UserPermissionSettings row (deduplicated against rules[] and the
+   * Append {action:'allow', pattern:<precise operation>} to the approver's
+   * own UserPermissionSettings row (deduplicated against rules[] and the
    * allow shorthand), bumping version and writing the audit record in the
    * caller's transaction. Returns whether a rule was actually added.
+   * Fails closed when no precise pattern can be expressed.
    */
   private async appendPersistentAllowRule(
     tx: Prisma.TransactionClient,
     userId: string,
     toolName: string,
+    args: unknown,
     context: { spaceId: string; runId: string; approvalId: string },
   ): Promise<boolean> {
+    const pattern = preciseAllowRulePattern(toolName, args);
+    if (!pattern) throw new BadRequestException('This operation cannot be expressed as a precise allow rule; approve once instead.');
     const row = await tx.userPermissionSettings.findUnique({ where: { userId } });
     const current = row && row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
       ? row.settings as Record<string, unknown>
@@ -1351,10 +1372,10 @@ export class RunService {
       && Array.isArray((current.permissions as Record<string, unknown>).allow)
       ? (current.permissions as Record<string, unknown>).allow as unknown[]
       : [];
-    const alreadyAllowed = rules.some(rule => rule?.action === 'allow' && rule?.pattern === toolName)
-      || allowShorthand.includes(toolName) || nestedAllow.includes(toolName);
+    const alreadyAllowed = rules.some(rule => rule?.action === 'allow' && rule?.pattern === pattern)
+      || allowShorthand.includes(pattern) || nestedAllow.includes(pattern);
     if (alreadyAllowed) return false;
-    const merged: Record<string, unknown> = { ...current, rules: [...rules, { action: 'allow', pattern: toolName }] };
+    const merged: Record<string, unknown> = { ...current, rules: [...rules, { action: 'allow', pattern }] };
     if (!isPermissionSettings(merged)) {
       throw new BadRequestException('Stored permission settings are invalid; repair them before persistent approval.');
     }
@@ -1384,7 +1405,7 @@ export class RunService {
       runId: context.runId,
       toolName,
       inputJson: {
-        action: 'allow', pattern: toolName, source: 'persistent-approval',
+        action: 'allow', pattern, source: 'persistent-approval',
         approvalId: context.approvalId, version: nextVersion,
       },
     }, tx);
@@ -1505,8 +1526,14 @@ export class RunService {
     userId: string,
     decision: 'approved' | 'rejected',
     scope: 'once' | 'session' = 'once',
+    feedback?: string,
   ) {
     if (scope !== 'once' && scope !== 'session') throw new BadRequestException('Invalid approval scope');
+    const denyFeedback = feedback?.trim() ? feedback.trim().slice(0, 2000) : undefined;
+    if (feedback !== undefined && !denyFeedback)
+      throw new BadRequestException('Approval feedback must not be empty.');
+    if (denyFeedback && (decision !== 'rejected' || scope !== 'once'))
+      throw new BadRequestException('Approval feedback requires a rejected one-time decision.');
     const approval = await this.prisma.runApproval.findUnique({
       where: { id: approvalId },
     });
@@ -1514,7 +1541,7 @@ export class RunService {
       throw new NotFoundException(`Approval ${approvalId} not found`);
     }
     if (approval.runId) {
-      await this.decideApproval(approval.runId, approvalId, userId, decision, scope);
+      await this.decideApproval(approval.runId, approvalId, userId, decision, scope, undefined, false, denyFeedback);
       return this.getExternalApproval(approvalId, userId);
     }
     if (scope === 'session' && approval.policyVersion?.startsWith('skill-cli-v1:'))
@@ -1540,6 +1567,7 @@ export class RunService {
         scope,
         decidedBy: userId,
         decidedAt: now,
+        ...(denyFeedback ? { feedback: denyFeedback } : {}),
       },
     });
     if (changed.count) recordApprovalLifecycle('gateway', undefined, decision === 'approved' ? 'approved' : 'rejected', approvalId, approval.createdAt, now);

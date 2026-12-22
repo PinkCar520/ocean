@@ -176,6 +176,54 @@ export class AutoClassifierSession {
   }
 }
 
+/** Idle expiry for a session breaker; matches the approval TTL horizon. */
+export const CLASSIFIER_BREAKER_IDLE_TTL_MS = 24 * 60 * 60 * 1000;
+export const CLASSIFIER_BREAKER_MAX_SESSIONS = 512;
+
+/**
+ * Session-scoped circuit breakers shared across turns (A10): one breaker
+ * per session identity, so Desktop/CLI turns and Gateway runs in the same
+ * session accumulate blocks identically instead of resetting per turn or
+ * pausing forever. Entries expire after 24h idle and the map is bounded
+ * (least-recently-used eviction); a new session always starts fresh.
+ * Hosts key by their session identity (Gateway prefixes the user id).
+ */
+export class ClassifierCircuitBreakers {
+  private readonly sessions = new Map<string, { session: AutoClassifierSession; lastUsedAt: number }>();
+
+  constructor(
+    private readonly maxSessions = CLASSIFIER_BREAKER_MAX_SESSIONS,
+    private readonly idleTtlMs = CLASSIFIER_BREAKER_IDLE_TTL_MS,
+  ) {}
+
+  get(key: string, now = Date.now()): AutoClassifierSession {
+    const existing = this.sessions.get(key);
+    if (existing && now - existing.lastUsedAt <= this.idleTtlMs) {
+      existing.lastUsedAt = now;
+      // Refresh LRU order.
+      this.sessions.delete(key);
+      this.sessions.set(key, existing);
+      return existing.session;
+    }
+    const session = new AutoClassifierSession();
+    this.sessions.delete(key);
+    this.sessions.set(key, { session, lastUsedAt: now });
+    while (this.sessions.size > this.maxSessions) {
+      const oldest = this.sessions.keys().next().value as string;
+      this.sessions.delete(oldest);
+    }
+    return session;
+  }
+
+  reset(key: string): void {
+    this.sessions.delete(key);
+  }
+
+  get size(): number {
+    return this.sessions.size;
+  }
+}
+
 export interface ResolveAutoDecisionOptions {
   /** Rule-engine decision; only a default ask in Auto mode is eligible. */
   decision: PermissionDecision;

@@ -24,6 +24,8 @@ interface PendingApproval {
 export function ApprovalPanel() {
   const [pending, setPending] = useState<PendingApproval[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Record<string, string>>({});
+  const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -43,21 +45,23 @@ export function ApprovalPanel() {
 
   useEffect(() => {
     void refresh();
-    timer.current = setInterval(refresh, 3000);
+    timer.current = setInterval(() => { setNow(Date.now()); void refresh(); }, 3000);
     return () => {
       if (timer.current) clearInterval(timer.current);
     };
   }, [refresh]);
 
   const decide = useCallback(
-    async (id: string, decision: 'approved' | 'rejected', scope: 'once' | 'session' = 'once') => {
+    async (id: string, decision: 'approved' | 'rejected', scope: 'once' | 'session' = 'once', denyFeedback?: string) => {
       setBusy(id);
       setError(null);
       try {
         const res = await fetch(`/api/approvals/${id}/decide`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ decision, ...(scope === 'session' ? { scope } : {}) }),
+          body: JSON.stringify({ decision, ...(scope === 'session' ? { scope } : {}),
+            ...(decision === 'rejected' && denyFeedback?.trim()
+              ? { feedback: denyFeedback.trim().slice(0, 2000) } : {}) }),
         });
         if (!res.ok) {
           setError(`决策失败（HTTP ${res.status}）`);
@@ -101,6 +105,22 @@ export function ApprovalPanel() {
           <div className="mt-2 max-h-24 overflow-y-auto rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
             {summary(a.args)}
           </div>
+          {a.expiresAt && (
+            <div className="mt-2 text-xs text-muted-foreground">
+              {Date.parse(a.expiresAt) <= now
+                ? '已超时'
+                : `${Math.max(0, Math.ceil((Date.parse(a.expiresAt) - now) / 60000))} 分钟后自动拒绝`}
+            </div>
+          )}
+          <textarea
+            aria-label="拒绝附言（可选）"
+            placeholder="拒绝附言（可选，会发给模型）"
+            maxLength={2000}
+            rows={2}
+            value={feedback[a.id] ?? ''}
+            onChange={(e) => setFeedback((prev) => ({ ...prev, [a.id]: e.target.value }))}
+            className="mt-3 w-full rounded-md border border-border bg-transparent p-2 text-xs"
+          />
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               onClick={() => decide(a.id, 'approved')}
@@ -119,7 +139,7 @@ export function ApprovalPanel() {
               </button>
             )}
             <button
-              onClick={() => decide(a.id, 'rejected')}
+              onClick={() => decide(a.id, 'rejected', 'once', feedback[a.id])}
               disabled={busy === a.id}
               className="flex-1 rounded-lg bg-status-danger-action px-3 py-1.5 text-sm font-medium text-white transition hover:bg-status-danger-action/90 disabled:opacity-50"
             >

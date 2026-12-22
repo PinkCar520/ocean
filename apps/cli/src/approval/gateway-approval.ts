@@ -117,7 +117,7 @@ export function createGatewayApprovalHandler(options: {
           signal,
         });
         if (!res.ok) continue;
-        const st = (await res.json()) as { status: string };
+        const st = (await res.json()) as { status: string; feedback?: unknown };
         if (st.status === 'superseded' || currentVersion() !== policyVersion) return 'rejected';
         if (st.status === 'approved') {
           console.error(chalk.green(`✓ [审批] ${toolName} 已批准，继续执行。`));
@@ -125,7 +125,10 @@ export function createGatewayApprovalHandler(options: {
         }
         if (st.status === 'rejected') {
           console.error(chalk.red(`✗ [审批] ${toolName} 已拒绝。`));
-          return 'rejected';
+          // A8 deny feedback reaches the model as an explicit denial.
+          return typeof st.feedback === 'string' && st.feedback.trim()
+            ? { kind: 'rejected', explicitDenial: true, reason: st.feedback.trim().slice(0, 2000) }
+            : 'rejected';
         }
         if (st.status === 'expired') {
           console.error(chalk.red(`✗ [审批] ${toolName} 审批超时。`));

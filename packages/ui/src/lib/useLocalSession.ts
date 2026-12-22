@@ -247,7 +247,9 @@ export function useLocalSession({
     if (!bridge || !requestId) return;
     auditReporter().enqueue({
       spaceId: spaceId ?? 'work', sessionId, runId: requestId,
-      events: [{ kind: 'approval', toolName, approved }],
+      events: [{ kind: 'approval', toolName, approved,
+        ruleScope: approved ? options?.ruleScope : undefined,
+        feedbackPresent: !approved && !!options?.feedback?.trim() }],
     });
     setRunState((previous) => answerApproval(previous, approvalId));
     void bridge.respondLocalApproval(requestId, approvalId, approved, {

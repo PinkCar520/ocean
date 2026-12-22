@@ -24,6 +24,16 @@ interface PermissionRule {
   comment?: string;
 }
 
+interface ClassifierSettings {
+  enabled: boolean;
+  shadow: boolean;
+  model: string;
+  timeoutMs: string;
+  hardDeny: string;
+  softDeny: string;
+  allow: string;
+}
+
 interface PermissionSettings {
   mode: PermissionMode;
   maxMcpOutputTokens: number;
@@ -31,6 +41,7 @@ interface PermissionSettings {
   allow: string[];
   deny: string[];
   ask: string[];
+  classifier: ClassifierSettings;
 }
 
 interface EffectiveRule extends PermissionRule {
@@ -41,6 +52,7 @@ interface EffectiveRule extends PermissionRule {
 interface EffectiveSettings {
   mode: PermissionMode;
   allowManagedPermissionRulesOnly: boolean;
+  classifierManaged: boolean;
   rules: EffectiveRule[];
 }
 
@@ -51,6 +63,7 @@ const DEFAULT_SETTINGS: PermissionSettings = {
   allow: [],
   deny: [],
   ask: [],
+  classifier: { enabled: true, shadow: false, model: '', timeoutMs: '', hardDeny: '', softDeny: '', allow: '' },
 };
 
 const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: React.ReactNode }> = {
@@ -112,6 +125,7 @@ export function PermissionManager({ token, onModeSaved }: {
       setEffective(data.effective ? {
         mode: data.effective.mode,
         allowManagedPermissionRulesOnly: data.effective.allowManagedPermissionRulesOnly === true,
+        classifierManaged: data.effective.classifierManaged === true,
         rules: data.effective.rules || [],
       } : null);
       // Edit only the caller's own user layer; managed rules stay read-only
@@ -125,6 +139,15 @@ export function PermissionManager({ token, onModeSaved }: {
         allow: user.allow || [],
         deny: user.deny || [],
         ask: user.ask || [],
+        classifier: {
+          enabled: user.classifier?.enabled !== false,
+          shadow: user.classifier?.shadow === true,
+          model: typeof user.classifier?.model === 'string' ? user.classifier.model : '',
+          timeoutMs: typeof user.classifier?.timeoutMs === 'number' ? String(user.classifier.timeoutMs) : '',
+          hardDeny: Array.isArray(user.classifier?.hardDeny) ? user.classifier.hardDeny.join('\n') : '',
+          softDeny: Array.isArray(user.classifier?.softDeny) ? user.classifier.softDeny.join('\n') : '',
+          allow: Array.isArray(user.classifier?.allow) ? user.classifier.allow.join('\n') : '',
+        },
       });
     } catch (err: any) {
       setError(err.message);
@@ -137,7 +160,28 @@ export function PermissionManager({ token, onModeSaved }: {
     setSaving(true);
     setError(null);
     try {
-      const patch = { ...rawUser, ...settings };
+      const lines = (value: string) => value.split('\n').map(line => line.trim()).filter(Boolean);
+      const timeoutMs = settings.classifier.timeoutMs.trim()
+        ? Number(settings.classifier.timeoutMs) : undefined;
+      if (timeoutMs !== undefined
+          && (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60000)) {
+        setError(t('permissions.classifier.timeout_invalid'));
+        setSaving(false);
+        return;
+      }
+      const { classifier, ...restSettings } = settings;
+      // Managed classifier wins server-side; don't write an ineffective
+      // user-layer copy while the fieldset is disabled.
+      const patch = { ...rawUser, ...restSettings,
+        ...(effective?.classifierManaged ? {} : { classifier: {
+          enabled: classifier.enabled,
+          shadow: classifier.shadow,
+          ...(classifier.model.trim() ? { model: classifier.model.trim().slice(0, 200) } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          hardDeny: lines(classifier.hardDeny),
+          softDeny: lines(classifier.softDeny),
+          allow: lines(classifier.allow),
+        } }) };
       const saved = await api.post<any>('/api/permissions/settings', {
         patch, expectedVersion: version,
       });
@@ -297,6 +341,59 @@ export function PermissionManager({ token, onModeSaved }: {
             );
           })}
         </div>
+      </section>
+
+      {/* Auto classifier config (A10) */}
+      <section className="bg-card border border-border rounded-2xl p-4 space-y-4">
+        <div className="flex items-center gap-2">
+          <Shield className="w-4 h-4 text-primary" />
+          <h4 className="font-medium text-foreground">{t('permissions.classifier.title')}</h4>
+        </div>
+        <p className="text-xs text-muted-foreground">{t('permissions.classifier.hint')}</p>
+        {effective?.classifierManaged && (
+          <p className="text-xs text-muted-foreground">{t('permissions.classifier.managed')}</p>
+        )}
+        <fieldset disabled={effective?.classifierManaged === true} className="space-y-4">
+          <div className="flex flex-wrap gap-6">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={settings.classifier.enabled}
+                onChange={(e) => setSettings({ ...settings, classifier: { ...settings.classifier, enabled: e.target.checked } })} />
+              {t('permissions.classifier.enabled')}
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={settings.classifier.shadow}
+                onChange={(e) => setSettings({ ...settings, classifier: { ...settings.classifier, shadow: e.target.checked } })} />
+              {t('permissions.classifier.shadow')}
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-4">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground">{t('permissions.classifier.model')}</label>
+              <Input value={settings.classifier.model} maxLength={200}
+                placeholder={t('permissions.classifier.model_placeholder')}
+                onChange={(e) => setSettings({ ...settings, classifier: { ...settings.classifier, model: e.target.value } })}
+                className="w-56 h-9 text-sm font-mono" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground">{t('permissions.classifier.timeout')}</label>
+              <Input type="number" min={100} max={60000} value={settings.classifier.timeoutMs}
+                placeholder="5000"
+                onChange={(e) => setSettings({ ...settings, classifier: { ...settings.classifier, timeoutMs: e.target.value } })}
+                className="w-32 h-9 text-sm" />
+            </div>
+          </div>
+          {(['hardDeny', 'softDeny', 'allow'] as const).map((key) => (
+            <div key={key} className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground">
+                {t(`permissions.classifier.${key}`)}
+              </label>
+              <textarea rows={2} value={settings.classifier[key]}
+                placeholder={t('permissions.classifier.list_placeholder')}
+                onChange={(e) => setSettings({ ...settings, classifier: { ...settings.classifier, [key]: e.target.value } })}
+                className="w-full rounded-md border border-border bg-transparent p-2 text-xs font-mono" />
+            </div>
+          ))}
+        </fieldset>
       </section>
 
       {/* Max MCP Output Tokens */}

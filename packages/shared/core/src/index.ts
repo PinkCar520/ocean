@@ -22,6 +22,8 @@ export {
   matchRule,
   normalizeRules,
   wildcardToRegex,
+  preciseAllowRulePattern,
+  isArgsHashRulePattern,
 } from './permission-policy.js';
 export type {
   AutoPolicies,
@@ -39,6 +41,7 @@ export {
   parseClassifierVerdict,
   parseClassifierFilterVerdict,
   AutoClassifierSession,
+  ClassifierCircuitBreakers,
   CLASSIFIER_DEFAULT_TIMEOUT_MS,
   CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT,
   CLASSIFIER_TOTAL_BLOCK_LIMIT,

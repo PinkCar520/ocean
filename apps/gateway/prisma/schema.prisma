@@ -275,6 +275,7 @@ model RunApproval {
   argsHash      String? // sha256(canonicalPermissionInput(args))
   decidedBy     String?
   decidedAt     DateTime?
+  feedback      String? // deny feedback (A8); reaches the model / CLI poller
   expiresAt     DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt

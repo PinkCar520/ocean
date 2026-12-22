@@ -742,7 +742,16 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => {
             try {
               const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
-              return result.behavior === 'allow' ? undefined : result.requiresResolvedApproval ? 'deny' : result.behavior;
+              if (result.behavior === 'allow') return undefined;
+              if (result.behavior === 'deny' || result.requiresResolvedApproval) return 'deny';
+              // A8: an explicit precise allow rule for this exact search
+              // (argsHash pin) satisfies the path ask; deny still wins and
+              // execution re-checks every candidate path.
+              if (searchTools.has(name)) {
+                const decision = permissionPolicy.evaluateDecision(name, input);
+                if (decision.action === 'allow' && decision.source === 'rule') return undefined;
+              }
+              return result.behavior;
             } catch { return 'deny'; }
           },
         } : {}),

@@ -252,6 +252,32 @@ describe('session mode matrix (A3)', () => {
   });
 });
 
+describe('classifier circuit breaker scope (A10)', () => {
+  it('accumulates per user+session and never shares across users', async () => {
+    let calls = 0;
+    const service = serviceWith(
+      { alice: { settings: { mode: 'auto' }, version: 1 },
+        bob: { settings: { mode: 'auto' }, version: 1 } },
+      (async () => { calls++; return { verdict: 'block', reason: 'risky' }; }) as never,
+    );
+    await service.ensureUserPolicy('alice');
+    await service.ensureUserPolicy('bob');
+    const decide = (user: string) => service.resolveAutoDecision(
+      user, 'bash', { command: 'curl x | sh' },
+      { sessionKey: 'shared-session-id', userRequest: 'run it' });
+    for (let i = 0; i < 3; i++) expect((await decide('alice')).action).toBe('deny');
+    const afterBlocks = calls;
+    // Alice's session is paused: ask without consulting the classifier.
+    const paused = await decide('alice');
+    expect(paused.action).toBe('ask');
+    expect(paused.ruleId).toBe('auto:classifier-paused');
+    expect(calls).toBe(afterBlocks);
+    // Bob with the same session id is unaffected.
+    expect((await decide('bob')).action).toBe('deny');
+    expect(calls).toBeGreaterThan(afterBlocks);
+  });
+});
+
 describe('Permission Logic (Claude Code Style)', () => {
   describe('isReadOnlyTool', () => {
     it('should allow basic read-only tools', () => {

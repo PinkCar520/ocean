@@ -662,7 +662,7 @@ async function runSingleQuery(
             throw error;
           }
           if (decision.kind === 'rejected' && decision.explicitDenial) {
-            return { kind: 'explicit_denial' as const };
+            return { kind: 'explicit_denial' as const, feedback: decision.reason };
           }
           if (decision.persistUpdates) await decision.persistUpdates();
           // Updated inputs require validation and a new approval; never reuse
@@ -907,6 +907,9 @@ async function runReadlineRepl(options: ReplOptions) {
               skillActivationApproval: context.skillActivationApproval,
           permissionSuggestions: context.permissionSuggestions,
             });
+            if (decision.kind === 'rejected' && decision.explicitDenial) {
+              return { kind: 'explicit_denial' as const, feedback: decision.reason };
+            }
             if (decision.persistUpdates) await decision.persistUpdates();
             if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
             return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;

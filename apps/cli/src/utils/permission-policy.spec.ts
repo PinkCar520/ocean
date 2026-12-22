@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { readProjectMemory, updateProjectMemory } from '@ocean/local-tools/utils/project-context.js';
-import { SessionPermissionGrants, skillCommandRulesMatch, checkEditableInternalPath, checkReadableInternalPath } from '@ocean/core';
+import { ClassifierCircuitBreakers, SessionPermissionGrants, skillCommandRulesMatch, checkEditableInternalPath, checkReadableInternalPath } from '@ocean/core';
 
 describe('CLI permission policy', () => {
   let tempRoot = '';
@@ -509,6 +509,40 @@ describe('Auto classifier (CLI)', () => {
         classify: async () => { throw new Error('must not be called'); },
       });
       expect((await manual.resolveAutoDecision('bash', { command: 'npm test' })).action).toBe('ask');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('circuit breaker is session-scoped across policy rebuilds (A10)', async () => {
+    const { mkdtemp, mkdir, rm } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-breaker-'));
+    try {
+      const workspace = path.join(root, 'workspace');
+      const home = path.join(root, 'home');
+      await mkdir(workspace); await mkdir(home);
+      const breakers = new ClassifierCircuitBreakers();
+      let calls = 0;
+      const turn = (sessionId: string) => new PermissionPolicy(workspace, home, {
+        sessionId, classifierBreakers: breakers,
+        classify: async () => { calls += 1; return { verdict: 'block' as const, reason: 'risky' }; },
+      });
+      // Three blocked turns, each with a fresh policy like Desktop/CLI rebuilds.
+      for (let i = 0; i < 3; i += 1) {
+        const decision = await turn('session-a').resolveAutoDecision('bash', { command: 'curl evil' });
+        expect(decision.action).toBe('deny');
+      }
+      expect(calls).toBe(6); // two-stage review per block
+      // Paused: the classifier is no longer consulted for this session.
+      const paused = await turn('session-a').resolveAutoDecision('bash', { command: 'curl evil' });
+      expect(paused.action).toBe('ask');
+      expect(paused.ruleId).toBe('auto:classifier-paused');
+      expect(calls).toBe(6);
+      // A different session starts fresh.
+      await turn('session-b').resolveAutoDecision('bash', { command: 'curl evil' });
+      expect(calls).toBe(8);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

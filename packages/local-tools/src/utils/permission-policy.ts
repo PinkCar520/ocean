@@ -24,6 +24,7 @@ import {
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import {
   AutoClassifierSession,
+  ClassifierCircuitBreakers,
   resolveAutoDecision as resolveCoreAutoDecision,
   type ClassifierAuditRecord,
   type ClassifyFn,
@@ -41,6 +42,9 @@ const DEFAULT_SETTINGS: PermissionSettings = { mode: 'auto' };
 
 /** Shared by every PermissionPolicy instance in one CLI process; keys are session ids. */
 export const defaultSessionPermissionGrants = new SessionPermissionGrants();
+/** A10: classifier breakers are session-scoped across turns/process
+ * policy instances, keyed by session id (24h idle expiry, bounded). */
+export const defaultClassifierCircuitBreakers = new ClassifierCircuitBreakers();
 const MAX_SETTINGS_BYTES = 256 * 1024;
 const CACHE_TTL_MS = 1_000;
 
@@ -98,6 +102,8 @@ export class PermissionPolicy {
       classifierModel?: string;
       userRequest?: () => string | undefined;
       onClassifierAudit?: (record: ClassifierAuditRecord) => void;
+      /** Breaker registry override (tests); default is process-shared. */
+      classifierBreakers?: ClassifierCircuitBreakers;
     } = {},
   ) {}
 
@@ -135,6 +141,14 @@ export class PermissionPolicy {
     return { ...result, managedRulesOnly: policy.settings.allowManagedPermissionRulesOnly === true };
   }
 
+  /** Session-scoped breaker (A10); instance fallback without a session id. */
+  private classifierBreaker(): AutoClassifierSession {
+    const sessionId = typeof this.options.sessionId === 'function'
+      ? this.options.sessionId() : this.options.sessionId;
+    if (!sessionId) return this.classifierSession;
+    return (this.options.classifierBreakers ?? defaultClassifierCircuitBreakers).get(sessionId);
+  }
+
   /**
    * Async Auto layer: a default ask in Auto mode is reviewed by the injected
    * classifier model; every other decision (Manual, explicit rules, planning,
@@ -164,7 +178,7 @@ export class PermissionPolicy {
           .join('\n') || undefined,
       },
       classify: overrides?.classify ?? this.options.classify,
-      session: this.classifierSession,
+      session: this.classifierBreaker(),
       model: overrides?.model ?? this.options.classifierModel ?? policy.settings.classifier?.model,
       audit: record => {
         try {

@@ -59,6 +59,8 @@ export const approvalSchema = z
     ruleId: z.string().min(1).optional(),
     decidedBy: z.string().min(1).optional(),
     decidedAt: z.string().datetime({ offset: true }).optional(),
+    /** Host auto-denial deadline; clients render a countdown (A8). */
+    expiresAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict();
 
@@ -74,8 +76,15 @@ export const approvalDecisionSchema = z
     scope: z.enum(['once', 'session', 'persistent']).optional(),
     updatedInput: z.record(z.string(), z.unknown()).optional(),
     continueOnDeny: z.boolean().optional(),
+    /** Deny feedback (A8): rejected + feedback resumes the Run and the
+     * text reaches the model as the tool denial reason, mirroring the
+     * Desktop-local explicit denial. Rejected without feedback cancels. */
+    feedback: z.string().trim().min(1).max(2000).optional(),
   })
-  .strict();
+  .strict()
+  .refine(value => value.feedback === undefined || value.decision === 'rejected', {
+    message: 'feedback requires a rejected decision',
+  });
 
 export type ApprovalDecision = z.infer<typeof approvalDecisionSchema>;
 

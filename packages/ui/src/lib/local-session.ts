@@ -400,7 +400,8 @@ export function localAuditEvent(event: LocalChatEvent): LocalAuditEvent | undefi
 /** Host events to the Gateway audit batch (single-shot form). */
 export function localAuditEvents(
   events: LocalChatEvent[],
-  approvalAnswers: Array<{ toolName: string; approved: boolean }>,
+  approvalAnswers: Array<{ toolName: string; approved: boolean;
+    ruleScope?: 'session' | 'persistent'; feedbackPresent?: boolean }>,
 ): LocalAuditEvent[] {
   const batch: LocalAuditEvent[] = [];
   for (const event of events) {
@@ -408,7 +409,8 @@ export function localAuditEvents(
     if (audit) batch.push(audit);
   }
   for (const answer of approvalAnswers) {
-    batch.push({ kind: 'approval', toolName: answer.toolName, approved: answer.approved });
+    batch.push({ kind: 'approval', toolName: answer.toolName, approved: answer.approved,
+      ruleScope: answer.ruleScope, feedbackPresent: answer.feedbackPresent === true });
   }
   return batch.slice(0, 100);
 }
