@@ -441,17 +441,19 @@ export class RunRunner {
             takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Interactive plan approval is unavailable in this run. Return the proposal without implementing or requesting execution.',
           takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
+          // Memory rides at the system tail, never as a trailing user
+          // message: a synthetic last user turn hijacks last-user
+          // semantics (SIM echo, provider fixtures, real-model turn
+          // structure after tool results). System head stays byte-stable
+          // for prefix caching; only this tail varies.
+          memoryBlock,
         ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
           .join('\n\n');
         const projected = await this.compactCurrentToolHistory(
           runId, step.id, messages, historyLength, takeover.modelId, modelAbort.signal,
         );
-        // Tail injection: after history, current input and tool results,
-        // rebuilt fresh per request and never persisted into the Run.
-        const requestMessages = memoryBlock
-          ? [...projected, { role: 'user' as const, text: memoryBlock }]
-          : projected;
+        const requestMessages = projected;
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
         const result = await traceWorkerModel({ runId, stepId: step.id }, modelAbort.signal, () => this.modelGateway.generate({
           ...(system && { system }),
