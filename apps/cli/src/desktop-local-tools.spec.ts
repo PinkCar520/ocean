@@ -17,7 +17,7 @@ function tempWorkspace(): string {
 }
 
 describe('desktop local tools', () => {
-  test('registers exactly the file/shell/git subset with authorization gates', async () => {
+  test('registers the CLI local subset (A6: lsp/web/skill) with authorization gates', async () => {
     const workspace = tempWorkspace();
     try {
       const policy = new PermissionPolicy(workspace, workspace, { mode: 'manual' });
@@ -39,6 +39,44 @@ describe('desktop local tools', () => {
       }
       // Manual mode: a write inside the workspace asks first.
       expect(tools.file_write.requiresApproval({ path: 'a.txt', content: 'x' })).toBe(true);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('connected MCP tools join the surface with their gates (A6)', async () => {
+    const workspace = tempWorkspace();
+    try {
+      const policy = new PermissionPolicy(workspace, workspace, { mode: 'manual' });
+      const mcpManager = {
+        listResourceServers: () => [],
+        getAllTools: async () => [{
+          name: 'mcp__demo__echo',
+          server: 'demo',
+          description: 'Echo input',
+          inputSchema: { type: 'object', properties: {} },
+          validateInput: () => ({ valid: true }),
+        }],
+        callTool: async () => ({ echoed: true }),
+      };
+      const tools = await createDesktopLocalTools({
+        workspace,
+        sessionId: 'session-1',
+        userId: 'tester',
+        policy,
+        mcpManager: mcpManager as never,
+      });
+      expect(tools).toHaveProperty('mcp__demo__echo');
+      expect(tools['mcp__demo__echo'].permissionServer).toBe('demo');
+      expect(tools).toHaveProperty('lsp');
+      expect(tools).toHaveProperty('web_fetch');
+      expect(tools).toHaveProperty('activate_skill');
+      // web_search only exists when a search endpoint is configured.
+      if (!process.env.OCEAN_WEB_SEARCH_URL) {
+        expect(tools).not.toHaveProperty('web_search');
+      }
+      const result = await tools['mcp__demo__echo'].execute({}, { toolCallId: 'mcp-1' });
+      expect(result).toEqual({ echoed: true });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }

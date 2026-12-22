@@ -10,7 +10,8 @@ import {
   deriveLocalTitle, recordLocalTitle, LOCAL_AUDIT_PATH,
   type LocalChatEvent, type LocalFlowMessage, type LocalRewindList,
   type LocalRewindPreview, type LocalRewindTarget, type LocalRunState,
-  type LocalSessionBridge, type LocalTurn, type LocalWorktreeEntry,
+  type LocalInquiryResponse, type LocalSessionBridge, type LocalTurn,
+  type LocalWorktreeEntry,
   type SessionEnvironment,
 } from './local-session';
 
@@ -240,7 +241,7 @@ export function useLocalSession({
 
   const answer = useCallback((
     approvalId: string, toolName: string, approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent' },
+    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent'; inquiryResponse?: LocalInquiryResponse },
   ) => {
     const requestId = requestRef.current;
     if (!bridge || !requestId) return;
@@ -252,6 +253,7 @@ export function useLocalSession({
     void bridge.respondLocalApproval(requestId, approvalId, approved, {
       feedback: options?.feedback, mode: options?.mode,
       ruleScope: approved ? options?.ruleScope : undefined,
+      inquiryResponse: approved ? options?.inquiryResponse : undefined,
     }).catch(() => undefined);
   }, [auditReporter, bridge, sessionId, spaceId]);
 

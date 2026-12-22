@@ -52,7 +52,12 @@ export class McpClientManager {
   private discoveryTail: Promise<void> = Promise.resolve();
   private readonly diagnostics = new Map<string, { serverId: string; state: string }>();
   private readonly cliConfig: CliConfig;
-  constructor(config: CliConfig, private readonly verifyWorkspaceTrust?: () => void) { this.cliConfig = structuredClone(config); }
+  constructor(
+    config: CliConfig,
+    private readonly verifyWorkspaceTrust?: () => void,
+    /** Home holding ~/.ocean/mcp.json; defaults to the OS home. */
+    private readonly home: string = homedir(),
+  ) { this.cliConfig = structuredClone(config); }
   getDiagnostics() { return [...this.diagnostics.values()].map(item => ({ ...item })); }
   private diagnose(serverId: string, error: unknown, fallback: string) {
     const status = (error as any)?.status ?? (error as any)?.code;
@@ -73,9 +78,9 @@ export class McpClientManager {
     const workspace = path.resolve(this.cliConfig.workspacePath ?? process.cwd());
     const oceanRoot = findRoot(workspace);
     const candidates = configPath ? [{ file: configPath, scope: 'Explicit', trusted: true }] : [
-      { file: path.join(homedir(), '.ocean', 'mcp.json'), scope: 'User', trusted: true },
+      { file: path.join(this.home, '.ocean', 'mcp.json'), scope: 'User', trusted: true },
       { file: path.join(workspace, '.ocean', 'mcp.json'), scope: 'Project', trusted: false },
-      { file: configFile('local', workspace), scope: 'Local', trusted: true },
+      { file: configFile('local', workspace, this.home), scope: 'Local', trusted: true },
     ];
     const merged = new Map<string, McpServerEntry>();
     for (const origin of candidates) {

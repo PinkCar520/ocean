@@ -43,6 +43,7 @@ import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { LocalSidePanes } from './chat/LocalSidePanes';
 import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
+import { localInquirySteps } from '../lib/local-session';
 import { TodoBar } from './chat/TodoBar';
 import { logTodoMeasurement, projectTodo } from '../lib/todo-projection';
 import type {
@@ -792,8 +793,23 @@ export function ChatSession({
               </div>
             )}
 
-            {local.isLocal && local.runState.approvals.map((ask) => (
-              ask.planReview ? (
+            {local.isLocal && local.runState.approvals.map((ask) => {
+              const inquirySteps = localInquirySteps(ask.toolName, ask.input);
+              return inquirySteps ? (
+                <InquiryWizardCard
+                  key={ask.approvalId}
+                  skillName={t('chat.run_inquiry.title')}
+                  inquiries={inquirySteps}
+                  onComplete={(answers) => local.answerApproval(
+                    ask.approvalId, ask.toolName, true, {
+                      inquiryResponse: { status: 'answered', answers },
+                    })}
+                  onCancel={() => local.answerApproval(
+                    ask.approvalId, ask.toolName, true, {
+                      inquiryResponse: { status: 'dismissed' },
+                    })}
+                />
+              ) : ask.planReview ? (
                 <PlanReviewCard
                   key={ask.approvalId}
                   plan={ask.planReview}
@@ -836,8 +852,8 @@ export function ChatSession({
                     ask.approvalId, ask.toolName, false, { feedback })}
                   className="mt-0 max-w-none shadow-none"
                 />
-              )
-            ))}
+              );
+            })}
           </div>
         </div>
 

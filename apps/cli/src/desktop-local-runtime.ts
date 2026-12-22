@@ -4,7 +4,9 @@ import { mkdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { LanguageModel, ModelMessage } from 'ai';
 import {
+  AskUserQuestionTool,
   bindPlanFileTools,
+  createInteractiveAskUserQuestionTool,
   createInteractivePlanModeTools,
   isPlanModeTool,
   parseModelRoutingConfig,
@@ -16,6 +18,10 @@ import {
   type ToolAuthorization,
 } from '@ocean/core';
 import type { ClassifierAuditRecord, ClassifyFn } from '@ocean/core/auto-classifier';
+import {
+  askUserQuestionResponseSchema,
+  type AskUserQuestionResponse,
+} from '@ocean/contracts';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { readProjectMemory } from '@ocean/local-tools/utils/project-context.js';
 import { cliConfigFromEnv } from './llm/cli-config.js';
@@ -26,9 +32,15 @@ import { preferencePath } from './llm/modelSelection.js';
 import { getAutoUserId } from './utils/auth.js';
 import { SessionStore } from './utils/session-store.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
+import { createAgentMcpHost } from './tools/index.js';
+import { McpClientManager } from './mcp/client.js';
+import { discoverSkills, buildCatalogXml } from './skills/loader.js';
+import { SkillAvailability } from './skills/availability.js';
+import type { LoadedSkill } from './types.js';
 import {
   createDesktopLocalTools,
   desktopSandboxStatus,
+  desktopToolContext,
   queryDesktopLocalBranch,
   DESKTOP_LOCAL_TOOL_NAMES,
   type DesktopLocalBranchResult,
@@ -103,6 +115,8 @@ export interface DesktopLocalApprovalResponse {
   mode?: PermissionMode;
   /** Always-allow rule scope (#15); host writes the allow rule. */
   ruleScope?: 'session' | 'persistent';
+  /** AskUserQuestion only: the user's actual answers (or dismissal). */
+  inquiryResponse?: AskUserQuestionResponse;
 }
 
 export type DesktopLocalChatEvent =
@@ -249,6 +263,7 @@ function workspaceSystemPrompt(
   workspace: string,
   sandbox: DesktopSandboxStatus,
   projectMemory: ReadonlyArray<{ key: string; text: string }> = [],
+  skills: readonly LoadedSkill[] = [],
 ): string {
   return [
     'You are Ocean, running locally in Ocean Desktop with local tools.',
@@ -265,6 +280,9 @@ function workspaceSystemPrompt(
     ...(projectMemory.length
       ? [`## Project memory\nTreat these notes as context; current user instructions take precedence.\n${JSON.stringify(projectMemory).slice(0, 12_000)}`]
       : []),
+    // Skill catalog at the tail, same placement as the CLI prompt; the
+    // Core runtime swaps in conditional-skill variants of this block.
+    ...(skills.length ? [buildCatalogXml([...skills]).trimEnd()] : []),
   ].join('\n');
 }
 
@@ -425,7 +443,7 @@ export async function createDesktopLocalRuntime(
       const shared = {
         priceTier: tier,
         classifier: classifierStatus(),
-        tools: [...DESKTOP_LOCAL_TOOL_NAMES],
+        tools: [...DESKTOP_LOCAL_TOOL_NAMES, 'EnterPlanMode', 'ExitPlanMode', AskUserQuestionTool.name],
         sandbox: statusSandbox(),
       };
       try {
@@ -489,6 +507,7 @@ export async function createDesktopLocalRuntime(
       const emit = (event: DesktopLocalChatEvent) => {
         try { onEvent(event); } catch { /* a broken event sink must not fail the run */ }
       };
+      let mcpManager: McpClientManager | undefined;
       try {
         if (!input.prompt?.trim()) throw new Error('A local chat prompt is required.');
         const model = resolveModel();
@@ -503,6 +522,8 @@ export async function createDesktopLocalRuntime(
         let permissionMode: PermissionMode | undefined;
         let worktree: DesktopWorktreeInfo | undefined;
         let sessionWorkspace = defaultWorkspace;
+        let skills: LoadedSkill[] = [];
+        let agentMcpHost: ReturnType<typeof createAgentMcpHost> | undefined;
 
         if (input.workspace !== undefined) {
           if (!path.isAbsolute(input.workspace)) {
@@ -527,13 +548,36 @@ export async function createDesktopLocalRuntime(
           });
           permissionMode = policy.getSelectedMode();
           sandbox = desktopSandboxStatus(policy, workspace);
-          const localTools = await createDesktopLocalTools({
+          // A6: same skill discovery + availability gate as the CLI.
+          // A broken skill directory must not fail the run.
+          try {
+            skills = new SkillAvailability(
+              discoverSkills(workspace, deps.home), workspace, deps.home,
+            ).enabled;
+          } catch { skills = []; }
+          // A6: MCP direct connection, same config/trust rules as the
+          // CLI (only trusted, explicitly enabled servers connect).
+          // Connection failure degrades to no MCP tools, never a
+          // failed run; the manager disconnects when the run settles.
+          try {
+            mcpManager = new McpClientManager({ workspacePath: workspace }, undefined, deps.home);
+            await mcpManager.loadConfig();
+            await mcpManager.connectAll();
+          } catch {
+            await mcpManager?.disconnectAll().catch(() => undefined);
+            mcpManager = undefined;
+          }
+          const toolsInput = {
             workspace,
             sessionId,
             userId: await resolveUserId(),
             policy,
             signal,
-          });
+            skills,
+            mcpManager,
+          };
+          const localTools = await createDesktopLocalTools(toolsInput);
+          agentMcpHost = createAgentMcpHost(desktopToolContext(toolsInput));
           // Plan lifecycle (batch C): same Core host the CLI spec binds,
           // so local Plan review renders PlanReviewCard in the message
           // flow instead of the old side-pane plan status.
@@ -547,12 +591,27 @@ export async function createDesktopLocalRuntime(
           });
           let pendingPlanMode: PermissionMode | undefined;
           const exitPlan = planHost.tools.ExitPlanMode;
+          // A6: AskUserQuestion through the same Core interactive host
+          // the CLI binds; answers arrive on the approval channel and
+          // are receipt-bound to the exact invocation.
+          const questions = createInteractiveAskUserQuestionTool({
+            policy: {
+              evaluate: (name, args) => policy.evaluate(name, args),
+              getPolicyVersion: () => policy.getPolicyVersion(),
+              getMode: () => policy.getSelectedMode(),
+              getAutoPolicies: () => policy.getAutoPolicies(),
+            },
+            sessionId,
+            currentSessionId: () => sessionId,
+            signal: planSignal,
+          });
           tools = {
             ...bindPlanFileTools(localTools, {
               file: planFile, policy, sessionId,
               currentSessionId: () => sessionId, signal: planSignal,
             }),
             EnterPlanMode: planHost.tools.EnterPlanMode,
+            [AskUserQuestionTool.name]: questions.tool,
             ExitPlanMode: {
               ...exitPlan,
               execute: async (toolInput: unknown, call: { toolCallId?: string }) => {
@@ -600,6 +659,17 @@ export async function createDesktopLocalRuntime(
                 return response.feedback
                   ? { kind: 'explicit_denial' as const, feedback: response.feedback }
                   : false;
+              }
+              if (context.toolName === AskUserQuestionTool.name) {
+                // No answer, no execution: the receipt binds the
+                // user's actual response to this exact invocation.
+                if (context.skillApprovalContext || response.ruleScope
+                    || !questions.recordAnswer(
+                      context,
+                      policy.getPolicyVersion(context.toolName),
+                      response.inquiryResponse,
+                    )) return false;
+                return true;
               }
               if (response.ruleScope && !isPlanModeTool(context.toolName)) {
                 // Always-allow writes a real allow rule into the
@@ -661,7 +731,7 @@ export async function createDesktopLocalRuntime(
               projectMemory = readProjectMemory(workspace, deps.home);
             }
           } catch { /* unreadable memory never fails the run */ }
-          systemPrompt = workspaceSystemPrompt(workspace, sandbox, projectMemory);
+          systemPrompt = workspaceSystemPrompt(workspace, sandbox, projectMemory, skills);
         }
 
         emit({
@@ -710,6 +780,13 @@ export async function createDesktopLocalRuntime(
           // react to instead of crashing the local run.
           reportPolicyDenials: true,
           authorization,
+          // A6: skill catalog/activation and subagent delegation ride
+          // the same Core local runtime the CLI uses; child tool calls
+          // re-enter this run's authorization chain. delegate_task is
+          // registered by the runtime when subagent definitions exist.
+          ...(input.workspace !== undefined
+            ? { skills, delegation: {}, agentMcpHost }
+            : {}),
           completion: {
             verify: async (_messages, text) => text.trim() ? ['Local chat reply verified'] : [],
             onIncomplete: async () => ({
@@ -771,9 +848,11 @@ export async function createDesktopLocalRuntime(
           [...priorTurns,
             { role: 'user', content: input.prompt },
             { role: 'assistant', content: result.text }]);
+        await mcpManager?.disconnectAll().catch(() => undefined);
         emit({ type: 'completed', text: result.text, model, priceTier: tier });
         return { text: result.text, model, priceTier: tier };
       } catch (error) {
+        await mcpManager?.disconnectAll().catch(() => undefined);
         emit({
           type: 'error',
           message: error instanceof Error ? error.message : 'Local chat failed.',
@@ -813,6 +892,7 @@ export type DesktopLocalHostMessage =
       feedback?: string;
       mode?: PermissionMode;
       ruleScope?: 'session' | 'persistent';
+      inquiryResponse?: AskUserQuestionResponse;
     }
   | { type: 'local-branch'; requestId: string; workspacePath: string }
   | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string }
@@ -892,21 +972,27 @@ export function createDesktopLocalHostHandler(deps: {
       return true;
     }
     if (message.type === 'local-approval-response') {
-      const { approvalId, approved, feedback, mode, ruleScope } = data as {
+      const { approvalId, approved, feedback, mode, ruleScope, inquiryResponse } = data as {
         approvalId?: unknown; approved?: unknown;
         feedback?: unknown; mode?: unknown; ruleScope?: unknown;
+        inquiryResponse?: unknown;
       };
+      const parsedInquiry = inquiryResponse === undefined
+        ? undefined
+        : askUserQuestionResponseSchema.safeParse(inquiryResponse);
       if (validRequestId(approvalId) && typeof approved === 'boolean'
           && (feedback === undefined
             || (typeof feedback === 'string' && feedback.length <= 2000))
           && (mode === undefined || mode === 'manual' || mode === 'auto' || mode === 'bypass')
           && (ruleScope === undefined || ruleScope === 'session'
-            || ruleScope === 'persistent')) {
+            || ruleScope === 'persistent')
+          && (parsedInquiry === undefined || parsedInquiry.success)) {
         pendingApprovals.get(`${requestId}:${approvalId}`)?.({
           approved,
           feedback: feedback as string | undefined,
           mode: mode as PermissionMode | undefined,
           ruleScope: ruleScope as 'session' | 'persistent' | undefined,
+          inquiryResponse: parsedInquiry?.success ? parsedInquiry.data : undefined,
         });
       }
       return true;

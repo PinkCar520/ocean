@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LanguageModel } from 'ai';
@@ -436,7 +436,8 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(seen.tools).toEqual([
         'bash', 'powershell', 'file_read', 'NotebookRead', 'file_write',
         'file_edit', 'file_patch', 'NotebookEdit', 'grep', 'glob', 'local_git',
-        'project_memory', 'EnterPlanMode', 'ExitPlanMode',
+        'project_memory', 'lsp', 'web_fetch', 'activate_skill',
+        'EnterPlanMode', 'AskUserQuestion', 'ExitPlanMode',
       ]);
       expect(seen.decision).toBe('ask');
       expect(seen.approved).toBe(true);
@@ -468,6 +469,123 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(JSON.stringify(resultEvent)).not.toContain('secret');
     } finally {
       rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('AskUserQuestion executes only with the user answer receipt (A6)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const seen: Record<string, unknown> = {};
+      const question = {
+        questions: [{
+          question: 'Which approach?', header: 'Approach', multiSelect: false,
+          options: [
+            { label: 'Fast', description: 'Ship quickly' },
+            { label: 'Safe', description: 'Verify first' },
+          ],
+        }],
+      };
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.delegation = options.delegation;
+        seen.agentMcpHost = typeof options.agentMcpHost;
+        seen.skills = options.skills?.map((skill: any) => skill.manifest.name);
+        const context = {
+          runId: 'run-1', invocationId: 'ask-1',
+          toolName: 'AskUserQuestion', input: question,
+        };
+        seen.decision = await options.authorization.evaluate(context);
+        seen.approved = await options.authorization.approve(context);
+        seen.result = await options.tools.AskUserQuestion.execute(
+          question, { toolCallId: 'ask-1' });
+        // A second call without a fresh answer must not reuse the receipt.
+        seen.replay = await options.tools.AskUserQuestion.execute(
+          question, { toolCallId: 'ask-1' });
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const approve = vi.fn(async () => ({
+        approved: true,
+        inquiryResponse: {
+          status: 'answered' as const,
+          answers: { 'Which approach?': 'Safe' },
+        },
+      }));
+      await runtime.runChat(
+        { prompt: 'ask me', workspace, permissionMode: 'manual', approve },
+        () => undefined,
+      );
+      expect(seen.decision).toBe('ask');
+      expect(seen.approved).toBe(true);
+      expect(seen.result).toEqual({
+        status: 'answered', answers: { 'Which approach?': 'Safe' },
+      });
+      expect(seen.replay).toMatchObject({ error: expect.any(String) });
+      expect(seen.delegation).toEqual({});
+      expect(seen.agentMcpHost).toBe('function');
+      expect(Array.isArray(seen.skills)).toBe(true);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('workspace skill is discovered, catalogued and activatable (A6)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const skillDir = join(workspace, '.ocean', 'skills', 'review');
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(join(skillDir, 'SKILL.md'),
+        '---\nname: review\ndescription: Review code\n---\nCheck the diff carefully.');
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.systemPrompt = options.systemPrompt;
+        seen.skillNames = options.skills.map((skill: any) => skill.manifest.name);
+        seen.activated = await options.tools.activate_skill.execute(
+          { skill_name: 'review' }, { toolCallId: 'skill-1' });
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      await runtime.runChat(
+        { prompt: 'review', workspace, permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(seen.skillNames).toContain('review');
+      expect(String(seen.systemPrompt)).toContain('review');
+      expect(JSON.stringify(seen.activated)).toContain('Check the diff carefully.');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('unreachable MCP server degrades to no MCP tools, run proceeds (A6)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      mkdirSync(join(home, '.ocean'), { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, '.ocean', 'mcp.json'), JSON.stringify({
+        mcpServers: [{
+          id: 'broken', name: 'broken', enabled: true,
+          command: 'ocean-nonexistent-mcp-binary', args: [],
+        }],
+      }), { mode: 0o600 });
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.tools = Object.keys(options.tools);
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral, undefined, home);
+      const result = await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(result.text).toBe('done');
+      expect((seen.tools as string[]).some(name => name.startsWith('mcp__'))).toBe(false);
+      expect(seen.tools).toContain('web_fetch');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

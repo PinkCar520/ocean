@@ -21,7 +21,16 @@ export const desktopHostedToolNames = [
   'grep',
   'glob',
   'local_git',
-  'project_memory'
+  'project_memory',
+  'lsp',
+  'web_fetch',
+  'activate_skill',
+  'EnterPlanMode',
+  'ExitPlanMode',
+  'AskUserQuestion'
 ] as const
-// project_memory is host-registered (CLI memory tool), not part of the
-// shared @ocean/local-tools surface above.
+// project_memory, lsp, web_fetch, activate_skill and the plan/question
+// tools are host-registered (CLI/Core tools), not part of the shared
+// @ocean/local-tools surface above. web_search joins only when a search
+// endpoint is configured; MCP (mcp__*) and delegate_task appear when
+// servers/subagent definitions exist.

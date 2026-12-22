@@ -1,4 +1,60 @@
 import type { DiffCardData } from './diff-card';
+import type { UIInquiryStep } from '../types/ui-protocol';
+
+/** AskUserQuestion answer payload, as the host receipt validates it. */
+export type LocalInquiryResponse =
+  | { status: 'answered'; answers: Record<string, string | string[]> }
+  | { status: 'dismissed' };
+
+/**
+ * Map an AskUserQuestion tool input to InquiryWizardCard steps (same
+ * projection the Gateway run-inquiry uses). Returns undefined for any
+ * other tool or a malformed input, so the approval card stays the
+ * fallback rendering.
+ */
+export function localInquirySteps(
+  toolName: string, input: unknown,
+): UIInquiryStep[] | undefined {
+  if (toolName !== 'AskUserQuestion' || !input || typeof input !== 'object') {
+    return undefined;
+  }
+  const questions = (input as { questions?: unknown }).questions;
+  if (!Array.isArray(questions) || questions.length === 0) return undefined;
+  const steps: UIInquiryStep[] = [];
+  for (const [index, raw] of questions.entries()) {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const q = raw as {
+      question?: unknown; header?: unknown; multiSelect?: unknown;
+      options?: unknown;
+    };
+    if (typeof q.question !== 'string' || typeof q.header !== 'string'
+        || !Array.isArray(q.options) || q.options.length === 0) {
+      return undefined;
+    }
+    const optionDetails: Array<{ label: string; description: string; preview?: string }> = [];
+    for (const option of q.options) {
+      if (!option || typeof option !== 'object') return undefined;
+      const o = option as { label?: unknown; description?: unknown; preview?: unknown };
+      if (typeof o.label !== 'string' || typeof o.description !== 'string') {
+        return undefined;
+      }
+      optionDetails.push({
+        label: o.label,
+        description: o.description,
+        ...(typeof o.preview === 'string' ? { preview: o.preview } : {}),
+      });
+    }
+    steps.push({
+      id: 'q' + (index + 1),
+      header: q.header,
+      question: q.question,
+      type: q.multiSelect ? 'multi_select' : 'single_select',
+      options: optionDetails.map((o) => o.label),
+      optionDetails,
+    });
+  }
+  return steps;
+}
 
 /**
  * Desktop local session wiring (unified entry phase two): types and pure
@@ -93,7 +149,7 @@ export interface LocalSessionBridge {
   cancelLocalChat: (requestId: string) => Promise<void>;
   respondLocalApproval: (
     requestId: string, approvalId: string, approved: boolean,
-    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent' },
+    options?: { feedback?: string; mode?: 'manual' | 'auto' | 'bypass'; ruleScope?: 'session' | 'persistent'; inquiryResponse?: LocalInquiryResponse },
   ) => Promise<boolean>;
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void,

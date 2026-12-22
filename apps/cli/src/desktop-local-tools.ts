@@ -9,7 +9,8 @@ import {
 } from '@ocean/sandbox';
 import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { toAgentToolSet } from './tools/index.js';
-import type { ToolContext } from './types.js';
+import type { McpClientManager } from './mcp/client.js';
+import type { LoadedSkill, ToolContext } from './types.js';
 
 /**
  * Local tool surface for Desktop local execution.
@@ -27,6 +28,14 @@ import type { ToolContext } from './types.js';
  * tool is not exposed to the model: checkpoint journals are written by
  * the file tools themselves and consumed host-side by turn rewind (#5),
  * whose diff-card revert callback the chat UI now fills in.
+ *
+ * A6 widens the surface to the rest of the CLI local set through the
+ * same adapter: lsp, web_fetch, activate_skill (bound to the skills
+ * the runtime discovered for the workspace) and, when a search
+ * endpoint is configured, web_search. Connected MCP server tools
+ * (mcp__*) and their resource tools join when the runtime hands in a
+ * connected manager. AskUserQuestion, the plan tools and delegate_task
+ * are host-registered by the runtime, not part of this list.
  */
 export const DESKTOP_LOCAL_TOOL_NAMES = [
   'bash',
@@ -43,7 +52,13 @@ export const DESKTOP_LOCAL_TOOL_NAMES = [
   // Project memory (A5): same store/tool as the CLI, bound to the
   // workspace; notes are recalled into the local system prompt tail.
   'project_memory',
+  'lsp',
+  'web_fetch',
+  'activate_skill',
 ] as const;
+
+/** Registered only when OCEAN_WEB_SEARCH_URL configures a search service. */
+export const DESKTOP_OPTIONAL_TOOL_NAMES = ['web_search'] as const;
 
 export type DesktopLocalToolName = typeof DESKTOP_LOCAL_TOOL_NAMES[number];
 
@@ -125,6 +140,24 @@ export interface DesktopLocalToolsInput {
   userId: string;
   policy: PermissionPolicy;
   signal?: AbortSignal;
+  /** Skills discovered for the workspace; activate_skill binds to these. */
+  skills?: LoadedSkill[];
+  /** Connected MCP manager; its mcp__* tools join the surface. */
+  mcpManager?: McpClientManager;
+}
+
+/** The one ToolContext desktop local hosts share (tools, MCP child host). */
+export function desktopToolContext(input: DesktopLocalToolsInput): ToolContext {
+  const { workspace, sessionId, userId, policy, signal } = input;
+  return {
+    cwd: workspace,
+    userId,
+    sessionId,
+    signal,
+    getPermissionMode: () => policy.getSelectedMode(),
+    getAutoPolicies: () => policy.getAutoPolicies(),
+    getSandboxPolicy: cwd => policy.getSandboxPolicy(cwd),
+  };
 }
 
 /**
@@ -134,22 +167,22 @@ export interface DesktopLocalToolsInput {
  */
 export async function createDesktopLocalTools(
   input: DesktopLocalToolsInput,
-): Promise<Record<DesktopLocalToolName, any>> {
-  const { workspace, sessionId, userId, policy, signal } = input;
-  const context: ToolContext = {
-    cwd: workspace,
-    userId,
-    sessionId,
-    signal,
-    getPermissionMode: () => policy.getSelectedMode(),
-    getAutoPolicies: () => policy.getAutoPolicies(),
-    getSandboxPolicy: cwd => policy.getSandboxPolicy(cwd),
-  };
-  const all = await toAgentToolSet(context);
-  const tools = {} as Record<DesktopLocalToolName, any>;
+): Promise<Record<string, any>> {
+  const all = await toAgentToolSet(
+    desktopToolContext(input), input.mcpManager, input.skills ?? [],
+  );
+  const tools: Record<string, any> = {};
   for (const name of DESKTOP_LOCAL_TOOL_NAMES) {
     if (!all[name]) throw new Error(`Local tool ${name} is unavailable.`);
     tools[name] = all[name];
+  }
+  for (const name of DESKTOP_OPTIONAL_TOOL_NAMES) {
+    if (all[name]) tools[name] = all[name];
+  }
+  // MCP server tools and resource tools carry their own permission
+  // gates in the adapter; nothing else from the full CLI set leaks in.
+  for (const [name, tool] of Object.entries(all)) {
+    if (name.startsWith('mcp__') || name.startsWith('mcp_')) tools[name] = tool;
   }
   return tools;
 }
