@@ -266,12 +266,12 @@ it('projects env passthrough only from user/managed layers, never project settin
       sandbox: { enabled: true, env: { passthrough: ['MY_TOOL_HOME'] } },
     }));
     const policy = new PermissionPolicy(workspace, home);
-    expect(policy.getSandboxPolicy(workspace).config?.env.passthrough).toEqual(['MY_TOOL_HOME']);
+    expect(policy.getSandboxPolicy(workspace).config?.env?.passthrough).toEqual(['MY_TOOL_HOME']);
     // User layer naming a variable is honored by name.
     await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
       sandbox: { enabled: true, env: { passthrough: ['GH_TOKEN'] } },
     }));
-    expect(policy.getSandboxPolicy(workspace).config?.env.passthrough).toEqual(['GH_TOKEN']);
+    expect(policy.getSandboxPolicy(workspace).config?.env?.passthrough).toEqual(['GH_TOKEN']);
     // Malformed names fail closed.
     await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
       sandbox: { enabled: true, env: { passthrough: ['GH_TOKEN; rm -rf /'] } },
