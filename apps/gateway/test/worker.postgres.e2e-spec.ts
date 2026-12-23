@@ -169,7 +169,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   metrics = new MetricsService();
   const outbox = new OutboxService(db);
   mkdirSync(resolve(policyHome, 'workspace'), { recursive: true });
-  registry = new ToolRegistry(undefined, undefined, undefined, new GatewayCheckpointService(db, { [spaceId]: resolve(policyHome, 'workspace') }));
+  // Pass db as the Prisma handle production DI provides (PRISMA_CLIENT):
+  // without it the registry omits the DB-backed code.* and memory tools,
+  // so unrestricted runs had no memory tool while the tail guidance was
+  // still injected (issue 5 made guidance conditional on the real tool
+  // surface, deploy #328).
+  registry = new ToolRegistry(undefined, undefined, undefined, new GatewayCheckpointService(db, { [spaceId]: resolve(policyHome, 'workspace') }), db);
   const artifacts = new ArtifactStore(db);
   const hookFile = resolve(policyHome, 'hooks.json');
   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} }), { mode: 0o600 });
@@ -3983,6 +3988,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(providerContract.requests[requestsBeforeCancellation]).toMatchObject({ model: providerModelId, stream: true });
    expect(providerContract.requests[requestsBeforeCancellation].tools).toEqual(expect.arrayContaining([
     expect.objectContaining({ function: expect.objectContaining({ name: 'echo' }) }),
+    // Issue 5: memory guidance below is only injected because the
+    // memory tool is actually in this unrestricted run's surface.
+    expect.objectContaining({ function: expect.objectContaining({ name: 'memory' }) }),
    ]));
    for (const providerRequest of providerContract.requests.slice(requestsBeforeCancellation)) {
     const systemMessages = providerRequest.messages.filter(message => message.role === 'system');
