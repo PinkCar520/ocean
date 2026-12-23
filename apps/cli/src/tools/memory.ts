@@ -13,7 +13,7 @@ const schema = z.discriminatedUnion('action', [
 export function createMemoryTool(): ToolDefinition<z.infer<typeof schema>> {
   return {
     name: 'project_memory',
-    description: 'List, save or forget Ocean project notes for future sessions. Save durable project facts or preferences proactively when you learn them, and whenever the user asks you to remember something; forget on request. Never store credentials or other sensitive content.',
+    description: 'List, save or forget Ocean project notes for future sessions. Save durable project facts or preferences proactively when you learn them, and whenever the user asks you to remember something; forget on request. Never store credentials, sensitive personal topics (health, religion, politics, race/ethnicity, sexual orientation), or other sensitive content.',
     inputSchema: schema,
     async execute(input, context) {
       if (input.action === 'list') return { notes: readProjectMemory(context.cwd) };

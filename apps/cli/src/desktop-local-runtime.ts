@@ -267,6 +267,10 @@ function workspaceSystemPrompt(
   sandbox: DesktopSandboxStatus,
   projectMemory: ReadonlyArray<{ key: string; text: string }> = [],
   skills: readonly LoadedSkill[] = [],
+  // Issue 5: write guidance only when project_memory save is actually
+  // callable this run (tool in surface and not denied by policy);
+  // recalled notes above stay read-only context either way.
+  memoryWriteGuidance = true,
 ): string {
   return [
     'You are Ocean, running locally in Ocean Desktop with local tools.',
@@ -277,7 +281,9 @@ function workspaceSystemPrompt(
       ? 'Shell commands run inside the OS sandbox.'
       : `Shell commands run without an OS sandbox (${sandbox.reason ?? 'sandbox unavailable'}).`,
     'Tool calls may require user approval or classifier review; a denial is final for that call.',
-    'Project memory: when you learn a durable project fact or user preference worth keeping across sessions, save it with the project_memory tool without being asked; when the user asks to remember or forget something, use project_memory in this turn. Never store credentials or other sensitive content.',
+    ...(memoryWriteGuidance
+      ? ['Project memory: when you learn a durable project fact or user preference worth keeping across sessions, save it with the project_memory tool without being asked; when the user asks to remember or forget something, use project_memory in this turn. Never store credentials, sensitive personal topics (health, religion, politics, race/ethnicity, sexual orientation), or other sensitive content.']
+      : []),
     // Recalled notes sit at the tail of the system prompt, after the
     // stable prefix (prefix-cache discipline), same as the CLI.
     ...(projectMemory.length
@@ -747,7 +753,9 @@ export async function createDesktopLocalRuntime(
               projectMemory = readProjectMemory(workspace, deps.home);
             }
           } catch { /* unreadable memory never fails the run */ }
-          systemPrompt = workspaceSystemPrompt(workspace, sandbox, projectMemory, skills);
+          const memoryWriteGuidance = 'project_memory' in tools
+            && policy.evaluate('project_memory', { action: 'save', key: 'probe', text: 'probe' }) !== 'deny';
+          systemPrompt = workspaceSystemPrompt(workspace, sandbox, projectMemory, skills, memoryWriteGuidance);
         }
 
         emit({

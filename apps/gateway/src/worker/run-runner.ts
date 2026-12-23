@@ -345,22 +345,6 @@ export class RunRunner {
         attachmentRecords,
       );
 
-      // Life memory (A5): recalled at the tail of each model request
-      // (never the prompt head — prefix-cache discipline), written back
-      // by the main model via the memory tool in-turn. Subagent runs,
-      // incognito and session/global-off runs neither read nor write.
-      // A memory read failure degrades to no-memory for this run
-      // (tool pruned below) instead of failing the user's request.
-      const memoryBlock = !takeover.policy
-        && takeover.settings?.memoryEnabled !== false
-        && takeover.settings?.incognito !== true
-        ? await memoryInjectionBlock(this.prisma, userId).catch(() => undefined)
-        : undefined;
-      if (!memoryBlock) {
-        const memoryIndex = tools.findIndex(tool => tool.name === MEMORY_TOOL_NAME);
-        if (memoryIndex !== -1) tools.splice(memoryIndex, 1);
-      }
-
       // Keep user-selected guidance at user authority, separate from system
       // policy and completed tool rounds. It remains available after retry.
       if (typeof takeover.selectedSkillGuidance === 'string') {
@@ -405,6 +389,35 @@ export class RunRunner {
           slug => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode)) : [];
         if (catalog.length) messages.unshift({ role: 'user', text: 'Available registry Skills (metadata only; use activate_skill with exact name and revision):\n' + JSON.stringify(catalog) });
         else tools.splice(activationIndex, 1);
+      }
+
+      // Life memory (A5, issue 5): recalled at the tail of each model
+      // request (never the prompt head — prefix-cache discipline),
+      // written back by the main model via the memory tool in-turn.
+      // Computed only after the tool surface is final (planning scope,
+      // skill scopes and activation pruning above): read/write
+      // guidance is injected per action actually callable this run,
+      // so a toolNames: [] run gets the read-only recalled block and
+      // never instructions pointing at a memory tool it does not
+      // have. Subagent runs, incognito and session/global-off runs
+      // neither read nor write. A memory read failure degrades to
+      // no-memory for this run (tool pruned below) instead of failing
+      // the user's request.
+      const memoryToolPresent = tools.some(tool => tool.name === MEMORY_TOOL_NAME);
+      const memoryAccess = {
+        read: memoryToolPresent
+          && this.permissions.evaluateToolDecision(userId, MEMORY_TOOL_NAME, { action: 'list' }, undefined, takeover.sessionMode).action !== 'deny',
+        write: memoryToolPresent
+          && this.permissions.evaluateToolDecision(userId, MEMORY_TOOL_NAME, { action: 'save' }, undefined, takeover.sessionMode).action !== 'deny',
+      };
+      const memoryBlock = !takeover.policy
+        && takeover.settings?.memoryEnabled !== false
+        && takeover.settings?.incognito !== true
+        ? await memoryInjectionBlock(this.prisma, userId, memoryAccess).catch(() => undefined)
+        : undefined;
+      if (!memoryBlock || (!memoryAccess.read && !memoryAccess.write)) {
+        const memoryIndex = tools.findIndex(tool => tool.name === MEMORY_TOOL_NAME);
+        if (memoryIndex !== -1) tools.splice(memoryIndex, 1);
       }
 
       // History compaction may also call the provider, so acquire model

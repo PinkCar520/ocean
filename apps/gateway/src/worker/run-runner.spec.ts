@@ -476,13 +476,13 @@ describe('RunRunner', () => {
     });
     expect(gateway.generate).toHaveBeenCalledWith(
       expect.objectContaining({
-        // A5: memory guidance rides at the system tail, never as a
-        // trailing user message (deploy #317).
-        system: expect.stringContaining('[Ocean memory]'),
         messages: [{ role: 'user', text: '你好' }],
         tools: [],
       }),
     );
+    // Issue 5: no memory tool in this run's surface and nothing
+    // saved, so no memory block is injected at all.
+    expect(gateway.generate.mock.calls[0][0].system).toBeUndefined();
 
     // runStep：创建 started + 更新 succeeded
     expect(tx.runStep.create).toHaveBeenCalledWith(
@@ -1223,6 +1223,28 @@ describe('life memory tail injection (A5)', () => {
       expect(JSON.stringify(request)).not.toContain('[Ocean memory]');
       expect(request.tools.map((tool: { name: string }) => tool.name)).not.toContain('memory');
     }
+  });
+
+  it('toolNames: [] gets the read-only recalled block, never write guidance (issue 5)', async () => {
+    const { runner, gateway } = createRunner(
+      { ...baseRun, metadata: { memoryEnabled: true, toolNames: [] } },
+      { memory: { enabled: true, contents: ['偏好中文回答'] } },
+    );
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    const request = gateway.generate.mock.calls[0][0];
+    expect(request.system).toContain('偏好中文回答');
+    expect(request.system).not.toContain('memory tool');
+    expect(request.tools).toEqual([]);
+  });
+
+  it('toolNames: [] with nothing saved injects no memory block (issue 5)', async () => {
+    const { runner, gateway } = createRunner(
+      { ...baseRun, metadata: { memoryEnabled: true, toolNames: [] } },
+      { memory: { enabled: true, contents: [] } },
+    );
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    const request = gateway.generate.mock.calls[0][0];
+    expect(JSON.stringify(request)).not.toContain('[Ocean memory]');
   });
 
   it('global switch off wins over a stamped-on run', async () => {

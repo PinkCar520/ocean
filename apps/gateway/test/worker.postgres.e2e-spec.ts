@@ -4344,18 +4344,15 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     tools: call.tools ?? [],
    });
    expect(checkpoint(calls[1])).toEqual(checkpoint(calls[0]));
-   // The Gateway Worker appends recalled life memory at the system tail
-   // (A5/#262); the CLI --system-prompt override is exact. Everything
-   // else about the replayed model input must match byte for byte.
+   // Issue 5: this run has toolNames: [] and the user has no saved
+   // memories, so no memory guidance block is injected — the system
+   // prompt is exact and the replayed model input matches byte for
+   // byte. (With saved memories, only the read-only recalled block
+   // would ride at the system tail, A5/#262.)
    const gatewayCheckpoint = checkpoint(calls[2]);
    const gatewaySystem = gatewayCheckpoint.messages.find(message => message.role === 'system');
-   expect(gatewaySystem?.content).toMatch(/^Resume fixture\n\n\[Ocean memory\]/);
-   expect({
-    ...gatewayCheckpoint,
-    messages: gatewayCheckpoint.messages.map(message => message.role === 'system'
-     ? { ...message, content: message.content?.split('\n\n[Ocean memory]')[0] }
-     : message),
-   }).toEqual(checkpoint(calls[1]));
+   expect(gatewaySystem?.content).toBe('Resume fixture');
+   expect(gatewayCheckpoint).toEqual(checkpoint(calls[1]));
   } finally {
    worker.stop();
    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -4685,11 +4682,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(providerContract.requests.slice(firstRequest)).toHaveLength(2);
    // The custom prompt must survive interruption, together with the exact
    // shared planning guidance. Neither may be lost or replaced on resume.
-   // Recalled memory follows at the system tail (A5/#262).
+   // Issue 5: --tools '' means no memory tool and nothing is saved, so
+   // no memory guidance block is injected either.
    const resumedSystem = providerContract.requests.at(-1)?.messages
     .find(message => message.role === 'system')?.content;
-   expect(resumedSystem?.startsWith(['Control fixture', taskAnalysisInstructions].join('\n\n'))).toBe(true);
-   expect(resumedSystem).toContain('\n\n[Ocean memory]');
+   expect(resumedSystem).toBe(['Control fixture', taskAnalysisInstructions].join('\n\n'));
+   expect(resumedSystem).not.toContain('[Ocean memory]');
   } finally {
    child.kill();
    lines.close();

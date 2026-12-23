@@ -84,7 +84,9 @@
     "memory_save_failed": "记忆开关保存失败",
     "incognito": "无痕",
     "incognito_desc": "无痕对话：不保存历史、不读不写记忆",
-    "incognito_active": "无痕对话中：本次对话不会保存到历史，也不会读取或写入记忆。"
+    "incognito_active": "无痕对话中：本次对话不会保存到历史，也不会读取或写入记忆。",
+      "memory_saved_notice": "已保存一条记忆，可在设置-记忆中查看或删除。",
+      "memory_forgotten_notice": "已删除 {{count}} 条记忆。"
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -441,7 +443,7 @@
     "memory": {
       "title": "记忆",
       "enabled": "生成记忆",
-      "enabled_desc": "开启时，Ocean 会在对话中自动记住值得跨会话保留的偏好、决定和事实，并在后续对话中引用。关闭后不读不写，已保存的记忆保留。敏感内容（证件、账号、财务）永不保存。",
+      "enabled_desc": "开启时，Ocean 会在对话中自动记住值得跨会话保留的偏好、决定和事实，并在后续对话中引用。关闭后不读不写，已保存的记忆保留。敏感内容（证件、账号、财务、健康/宗教/政治等敏感主题）永不保存。",
       "on": "开",
       "off": "关",
       "add_placeholder": "添加一条记忆…",

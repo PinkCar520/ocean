@@ -35,7 +35,7 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
   return {
     name: 'memory',
     description:
-      'Long-term memory of this user across sessions. action "save": store one short durable fact (preference, decision, stable personal/project fact) — do this proactively when you learn such a fact, and whenever the user asks you to remember something. action "forget": delete memories by id or by text query when the user asks to forget. action "list": show all saved memories. Never save credentials, account/identity numbers, financial details or verification codes; sensitive content is refused.',
+      'Long-term memory of this user across sessions. action "save": store one short durable fact (preference, decision, stable personal/project fact) — do this proactively when you learn such a fact, and whenever the user asks you to remember something. action "forget": delete memories by id or by text query when the user asks to forget. action "list": show all saved memories. Never save credentials, account/identity numbers, financial details, verification codes, or sensitive personal topics (health, religion, politics, race/ethnicity, sexual orientation); sensitive content is refused.',
     inputSchema: schema,
     effect: 'idempotent-write',
     async execute(input, ctx) {

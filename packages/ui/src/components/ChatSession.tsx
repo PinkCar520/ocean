@@ -404,6 +404,22 @@ export function ChatSession({
     return list;
   }, [data]);
 
+  // Memory write-back notices (issue 5): automatic saves/forgets are
+  // visible in the chat, not only in the settings management tab.
+  const memoryNotices = useMemo(() => {
+    if (!data || !Array.isArray(data)) return [];
+    const seen = new Set<string>();
+    const list: any[] = [];
+    for (const d of data as any[]) {
+      const notice = d?.type === 'data-memory' ? d.data : undefined;
+      if (notice?.action === 'saved' || notice?.action === 'forgotten') {
+        const key = `${notice.runId}:${notice.toolCallId}`;
+        if (!seen.has(key)) { seen.add(key); list.push(notice); }
+      }
+    }
+    return list;
+  }, [data]);
+
   // Overwrite-style generative-UI context (ui/update-model-context):
   // latest value wins, attached to the next outgoing message.
   const pendingUiContextRef = useRef<string | null>(null);
@@ -974,6 +990,14 @@ export function ChatSession({
           </p>
         )}
 
+        {memoryNotices.map((notice: any) => (
+          <p key={`${notice.runId}:${notice.toolCallId}`} role="status"
+            className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
+            {notice.action === 'saved'
+              ? t('chat.memory_saved_notice')
+              : t('chat.memory_forgotten_notice', { count: notice.count ?? 1 })}
+          </p>
+        ))}
         {incognito && !sessionId && (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {t('chat.incognito_active')}

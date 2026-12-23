@@ -22,6 +22,16 @@ describe('sensitiveMemoryReason (A5 敏感类不存)', () => {
     expect(sensitiveMemoryReason('-----BEGIN RSA PRIVATE KEY-----')).toBe('private key material');
   });
 
+  it('refuses sensitive personal topics attributed to the user', () => {
+    expect(sensitiveMemoryReason('用户患有糖尿病')).toBe('sensitive personal topic');
+    expect(sensitiveMemoryReason('用户信仰佛教')).toBe('sensitive personal topic');
+    expect(sensitiveMemoryReason('用户投票给某党候选人')).toBe('sensitive personal topic');
+    expect(sensitiveMemoryReason('the user was diagnosed with depression')).toBe('sensitive personal topic');
+    // Project/topic facts about the same domains still save.
+    expect(sensitiveMemoryReason('Ocean 是健康管理应用，用户研究宗教史')).toBeUndefined();
+    expect(sensitiveMemoryReason('用户得了最佳新人奖')).toBeUndefined();
+  });
+
   it('refuses identity numbers, card numbers and verification codes', () => {
     expect(sensitiveMemoryReason('身份证 110101199001011234')).toBe('identity document number');
     expect(sensitiveMemoryReason('card 4242 4242 4242 4242')).toBe('payment card number');
