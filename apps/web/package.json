@@ -26,8 +26,8 @@
     "framer-motion": "^12.38.0",
     "i18next": "^26.0.3",
     "i18next-browser-languagedetector": "^8.3.1",
-    "lucide-react": "^1.89.0",
-    "next": "16.5.1",
+    "lucide-react": "^1.93.0",
+    "next": "16.5.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^17.0.2",
@@ -39,7 +39,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@ai-sdk/react": "^4.0.198",
+    "@ai-sdk/react": "^4.0.203",
     "@eslint/js": "^9.39.4",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.12.0",
