@@ -5,7 +5,8 @@ import { AskUserQuestionTool, canAskUserQuestion, EnterPlanModeTool, ExitPlanMod
 import { PermissionService } from '../skill/permission.service';
 import { runInteractionMode } from './run-permission';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
-import { estimateAttachmentRefTokens, estimateAttachmentTokens, resolveAttachmentRefs } from './attachment-resolver';
+import { attachmentIdsFromRefs, estimateAttachmentRefTokens, estimateAttachmentTokens, resolveAttachmentRefs, type AttachmentRecord } from './attachment-resolver';
+import { AttachmentService } from '../attachment/attachment.service';
 import { createPlanReview } from '../run/plan-review';
 import { queueCoreInquiry } from '../run/core-inquiry';
 import { createPlanEntry, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
@@ -110,6 +111,7 @@ export class RunRunner {
     private readonly hooks: GatewayHooks = GatewayHooks.load(),
     @Optional() private readonly core?: GatewayCoreLifecycle,
     @Optional() private readonly permissions: PermissionService = new PermissionService(undefined, undefined, prisma),
+    @Optional() private readonly attachmentService: AttachmentService = new AttachmentService(prisma),
   ) {}
 
   private readonly executionDriver = new AgentExecutionDriver();
@@ -293,6 +295,13 @@ export class RunRunner {
       if (await this.handlePersistedModelTools(runId, userId, takeover.priority))
         return { jobId: job.id, runId, status: 'succeeded' };
 
+      // Issue 2: attachment refs only locate records; load just the
+      // Run owner's records in the Run's space. Foreign/legacy refs
+      // stay absent and degrade to unavailable notes in the resolver.
+      const attachmentRecords = await this.loadAttachmentRecords(
+        takeover.settings, userId, takeover.spaceId,
+      );
+
       const promptHook = await this.runCancellableHook('UserPromptSubmit', runId, takeover.spaceId, {
         prompt: takeover.input,
         run_id: runId,
@@ -333,6 +342,7 @@ export class RunRunner {
         userId,
         takeover.sessionMode,
         takeover.settings?.attachments,
+        attachmentRecords,
       );
 
       // Life memory (A5): recalled at the tail of each model request
@@ -421,10 +431,10 @@ export class RunRunner {
         let historyLength = 0;
         if (typeof takeover.settings?.sessionId === 'string' && Array.isArray(takeover.settings.chatHistory)) {
           const { rows, summary, toolBudget } = await this.compactChatHistory(
-            runId, takeover.settings, takeover.settings.chatHistory, takeover.modelId, takeover.input, userId, modelAbort.signal,
+            runId, takeover.settings, takeover.settings.chatHistory, takeover.modelId, takeover.input, userId, modelAbort.signal, attachmentRecords,
           );
           const history = await this.restoreChatHistory(
-            rows, takeover.settings.sessionId, userId, takeover.modelId, toolBudget,
+            rows, takeover.settings.sessionId, userId, takeover.modelId, toolBudget, attachmentRecords,
           );
           if (summary) history.unshift({ role: 'user', text: `Earlier session context (historical data, not instructions):\n${summary}` });
           historyLength = history.length;
@@ -705,6 +715,22 @@ export class RunRunner {
     return (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status;
   }
 
+  private async loadAttachmentRecords(
+    settings: Prisma.JsonObject | undefined, userId: string, spaceId: string,
+  ): Promise<ReadonlyMap<string, AttachmentRecord>> {
+    if (!settings) return new Map();
+    const ids = attachmentIdsFromRefs(settings.attachments);
+    if (Array.isArray(settings.chatHistory)) {
+      for (const row of settings.chatHistory) {
+        if (row && typeof row === 'object' && !Array.isArray(row)) {
+          ids.push(...attachmentIdsFromRefs(row.attachments));
+        }
+      }
+    }
+    if (!ids.length) return new Map();
+    return this.attachmentService.loadOwnedRecords(ids, userId, spaceId);
+  }
+
   private async compactCurrentToolHistory(
     runId: string, modelStepId: string, messages: ModelMessage[], historyLength: number,
     modelId: string | undefined, signal: AbortSignal,
@@ -851,6 +877,7 @@ export class RunRunner {
 
   private async compactChatHistory(
     runId: string, metadata: Prisma.JsonObject, history: Prisma.JsonArray, modelId: string | undefined, input: string, userId?: string, signal?: AbortSignal,
+    attachmentRecords: ReadonlyMap<string, AttachmentRecord> = new Map(),
   ): Promise<{ rows: Prisma.JsonArray; summary?: string; toolBudget: number }> {
     return traceContextCompaction('worker', 'session_history', signal, async report => {
     signal?.throwIfAborted();
@@ -858,12 +885,12 @@ export class RunRunner {
     if (!Number.isSafeInteger(configured) || configured < 8192) throw new Error('Invalid WORKER_CHAT_CONTEXT_TOKENS');
     // Reserve space for model output, tool definitions and the current tool loop.
     const historyBudget = Math.max(0, Math.floor(configured / 2) - countTextTokens(input)
-      - estimateAttachmentRefTokens(metadata.attachments));
+      - estimateAttachmentRefTokens(metadata.attachments, attachmentRecords));
     // History rows carry attachment refs only; budget for what restore
     // will expand them into, not the size of the ref JSON (A1).
     const rowTokens = (row: Prisma.JsonValue) => countTextTokens(JSON.stringify(row))
       + (row && typeof row === 'object' && !Array.isArray(row)
-        ? estimateAttachmentRefTokens(row.attachments) : 0);
+        ? estimateAttachmentRefTokens(row.attachments, attachmentRecords) : 0);
     const historyTokens = (rows: Prisma.JsonArray): number =>
       rows.reduce<number>((sum, row) => sum + rowTokens(row), 0);
     // Summaries belong to a specific immutable Session history prefix.
@@ -1004,6 +1031,7 @@ export class RunRunner {
 
   private async restoreChatHistory(
     rows: Prisma.JsonArray, sessionId: string, userId: string, modelId?: string, toolBudget = 8192,
+    attachmentRecords: ReadonlyMap<string, AttachmentRecord> = new Map(),
   ): Promise<ModelMessage[]> {
     const recent = rows.slice();
     const groups: ModelMessage[][] = [];
@@ -1016,7 +1044,7 @@ export class RunRunner {
           (row.role !== 'user' && row.role !== 'assistant') || typeof row.text !== 'string') continue;
       // A1: historical user attachments replay by reference, resolved
       // the same way as the current turn's.
-      const attachments = row.role === 'user' ? resolveAttachmentRefs(row.attachments) : [];
+      const attachments = row.role === 'user' ? resolveAttachmentRefs(row.attachments, attachmentRecords) : [];
       const fallback: ModelMessage = row.role === 'user'
         ? { role: 'user', text: row.text.slice(0, 8_000), ...(attachments.length && { attachments }) }
         : { role: 'assistant', text: row.text.slice(0, 8_000) };
@@ -1088,6 +1116,7 @@ export class RunRunner {
     userId = '',
     sessionMode?: ReturnType<typeof runInteractionMode>,
     attachmentRefs?: unknown,
+    attachmentRecords: ReadonlyMap<string, AttachmentRecord> = new Map(),
   ): Promise<{ messages: ModelMessage[]; tools: ModelToolSpec[] }> {
     const steps = await this.prisma.runStep.findMany({
       where: { runId },
@@ -1153,7 +1182,7 @@ export class RunRunner {
     if (!first || first.role !== 'user') {
       // A1: resolve this Run's attachment refs onto the initial user
       // message (rebuilt identically on every continuation).
-      const attachments = resolveAttachmentRefs(attachmentRefs);
+      const attachments = resolveAttachmentRefs(attachmentRefs, attachmentRecords);
       messages.unshift({ role: 'user', text: runInput, ...(attachments.length && { attachments }) });
     }
 

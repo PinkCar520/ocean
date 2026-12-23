@@ -27,14 +27,14 @@ describe('chat compatibility contract', () => {
     expect(chatRequestSchema.safeParse({ messages: [] }).success).toBe(false);
   });
 
-  it('accepts local upload attachment refs (A1)', () => {
+  it('accepts owner-bound attachment refs (A1 + issue 2)', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
     const request = {
       messages: [{
         role: 'user',
         content: 'look at this',
         experimental_attachments: [
-          { name: 'photo.png', contentType: 'image/png', url: '/public/uploads/9f2c-uuid.png' },
-          { name: 'notes.md', contentType: 'text/markdown', url: '/public/uploads/abc123.md' },
+          { id, name: 'photo.png', contentType: 'image/png', url: `/api/attachments/${id}/content` },
         ],
       }],
     };
@@ -44,26 +44,32 @@ describe('chat compatibility contract', () => {
   it.each([
     'https://evil.example/steal.png',
     '//evil.example/steal.png',
+    '/public/uploads/11111111-1111-4111-8111-111111111111.png',
     '/public/uploads/../secret.txt',
-    '/public/uploads/sub/dir.png',
     '/etc/passwd',
     'data:image/png;base64,aGVsbG8=',
-  ])('rejects non-upload attachment url %s', (url) => {
+    // url id must match the ref id
+    '/api/attachments/22222222-2222-4222-8222-222222222222/content',
+  ])('rejects legacy/external/mismatched attachment url %s', (url) => {
     const request = {
       messages: [{
         role: 'user',
         content: 'x',
-        experimental_attachments: [{ name: 'a.png', contentType: 'image/png', url }],
+        experimental_attachments: [{
+          id: '11111111-1111-4111-8111-111111111111',
+          name: 'a.png', contentType: 'image/png', url,
+        }],
       }],
     };
     expect(chatRequestSchema.safeParse(request).success).toBe(false);
   });
 
   it('rejects more than 10 attachments and malformed refs', () => {
-    const ref = { name: 'a.png', contentType: 'image/png', url: '/public/uploads/a.png' };
+    const id = '11111111-1111-4111-8111-111111111111';
+    const ref = { id, name: 'a.png', contentType: 'image/png', url: `/api/attachments/${id}/content` };
     const many = { messages: [{ role: 'user', content: 'x', experimental_attachments: Array(11).fill(ref) }] };
     expect(chatRequestSchema.safeParse(many).success).toBe(false);
-    const malformed = { messages: [{ role: 'user', content: 'x', experimental_attachments: [{ url: '/public/uploads/a.png' }] }] };
+    const malformed = { messages: [{ role: 'user', content: 'x', experimental_attachments: [{ url: `/api/attachments/${id}/content` }] }] };
     expect(chatRequestSchema.safeParse(malformed).success).toBe(false);
   });
 });

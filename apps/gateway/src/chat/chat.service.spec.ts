@@ -304,8 +304,8 @@ describe('ChatService attachment refs (A1)', () => {
   it('puts current and historical attachment refs (no bytes) into Run metadata', async () => {
     const run = runServiceMock() as any;
     const service = new ChatService(configOf('true'), run);
-    const attachments = [{ name: 'photo.png', contentType: 'image/png', url: '/public/uploads/u1.png' }];
-    const historyAttachments = [{ name: 'old.md', contentType: 'text/markdown', url: '/public/uploads/u0.md' }];
+    const attachments = [{ id: '11111111-1111-4111-8111-111111111111', name: 'photo.png', contentType: 'image/png', url: '/api/attachments/11111111-1111-4111-8111-111111111111/content' }];
+    const historyAttachments = [{ id: '22222222-2222-4222-8222-222222222222', name: 'old.md', contentType: 'text/markdown', url: '/api/attachments/22222222-2222-4222-8222-222222222222/content' }];
     const pending = service.runChatStream(
       [{ role: 'user', content: 'look' }],
       { userId: 'u1', userMessage: 'look', attachments },

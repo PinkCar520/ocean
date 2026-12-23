@@ -1,68 +1,158 @@
 import {
-  Controller,
-  Post,
-  UseInterceptors,
-  UploadedFile,
   BadRequestException,
-  Req,
   Body,
+  Controller,
+  Inject,
+  NotFoundException,
+  Post,
+  Req,
+  UnauthorizedException,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname } from 'path';
+import type { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import { RAGService } from '../rag/rag.service';
-import { TracingService } from '../tracing/tracing.service';
 import * as fs from 'fs';
+import { extname, join } from 'path';
+import { diskStorage } from 'multer';
+import { AttachmentService } from '../attachment/attachment.service';
+import {
+  MAX_ATTACHMENT_FILE_BYTES,
+  attachmentContentUrl,
+  defaultUploadsDir,
+  judgeSniff,
+  openStoredAttachment,
+} from '../attachment/attachment-policy';
+import { RAGService } from '../rag/rag.service';
+import { SpaceService } from '../space/space.service';
+import { TracingService } from '../tracing/tracing.service';
 
+interface UploadRequest {
+  user?: { dbId?: string; workId?: string };
+}
+
+/**
+ * Upload binds the file to its owner immediately (issue 2): the
+ * attachment record carries owner + space (+ origin session), the
+ * stored type comes from magic-byte sniffing, and the returned URL
+ * is the authenticated content endpoint — never a static capability
+ * URL. Files land extensionless under a server-generated key.
+ */
 @Controller('api/upload')
 export class UploadController {
   constructor(
     private readonly ragService: RAGService,
     private readonly tracingService: TracingService,
+    private readonly attachments: AttachmentService,
+    private readonly spaceService: SpaceService,
+    @Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient,
   ) {}
 
   @Post()
   @UseInterceptors(
     FileInterceptor('file', {
       storage: diskStorage({
-        destination: './public/uploads',
-        filename: (req, file, callback) => {
-          const uniqueSuffix = randomUUID();
-          const ext = extname(file.originalname);
-          callback(null, `${uniqueSuffix}${ext}`);
+        destination: (_req, _file, callback) => {
+          const dir = defaultUploadsDir();
+          fs.mkdirSync(dir, { recursive: true });
+          callback(null, dir);
+        },
+        filename: (_req, _file, callback) => {
+          callback(null, randomUUID());
         },
       }),
       limits: {
-        fileSize: 50 * 1024 * 1024, // 50MB
+        fileSize: MAX_ATTACHMENT_FILE_BYTES,
+        files: 1,
       },
     }),
   )
-  uploadFile(@UploadedFile() file: Express.Multer.File) {
+  async uploadFile(
+    @UploadedFile() file: Express.Multer.File,
+    @Body('spaceId') spaceId: string | undefined,
+    @Body('sessionId') sessionId: string | undefined,
+    @Req() req: UploadRequest,
+  ) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
     }
+    const discard = () => fs.promises.unlink(file.path).catch(() => undefined);
+    try {
+      const ownerUserId = req.user?.dbId;
+      if (!ownerUserId) throw new UnauthorizedException();
 
-    // Construct the URL to access the file
-    // Assumes the app is serving static assets from /public as prefix
-    const url = `/public/uploads/${file.filename}`;
+      // Origin session, when supplied, must be the caller's and pins
+      // the space; otherwise the requested space (default work) must
+      // be one the caller belongs to.
+      let resolvedSpaceId = spaceId?.trim() || SpaceService.DEFAULT_WORK_SPACE_ID;
+      let resolvedSessionId: string | null = null;
+      let workspaceId: string | null = null;
+      if (sessionId?.trim()) {
+        const session = await this.prisma.session.findFirst({
+          where: { id: sessionId.trim(), userId: ownerUserId },
+          select: { id: true, spaceId: true, workspaceId: true },
+        });
+        if (!session) throw new NotFoundException('Session not found');
+        resolvedSpaceId = session.spaceId;
+        resolvedSessionId = session.id;
+        workspaceId = session.workspaceId;
+      }
+      await this.spaceService.requireAccessibleSpace(ownerUserId, resolvedSpaceId);
 
-    return {
-      success: true,
-      url,
-      filename: file.filename,
-      originalName: file.originalname,
-      mimetype: file.mimetype,
-      size: file.size,
-    };
+      // Sniff through one O_NOFOLLOW descriptor; the declared type
+      // never upgrades the stored type.
+      const opened = openStoredAttachment(file.filename);
+      let verdict;
+      try {
+        if (opened.size === 0) throw new BadRequestException('Uploaded file is empty');
+        if (opened.size !== file.size) throw new BadRequestException('Uploaded file is incomplete');
+        verdict = judgeSniff(file.mimetype, opened.prefix);
+      } finally {
+        opened.close();
+      }
+      if (!verdict.ok) {
+        throw new BadRequestException(`Attachment type mismatch: ${verdict.reason}`);
+      }
+
+      const id = randomUUID();
+      const record = await this.attachments.registerUpload({
+        id,
+        ownerUserId,
+        spaceId: resolvedSpaceId,
+        sessionId: resolvedSessionId,
+        workspaceId,
+        originalName: file.originalname.slice(0, 255),
+        contentType: verdict.storedMediaType,
+        declaredContentType: file.mimetype || 'application/octet-stream',
+        sizeBytes: file.size,
+        storageKey: file.filename,
+      });
+      return {
+        success: true,
+        id: record.id,
+        url: attachmentContentUrl(record.id),
+        filename: record.storageKey,
+        originalName: record.originalName,
+        mimetype: record.contentType,
+        size: record.sizeBytes,
+      };
+    } catch (error) {
+      await discard();
+      throw error;
+    }
   }
 
   @Post('rag')
   @UseInterceptors(
     FileInterceptor('file', {
       storage: diskStorage({
-        destination: './public/uploads/rag',
-        filename: (req, file, callback) => {
+        destination: (_req, _file, callback) => {
+          const dir = join(defaultUploadsDir(), 'rag');
+          fs.mkdirSync(dir, { recursive: true });
+          callback(null, dir);
+        },
+        filename: (_req, file, callback) => {
           const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
           const ext = extname(file.originalname);
           callback(null, `${uniqueSuffix}${ext}`);

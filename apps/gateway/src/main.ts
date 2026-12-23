@@ -6,7 +6,6 @@ import { AppModule } from './app.module';
 import { json, urlencoded } from 'express';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { IoAdapter } from '@nestjs/platform-socket.io';
-import { join } from 'path';
 
 async function bootstrap() {
   // Phase 7：生产配置 fail-fast——缺失/默认/弱密钥直接拒绝启动
@@ -45,10 +44,9 @@ async function bootstrap() {
   app.use(json({ limit: '50mb' }));
   app.use(urlencoded({ extended: true, limit: '50mb' }));
 
-  // Serve static files from 'public' directory
-  app.useStaticAssets(join(process.cwd(), 'public'), {
-    prefix: '/public/',
-  });
+  // Uploads are never served statically (issue 2): attachment bytes
+  // only leave through the authenticated /api/attachments/:id/content
+  // endpoint after an owner + space record check.
 
   await app.listen(process.env.PORT ?? 3000);
 }

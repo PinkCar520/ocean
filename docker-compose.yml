@@ -64,8 +64,10 @@ services:
     restart: always
     env_file:
       - .env
-    # A1: Worker resolves cloud attachment refs from the Gateway uploads
-    # volume (read-only; only Gateway writes uploads).
+    # A1/issue 2: Worker resolves owned attachment records from the
+    # Gateway uploads volume (read-only; only Gateway writes). The
+    # directory is not served statically; bytes leave only through
+    # the authenticated attachment endpoint / model inline.
     volumes:
       - ocean_gateway_uploads:/app/apps/gateway/public/uploads:ro
     environment:

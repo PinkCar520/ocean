@@ -69,6 +69,8 @@ function createRunner(
     hooks?: { run: jest.Mock };
     /** A5: stored life memories + global switch for injection tests. */
     memory?: { enabled: boolean; contents: string[] };
+    /** Issue 2: attachment records visible to the owner-filtered load. */
+    attachments?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const {
@@ -96,6 +98,12 @@ function createRunner(
         }))),
     },
     runStep: { findMany: jest.fn().mockResolvedValue(historySteps), findFirst: jest.fn().mockResolvedValue(null) },
+    attachment: {
+      findMany: jest.fn(async ({ where }: any) => (opts.attachments ?? []).filter((record: any) =>
+        where.id.in.includes(record.id)
+        && record.ownerUserId === where.ownerUserId
+        && record.spaceId === where.spaceId)),
+    },
   };
   const gateway: ModelGateway & { generate: jest.Mock } = {
     generate: jest.fn(
@@ -1139,26 +1147,30 @@ it('submits the exact stored draft through ExitPlanMode without accepting model-
   expect(forged.outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
 
-it('resolves current and historical attachment refs into model messages (A1)', async () => {
+it('resolves owned current and historical attachment refs into model messages (A1 + issue 2)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ocean-runner-uploads-'));
   const previous = process.env.OCEAN_UPLOADS_DIR;
   process.env.OCEAN_UPLOADS_DIR = dir;
   try {
-    writeFileSync(join(dir, 'u1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    writeFileSync(join(dir, 'u0.md'), '# earlier notes');
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    writeFileSync(join(dir, 'key-1'), png);
+    writeFileSync(join(dir, 'key-0'), '# earlier notes');
     const { runner, gateway } = createRunner({
-      id: 'run_1', userId: 'user_1', status: 'queued', input: 'user: look at this',
+      id: 'run_1', userId: 'user_1', status: 'queued', input: 'user: look at this', spaceId: 'work',
       metadata: {
         sessionId: 'session_1', chatUserMessageId: 'user-2',
-        attachments: [{ name: 'photo.png', contentType: 'image/png', url: '/public/uploads/u1.png' }],
+        attachments: [{ id: '11111111-1111-4111-8111-111111111111', name: 'photo.png', contentType: 'image/png', url: '/api/attachments/11111111-1111-4111-8111-111111111111/content' }],
         chatHistory: [
           { id: 'user-1', role: 'user', text: 'earlier', attachments: [
-            { name: 'notes.md', contentType: 'text/markdown', url: '/public/uploads/u0.md' },
+            { id: '22222222-2222-4222-8222-222222222222', name: 'notes.md', contentType: 'text/markdown', url: '/api/attachments/22222222-2222-4222-8222-222222222222/content' },
           ] },
           { id: 'assistant-1', parentId: 'user-1', role: 'assistant', text: 'answer' },
         ],
       },
-    });
+    }, { attachments: [
+      { id: '11111111-1111-4111-8111-111111111111', ownerUserId: 'user_1', spaceId: 'work', originalName: 'photo.png', contentType: 'image/png', sizeBytes: png.length, storageKey: 'key-1' },
+      { id: '22222222-2222-4222-8222-222222222222', ownerUserId: 'user_1', spaceId: 'work', originalName: 'notes.md', contentType: 'text/markdown', sizeBytes: 15, storageKey: 'key-0' },
+    ] });
     await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
     const messages = gateway.generate.mock.calls[0][0].messages;
     const userMessages = messages.filter((message: { role: string }) => message.role === 'user');

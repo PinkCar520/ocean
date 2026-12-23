@@ -29,7 +29,6 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: '/api/:path*', destination: `${gatewayUrl}/api/:path*` },
-      { source: '/public/:path*', destination: `${gatewayUrl}/public/:path*` },
     ];
   },
 };
