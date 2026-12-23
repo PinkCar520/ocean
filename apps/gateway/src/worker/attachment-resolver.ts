@@ -1,47 +1,43 @@
-import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { extname, join, resolve, sep } from 'node:path';
+import { extname } from 'node:path';
+import type { Attachment } from '@prisma/client';
 import type { ModelAttachment } from '../ai/model-gateway';
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_INLINE_FILE_BYTES,
+  MAX_MESSAGE_ATTACHMENT_BYTES,
+  MAX_TEXT_CHARS,
+  MAX_TEXT_READ_BYTES,
+  MODEL_FILE_MEDIA_TYPES,
+  defaultUploadsDir,
+  isAttachmentId,
+  openStoredAttachment,
+  sniffMediaType,
+} from '../attachment/attachment-policy';
 
 /**
- * A1: resolve cloud attachment references into model-ready attachments.
+ * A1 + issue 2: resolve cloud attachment references into model-ready
+ * attachments. A ref only locates an attachment record; the caller
+ * (RunRunner) loads records already filtered to the Run owner's id
+ * and space, so a foreign, legacy (capability-URL), or deleted ref
+ * resolves to an explicit unavailable note — never to bytes. Image/PDF
+ * become base64 file parts, text-like files are extracted, everything
+ * else degrades to a note; an attachment is never silently dropped.
  *
- * Ingress stores only refs ({name, contentType, url}) in Run metadata /
- * chat history — the bytes already sit on the shared uploads volume
- * (Gateway writes, Worker mounts read-only). Resolution happens here, in
- * the Worker, at model-request build time, mirroring a Files-API-by-ID
- * flow: image/PDF become base64 file parts, text-like files are
- * extracted, and everything else (unsupported binary, oversize, missing
- * file, malformed ref) degrades to an explicit text note. An attachment
- * is never silently dropped: the model always learns it was attached.
+ * Bytes are read through one O_NOFOLLOW descriptor (fstat + sniff +
+ * read on the same handle), and the sniffed type must still match the
+ * record, so a swapped file on the volume cannot change what enters
+ * the model.
  */
 
-export const MAX_ATTACHMENTS = 10;
+export const MAX_ATTACHMENTS = MAX_ATTACHMENTS_PER_MESSAGE;
 /** Single multimodal file cap; larger files degrade to a text note. */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-/** Text extraction reads at most this many bytes from disk. */
-export const MAX_TEXT_READ_BYTES = 1024 * 1024;
-/** Extracted text is truncated to this many characters (noted inline). */
-export const MAX_TEXT_CHARS = 100_000;
+export const MAX_FILE_BYTES = MAX_INLINE_FILE_BYTES;
+export { MAX_TEXT_CHARS, MAX_TEXT_READ_BYTES, defaultUploadsDir };
 
-const UPLOAD_URL = /^\/public\/uploads\/([A-Za-z0-9._-]+)$/;
-
-const FILE_MEDIA_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'application/pdf',
-]);
-
-/** Extension fallback when the stored contentType is generic/absent. */
-const EXTENSION_MEDIA_TYPES: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.pdf': 'application/pdf',
-};
+export type AttachmentRecord = Pick<
+  Attachment,
+  'id' | 'originalName' | 'contentType' | 'sizeBytes' | 'storageKey'
+>;
 
 const TEXT_CONTENT_TYPES = new Set([
   'application/json',
@@ -70,140 +66,123 @@ const TEXT_EXTENSIONS = new Set([
   '.gitignore', '.editorconfig',
 ]);
 
-export function defaultUploadsDir(): string {
-  return process.env.OCEAN_UPLOADS_DIR ?? join(process.cwd(), 'public', 'uploads');
-}
-
-interface AttachmentRefLike {
-  name: string;
-  contentType: string;
-  fileName: string;
-}
-
-/** Validate one raw ref (metadata/history JSON is untrusted at this layer). */
-function parseRef(raw: unknown): AttachmentRefLike | { name: string } {
-  const fallbackName =
-    raw && typeof raw === 'object' && typeof (raw as { name?: unknown }).name === 'string'
-      ? sanitizeName((raw as { name: string }).name)
-      : 'attachment';
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { name: fallbackName };
-  const ref = raw as { name?: unknown; contentType?: unknown; url?: unknown };
-  if (typeof ref.url !== 'string') return { name: fallbackName };
-  const match = UPLOAD_URL.exec(ref.url);
-  if (!match) return { name: fallbackName };
-  const fileName = match[1];
-  // The regex admits "." / ".." as a whole filename; reject traversal.
-  if (fileName === '.' || fileName === '..') return { name: fallbackName };
-  return {
-    name: fallbackName,
-    contentType: typeof ref.contentType === 'string' ? ref.contentType : '',
-    fileName,
-  };
-}
-
 function sanitizeName(name: string): string {
   const cleaned = name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
   return cleaned || 'attachment';
 }
 
-const MEDIA_TYPE_ALIASES: Record<string, string> = {
-  'image/jpg': 'image/jpeg',
-  'image/pjpeg': 'image/jpeg',
-  'application/x-pdf': 'application/pdf',
-};
-
-function normalizeMediaType(contentType: string, fileName: string): string {
-  const raw = contentType.split(';', 1)[0].trim().toLowerCase();
-  const declared = MEDIA_TYPE_ALIASES[raw] ?? raw;
-  if (declared && declared !== 'application/octet-stream' && declared !== 'binary/octet-stream') {
-    return declared;
+/** Extract attachment ids from raw refs (metadata/history JSON is untrusted). */
+export function attachmentIdsFromRefs(refs: unknown): string[] {
+  if (!Array.isArray(refs)) return [];
+  const ids: string[] = [];
+  for (const raw of refs.slice(0, MAX_ATTACHMENTS)) {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const id = (raw as { id?: unknown }).id;
+      if (isAttachmentId(id)) ids.push(id);
+    }
   }
-  return EXTENSION_MEDIA_TYPES[extname(fileName).toLowerCase()] ?? declared;
+  return ids;
 }
 
-function isTextLike(mediaType: string, name: string, fileName: string): boolean {
+function refName(raw: unknown): string {
+  return raw && typeof raw === 'object' && typeof (raw as { name?: unknown }).name === 'string'
+    ? sanitizeName((raw as { name: string }).name)
+    : 'attachment';
+}
+
+function isTextLike(mediaType: string, name: string): boolean {
   if (mediaType.startsWith('text/') || TEXT_CONTENT_TYPES.has(mediaType)) return true;
-  const ext = extname(name).toLowerCase() || extname(fileName).toLowerCase();
-  return TEXT_EXTENSIONS.has(ext);
+  return TEXT_EXTENSIONS.has(extname(name).toLowerCase());
 }
 
 function note(name: string, mediaType: string, text: string): ModelAttachment {
   return { kind: 'text', name, mediaType: mediaType || 'application/octet-stream', text };
 }
 
-function readPrefix(path: string, maxBytes: number): Buffer {
-  const fd = openSync(path, 'r');
-  try {
-    const buffer = Buffer.alloc(maxBytes);
-    const read = readSync(fd, buffer, 0, maxBytes, 0);
-    return buffer.subarray(0, read);
-  } finally {
-    closeSync(fd);
-  }
+function sniffMatchesRecord(detected: string | null, recordType: string): boolean {
+  if (detected === recordType) return true;
+  if (detected === 'text/plain' && isTextLike(recordType, '')) return true;
+  if (detected === 'application/zip' && recordType.startsWith('application/vnd.')) return true;
+  if (detected === null && recordType === 'application/octet-stream') return true;
+  return false;
 }
 
-function resolveOne(raw: unknown, uploadsDir: string): ModelAttachment {
-  const ref = parseRef(raw);
-  if (!('fileName' in ref)) {
-    return note(ref.name, '', `[Attachment unavailable: "${ref.name}" has an invalid reference and could not be loaded.]`);
+function resolveOne(
+  raw: unknown,
+  records: ReadonlyMap<string, AttachmentRecord>,
+  uploadsDir: string,
+  budget: { remainingBytes: number },
+): ModelAttachment {
+  const name = refName(raw);
+  const id = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as { id?: unknown }).id
+    : undefined;
+  const record = isAttachmentId(id) ? records.get(id) : undefined;
+  if (!record) {
+    return note(name, '', `[Attachment unavailable: "${name}" could not be loaded.]`);
   }
-  const mediaType = normalizeMediaType(ref.contentType, ref.fileName);
-  // Defense in depth on top of the url regex: the resolved path must stay
-  // inside the uploads directory.
-  const root = resolve(uploadsDir);
-  const path = resolve(root, ref.fileName);
-  if (!path.startsWith(root + sep)) {
-    return note(ref.name, mediaType, `[Attachment unavailable: "${ref.name}" has an invalid reference and could not be loaded.]`);
-  }
+  const mediaType = record.contentType;
+  const displayName = sanitizeName(record.originalName);
 
-  let size: number;
+  let opened;
   try {
-    // A symlink inside uploads must not escape the volume either.
-    if (!realpathSync(path).startsWith(realpathSync(root) + sep)) {
-      return note(ref.name, mediaType, `[Attachment unavailable: "${ref.name}" has an invalid reference and could not be loaded.]`);
-    }
-    const stat = statSync(path);
-    if (!stat.isFile()) throw new Error('not a file');
-    size = stat.size;
+    opened = openStoredAttachment(record.storageKey, uploadsDir);
   } catch {
-    return note(ref.name, mediaType, `[Attachment unavailable: "${ref.name}" (${mediaType || 'unknown type'}) could not be found on the server.]`);
+    return note(displayName, mediaType, `[Attachment unavailable: "${displayName}" (${mediaType}) could not be found on the server.]`);
   }
-
   try {
-    if (FILE_MEDIA_TYPES.has(mediaType)) {
-      if (size === 0) {
-        return note(ref.name, mediaType, `[Attachment unavailable: "${ref.name}" (${mediaType}) is empty.]`);
-      }
-      if (size > MAX_FILE_BYTES) {
-        return note(ref.name, mediaType,
-          `[Attachment not inlined: "${ref.name}" (${mediaType}, ${size} bytes) exceeds the ${MAX_FILE_BYTES}-byte inline limit.]`);
-      }
-      const data = readPrefix(path, size);
-      return { kind: 'file', name: ref.name, mediaType, dataBase64: data.toString('base64') };
+    if (opened.size !== record.sizeBytes || !sniffMatchesRecord(sniffMediaType(opened.prefix), mediaType)) {
+      return note(displayName, mediaType, `[Attachment unavailable: "${displayName}" (${mediaType}) could not be verified on the server.]`);
     }
-    if (isTextLike(mediaType, ref.name, ref.fileName)) {
-      const bytes = readPrefix(path, Math.min(size, MAX_TEXT_READ_BYTES));
+    if (opened.size > budget.remainingBytes) {
+      return note(displayName, mediaType,
+        `[Attachment not inlined: "${displayName}" (${mediaType}, ${opened.size} bytes) exceeds the per-message attachment budget.]`);
+    }
+    budget.remainingBytes -= opened.size;
+
+    if (MODEL_FILE_MEDIA_TYPES.has(mediaType)) {
+      if (opened.size === 0) {
+        return note(displayName, mediaType, `[Attachment unavailable: "${displayName}" (${mediaType}) is empty.]`);
+      }
+      if (opened.size > MAX_FILE_BYTES) {
+        return note(displayName, mediaType,
+          `[Attachment not inlined: "${displayName}" (${mediaType}, ${opened.size} bytes) exceeds the ${MAX_FILE_BYTES}-byte inline limit.]`);
+      }
+      const data = opened.readAll(opened.size);
+      return { kind: 'file', name: displayName, mediaType, dataBase64: data.toString('base64') };
+    }
+    if (isTextLike(mediaType, displayName) && sniffMediaType(opened.prefix) !== null
+      && !MODEL_FILE_MEDIA_TYPES.has(sniffMediaType(opened.prefix)!)) {
+      const bytes = opened.readAll(Math.min(opened.size, MAX_TEXT_READ_BYTES));
       let text = bytes.toString('utf8');
-      const truncated = size > MAX_TEXT_READ_BYTES || text.length > MAX_TEXT_CHARS;
+      const truncated = opened.size > MAX_TEXT_READ_BYTES || text.length > MAX_TEXT_CHARS;
       if (text.length > MAX_TEXT_CHARS) text = text.slice(0, MAX_TEXT_CHARS);
-      if (truncated) text += `\n[Attachment truncated: showing the first ${text.length} characters of "${ref.name}" (${size} bytes total).]`;
-      return { kind: 'text', name: ref.name, mediaType: mediaType || 'text/plain', text };
+      if (truncated) text += `\n[Attachment truncated: showing the first ${text.length} characters of "${displayName}" (${opened.size} bytes total).]`;
+      return { kind: 'text', name: displayName, mediaType, text };
     }
-    return note(ref.name, mediaType,
-      `[Attachment not inlined: "${ref.name}" (${mediaType || 'unknown type'}, ${size} bytes) is not a supported inline format. Ask the user to convert it to text, image, or PDF if its contents are needed.]`);
+    return note(displayName, mediaType,
+      `[Attachment not inlined: "${displayName}" (${mediaType}, ${opened.size} bytes) is not a supported inline format. Ask the user to convert it to text, image, or PDF if its contents are needed.]`);
   } catch {
-    return note(ref.name, mediaType, `[Attachment unavailable: "${ref.name}" (${mediaType || 'unknown type'}) could not be read on the server.]`);
+    return note(displayName, mediaType, `[Attachment unavailable: "${displayName}" (${mediaType}) could not be read on the server.]`);
+  } finally {
+    opened.close();
   }
 }
 
 /**
- * Resolve up to MAX_ATTACHMENTS raw refs. Non-array input resolves to []
- * (no attachments were recorded); every recorded ref yields exactly one
- * ModelAttachment, degraded to a note when it cannot be inlined.
+ * Resolve up to MAX_ATTACHMENTS raw refs against owner-filtered
+ * records. Non-array input resolves to []; every recorded ref yields
+ * exactly one ModelAttachment, degraded to a note when it cannot be
+ * inlined. The per-message byte budget bounds the whole batch.
  */
-export function resolveAttachmentRefs(refs: unknown, uploadsDir: string = defaultUploadsDir()): ModelAttachment[] {
+export function resolveAttachmentRefs(
+  refs: unknown,
+  records: ReadonlyMap<string, AttachmentRecord> = new Map(),
+  uploadsDir: string = defaultUploadsDir(),
+): ModelAttachment[] {
   if (!Array.isArray(refs) || refs.length === 0) return [];
-  return refs.slice(0, MAX_ATTACHMENTS).map((ref) => resolveOne(ref, uploadsDir));
+  const budget = { remainingBytes: MAX_MESSAGE_ATTACHMENT_BYTES };
+  return refs.slice(0, MAX_ATTACHMENTS).map((ref) => resolveOne(ref, records, uploadsDir, budget));
 }
 
 /**
@@ -220,27 +199,30 @@ export function estimateAttachmentTokens(attachment: ModelAttachment): number {
 
 /**
  * Token estimate for unresolved refs (history rows before restore),
- * based on the on-disk size without reading contents. Missing/invalid
- * refs resolve to a short note, so they estimate small.
+ * based on the owner-filtered record — never on a disk stat of a
+ * client-named path. Missing/foreign refs resolve to a short note,
+ * so they estimate small.
  */
-export function estimateAttachmentRefTokens(refs: unknown, uploadsDir: string = defaultUploadsDir()): number {
+export function estimateAttachmentRefTokens(
+  refs: unknown,
+  records: ReadonlyMap<string, AttachmentRecord> = new Map(),
+): number {
   if (!Array.isArray(refs) || refs.length === 0) return 0;
   let total = 0;
   for (const raw of refs.slice(0, MAX_ATTACHMENTS)) {
-    const ref = parseRef(raw);
-    if (!('fileName' in ref)) { total += 32; continue; }
-    const mediaType = normalizeMediaType(ref.contentType, ref.fileName);
-    let size: number;
-    try {
-      size = statSync(join(uploadsDir, ref.fileName)).size;
-    } catch {
-      total += 32;
-      continue;
-    }
-    if (mediaType.startsWith('image/')) total += size > MAX_FILE_BYTES ? 32 : 1600;
-    else if (mediaType === 'application/pdf') total += size > MAX_FILE_BYTES ? 32 : Math.min(Math.ceil(size / 4), 16_384);
-    else if (isTextLike(mediaType, ref.name, ref.fileName)) total += Math.ceil(Math.min(size, MAX_TEXT_CHARS) / 4) + 16;
-    else total += 32;
+    const id = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as { id?: unknown }).id
+      : undefined;
+    const record = isAttachmentId(id) ? records.get(id) : undefined;
+    if (!record) { total += 32; continue; }
+    const { contentType: mediaType, sizeBytes: size } = record;
+    if (mediaType.startsWith('image/') && MODEL_FILE_MEDIA_TYPES.has(mediaType)) {
+      total += size > MAX_FILE_BYTES ? 32 : 1600;
+    } else if (mediaType === 'application/pdf') {
+      total += size > MAX_FILE_BYTES ? 32 : Math.min(Math.ceil(size / 4), 16_384);
+    } else if (isTextLike(mediaType, record.originalName)) {
+      total += Math.ceil(Math.min(size, MAX_TEXT_CHARS) / 4) + 16;
+    } else total += 32;
   }
   return total;
 }

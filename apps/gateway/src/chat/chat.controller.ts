@@ -47,6 +47,7 @@ import {
   type ChatMessage,
 } from '@ocean/contracts';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
+import { AttachmentService, type NormalizedAttachmentRef } from '../attachment/attachment.service';
 import { gatewayProductToolNames } from '../config/gateway-product-profile';
 import {
   resolveContextToolNames,
@@ -129,6 +130,7 @@ export class ChatController {
     private readonly sessionService: SessionService,
     private readonly chatService: ChatService,
     @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: PrismaClient,
+    @Optional() private readonly attachmentService?: AttachmentService,
   ) {}
 
   @Get('sessions/:sessionId/pending-interaction')
@@ -315,13 +317,14 @@ export class ChatController {
 
     // Phase 6 6b：Run 归属 Space——会话归属优先（防越权），body 兜底，默认 work。
     // 新会话（无 sessionId）按客户端当前 Space 创建；已有会话固定归属其创建时的 Space。
-    let resolvedSpaceId = body.spaceId ?? 'work';
+    let resolvedSpaceId: string = typeof body.spaceId === 'string' && body.spaceId ? body.spaceId : 'work';
     const dbUserId = req.user?.dbId;
     let selectedSessionSkill: string | undefined;
     // 工具按上下文加载：绑定读 Session 当前值（每条消息发送时判定，
     // 非会话打开时快照）；无会话按未绑定处理。
     let sessionBinding: ToolBindingContext = null;
     let sessionPermissionMode: 'manual' | 'auto' | 'bypass' | undefined;
+    let sessionWorkspaceId: string | undefined;
     let sessionMemoryEnabled: boolean | null | undefined;
     if (sessionId) {
       if (!dbUserId) throw new UnauthorizedException();
@@ -342,6 +345,7 @@ export class ChatController {
         );
       }
       resolvedSpaceId = session.spaceId;
+      sessionWorkspaceId = session.workspaceId ?? undefined;
       sessionBinding = session.binding ?? null;
       sessionMemoryEnabled = session.memoryEnabled;
       // A3: session mode comes from the Session row, never the request body.
@@ -371,6 +375,25 @@ export class ChatController {
       && (!dbUserId || !this.prisma
         || await memoryGloballyEnabled(this.prisma, dbUserId));
 
+    // Issue 2: attachment ids only locate records. Claim them against
+    // the authenticated owner + resolved space before anything is
+    // persisted or sent to the model; foreign/legacy refs are 404 and
+    // the stored refs are server-normalized from the records.
+    let claimedAttachments: NormalizedAttachmentRef[] | undefined;
+    if (lastUserMessage?.experimental_attachments?.length) {
+      if (!dbUserId) throw new UnauthorizedException();
+      if (!this.attachmentService) {
+        throw new ServiceUnavailableException('Attachment service unavailable');
+      }
+      claimedAttachments = await this.attachmentService.claimForMessage({
+        ownerUserId: dbUserId,
+        spaceId: resolvedSpaceId,
+        sessionId: sessionId ?? null,
+        workspaceId: sessionWorkspaceId ?? null,
+        refs: lastUserMessage.experimental_attachments,
+      });
+    }
+
     const intent = planningIntent(userMessage, body);
     // An unattended request cannot answer a review. Keep it read-only.
     const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
@@ -389,9 +412,7 @@ export class ChatController {
       skillIds: finalSkillIds,
       // A1: attachment refs ride into Run metadata; the Worker resolves
       // them to file/text parts so the model actually sees the upload.
-      ...(lastUserMessage?.experimental_attachments?.length
-        ? { attachments: lastUserMessage.experimental_attachments }
-        : {}),
+      ...(claimedAttachments?.length ? { attachments: claimedAttachments } : {}),
       // @ts-ignore
       search: body.search,
       // @ts-ignore
@@ -423,7 +444,7 @@ export class ChatController {
             content: userContent,
             parentId,
             parts: lastUserMessage.parts,
-            attachments: lastUserMessage.experimental_attachments,
+            attachments: claimedAttachments,
           });
           historyForRun = priorMessages;
           runMessages = [

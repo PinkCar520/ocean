@@ -11,15 +11,26 @@ export const chatMessagePartSchema = z
 /**
  * A cloud attachment is referenced, never inlined, at ingress: the bytes
  * already landed on Gateway disk via POST /api/upload and the Worker
- * resolves the reference when building the model request (A1). The url
- * must be a local upload path — external URLs would be an SSRF vector
- * and `..` segments a path-traversal vector, so both are rejected here.
+ * resolves the reference when building the model request (A1). The id
+ * only locates the server-side attachment record — authorization is
+ * the owner + space check against that record (issue 2), never the
+ * URL. Legacy `/public/uploads/<uuid>` capability URLs carry no record
+ * and are rejected here; external URLs would be an SSRF vector.
  */
-export const attachmentRefSchema = z.object({
-  name: z.string().min(1).max(255),
-  contentType: z.string().min(1).max(255),
-  url: z.string().regex(/^\/public\/uploads\/[A-Za-z0-9._-]+$/),
-});
+export const attachmentRefSchema = z
+  .object({
+    id: z.string().uuid(),
+    name: z.string().min(1).max(255),
+    contentType: z.string().min(1).max(255),
+    url: z
+      .string()
+      .regex(
+        /^\/api\/attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/content$/i,
+      ),
+  })
+  .refine((ref) => ref.url === `/api/attachments/${ref.id}/content`, {
+    message: 'Attachment url must match its id',
+  });
 
 export type AttachmentRef = z.infer<typeof attachmentRefSchema>;
 

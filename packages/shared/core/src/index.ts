@@ -146,7 +146,7 @@ export interface SkillContext {
   /** 明确选中的技能 ID 列表 */
   skillIds?: string[];
   /** 云端附件引用（字节已落 Gateway 磁盘，Worker 按引用解析进模型请求） */
-  attachments?: { name: string; contentType: string; url: string }[];
+  attachments?: { id: string; name: string; contentType: string; url: string }[];
 }
 
 /** Skill 执行步骤结果 */

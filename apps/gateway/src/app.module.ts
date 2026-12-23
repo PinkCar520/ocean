@@ -16,6 +16,7 @@ import { WorkModule } from './work/work.module';
 import { LifeModule } from './life/life.module';
 import { UserModule } from './user/user.module';
 import { UploadModule } from './upload/upload.module';
+import { AttachmentModule } from './attachment/attachment.module';
 import { SessionModule } from './session/session.module';
 import { SkillRegistryModule } from './skill-registry/skill-registry.module';
 import { MCPServerModule } from './mcp-server/mcp-server.module';
@@ -42,6 +43,7 @@ import { WorkspaceModule } from './workspace/workspace.module';
     AuthModule, // 内部包含 UserService
     ChatModule,
     UserModule, // 对外暴露用户中心接口
+    AttachmentModule, // 附件归属（全局，记录即授权）
     UploadModule, // 文件上传模块
     SessionModule, // 会话漫游数据接口模块
     WorkspaceModule,

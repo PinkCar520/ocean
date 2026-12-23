@@ -41,6 +41,7 @@ model User {
   identities         Identity[]
   contextGrants      ContextGrant[] // 作为授权人发起的跨 Space 授权
   auditLogs          AuditLog[]
+  attachments        Attachment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -80,6 +81,7 @@ model Space {
   grantsFrom         ContextGrant[]      @relation("GrantFrom")
   grantsTo           ContextGrant[]      @relation("GrantTo")
   auditLogs          AuditLog[]
+  attachments        Attachment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -428,6 +430,7 @@ model Workspace {
   status   String @default("active")
 
   sessions  Session[]
+  attachments Attachment[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -501,6 +504,7 @@ model Session {
   project KnowledgeProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   messages         Message[]
+  attachments      Attachment[]
   shares           ConversationShare[]
   publicShare      PublicConversationShare?
   tasks            Task[] // 编排任务列表
@@ -515,6 +519,34 @@ model Session {
   @@index([bindingRepositoryId])
   @@index([projectId])
   @@map("sessions")
+}
+
+// 附件归属（问题 2）：上传即绑定 owner + space（及来源 session /
+// workspace），记录是唯一授权源——客户端 id 只定位不授权，旧
+// /public/uploads capability URL 无记录、直接失效（开发阶段不兼容）。
+// contentType 为 magic-byte sniff 后的存储类型，declaredContentType
+// 保留客户端声明供审计；storageKey 为服务端生成的文件名（无扩展名）。
+model Attachment {
+  id                  String @id @default(uuid())
+  ownerUserId         String
+  owner               User   @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  spaceId             String
+  space               Space  @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  sessionId           String?
+  session             Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  workspaceId         String?
+  workspace           Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  originalName        String
+  contentType         String
+  declaredContentType String
+  sizeBytes           Int
+  storageKey          String @unique
+  createdAt           DateTime @default(now())
+
+  @@index([ownerUserId, createdAt])
+  @@index([spaceId])
+  @@index([sessionId])
+  @@map("attachments")
 }
 
 model ConversationShare {

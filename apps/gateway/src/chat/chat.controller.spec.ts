@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
@@ -195,9 +195,9 @@ describe('ChatController contract boundaries', () => {
     expect(response.setHeaders.mock.calls[0][0].get('x-vercel-ai-ui-message-stream')).toBe('v1');
   });
 
-  it('passes current and historical attachment refs toward the Run (A1)', async () => {
-    const historyAttachments = [{ name: 'old.png', contentType: 'image/png', url: '/public/uploads/u0.png' }];
-    const attachments = [{ name: 'photo.png', contentType: 'image/png', url: '/public/uploads/u1.png' }];
+  it('claims owned attachment refs and passes them toward the Run (A1 + issue 2)', async () => {
+    const historyAttachments = [{ id: '22222222-2222-4222-8222-222222222222', name: 'old.png', contentType: 'image/png', url: '/api/attachments/22222222-2222-4222-8222-222222222222/content' }];
+    const attachments = [{ id: '11111111-1111-4111-8111-111111111111', name: 'photo.png', contentType: 'image/png', url: '/api/attachments/11111111-1111-4111-8111-111111111111/content' }];
     const history = [
       { id: 'user-1', role: 'user', content: 'first', experimental_attachments: historyAttachments },
       { id: 'assistant-1', role: 'assistant', content: 'answer', parentId: 'user-1' },
@@ -217,9 +217,13 @@ describe('ChatController contract boundaries', () => {
         return '';
       }),
     };
+    const attachmentService = {
+      claimForMessage: jest.fn().mockResolvedValue(attachments),
+    };
     const controller = new ChatController(
       {} as never, {} as never, {} as never,
-      sessionService as never, chatService as never,
+      sessionService as never, chatService as never, undefined,
+      attachmentService as never,
     );
     const response = {
       setHeaders: jest.fn(), writeHead: jest.fn(), once: jest.fn(), off: jest.fn(),
@@ -240,6 +244,9 @@ describe('ChatController contract boundaries', () => {
       { user: { dbId: 'user-db', workId: 'user-work' } },
       response as never,
     );
+    expect(attachmentService.claimForMessage).toHaveBeenCalledWith(expect.objectContaining({
+      ownerUserId: 'user-db', spaceId: 'work', sessionId: 'session-1', refs: attachments,
+    }));
     expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ attachments });
     expect((chatService.runChatStream.mock.calls[0][6] as { messages: unknown[] }).messages).toEqual([
       { id: 'user-1', parentId: undefined, role: 'user', text: 'first', runId: undefined, attachments: historyAttachments },
@@ -247,6 +254,36 @@ describe('ChatController contract boundaries', () => {
     ]);
     expect(sessionService.addMessage).toHaveBeenCalledWith('session-1',
       expect.objectContaining({ attachments }));
+  });
+
+  it('rejects a foreign attachment ref with 404 before streaming (issue 2)', async () => {
+    const sessionService = {
+      getSessionById: jest.fn().mockResolvedValue({ spaceId: 'work' }),
+      getMessages: jest.fn().mockResolvedValue([]),
+      addMessage: jest.fn(), updateSession: jest.fn(),
+    };
+    const chatService = { runChatStream: jest.fn() };
+    const attachmentService = {
+      claimForMessage: jest.fn().mockRejectedValue(new NotFoundException('Attachment not found')),
+    };
+    const controller = new ChatController(
+      {} as never, {} as never, {} as never,
+      sessionService as never, chatService as never, undefined,
+      attachmentService as never,
+    );
+    await expect(controller.handleChatStream(
+      {
+        sessionId: 'session-1',
+        messages: [{
+          role: 'user', content: 'look',
+          experimental_attachments: [{ id: '11111111-1111-4111-8111-111111111111', name: 'photo.png', contentType: 'image/png', url: '/api/attachments/11111111-1111-4111-8111-111111111111/content' }],
+        }],
+      },
+      { user: { dbId: 'user-db' } },
+      {} as never,
+    )).rejects.toBeInstanceOf(NotFoundException);
+    expect(chatService.runChatStream).not.toHaveBeenCalled();
+    expect(sessionService.addMessage).not.toHaveBeenCalled();
   });
 
   it('rejects an external attachment url at ingress (A1)', async () => {

@@ -8,6 +8,9 @@ import { wireModelId } from './model-selection';
 
 export interface PendingAttachment {
   id: string;
+  /** Server attachment record id (owner-bound at upload); the local
+   *  `id` above only keys the pending list. */
+  attachmentId?: string;
   file?: File;
   name: string;
   contentType: string;
@@ -147,17 +150,19 @@ export function useChatInput({
     };
   }, [localInput, client]);
 
-  const uploadFile = useCallback(async (file: File): Promise<{ name: string; contentType: string; url: string }> => {
+  const uploadFile = useCallback(async (file: File): Promise<{ id: string; name: string; contentType: string; url: string }> => {
     const formData = new FormData();
     formData.append('file', file);
-    
+    if (sessionIdRef.current) formData.append('sessionId', sessionIdRef.current);
+
     const data = await client.post<any>('/api/upload', formData);
-    return { 
-      name: file.name, 
-      contentType: file.type || 'application/octet-stream', 
-      url: data.url 
+    return {
+      id: data.id,
+      name: data.originalName || file.name,
+      contentType: data.mimetype || file.type || 'application/octet-stream',
+      url: data.url
     };
-  }, [client]);
+  }, [client, sessionIdRef]);
 
   const addFiles = useCallback((files: File[]) => {
     const newAtts = files.map(f => ({
@@ -173,8 +178,8 @@ export function useChatInput({
     newAtts.forEach(async (att) => {
       try {
         const result = await uploadFile(att.file);
-        setAttachments(prev => prev.map(p => 
-          p.id === att.id ? { ...p, isUploading: false, url: result.url } : p
+        setAttachments(prev => prev.map(p =>
+          p.id === att.id ? { ...p, isUploading: false, attachmentId: result.id, contentType: result.contentType, url: result.url } : p
         ));
       } catch (err) {
         console.error('Upload failed for', att.name, err);
@@ -219,6 +224,7 @@ export function useChatInput({
 
     try {
       const preparedAttachments = filesToUpload.length > 0 ? filesToUpload.map(a => ({
+        id: a.attachmentId!,
         name: a.name,
         contentType: a.contentType,
         url: a.url!
