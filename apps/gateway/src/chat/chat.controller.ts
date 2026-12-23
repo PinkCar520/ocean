@@ -42,6 +42,7 @@ import { planningIntent, type SkillContext } from '@ocean/core';
 import {
   autocompleteRequestSchema,
   chatRequestSchema,
+  todoMeasurementRecordSchema,
   generateTitleRequestSchema,
   type ChatMessage,
 } from '@ocean/contracts';
@@ -142,6 +143,40 @@ export class ChatController {
     const branch = messagePath(history, leafId || history.at(-1)?.id);
     return { interaction: await this.chatService.getPendingChatInteraction(sessionId, userId,
       branch.filter(message => message.role === 'user').slice(-32).map(message => message.id)) };
+  }
+
+  /** A9: server-derived todo projection for the session's latest Run. */
+  @Get('sessions/:sessionId/todo')
+  async getSessionTodo(@Param('sessionId') sessionId: string, @Req() req: ChatRequestContext) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    return { todo: await this.chatService.getSessionTodo(sessionId, userId) };
+  }
+
+  @Post('sessions/:sessionId/todo/confirm')
+  async confirmSessionTodoStep(
+    @Param('sessionId') sessionId: string, @Body() body: unknown, @Req() req: ChatRequestContext,
+  ) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const stepId = (body as { stepId?: unknown } | null)?.stepId;
+    if (typeof stepId !== 'string' || !stepId || stepId.length > 80) {
+      throw new BadRequestException('stepId is required');
+    }
+    return { todo: await this.chatService.confirmSessionTodoStep(sessionId, userId, stepId) };
+  }
+
+  /** A9 measurement reporting (replaces the localStorage-only log). */
+  @Post('sessions/:sessionId/todo/measurement')
+  async recordTodoMeasurement(
+    @Param('sessionId') sessionId: string, @Body() body: unknown, @Req() req: ChatRequestContext,
+  ) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const raw = (body as { measurement?: unknown } | null)?.measurement;
+    const parsed = raw === undefined ? undefined : todoMeasurementRecordSchema.safeParse(raw);
+    if (parsed && !parsed.success) throw new BadRequestException('Invalid todo measurement record');
+    return this.chatService.recordTodoMeasurement(sessionId, userId, parsed?.data);
   }
 
   @Get('sessions/:sessionId/usage')

@@ -4,6 +4,7 @@ import { countTextTokens, parseArgumentNames, parseBooleanFrontmatter, parseSkil
 import { readSkillManifestPolicy } from '../skill/policy-tool-list';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { assertSelectedSkillBindings, registryRevision } from './selected-run-skills';
+import { agpDeclarationFromManifest, agpStepDeclarationSchema, parseAgpStepDeclaration } from '@ocean/contracts';
 import { skillScopesAllowTool } from '@ocean/core';
 import type { Tool } from '../tool/tool.types';
 
@@ -40,11 +41,17 @@ function candidate(row: SkillRow) {
   const argumentNames = parseArgumentNames(fm.arguments as string | string[] | undefined);
   const allowedTools = readSkillManifestPolicy(row.manifest, 'allowed-tools');
   const requiresApproval = readSkillManifestPolicy(row.manifest, 'requires-approval');
+  // A9: an AGP step declaration is frozen into the activation receipt and
+  // becomes the Run todo. A declared-but-invalid AGP block fails closed:
+  // the skill is unavailable rather than silently losing its step list.
+  if (fm.agp !== undefined && !agpStepDeclarationSchema.safeParse(fm.agp).success) return;
+  const agp = agpDeclarationFromManifest(row.manifest)
+    ?? parseAgpStepDeclaration(row.content) ?? undefined;
   const description = (row.description ?? row.name).slice(0, 512);
   const argumentHint = typeof fm['argument-hint'] === 'string' ? fm['argument-hint'].slice(0, 256) : undefined;
   const revision = skillRevisionDigest(['ocean-registry-dynamic-skill-v1',
-    registryRevision(row.id, row.slug, row.content, allowedTools, requiresApproval), description, argumentNames, argumentHint ?? null, ...(forkAgent ? ['fork-v1', forkAgent] : [])]);
-  return { id: row.id, slug: row.slug, description, argumentHint, revision, allowedTools, requiresApproval, argumentNames, content: row.content, forkAgent: forkAgent as string | undefined };
+    registryRevision(row.id, row.slug, row.content, allowedTools, requiresApproval), description, argumentNames, argumentHint ?? null, agp ? JSON.stringify(agp) : null, ...(forkAgent ? ['fork-v1', forkAgent] : [])]);
+  return { id: row.id, slug: row.slug, description, argumentHint, revision, allowedTools, requiresApproval, argumentNames, content: row.content, forkAgent: forkAgent as string | undefined, agp };
 }
 export type RegistrySkillCandidate = NonNullable<ReturnType<typeof candidate>>;
 export async function registrySkillCatalog(db: SkillDb, userId: string, authorize: (slug: string) => PermissionDecision) {
@@ -78,6 +85,7 @@ export function registrySkillReceipt(item: RegistrySkillCandidate, input: Activa
     ...(input.args !== undefined && { args: input.args }),
     ...(item.allowedTools !== undefined && { allowedTools: item.allowedTools }),
     ...(item.requiresApproval !== undefined && { requiresApproval: item.requiresApproval }),
+    ...(item.agp !== undefined && { agp: item.agp }),
   };
 }
 export function createRegistrySkillTool(db: SkillDb): Tool {

@@ -32,8 +32,19 @@ import {
   type OloAgentTurn,
   type RunEvent,
   type RunSnapshot,
+  type ServerTodo,
+  type TodoMeasurementRecord,
   type ToolCall,
 } from '@ocean/contracts';
+import {
+  TODO_MEASUREMENT_ACTION,
+  TODO_METADATA_KEY,
+  deriveTodoSnapshot,
+  parseStoredTodo,
+  todoFromApprovedPlan,
+  todoMeasurement,
+  todoMeasurementFingerprint,
+} from './todo';
 import { OutboxService } from './outbox.service';
 import { ArtifactStore } from '../artifact/artifact.store';
 import { MetricsService } from '../obs/metrics.service';
@@ -233,7 +244,8 @@ export class RunService {
     // interactionMode is discarded here (the single Run-creation choke
     // point); the mode is stamped only from the caller's own non-local,
     // non-CLI-sync Session row.
-    const { interactionMode: _forgedMode, interactionModeSource: _forgedSource, ...clientMetadata } =
+    const { interactionMode: _forgedMode, interactionModeSource: _forgedSource,
+      [TODO_METADATA_KEY]: _forgedTodo, ...clientMetadata } =
       (request.metadata ?? {}) as Record<string, unknown>;
     let sessionMode: 'manual' | 'auto' | 'bypass' | undefined;
     if (typeof clientMetadata.sessionId === 'string' && clientMetadata.sessionId) {
@@ -484,6 +496,9 @@ export class RunService {
         }
         if (resolution.decision === 'enter') {
           const { approvedPlanDigest: _prior, ...retained } = metadata ?? {};
+          // A new planning round clears the previous plan's todo declaration
+          // (AGP/SOP declarations survive: they are not plan projections).
+          if (parseStoredTodo(metadata)?.origin.kind === 'plan') delete retained[TODO_METADATA_KEY];
           updatedMetadata = { ...retained, reviewBeforeExecution: true, hostedPlan: resolution.plan };
         }
         const claimed = await tx.runStep.updateMany({
@@ -520,7 +535,27 @@ export class RunService {
         }
         if (resolution.decision === 'approve') {
           const { hostedPlan: _document, ...retained } = metadata ?? {};
-          updatedMetadata = { ...retained, reviewBeforeExecution: false, approvedPlanDigest: inquiry.planReview.digest };
+          // A9 todo producer: the approved plan becomes the persisted step
+          // declaration in the same transaction as the approval. An AGP/SOP
+          // declaration already on the Run takes precedence over the plan
+          // projection. Evidence counts only from steps after this point.
+          let todo = parseStoredTodo(metadata)?.origin.kind === 'agp'
+            ? retained[TODO_METADATA_KEY] : undefined;
+          if (todo === undefined) {
+            const candidate = todoFromApprovedPlan(
+              inquiry.planReview.text, inquiry.planReview.digest, 0, Date.now());
+            if (candidate) {
+              const lastStep = await tx.runStep.findFirst({
+                where: { runId }, orderBy: { seq: 'desc' }, select: { seq: true },
+              });
+              todo = { ...candidate, producedAfterSeq: lastStep?.seq ?? 0 };
+            } else {
+              delete retained[TODO_METADATA_KEY];
+            }
+          }
+          updatedMetadata = { ...retained, reviewBeforeExecution: false,
+            approvedPlanDigest: inquiry.planReview.digest,
+            ...(todo !== undefined && { [TODO_METADATA_KEY]: todo as Prisma.InputJsonValue }) };
         }
         // Claim this exact version before changing Run state. A concurrent reply
         // to a previous draft must never release the next review.
@@ -1042,6 +1077,176 @@ export class RunService {
     if (run.userId !== userId)
       throw new ForbiddenException(`Run ${id} does not belong to current user`);
     return run.status;
+  }
+
+  /** A9: server-derived todo projection for one Run (null = no declaration). */
+  async getTodo(id: string, userId: string): Promise<ServerTodo | null> {
+    const run = await this.prisma.agentRun.findUnique({
+      where: { id }, select: { id: true, userId: true, status: true, metadata: true },
+    });
+    if (!run) throw new NotFoundException(`Run ${id} not found`);
+    if (run.userId !== userId)
+      throw new ForbiddenException(`Run ${id} does not belong to current user`);
+    return this.loadTodo(this.prisma, run);
+  }
+
+  /**
+   * A9: todo for a chat session = the session's latest top-level Run. A new
+   * turn creates a new Run without a declaration, which clears the previous
+   * turn's todo instead of leaking it across turns.
+   */
+  async getSessionTodo(sessionId: string, userId: string): Promise<ServerTodo | null> {
+    await this.requireOwnedSession(sessionId, userId);
+    const run = await this.latestSessionRun(this.prisma, sessionId, userId);
+    return run ? this.loadTodo(this.prisma, run) : null;
+  }
+
+  /** Confirm a pending_confirmation step (manual/test-inconclusive). */
+  async confirmTodoStep(id: string, userId: string, stepId: string): Promise<ServerTodo> {
+    return this.prisma.$transaction(async tx => {
+      const run = await tx.agentRun.findFirst({
+        where: { id, userId }, select: { id: true, status: true, metadata: true },
+      });
+      if (!run) throw new NotFoundException(`Run ${id} not found`);
+      const derived = await this.deriveTodo(tx, run);
+      if (!derived) throw new NotFoundException('This Run has no todo declaration');
+      const step = derived.snapshot.steps.find(s => s.id === stepId);
+      if (!step) throw new NotFoundException(`Todo step ${stepId} not found`);
+      if (derived.stored.confirmedStepIds.includes(stepId)) {
+        return this.toServerTodo(run, derived.snapshot);
+      }
+      if (step.status !== 'pending_confirmation') {
+        throw new ConflictException(`Todo step ${stepId} is not awaiting confirmation`);
+      }
+      const metadata = (run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
+        ? run.metadata : {}) as Prisma.JsonObject;
+      const stored = { ...derived.stored,
+        confirmedStepIds: [...derived.stored.confirmedStepIds, stepId] };
+      const changed = await tx.agentRun.updateMany({
+        where: { id, userId,
+          metadata: run.metadata === null
+            ? { equals: Prisma.DbNull }
+            : { equals: run.metadata as Prisma.InputJsonValue } },
+        data: { metadata: { ...metadata,
+          [TODO_METADATA_KEY]: stored as unknown as Prisma.InputJsonValue } },
+      });
+      if (changed.count !== 1) throw new ConflictException('Todo changed concurrently; retry');
+      const next = await this.deriveTodo(tx, { ...run,
+        metadata: { ...metadata, [TODO_METADATA_KEY]: stored } as Prisma.JsonValue });
+      return this.toServerTodo(run, next!.snapshot);
+    });
+  }
+
+  async confirmSessionTodoStep(sessionId: string, userId: string, stepId: string): Promise<ServerTodo> {
+    await this.requireOwnedSession(sessionId, userId);
+    const run = await this.latestSessionRun(this.prisma, sessionId, userId);
+    if (!run) throw new NotFoundException('This session has no todo declaration');
+    return this.confirmTodoStep(run.id, userId, stepId);
+  }
+
+  /**
+   * A9 measurement reporting. When the session has a server todo, the record
+   * is computed here from the derived snapshot (client counts are never
+   * trusted) and stored once per closed snapshot in the audit log. Local
+   * (Desktop) sessions have no server Run todo, so their validated client
+   * record is stored as reported. Replaces the localStorage-only log.
+   */
+  async recordTodoMeasurement(
+    sessionId: string, userId: string, clientRecord?: TodoMeasurementRecord,
+  ): Promise<{ recorded: boolean; measurement: TodoMeasurementRecord }> {
+    const session = await this.requireOwnedSession(sessionId, userId);
+    const run = await this.latestSessionRun(this.prisma, sessionId, userId);
+    const serverTodo = run ? await this.loadTodo(this.prisma, run) : null;
+    let measurement: TodoMeasurementRecord;
+    let fingerprint: string;
+    let runId: string | null = null;
+    let source: 'server' | 'client-local';
+    if (serverTodo && run) {
+      if (!serverTodo.snapshot.closed) {
+        throw new ConflictException('Todo snapshot is not closed yet');
+      }
+      measurement = todoMeasurement(serverTodo.snapshot, Date.now());
+      fingerprint = todoMeasurementFingerprint(run.id, serverTodo.snapshot);
+      runId = run.id;
+      source = 'server';
+    } else if (clientRecord) {
+      measurement = clientRecord;
+      fingerprint = ['local', sessionId, measurement.source, measurement.revision,
+        ...measurement.steps.map(s => `${s.id}:${s.status}:${s.evidenceEventId ?? ''}`)].join('|');
+      source = 'client-local';
+    } else {
+      throw new BadRequestException('A measurement record is required for local sessions');
+    }
+    const existing = await this.prisma.auditLog.findFirst({
+      where: { actorUserId: userId, action: TODO_MEASUREMENT_ACTION,
+        inputJson: { path: ['fingerprint'], equals: fingerprint } },
+      select: { id: true },
+    });
+    if (existing) return { recorded: false, measurement };
+    await this.prisma.auditLog.create({
+      data: { actorUserId: userId, action: TODO_MEASUREMENT_ACTION,
+        spaceId: session.spaceId, sessionId, runId,
+        inputJson: { fingerprint, source, measurement } as unknown as Prisma.InputJsonValue },
+    });
+    return { recorded: true, measurement };
+  }
+
+  private async requireOwnedSession(sessionId: string, userId: string) {
+    const session = await this.prisma.session.findFirst({
+      where: { id: sessionId, userId }, select: { id: true, spaceId: true },
+    });
+    if (!session) throw new NotFoundException(`Session ${sessionId} not found`);
+    return session;
+  }
+
+  private latestSessionRun(
+    db: Pick<PrismaClient, 'agentRun'>, sessionId: string, userId: string,
+  ) {
+    return db.agentRun.findFirst({
+      where: { userId, parentRunId: null,
+        metadata: { path: ['sessionId'], equals: sessionId } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, status: true, metadata: true },
+    });
+  }
+
+  private async deriveTodo(
+    db: Pick<PrismaClient, 'runStep' | 'runApproval'>,
+    run: { id: string; status: string; metadata: unknown },
+  ) {
+    const [steps, approvals] = await Promise.all([
+      db.runStep.findMany({
+        where: { runId: run.id, kind: 'tool_call' }, orderBy: { seq: 'asc' },
+        select: { seq: true, kind: true, status: true, input: true, output: true, completedAt: true },
+      }),
+      db.runApproval.findMany({
+        where: { runId: run.id, status: 'approved' },
+        select: { id: true, status: true, decidedAt: true },
+      }),
+    ]);
+    return deriveTodoSnapshot(run.metadata, steps, run.status, approvals);
+  }
+
+  private async loadTodo(
+    db: Pick<PrismaClient, 'runStep' | 'runApproval'>,
+    run: { id: string; status: string; metadata: unknown },
+  ): Promise<ServerTodo | null> {
+    const derived = await this.deriveTodo(db, run);
+    return derived ? this.toServerTodo(run, derived.snapshot) : null;
+  }
+
+  private toServerTodo(
+    run: { id: string; status: string; metadata: unknown },
+    snapshot: ServerTodo['snapshot'],
+  ): ServerTodo {
+    const metadata = run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
+      ? run.metadata as Record<string, unknown> : {};
+    return {
+      runId: run.id,
+      sessionId: typeof metadata.sessionId === 'string' ? metadata.sessionId : null,
+      runStatus: run.status,
+      snapshot,
+    };
   }
 
   private async appendApprovalEvent(

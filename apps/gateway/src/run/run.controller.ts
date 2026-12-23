@@ -221,6 +221,21 @@ export class RunController {
    * GET /api/runs/:id/steps
    * 步骤明细（model_call/tool_call/approval 的落库记录），供前端展示执行轨迹。
    */
+  /** A9: server-derived todo projection for this Run. */
+  @Get(':id/todo')
+  async todo(@Param('id') id: string, @Req() request: any) {
+    return { todo: await this.runService.getTodo(id, this.userId(request)) };
+  }
+
+  @Post(':id/todo/confirm')
+  async confirmTodoStep(@Param('id') id: string, @Body() body: unknown, @Req() request: any) {
+    const stepId = (body as { stepId?: unknown } | null)?.stepId;
+    if (typeof stepId !== 'string' || !stepId || stepId.length > 80) {
+      throw new BadRequestException('stepId is required');
+    }
+    return { todo: await this.runService.confirmTodoStep(id, this.userId(request), stepId) };
+  }
+
   @Get(':id/steps')
   steps(@Param('id') id: string, @Req() request: any) {
     return this.runService.listSteps(id, this.userId(request));

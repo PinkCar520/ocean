@@ -84,6 +84,15 @@ export const agpStepDeclarationSchema = z.object({
 }).strict();
 export type AgpStepDeclaration = z.infer<typeof agpStepDeclarationSchema>;
 
+/** Read a validated AGP declaration stored on a skill manifest (`manifest.agp`). */
+export function agpDeclarationFromManifest(manifest: unknown): AgpStepDeclaration | null {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return null;
+  const raw = (manifest as Record<string, unknown>).agp;
+  if (raw === undefined) return null;
+  const parsed = agpStepDeclarationSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
 export function snapshotFromAgp(decl: AgpStepDeclaration): TodoSnapshot {
   return todoSnapshotSchema.parse({
     version: 1, source: 'agp', revision: 0, toolCallsSinceUpdate: 0, closed: false,
@@ -168,7 +177,12 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
     if (TERMINAL.has(step.status)) continue;
     if (step.status === 'pending_confirmation' && event.type !== 'user_confirmed') continue;
     if (!depsCompleted(step, steps)) continue; // illegal: dependency gate
-    if (matches(step, event)) {
+    // Explicit confirmation completes a step that surfaced as
+    // pending_confirmation (manual, or test evidence without an exit code).
+    const confirmed = event.type === 'user_confirmed'
+      && step.status === 'pending_confirmation'
+      && (!event.stepId || event.stepId === step.id);
+    if (confirmed || matches(step, event)) {
       step.status = 'completed';
       step.evidenceEventId = event.eventId;
       step.updatedAt = event.at;
@@ -248,12 +262,44 @@ function inferDoneWhen(title: string): TodoDoneWhen {
 }
 
 /** Measurement record for the 90% consistency audit (dogfooding sampling). */
-export interface TodoMeasurementRecord {
-  at: number; source: TodoSnapshot['source']; revision: number;
-  total: number; completed: number; failed: number; interrupted: number;
-  pendingConfirmation: number; pending: number;
-  steps: Array<{ id: string; title: string; status: TodoStepStatus; evidenceEventId?: string }>;
-}
+export const todoMeasurementRecordSchema = z.object({
+  at: z.number().int().nonnegative(),
+  source: z.enum(['plan', 'agp', 'confirmation']),
+  revision: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative().max(32),
+  completed: z.number().int().nonnegative().max(32),
+  failed: z.number().int().nonnegative().max(32),
+  interrupted: z.number().int().nonnegative().max(32),
+  pendingConfirmation: z.number().int().nonnegative().max(32),
+  pending: z.number().int().nonnegative().max(32),
+  steps: z.array(z.object({
+    id: z.string().min(1).max(80),
+    title: z.string().trim().min(1).max(300),
+    status: todoStepStatusSchema,
+    evidenceEventId: z.string().min(1).max(200).optional(),
+  }).strict()).max(32),
+}).strict().superRefine((record, ctx) => {
+  if (record.total !== record.steps.length) {
+    ctx.addIssue({ code: 'custom', message: 'total must equal steps length' });
+  }
+  const counted = record.completed + record.failed + record.interrupted
+    + record.pendingConfirmation + record.pending;
+  if (counted !== record.total) {
+    ctx.addIssue({ code: 'custom', message: 'status counts must sum to total' });
+  }
+});
+export type TodoMeasurementRecord = z.infer<typeof todoMeasurementRecordSchema>;
+
+/** Server-owned todo projection for one Run (A9). The snapshot is derived
+ * on the Gateway from the persisted declaration plus RunStep evidence;
+ * clients render it, they never produce it. */
+export const serverTodoSchema = z.object({
+  runId: z.string().min(1).max(200),
+  sessionId: z.string().min(1).max(200).nullable(),
+  runStatus: z.string().min(1).max(40),
+  snapshot: todoSnapshotSchema,
+}).strict();
+export type ServerTodo = z.infer<typeof serverTodoSchema>;
 export function measurementRecord(snap: TodoSnapshot, at: number): TodoMeasurementRecord {
   const count = (st: TodoStepStatus) => snap.steps.filter(s => s.status === st).length;
   return {

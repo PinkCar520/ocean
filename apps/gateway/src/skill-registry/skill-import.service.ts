@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { skillInvocationFields } from '../skill/skill.loader';
 import { skillVersionSnapshot } from './skill-version';
 import { parseSkillAllowedToolRules, parseSkillPolicyToolList } from '../skill/policy-tool-list';
+import { parseAgpStepDeclaration, type AgpStepDeclaration } from '@ocean/contracts';
 
 export interface ImportSkillDto {
   source: 'openclaw-hub' | 'claude-code' | 'git' | 'local';
@@ -31,6 +32,7 @@ interface ParsedSkill {
   category?: string;
   source: string;
   content: string;
+  agp?: AgpStepDeclaration;
 }
 
 /**
@@ -253,7 +255,15 @@ export class SkillImportService {
       );
     }
 
+    // A9: preserve the AGP step declaration into the manifest; the body
+    // stored as content has frontmatter stripped. Invalid AGP fails closed.
+    let agp: AgpStepDeclaration | undefined;
+    if (fm.protocol === 'AGP/1.0') {
+      agp = parseAgpStepDeclaration(content) ?? undefined;
+      if (!agp) throw new Error('Invalid AGP step declaration in SKILL.md');
+    }
     return {
+      agp,
       name: String(fm.name),
       description: String(fm.description),
       allowedTools: parseSkillAllowedToolRules(fm['allowed-tools']),
@@ -283,6 +293,7 @@ export class SkillImportService {
       ...(parsed.compatibility !== undefined && { compatibility: parsed.compatibility }),
       ...(parsed.disableModelInvocation !== undefined && { 'disable-model-invocation': parsed.disableModelInvocation }),
       ...(parsed.userInvocable !== undefined && { 'user-invocable': parsed.userInvocable }),
+      ...(parsed.agp !== undefined && { agp: parsed.agp }),
     };
 
     const snapshot = skillVersionSnapshot({ ...parsed, manifest: manifestData });

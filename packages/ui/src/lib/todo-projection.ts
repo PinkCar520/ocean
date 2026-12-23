@@ -1,7 +1,14 @@
 import {
-  applyTodoEvent, measurementRecord, stepsFromPlanMarkdown,
+  applyTodoEvent, stepsFromPlanMarkdown,
   type TodoEvidenceEvent, type TodoSnapshot,
 } from '@ocean/contracts';
+
+/**
+ * Desktop-local todo projection only. Cloud sessions read the server-owned
+ * projection (useServerTodo); there is no Gateway Run for a local session,
+ * so its declaration/status are derived here from the local plan + tool
+ * parts, and its closed measurement is reported to the Gateway endpoint.
+ */
 
 /** Derive evidence events from assistant message tool parts. */
 export function evidenceFromMessages(messages: Array<{ id?: string; role: string; parts?: unknown[] }>): TodoEvidenceEvent[] {
@@ -64,12 +71,3 @@ export function projectTodo(
   return snap;
 }
 
-/** Append measurement record to local log for dogfooding consistency sampling. */
-export function logTodoMeasurement(snap: TodoSnapshot): void {
-  try {
-    const key = 'ocean.todo.measurements';
-    const prev = JSON.parse(localStorage.getItem(key) ?? '[]') as unknown[];
-    prev.push(measurementRecord(snap, Date.now()));
-    localStorage.setItem(key, JSON.stringify(prev.slice(-200)));
-  } catch { /* measurement must never break chat */ }
-}
