@@ -45,6 +45,7 @@ function createExecutor(
     toolError?: Error;
     hooks?: { run: jest.Mock };
     sessionGrant?: Record<string, any> | null;
+    approvalCheckpoint?: Record<string, unknown> | null;
     runs?: { cancelInTransaction: jest.Mock };
     permissionSettings?: Record<string, unknown> | null;
   } = {},
@@ -70,7 +71,7 @@ function createExecutor(
     runApproval: {
       findFirst: jest.fn(async ({ where }: any) => {
         if (where?.scope === 'session') return options.sessionGrant ?? null;
-        return options.approval ? { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', expiresAt: new Date(Date.now() + 60000), toolName: 'approval.tool', args: { text: 'hi' }, ...options.approval } : null;
+        return options.approval ? { id: 'appr_1', runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', expiresAt: new Date(Date.now() + 60000), toolName: 'approval.tool', args: { text: 'hi' }, ...options.approval } : null;
       }),
       create: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({}),
@@ -92,6 +93,10 @@ function createExecutor(
         ),
     },
     runStep: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'appr_1', runId: 'run_1', kind: 'approval',
+        checkpoint: options.approvalCheckpoint ?? null,
+      }),
       findFirst: jest.fn().mockResolvedValue(options.idempotentStep ?? null),
       findMany: jest.fn(async ({ where }: any) => [
         ...(where?.OR && options.idempotentStep ? [options.idempotentStep] : []),
@@ -101,7 +106,7 @@ function createExecutor(
     runApproval: {
       findFirst: jest.fn(async ({ where }: any) => {
         if (where?.scope === 'session') return options.sessionGrant ?? null;
-        return options.approval ? { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', expiresAt: new Date(Date.now() + 60000), toolName: 'approval.tool', args: { text: 'hi' }, ...options.approval } : null;
+        return options.approval ? { id: 'appr_1', runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', expiresAt: new Date(Date.now() + 60000), toolName: 'approval.tool', args: { text: 'hi' }, ...options.approval } : null;
       }),
     },
     userPermissionSettings: {
@@ -223,7 +228,13 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
 
     await expect(executor.execute(toolJob({ name: 'approval.tool' }))).resolves.toMatchObject({ status: 'succeeded' });
     expect(toolExecute).toHaveBeenCalledWith({ text: 'replacement' }, expect.any(Object));
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ inputJson: { text: 'replacement' } }));
+    // A10: audit rows carry metadata only, never the full tool input.
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      inputJson: expect.objectContaining({
+        source: 'gateway', inputKeys: ['text'],
+        argsHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+    }));
     expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         input: expect.objectContaining({ input: { text: 'hi' }, hookUpdatedInput: true }),
@@ -262,6 +273,24 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
       where: expect.objectContaining({
         userId: 'user_1', sessionId: 'session_1', toolName: 'approval.tool',
         argsHash: expectedHash, scope: 'session', status: 'approved',
+      }),
+    }));
+  });
+
+  it('settles a feedback rejection as a tool error for the model (A8)', async () => {
+    const { executor, toolExecute, tx, prisma } = createExecutor({
+      approval: { status: 'rejected' },
+      approvalCheckpoint: { approval: 'rejected', continueOnDeny: true, feedback: 'use email instead' },
+    });
+    prisma.runStep.findFirst.mockResolvedValue({ id: 'model_step' });
+    tx.runStep.findFirst.mockImplementation(async ({ where }: any) =>
+      where.kind === 'model_call' ? { id: 'model_step' } : null);
+    await expect(executor.execute(toolJob({ name: 'approval.tool' })))
+      .resolves.toMatchObject({ status: 'succeeded' });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(tx.runStep.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        output: { error: 'Permission denied by user. User feedback: use email instead' },
       }),
     }));
   });

@@ -1,4 +1,4 @@
-import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, resolveAutoDecision as resolveCoreAutoDecision, AutoClassifierSession, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord } from '@ocean/core';
+import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, resolveAutoDecision as resolveCoreAutoDecision, ClassifierCircuitBreakers, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord } from '@ocean/core';
 import { AUTO_CLASSIFIER } from './auto-classifier.token';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
@@ -80,8 +80,10 @@ export class PermissionService {
     @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: PrismaClient,
   ) {}
 
-  /** Session-scoped classifier circuit breakers, keyed by host session id. */
-  private readonly classifierSessions = new Map<string, AutoClassifierSession>();
+  /** Session-scoped classifier circuit breakers (A10): keyed by
+   * user + host session id, 24h idle expiry, bounded — never a global
+   * default shared across users, never paused forever. */
+  private readonly classifierBreakers = new ClassifierCircuitBreakers();
 
   /** Per-user snapshots; one user's policy can never leak into another's. */
   private readonly cache = new Map<string, CachedSnapshot>();
@@ -329,12 +331,8 @@ export class PermissionService {
     const settings = this.loadSettings(userId, options.sessionMode);
     const decision = options.decision
       ?? this.evaluateToolDecision(userId, toolName, args, options.mcpServer, options.sessionMode);
-    const sessionKey = options.sessionKey ?? '__default__';
-    let session = this.classifierSessions.get(sessionKey);
-    if (!session) {
-      session = new AutoClassifierSession();
-      this.classifierSessions.set(sessionKey, session);
-    }
+    const session = this.classifierBreakers.get(
+      `${userId}\u0000${options.sessionKey ?? '__default__'}`);
     const snap = this.snapshot(userId);
     return resolveCoreAutoDecision({
       decision,

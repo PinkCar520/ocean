@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   AutoClassifierSession,
+  ClassifierCircuitBreakers,
   buildClassifierPrompt,
   parseClassifierVerdict,
   resolveAutoDecision,
@@ -248,5 +249,42 @@ describe('classifier default model mapping', () => {
     expect(resolveClassifierDefaultModel('local')).toBeUndefined();
     expect(resolveClassifierDefaultModel('unknown')).toBeUndefined();
     expect(Object.keys(CLASSIFIER_DEFAULT_MODELS)).toHaveLength(5);
+  });
+});
+
+
+describe('session-scoped circuit breakers (A10)', () => {
+  it('accumulates across turns in one session, fresh in another', () => {
+    const breakers = new ClassifierCircuitBreakers();
+    const first = breakers.get('session-1', 1000);
+    first.record('block');
+    first.record('block');
+    // A later turn (new policy instance) sees the same breaker.
+    expect(breakers.get('session-1', 2000)).toBe(first);
+    breakers.get('session-1', 3000).record('block');
+    expect(first.paused).toBe(true);
+    const other = breakers.get('session-2', 3000);
+    expect(other).not.toBe(first);
+    expect(other.paused).toBe(false);
+  });
+
+  it('expires after the idle TTL instead of pausing forever', () => {
+    const breakers = new ClassifierCircuitBreakers(10, 1000);
+    const session = breakers.get('s', 0);
+    session.record('block'); session.record('block'); session.record('block');
+    expect(session.paused).toBe(true);
+    const fresh = breakers.get('s', 1001);
+    expect(fresh).not.toBe(session);
+    expect(fresh.paused).toBe(false);
+  });
+
+  it('bounds the registry with LRU eviction', () => {
+    const breakers = new ClassifierCircuitBreakers(2, 60_000);
+    const a = breakers.get('a', 0);
+    breakers.get('b', 1);
+    expect(breakers.get('a', 2)).toBe(a);
+    breakers.get('c', 3);
+    expect(breakers.size).toBe(2);
+    expect(breakers.get('a', 4)).toBe(a);
   });
 });

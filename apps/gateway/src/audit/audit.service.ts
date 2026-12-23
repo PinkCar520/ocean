@@ -23,6 +23,8 @@ export interface LocalRunEventInput {
   toolName?: string | null;
   ok?: boolean;
   approved?: boolean;
+  ruleScope?: string;
+  feedbackPresent?: boolean;
   outcome?: string;
   reason?: string;
   model?: string;
@@ -166,7 +168,9 @@ export class AuditService {
           authorization: 'local-authorization-chain' });
       } else if (event.kind === 'approval') {
         await this.record({ ...base, action: LOCAL_APPROVAL_ACTION,
-          inputJson: { approved: event.approved === true, source: 'desktop-local' },
+          inputJson: { approved: event.approved === true, source: 'desktop-local',
+            ...(event.ruleScope ? { ruleScope: event.ruleScope } : {}),
+            feedbackPresent: event.feedbackPresent === true },
           authorization: event.approved ? 'user-approval' : 'user-denial' });
       } else {
         await this.record({ ...base, action: LOCAL_RUN_ACTION,

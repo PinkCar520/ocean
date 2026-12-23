@@ -10,6 +10,9 @@ import {
   createInteractivePlanModeTools,
   isPlanModeTool,
   parseModelRoutingConfig,
+  preciseAllowRulePattern,
+  isArgsHashRulePattern,
+  permissionRuleValueFromString,
   PlanFile,
   priceTierAt,
   reviewDigest,
@@ -672,25 +675,38 @@ export async function createDesktopLocalRuntime(
                 return true;
               }
               if (response.ruleScope && !isPlanModeTool(context.toolName)) {
-                // Always-allow writes a real allow rule into the
-                // permission engine (#15); a failed write denies rather
-                // than silently downgrading to allow-once.
-                if (!/^[A-Za-z0-9_:-]+$/.test(context.toolName)) return false;
-                try {
-                  if (response.ruleScope === 'session') {
-                    policy.applySessionUpdates([{
-                      type: 'addRules', destination: 'session',
-                      behavior: 'allow',
-                      rules: [{ toolName: context.toolName }],
-                    }]);
-                  } else {
-                    await policy.editPanelRule(
-                      'addRules', 'allow', context.toolName,
-                      'localSettings', policy.getPolicyVersion());
-                  }
-                } catch {
-                  return false;
-                }
+                // Always-allow writes a precise allow rule for this exact
+                // operation (A8: exact command / path / git action, else
+                // an argsHash pin — never the whole tool name). The write
+                // rides permission_update_allow so the runtime re-checks
+                // the policy version, applies the rule, and re-evaluates
+                // this call under it; an inexpressible operation denies
+                // rather than silently downgrading to allow-once or
+                // widening to the tool.
+                const pattern = preciseAllowRulePattern(context.toolName, context.input);
+                const shellOrFile = ['bash', 'powershell', 'file_read', 'file_write',
+                  'file_edit', 'file_patch', 'NotebookRead', 'NotebookEdit']
+                  .includes(context.toolName);
+                // Shell/file gates key on command/path specifiers; an
+                // argsHash pin would not be honored there, so fail closed.
+                if (!pattern || (shellOrFile && isArgsHashRulePattern(pattern))) return false;
+                const ruleScope = response.ruleScope;
+                return {
+                  kind: 'permission_update_allow' as const,
+                  apply: async () => {
+                    if (ruleScope === 'session') {
+                      policy.applySessionUpdates([{
+                        type: 'addRules', destination: 'session',
+                        behavior: 'allow',
+                        rules: [permissionRuleValueFromString(pattern)],
+                      }]);
+                    } else {
+                      await policy.editPanelRule(
+                        'addRules', 'allow', pattern,
+                        'localSettings', policy.getPolicyVersion());
+                    }
+                  },
+                };
               }
               if (isPlanModeTool(context.toolName)) {
                 const recorded = context.toolName === 'ExitPlanMode'

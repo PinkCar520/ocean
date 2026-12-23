@@ -131,7 +131,10 @@
       "approve": "允许一次",
       "approve_always": "始终允许",
       "approve_persistent": "持久规则（写入我的云端设置）",
-      "error": "无法提交审批，请重试。"
+      "error": "无法提交审批，请重试。",
+      "feedback": "拒绝附言（可选，会发给模型并继续对话）",
+      "expired": "已超时",
+      "countdown": "{{time}} 后自动拒绝"
     },
     "thumbnails": {
       "label": "对话缩略导航",
@@ -1039,6 +1042,29 @@
         "shadow-fallback": "本会交回确认"
       },
       "load_failed": "分类器动态加载失败，请稍后重试。"
+    },
+    "classifier": {
+      "title": "Auto 分类器",
+      "hint": "Auto 模式下由分类器模型审查未被规则决定的动作；连续拦截 3 次或累计 20 次后本会话暂停分类器、改问你。",
+      "managed": "管理员（managed）配置已生效，下面的个人配置不生效。",
+      "enabled": "启用分类器",
+      "shadow": "Shadow（仅观察记录，不改变确认流程）",
+      "model": "分类器模型（留空用默认）",
+      "model_placeholder": "默认模型",
+      "timeout": "超时（毫秒，100–60000）",
+      "timeout_invalid": "分类器超时必须是 100–60000 之间的整数毫秒。",
+      "hardDeny": "始终拦截（每行一条）",
+      "softDeny": "除非你明确要求否则拦截（每行一条）",
+      "allow": "通常放行（每行一条）",
+      "list_placeholder": "每行一条，例如：删除生产数据库"
+    },
+    "audit_activity": {
+      "title": "审计记录",
+      "subtitle": "最近的工具执行、权限变更、分类器与本地运行审计（仅元数据，不含工具输入内容）。",
+      "filter": "按动作过滤",
+      "all": "全部动作",
+      "empty": "暂无审计记录。",
+      "load_failed": "审计记录加载失败，请稍后重试。"
     }
   },
   "space": {

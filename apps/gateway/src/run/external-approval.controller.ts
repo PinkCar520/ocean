@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -71,11 +72,16 @@ export class ExternalApprovalController {
     if (scope !== undefined && scope !== 'once' && scope !== 'session') {
       throw new NotFoundException(`Invalid approval scope: ${scope}`);
     }
+    const feedback = body?.feedback;
+    if (feedback !== undefined && (typeof feedback !== 'string' || !feedback.trim() || feedback.length > 2000)) {
+      throw new BadRequestException('Invalid approval feedback');
+    }
     return this.runService.decideExternalApproval(
       id,
       this.userId(request),
       decision,
       scope ?? 'once',
+      feedback,
     );
   }
 

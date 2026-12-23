@@ -64,6 +64,8 @@ export class PermissionController {
       effective: {
         mode: effective.mode,
         autoPolicies: effective.autoPolicies,
+        classifier: effective.classifier ?? null,
+        classifierManaged: snapshot.managedSettings.classifier !== undefined,
         planning: effective.planning,
         maxMcpOutputTokens: effective.maxMcpOutputTokens,
         allowManagedPermissionRulesOnly: snapshot.allowManagedPermissionRulesOnly,

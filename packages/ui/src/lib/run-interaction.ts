@@ -1,7 +1,7 @@
 import type { UIInquiryStep } from '../types/ui-protocol';
 import type { api } from './api-client';
 
-export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown> };
+export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown>; expiresAt?: number };
 export type RunInquiry = { interactionMode?: 'manual' | 'auto' | 'bypass'; planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
 export type RunInteraction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
 export type InteractionApi = Pick<typeof api, 'get' | 'post'>;
@@ -45,10 +45,21 @@ export function createResponseGate() {
   };
 }
 export function decideApproval(client: InteractionApi, approval: RunApproval, status: 'approved' | 'denied',
-  scope: 'once' | 'session' | 'persistent' = 'once') {
+  scope: 'once' | 'session' | 'persistent' = 'once', feedback?: string) {
   return client.post('/api/runs/' + encodeURIComponent(approval.runId) + '/approvals/' + encodeURIComponent(approval.id) + '/decide', {
     decision: status === 'approved' ? 'approved' : 'rejected', scope,
+    ...(status === 'denied' && feedback?.trim() ? { feedback: feedback.trim().slice(0, 2000) } : {}),
   });
+}
+
+/** Countdown clock for approval expiry (24h TTL reads as 23:59:12). */
+export function formatApprovalCountdown(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+  return `${h > 0 ? `${h}:` : ''}${mm}:${String(sec).padStart(2, '0')}`;
 }
 export function answerInquiry(client: InteractionApi, inquiry: RunInquiry, answers?: Record<string, string | string[]>) {
   return client.post('/api/runs/' + encodeURIComponent(inquiry.runId) + '/inquiries/' + encodeURIComponent(inquiry.toolCallId) + '/answer',

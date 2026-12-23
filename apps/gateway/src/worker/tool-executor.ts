@@ -423,7 +423,9 @@ export class ToolExecutor {
                 if (step?.runId !== runId || step.kind !== 'approval') throw new TerminalToolError('Approval checkpoint is missing.');
                 const checkpoint = step.checkpoint as Prisma.JsonObject | null;
                 if (gate.rejected && checkpoint?.continueOnDeny === true) {
-                  permissionDenial = `SDK host denied tool ${toolCall.name}.`;
+                  permissionDenial = typeof checkpoint.feedback === 'string' && checkpoint.feedback
+                    ? `Permission denied by user. User feedback: ${checkpoint.feedback.slice(0, 2000)}`
+                    : `SDK host denied tool ${toolCall.name}.`;
                 }
                 const stored = gate.executable ? checkpoint?.updatedInput : undefined;
                 if (stored !== undefined) {
@@ -439,7 +441,23 @@ export class ToolExecutor {
         } else if (!sessionGranted) {
           const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
               recordApprovalGate({ runId, jobId: job.id, invocationId: toolCall.id }, gate);
-          if (!gate.executable) return { jobId: job.id, runId, status: 'succeeded' };
+          if (!gate.executable) {
+            // A8: rejected with feedback resumes the Run; settle this call
+            // as a tool error carrying the feedback to the model instead
+            // of leaving the re-queued Run stuck. A plain rejection never
+            // re-queues (decide cancels), so it just returns here.
+            if (gate.rejected && gate.approvalId) {
+              const step = await this.prisma.runStep.findUnique({
+                where: { id: gate.approvalId }, select: { runId: true, kind: true, checkpoint: true },
+              });
+              const checkpoint = step?.runId === runId && step.kind === 'approval'
+                ? step.checkpoint as Prisma.JsonObject | null : null;
+              if (checkpoint?.continueOnDeny === true && typeof checkpoint.feedback === 'string' && checkpoint.feedback) {
+                permissionDenial = `Permission denied by user. User feedback: ${checkpoint.feedback.slice(0, 2000)}`;
+              }
+            }
+            if (!permissionDenial) return { jobId: job.id, runId, status: 'succeeded' };
+          }
         }
       }
 
@@ -570,14 +588,22 @@ export class ToolExecutor {
       if (permissionDenial) {
         output = { error: permissionDenial };
       } else {
-        // 5) 执行工具（先审计：谁/哪个 Space/因何授权/什么输入）
+        // 5) 执行工具（先审计：谁/哪个 Space/因何授权）。
+        // A10 audit caliber: metadata only, same as Desktop-local return —
+        // the full input already lives on the run step; the audit row
+        // pins it by argsHash + key names instead of duplicating content.
         await this.audit.record({
           actorUserId: userId,
           action: 'tool.execute',
           spaceId: runCheck.spaceId,
           runId,
           toolName: toolCall.name,
-          inputJson: executionInput,
+          inputJson: {
+            source: 'gateway',
+            argsHash: createHash('sha256')
+              .update(canonicalPermissionInput(executionInput)).digest('hex'),
+            inputKeys: Object.keys(executionInput).sort().slice(0, 64),
+          },
           authorization: (commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`) + `:mode:${this.permissions.getMode(userId, sessionMode)}`,
         });
         if (hasSkillSelection) {
@@ -940,6 +966,7 @@ export class ToolExecutor {
         id: approvalId, runId, seq, kind: 'approval', status: 'started', input: toolCall,
       }),
     });
+    const approvalExpiresAt = new Date(Date.now() + APPROVAL_TTL_MS);
     await tx.runApproval.create({
       data: {
         id: approvalId,
@@ -954,7 +981,7 @@ export class ToolExecutor {
         policyVersion: decision.policyVersion,
         policyRuleId: decision.ruleId ?? null,
         argsHash,
-        expiresAt: new Date(Date.now() + APPROVAL_TTL_MS),
+        expiresAt: approvalExpiresAt,
       },
     });
     await this.appendEvent(tx, runId, {
@@ -971,6 +998,7 @@ export class ToolExecutor {
         scope: 'once',
         policyVersion: decision.policyVersion,
         ruleId: decision.ruleId,
+        expiresAt: approvalExpiresAt.toISOString(),
       },
     });
     return approvalId;

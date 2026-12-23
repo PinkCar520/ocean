@@ -803,6 +803,34 @@ describe('RunService', () => {
     expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
   });
 
+  it('rejected with feedback resumes the run and pins feedback for the model (A8)', async () => {
+    const created = await service.create('user_1', {
+      space: { id: 'space_1', type: 'work' },
+      input: 'hi',
+    });
+    const approvalId = seedApproval({
+      runId: created.run.id,
+      status: 'pending',
+      stepInput: { id: 'tc_1', name: 'notify.send', input: { to: 'alice' } },
+    });
+    const snapshot = await service.decideApproval(
+      created.run.id, approvalId, 'user_1', 'rejected', 'once',
+      undefined, false, '  use email instead  ',
+    );
+    expect(snapshot.run.status).toBe('queued');
+    expect(approvals.get(approvalId)).toMatchObject({
+      status: 'rejected', feedback: 'use email instead',
+    });
+    expect(steps.get(approvalId).checkpoint).toMatchObject({
+      approval: 'rejected', continueOnDeny: true, feedback: 'use email instead',
+    });
+    expect(outbox.enqueueToolRequested).toHaveBeenCalled();
+    await expect(service.decideApproval(
+      created.run.id, approvalId, 'user_1', 'approved', 'once',
+      undefined, false, 'nope',
+    )).rejects.toThrow(/feedback/);
+  });
+
   it('is idempotent for an already-decided approval (Phase 4.5)', async () => {
     const created = await service.create('user_1', {
       space: { id: 'space_1', type: 'work' },
@@ -887,19 +915,22 @@ describe('RunService', () => {
     const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'notify.send', input: { to: 'alice' } } });
     await service.decideApproval(runId, approvalId, 'user_1', 'approved', 'persistent');
     expect(approvals.get(approvalId)).toMatchObject({ status: 'approved', scope: 'persistent' });
+    // A8: the rule pins this exact operation (argsHash), not the tool name.
+    const pattern = permissionRows.get('user_1').settings.rules[0].pattern;
+    expect(pattern).toMatch(/^notify\.send\(argsHash:[0-9a-f]{64}\)$/);
     expect(permissionRows.get('user_1')).toEqual({
       userId: 'user_1', version: 5,
-      settings: { mode: 'manual', allow: ['echo'], rules: [{ action: 'allow', pattern: 'notify.send' }] },
+      settings: { mode: 'manual', allow: ['echo'], rules: [{ action: 'allow', pattern }] },
     });
     expect(permissionRows.get('other').version).toBe(1);
     expect(auditRows).toEqual([expect.objectContaining({
       actorUserId: 'user_1', action: 'permission.rule_added', spaceId: 'work', runId,
       toolName: 'notify.send',
-      inputJson: expect.objectContaining({ pattern: 'notify.send', version: 5 }),
+      inputJson: expect.objectContaining({ pattern, version: 5 }),
     })]);
 
-    // A second persistent approval for the same tool deduplicates: no new
-    // rule, no version bump, no second audit row.
+    // A second persistent approval for the same exact operation
+    // deduplicates: no new rule, no version bump, no second audit row.
     const second = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'notify again' });
     runs.get(second.run.id).status = 'waiting_for_approval';
     runs.get(second.run.id).spaceId = 'work';

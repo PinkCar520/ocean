@@ -135,7 +135,10 @@
       "approve": "Allow once",
       "approve_always": "Always allow",
       "approve_persistent": "Persistent rule (my cloud settings)",
-      "error": "Could not submit your decision. Try again."
+      "error": "Could not submit your decision. Try again.",
+      "feedback": "Deny feedback (optional; sent to the model, chat continues)",
+      "expired": "Expired",
+      "countdown": "Auto-denies in {{time}}"
     },
     "thumbnails": {
       "label": "Conversation thumbnails",
@@ -1023,6 +1026,29 @@
         "shadow-fallback": "Would ask you"
       },
       "load_failed": "Could not load classifier activity. Try again later."
+    },
+    "classifier": {
+      "title": "Auto classifier",
+      "hint": "In Auto mode a classifier model reviews actions no rule decides; after 3 consecutive or 20 total blocks it pauses for this session and asks you instead.",
+      "managed": "Administrator (managed) configuration is in effect; your settings below do not apply.",
+      "enabled": "Enable classifier",
+      "shadow": "Shadow (observe only, never changes the ask flow)",
+      "model": "Classifier model (blank = default)",
+      "model_placeholder": "Default model",
+      "timeout": "Timeout (ms, 100–60000)",
+      "timeout_invalid": "Classifier timeout must be an integer between 100 and 60000 ms.",
+      "hardDeny": "Always block (one per line)",
+      "softDeny": "Block unless explicitly requested (one per line)",
+      "allow": "Normally allow (one per line)",
+      "list_placeholder": "One per line, e.g. delete the production database"
+    },
+    "audit_activity": {
+      "title": "Audit log",
+      "subtitle": "Recent tool executions, permission changes, classifier and local-run audit rows (metadata only, no tool input content).",
+      "filter": "Filter by action",
+      "all": "All actions",
+      "empty": "No audit records yet.",
+      "load_failed": "Failed to load the audit log. Please retry later."
     }
   },
   "space": {

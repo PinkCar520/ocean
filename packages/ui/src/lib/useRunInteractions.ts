@@ -52,8 +52,8 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
     },
     approvalState: approvalKey ? scope.gate.state(approvalKey) : undefined,
     inquiryState: inquiryKey ? scope.gate.state(inquiryKey) : undefined,
-    handleApprovalResponse: async (status: 'approved' | 'denied', approvalScope: 'once' | 'session' | 'persistent' = 'once') => {
-      if (pendingApproval && approvalKey) await scope.gate.submit(approvalKey, () => decideApproval(client, pendingApproval, status, approvalScope), changed);
+    handleApprovalResponse: async (status: 'approved' | 'denied', approvalScope: 'once' | 'session' | 'persistent' = 'once', feedback?: string) => {
+      if (pendingApproval && approvalKey) await scope.gate.submit(approvalKey, () => decideApproval(client, pendingApproval, status, approvalScope, feedback), changed);
     },
     submitInquiry: async (answers?: Record<string, string | string[]>) => {
       if (!pendingInquiry || !inquiryKey || scope.modePending.has(inquiryKey)) return;

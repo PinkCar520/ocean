@@ -80,6 +80,8 @@ export class AuditController {
         toolName: str(raw.toolName, 128) ?? null,
         ok: raw.ok === true,
         approved: raw.approved === true,
+        ruleScope: ['session', 'persistent'].includes(raw.ruleScope) ? raw.ruleScope : undefined,
+        feedbackPresent: raw.feedbackPresent === true,
         outcome: str(raw.outcome, 32),
         reason: str(raw.reason, 500),
         model: str(raw.model, 128),

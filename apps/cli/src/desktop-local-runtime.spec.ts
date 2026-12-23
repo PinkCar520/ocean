@@ -709,6 +709,52 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('always-allow writes a precise rule, not the whole tool (A8)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      const seen: Record<string, any> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        const write = { runId: 'run-1', invocationId: 'call-1', toolName: 'file_write',
+          input: { path: 'out.txt', content: 'written' } };
+        seen.writeVerdict = await options.authorization.approve(write);
+        await seen.writeVerdict.apply();
+        seen.samePath = await options.authorization.evaluate(write);
+        seen.otherPath = await options.authorization.evaluate({ ...write,
+          input: { path: 'other.txt', content: 'written' } });
+        const bash = { runId: 'run-1', invocationId: 'call-2', toolName: 'bash',
+          input: { command: 'npm test' } };
+        seen.bashVerdict = await options.authorization.approve(bash);
+        await seen.bashVerdict.apply();
+        seen.sameCommand = await options.authorization.evaluate(bash);
+        seen.otherCommand = await options.authorization.evaluate({ ...bash,
+          input: { command: 'npm run build' } });
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral, undefined, home);
+      await runtime.runChat(
+        { prompt: 'write and test', workspace, sessionId: 'precise-session',
+          permissionMode: 'manual',
+          approve: async (request: any) => request.toolName === 'bash'
+            ? { approved: true, ruleScope: 'session' as const }
+            : { approved: true, ruleScope: 'persistent' as const } },
+        () => {},
+      );
+      expect(seen.writeVerdict.kind).toBe('permission_update_allow');
+      expect(seen.samePath).toBe('allow');
+      expect(seen.otherPath).toBe('ask');
+      expect(seen.bashVerdict.kind).toBe('permission_update_allow');
+      expect(seen.sameCommand).toBe('allow');
+      expect(seen.otherCommand).toBe('ask');
+      const settings = readFileSync(join(workspace, '.ocean', 'settings.local.json'), 'utf8');
+      expect(settings).toContain('file_write(out.txt)');
+      expect(settings).not.toContain('"file_write"');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('manual denial and missing approver both deny', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     try {

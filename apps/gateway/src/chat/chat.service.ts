@@ -247,7 +247,9 @@ export class ChatService {
             approvalPending = true;
             onChunk({
               type: 'data-run-approval', transient: true,
-              data: { id: event.approval.id, runId, toolName: call.name, args: call.input, ...(sdkApproval && { toolCallId: event.approval.toolCallId }) },
+              data: { id: event.approval.id, runId, toolName: call.name, args: call.input,
+                ...(event.approval.expiresAt ? { expiresAt: Date.parse(event.approval.expiresAt) } : {}),
+                ...(sdkApproval && { toolCallId: event.approval.toolCallId }) },
             });
           }
         } else if (event.type === 'artifact.created') {

@@ -7,6 +7,8 @@ import { literalBashReadOnly, splitLiteralBash } from './shell/bashReadOnly.js';
 import { agreesWithBashStructure } from './shell/bash/parsedCommand.js';
 import { bashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
+import { createHash } from 'node:crypto';
+import { canonicalPermissionInput } from './session-permission-grants.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
@@ -457,6 +459,61 @@ export function evaluatePermissionDecision(
   return base;
 }
 
+/** True when a persistent pattern pins the exact argument object. */
+export function isArgsHashRulePattern(pattern: string): boolean {
+  try {
+    const parsed = permissionRuleValueFromString(pattern);
+    return !!parsed.ruleContent && /^argsHash:[0-9a-f]{64}$/.test(parsed.ruleContent);
+  } catch { return false; }
+}
+
+/**
+ * Precise always-allow pattern for one approved operation (A8), shared by
+ * Desktop-local and cloud persistent approval so neither writes a
+ * whole-tool grant. Readable specifiers where the rule grammar has one
+ * (exact shell command, file path, git action, skill name); otherwise an
+ * exact argsHash pattern. Undefined when no precise pattern can be
+ * expressed — callers fail closed instead of widening to the tool name.
+ */
+export function preciseAllowRulePattern(toolName: string, args: unknown): string | undefined {
+  if (!/^[A-Za-z0-9_:.\/-]+$/.test(toolName)) return undefined;
+  const input = args && typeof args === 'object' && !Array.isArray(args)
+    ? args as Record<string, unknown> : undefined;
+  if (!input) return undefined;
+  const readable = (content: string): string | undefined => {
+    if (!content || content !== content.trim() || /[\u0000-\u001f\u007f]/.test(content)) return undefined;
+    const pattern = permissionRuleValueToString({ toolName, ruleContent: content });
+    return pattern.length <= 512 && isValidPermissionRuleText(pattern) ? pattern : undefined;
+  };
+  if (['bash', 'local_bash', 'Bash', 'powershell', 'local_powershell', 'PowerShell'].includes(toolName)
+      && typeof input.command === 'string') {
+    // Escape shell-rule wildcards so the stored command matches literally.
+    const exact = readable(input.command.replace(/\\/g, '\\\\').replace(/\*/g, '\\*'));
+    if (exact) return exact;
+  }
+  if (['file_read', 'file_write', 'file_edit', 'file_patch', 'local_file_read', 'local_file_write',
+       'local_file_edit', 'local_file_patch', 'NotebookRead', 'NotebookEdit', 'Read', 'Edit', 'Write']
+      .includes(toolName) && typeof input.path === 'string'
+      && !/[*?\[\]!]/.test(input.path)) {
+    const exact = readable(input.path);
+    if (exact) return exact;
+  }
+  if ((toolName === 'local_git' || toolName === 'Git') && typeof input.action === 'string'
+      && /^[a-z_]+$/.test(input.action)) {
+    const exact = readable(input.action);
+    if (exact) return exact;
+  }
+  if (toolName === 'activate_skill' && typeof input.skill_name === 'string'
+      && /^[A-Za-z0-9_:\/-]+$/.test(input.skill_name)) {
+    const exact = readable(input.skill_name);
+    if (exact) return exact;
+  }
+  try {
+    const hash = createHash('sha256').update(canonicalPermissionInput(input)).digest('hex');
+    return readable(`argsHash:${hash}`);
+  } catch { return undefined; }
+}
+
 function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: any, mcpServer?: string): boolean {
   const parsed = permissionRuleValueFromString(rule.pattern);
   const aliases: Record<string, string[]> = {
@@ -468,8 +525,10 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     file_read: ['local_file_read', 'file_read', 'Read'],
     local_file_edit: ['local_file_edit', 'file_edit', 'Edit'],
     file_edit: ['local_file_edit', 'file_edit', 'Edit'],
-    file_write: ['file_write', 'Write', 'Edit'],
-    file_patch: ['file_patch', 'Edit'],
+    file_write: ['file_write', 'local_file_write', 'Write', 'Edit'],
+    local_file_write: ['local_file_write', 'file_write', 'Write', 'Edit'],
+    file_patch: ['file_patch', 'local_file_patch', 'Edit'],
+    local_file_patch: ['local_file_patch', 'file_patch', 'Edit'],
     local_git: ['local_git', 'Git'],
     activate_skill: ['activate_skill', 'Skill'],
     lsp: ['lsp', 'local_lsp', 'LSP'],
@@ -498,6 +557,15 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
   if (parsed.ruleContent === undefined) return true;
 
   const content = parsed.ruleContent;
+  // Exact-operation grant (A8): Tool(argsHash:<sha256 of canonical args>)
+  // matches only the identical argument object — the persistent form of
+  // the cloud session grant, for tools with no readable specifier grammar.
+  if (/^argsHash:[0-9a-f]{64}$/.test(content)) {
+    try {
+      return createHash('sha256').update(canonicalPermissionInput(args ?? {}))
+        .digest('hex') === content.slice('argsHash:'.length);
+    } catch { return false; }
+  }
   // Skill rules match the catalog identity, not arbitrary tool argument paths.
   // Reference behavior: exact name or explicit :* prefix; slash on rule is optional.
   if (toolName === 'activate_skill') {
@@ -524,7 +592,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     });
   }
   if (['Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
-    'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
+    'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'local_file_write', 'local_file_patch', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
     if (typeof args?.path === 'string') candidates.push(args.path);
     return candidates.some((candidate: string) => matchesFileRule(content, candidate, rule.origin));
   }

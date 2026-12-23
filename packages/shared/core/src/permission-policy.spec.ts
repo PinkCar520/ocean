@@ -4,6 +4,8 @@ import {
   normalizeRules,
   parsePermissionSettings,
   parsePermissionSettingsUpdate,
+  preciseAllowRulePattern,
+  isArgsHashRulePattern,
   stripWorkspaceEscalation,
 } from './permission-policy.js';
 
@@ -69,5 +71,49 @@ describe('Life memory tool grant (A5)', () => {
   it('does not grant unknown actions', () => {
     expect(evaluateToolDecision('memory', [], { action: 'wipe' }, 'manual').action).toBe('ask');
     expect(evaluateToolDecision('memory', [], {}, 'manual').action).toBe('ask');
+  });
+});
+
+describe('precise always-allow patterns (A8)', () => {
+  it('pins shell commands literally, including wildcards', () => {
+    const pattern = preciseAllowRulePattern('bash', { command: 'echo *' });
+    expect(pattern).toBeDefined();
+    const rules = normalizeRules({ allow: [pattern!] });
+    expect(evaluateToolDecision('bash', rules, { command: 'echo *' }, 'manual').action).toBe('allow');
+    expect(evaluateToolDecision('bash', rules, { command: 'echo anything' }, 'manual').action).toBe('ask');
+    expect(evaluateToolDecision('bash', rules, { command: 'echo * && rm -rf /' }, 'manual').action).toBe('ask');
+  });
+
+  it('pins file paths and git actions, not the whole tool', () => {
+    const file = preciseAllowRulePattern('file_write', { path: 'src/a.ts', content: 'x' });
+    expect(file).toBe('file_write(src/a.ts)');
+    const fileRules = normalizeRules({ allow: [file!] });
+    expect(evaluateToolDecision('file_write', fileRules, { path: 'src/a.ts', content: 'y' }, 'manual').action).toBe('allow');
+    expect(evaluateToolDecision('file_write', fileRules, { path: 'src/b.ts', content: 'x' }, 'manual').action).toBe('ask');
+
+    const git = preciseAllowRulePattern('local_git', { action: 'push', remote: 'origin' });
+    expect(git).toBe('local_git(push)');
+    const gitRules = normalizeRules({ allow: [git!] });
+    expect(evaluateToolDecision('local_git', gitRules, { action: 'push', remote: 'upstream' }, 'manual').action).toBe('allow');
+    expect(evaluateToolDecision('local_git', gitRules, { action: 'commit' }, 'manual').action).toBe('ask');
+  });
+
+  it('falls back to an exact argsHash pin for other tools', () => {
+    const pattern = preciseAllowRulePattern('notify.send', { to: 'alice', text: 'hi' });
+    expect(pattern).toMatch(/^notify\.send\(argsHash:[0-9a-f]{64}\)$/);
+    expect(isArgsHashRulePattern(pattern!)).toBe(true);
+    const rules = normalizeRules({ allow: [pattern!] });
+    // Key order does not matter; any value change breaks the pin.
+    expect(evaluateToolDecision('notify.send', rules, { text: 'hi', to: 'alice' }, 'manual').action).toBe('allow');
+    expect(evaluateToolDecision('notify.send', rules, { to: 'bob', text: 'hi' }, 'manual').action).toBe('ask');
+    expect(evaluateToolDecision('notify.send', rules, { to: 'alice', text: 'hi', extra: 1 }, 'manual').action).toBe('ask');
+  });
+
+  it('refuses inexpressible operations instead of widening', () => {
+    expect(preciseAllowRulePattern('bad tool!', { a: 1 })).toBeUndefined();
+    expect(preciseAllowRulePattern('bash', 'not-an-object')).toBeUndefined();
+    // Overlong / multiline shell commands pin by hash, never by prefix.
+    const long = preciseAllowRulePattern('bash', { command: `echo ${'x'.repeat(600)}` });
+    expect(isArgsHashRulePattern(long!)).toBe(true);
   });
 });
