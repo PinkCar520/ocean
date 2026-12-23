@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { unlink } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 /**
@@ -239,4 +240,20 @@ export function openStoredAttachment(
     closeSync(fd);
     throw error;
   }
+}
+
+/**
+ * Delete a stored attachment by its server-generated key. The key is
+ * validated and the resolved path must stay inside the uploads
+ * directory; anything else is a no-op.
+ */
+export async function discardStoredAttachment(
+  storageKey: string,
+  uploadsDir: string = defaultUploadsDir(),
+): Promise<void> {
+  if (!/^[A-Za-z0-9-]+$/.test(storageKey)) return;
+  const root = resolve(uploadsDir);
+  const path = resolve(root, storageKey);
+  if (!path.startsWith(root + sep)) return;
+  await unlink(path).catch(() => undefined);
 }
