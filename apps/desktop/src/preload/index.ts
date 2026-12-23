@@ -120,6 +120,28 @@ export type LocalBranchResult =
   | { status: 'not-a-repository'; branch: null; verified: false; reason: string }
   | { status: 'unavailable'; branch: null; verified: false; reason: string }
 
+export type LocalTerminalEvent =
+  | { type: 'data'; data: string }
+  | { type: 'exit'; exitCode: number | null; signal: string | null }
+  | { type: 'error'; message: string }
+
+export interface LocalWorkspaceEntry {
+  name: string
+  path: string
+  kind: 'directory' | 'file' | 'symlink' | 'other'
+  sizeBytes?: number
+  mtimeMs?: number
+}
+
+export interface LocalWorkspaceFile {
+  path: string
+  content: string
+  binary: boolean
+  sizeBytes: number
+  mtimeMs: number
+  truncated: boolean
+}
+
 // Custom APIs for renderer
 const api = {
   createLocalProject: (name: string) => ipcRenderer.invoke('create-local-project', name),
@@ -179,6 +201,37 @@ const api = {
     workspacePath: string, name: string
   ): Promise<{ name: string; branch: string | null }> =>
     ipcRenderer.invoke('workspace-host-local-worktree-remove', { workspacePath, name }),
+  // User terminal (real shell over pipes, no PTY) + workspace files (A7).
+  startLocalTerminal: (request: {
+    id: string; workspace: string
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<{ id: string; shell: string; cwd: string }> =>
+    ipcRenderer.invoke('local-terminal-start', request),
+  writeLocalTerminal: (id: string, data: string): Promise<void> =>
+    ipcRenderer.invoke('local-terminal-write', { id, data }),
+  interruptLocalTerminal: (id: string): Promise<void> =>
+    ipcRenderer.invoke('local-terminal-interrupt', id),
+  killLocalTerminal: (id: string): Promise<void> =>
+    ipcRenderer.invoke('local-terminal-kill', id),
+  onLocalTerminalEvent: (
+    listener: (payload: { id: string; event: LocalTerminalEvent }) => void
+  ): (() => void) => {
+    const handler = (_event: unknown, payload: { id: string; event: LocalTerminalEvent }) =>
+      listener(payload)
+    ipcRenderer.on('local-terminal-event', handler)
+    return () => ipcRenderer.removeListener('local-terminal-event', handler)
+  },
+  listLocalFiles: (workspace: string, path: string): Promise<{
+    path: string; entries: LocalWorkspaceEntry[]; truncated: boolean
+  }> => ipcRenderer.invoke('local-file-list', { workspace, path }),
+  readLocalFile: (workspace: string, path: string): Promise<LocalWorkspaceFile> =>
+    ipcRenderer.invoke('local-file-read', { workspace, path }),
+  writeLocalFile: (request: {
+    workspace: string; path: string; content: string
+    permissionMode: 'manual' | 'auto' | 'bypass'
+    confirmed?: boolean; expectedMtimeMs?: number
+  }): Promise<{ path: string; sizeBytes: number; mtimeMs: number }> =>
+    ipcRenderer.invoke('local-file-write', request),
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void
   ): (() => void) => {

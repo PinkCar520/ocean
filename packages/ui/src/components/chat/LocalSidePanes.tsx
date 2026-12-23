@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Cpu } from 'lucide-react';
-import type { LocalRunState, LocalWorktreeEntry } from '../../lib/local-session';
+import type { LocalRunState, LocalSessionBridge, LocalWorktreeEntry } from '../../lib/local-session';
+import { TerminalPane } from './TerminalPane';
+import { FilePane, type FilePaneLoader } from './FilePane';
 import { DiffCard } from './DiffCard';
 import {
   DEFAULT_PANEL_LAYOUT, loadPanelLayout, movePane,
@@ -18,6 +20,9 @@ export interface LocalSidePanesProps {
   worktrees: LocalWorktreeEntry[];
   worktreeError: string | null;
   onRemoveWorktree: (name: string) => void;
+  /** Desktop bridge for the real terminal/file panes (A7). */
+  bridge?: LocalSessionBridge;
+  permissionMode?: 'manual' | 'auto' | 'bypass';
   /** Diff-card checkpoint revert (#5), same dialog as the flow. */
   onRevertCheckpoint?: (checkpointId: string) => void;
   t: Translate;
@@ -32,7 +37,8 @@ export interface LocalSidePanesProps {
  */
 export function LocalSidePanes({
   state, workspacePath, worktree, onWorktreeChange, worktrees,
-  worktreeError, onRemoveWorktree, onRevertCheckpoint, t,
+  worktreeError, onRemoveWorktree, onRevertCheckpoint, bridge,
+  permissionMode = 'auto', t,
 }: LocalSidePanesProps) {
   const [layout, setLayout] = useState<PanelLayout>(DEFAULT_PANEL_LAYOUT);
   const [dragPane, setDragPane] = useState<SidePaneId | null>(null);
@@ -42,6 +48,22 @@ export function LocalSidePanes({
     setLayout(next);
     savePanelLayout(next);
   }, []);
+  const listLocalFiles = bridge?.listLocalFiles;
+  const readLocalFile = bridge?.readLocalFile;
+  const writeLocalFile = bridge?.writeLocalFile;
+  const fileLoader = useMemo<FilePaneLoader | undefined>(() =>
+    listLocalFiles && readLocalFile && workspacePath
+      ? {
+          list: (path) => listLocalFiles(workspacePath, path),
+          read: (path) => readLocalFile(workspacePath, path),
+          write: writeLocalFile
+            ? (request) => writeLocalFile({
+                workspace: workspacePath, permissionMode, ...request,
+              })
+            : undefined,
+        }
+      : undefined,
+  [listLocalFiles, readLocalFile, writeLocalFile, workspacePath, permissionMode]);
 
 
   return (
@@ -143,27 +165,11 @@ export function LocalSidePanes({
                     : <div className="mt-1 text-xs text-muted-foreground">{t('chat.local.panes.empty_diff')}</div>
                 )}
                 {pane === 'terminal' && (
-                  state.tools.length > 0 ? (
-                    <ul className="mt-1 space-y-0.5 font-mono text-xs text-muted-foreground">
-                      {state.tools.map((tool) => (
-                        <li key={tool.toolCallId}>
-                          {tool.name} · {tool.ok === undefined ? t('chat.local.tool_running')
-                            : tool.ok ? t('chat.local.tool_ok') : t('chat.local.tool_failed')}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : <div className="mt-1 text-xs text-muted-foreground">{t('chat.local.panes.empty_terminal')}</div>
+                  <TerminalPane bridge={bridge} workspacePath={workspacePath}
+                    permissionMode={permissionMode} t={t} />
                 )}
                 {pane === 'file' && (
-                  <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                    {workspacePath && <li className="font-mono">{workspacePath}</li>}
-                    {state.tools.filter((tool) => tool.path).map((tool) => (
-                      <li key={tool.toolCallId} className="font-mono">{tool.path}</li>
-                    ))}
-                    {!workspacePath && !state.tools.some((tool) => tool.path) && (
-                      <li>{t('chat.local.panes.empty_file')}</li>
-                    )}
-                  </ul>
+                  <FilePane loader={fileLoader} permissionMode={permissionMode} t={t} />
                 )}
               </section>
             ))}

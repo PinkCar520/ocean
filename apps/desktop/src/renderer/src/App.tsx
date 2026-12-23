@@ -37,6 +37,7 @@ import { SkillManager } from '@ocean/ui/components/SkillManager';
 import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
+import type { LocalSessionBridge } from '@ocean/ui/lib/local-session';
 
 
 declare const __OCEAN_WEB_URL__: string
@@ -188,6 +189,14 @@ function getWorkspaceHostBridge() {
       onLocalChatEvent?: (
         listener: (payload: { requestId: string; event: LocalChatEvent }) => void
       ) => () => void;
+      startLocalTerminal?: LocalSessionBridge['startLocalTerminal'];
+      writeLocalTerminal?: LocalSessionBridge['writeLocalTerminal'];
+      interruptLocalTerminal?: LocalSessionBridge['interruptLocalTerminal'];
+      killLocalTerminal?: LocalSessionBridge['killLocalTerminal'];
+      onLocalTerminalEvent?: LocalSessionBridge['onLocalTerminalEvent'];
+      listLocalFiles?: LocalSessionBridge['listLocalFiles'];
+      readLocalFile?: LocalSessionBridge['readLocalFile'];
+      writeLocalFile?: LocalSessionBridge['writeLocalFile'];
     };
   }).api;
 }
@@ -713,6 +722,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         listLocalRewind: bridge.listLocalRewind,
                         previewLocalRewind: bridge.previewLocalRewind,
                         applyLocalRewind: bridge.applyLocalRewind,
+                        startLocalTerminal: bridge.startLocalTerminal,
+                        writeLocalTerminal: bridge.writeLocalTerminal,
+                        interruptLocalTerminal: bridge.interruptLocalTerminal,
+                        killLocalTerminal: bridge.killLocalTerminal,
+                        onLocalTerminalEvent: bridge.onLocalTerminalEvent,
+                        listLocalFiles: bridge.listLocalFiles,
+                        readLocalFile: bridge.readLocalFile,
+                        writeLocalFile: bridge.writeLocalFile,
                       }
                     : undefined;
                 })()}
