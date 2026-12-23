@@ -77,7 +77,11 @@ export class UploadController {
     if (!file) {
       throw new BadRequestException('No file uploaded');
     }
-    const discard = () => fs.promises.unlink(file.path).catch(() => undefined);
+    // Discard by the server-generated storage key only; the multer
+    // path is never trusted as a filesystem path.
+    const discard = () => (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(file.filename)
+      ? fs.promises.unlink(join(defaultUploadsDir(), file.filename)).catch(() => undefined)
+      : Promise.resolve());
     try {
       const ownerUserId = req.user?.dbId;
       if (!ownerUserId) throw new UnauthorizedException();

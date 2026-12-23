@@ -43,7 +43,7 @@ describe('UploadController owner binding (issue 2)', () => {
   }
 
   function multerFile(bytes: Buffer, mimetype: string, originalname = 'photo.png') {
-    const filename = 'storage-key-1';
+    const filename = '33333333-3333-4333-8333-333333333333';
     writeFileSync(join(dir, filename), bytes);
     return {
       filename, path: join(dir, filename), size: bytes.length,
@@ -59,7 +59,7 @@ describe('UploadController owner binding (issue 2)', () => {
     expect(spaceService.requireAccessibleSpace).toHaveBeenCalledWith('owner-1', 'work');
     expect(attachments.registerUpload).toHaveBeenCalledWith(expect.objectContaining({
       ownerUserId: 'owner-1', spaceId: 'work', sessionId: null,
-      contentType: 'image/png', sizeBytes: PNG.length, storageKey: 'storage-key-1',
+      contentType: 'image/png', sizeBytes: PNG.length, storageKey: '33333333-3333-4333-8333-333333333333',
     }));
     expect(result.url).toMatch(/^\/api\/attachments\/[0-9a-f-]+\/content$/);
     expect(result.url).not.toContain('/public/');
