@@ -86,7 +86,13 @@ const USER_CREDENTIAL_NAME = /(^|_)(GH|GITHUB|GITLAB)?_?TOKEN$|(^|_)TOKEN$|(^|_)
 
 export function isSandboxEnvValueScrubbed(name: string, value: string): boolean {
   // Password-bearing URL (scheme://user:password@host) under any name.
-  if (/^[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]+@/i.test(value)) return true;
+  // Parsed by index, not regex: no backtracking on hostile values.
+  const schemeEnd = value.indexOf('://');
+  if (schemeEnd > 0) {
+    const authority = value.slice(schemeEnd + 3).split('/', 1)[0];
+    const at = authority.lastIndexOf('@');
+    if (at > 0 && authority.slice(0, at).includes(':')) return true;
+  }
   if (USER_CREDENTIAL_NAME.test(name)) return false;
   return PROVIDER_VALUE_PREFIXES.some(prefix => value.startsWith(prefix));
 }
