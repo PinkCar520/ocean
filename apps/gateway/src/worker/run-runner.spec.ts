@@ -468,11 +468,10 @@ describe('RunRunner', () => {
     });
     expect(gateway.generate).toHaveBeenCalledWith(
       expect.objectContaining({
-        // A5: memory guidance rides at the request tail.
-        messages: [
-          { role: 'user', text: '你好' },
-          { role: 'user', text: expect.stringContaining('[Ocean memory]') },
-        ],
+        // A5: memory guidance rides at the system tail, never as a
+        // trailing user message (deploy #317).
+        system: expect.stringContaining('[Ocean memory]'),
+        messages: [{ role: 'user', text: '你好' }],
         tools: [],
       }),
     );
@@ -911,7 +910,6 @@ describe('RunRunner', () => {
             ],
           },
           { role: 'tool', toolCallId: 'tc_1', toolName: 'echo', result: { text: '查一下' } },
-          { role: 'user', text: expect.stringContaining('[Ocean memory]') },
         ],
       }),
     );
@@ -1188,19 +1186,17 @@ describe('life memory tail injection (A5)', () => {
     input: 'user: 你好', spaceId: 'work',
   };
 
-  it('appends recalled memories after the current input and advertises the tool', async () => {
+  it('recalls memories at the system tail and advertises the tool', async () => {
     const { runner, gateway } = createRunner(
       { ...baseRun, metadata: { memoryEnabled: true } },
       { memory: { enabled: true, contents: ['偏好中文回答'] } },
     );
     await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
     const request = gateway.generate.mock.calls[0][0];
-    const texts = request.messages.map((message: { text?: string }) => message.text ?? '');
-    // Tail position: memory block is the last message, after user input.
-    expect(texts.at(-1)).toContain('[Ocean memory]');
-    expect(texts.at(-1)).toContain('偏好中文回答');
-    expect(texts.findIndex((text: string) => text.includes('你好')))
-      .toBeLessThan(texts.length - 1);
+    // System tail, not a synthetic trailing user message.
+    expect(request.system).toContain('[Ocean memory]');
+    expect(request.system).toContain('偏好中文回答');
+    expect(JSON.stringify(request.messages)).not.toContain('[Ocean memory]');
     expect(request.tools.map((tool: { name: string }) => tool.name)).toContain('memory');
   });
 
@@ -1212,7 +1208,7 @@ describe('life memory tail injection (A5)', () => {
       );
       await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
       const request = gateway.generate.mock.calls[0][0];
-      expect(JSON.stringify(request.messages)).not.toContain('[Ocean memory]');
+      expect(JSON.stringify(request)).not.toContain('[Ocean memory]');
       expect(request.tools.map((tool: { name: string }) => tool.name)).not.toContain('memory');
     }
   });
@@ -1224,7 +1220,7 @@ describe('life memory tail injection (A5)', () => {
     );
     await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
     const request = gateway.generate.mock.calls[0][0];
-    expect(JSON.stringify(request.messages)).not.toContain('[Ocean memory]');
+    expect(JSON.stringify(request)).not.toContain('[Ocean memory]');
     expect(request.tools.map((tool: { name: string }) => tool.name)).not.toContain('memory');
   });
 });
