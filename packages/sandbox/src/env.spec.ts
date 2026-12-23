@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { buildSandboxEnv, isSandboxEnvHardDenied } from './env.js';
+import { sandboxEnvPassthrough, type SandboxConfig } from './config.js';
 
 const host = {
   PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', TERM: 'xterm-256color',
@@ -63,6 +64,26 @@ it('hard-denies platform/provider keys even when explicitly named', () => {
   expect(env.HOME).toBe('/tmp/sbx');
   expect(isSandboxEnvHardDenied('ANTHROPIC_API_KEY')).toBe(true);
   expect(isSandboxEnvHardDenied('GH_TOKEN')).toBe(false);
+});
+
+it('treats a config without env as no passthrough, never host inheritance', () => {
+  // Regression (deploy #325): a hand-built config omitting `env`
+  // crashed the runner reading config.env.passthrough. Absent env
+  // must resolve to an empty passthrough at the library boundary.
+  const legacy: SandboxConfig = {
+    network: { allowedDomains: [], deniedDomains: [], allowLocalBinding: false },
+    filesystem: { allowWrite: ['/workspace'], denyWrite: [], denyRead: [] },
+  };
+  expect(sandboxEnvPassthrough(legacy)).toEqual([]);
+  expect(sandboxEnvPassthrough({ ...legacy, env: {} })).toEqual([]);
+  expect(sandboxEnvPassthrough({ ...legacy, env: { passthrough: ['GH_TOKEN'] } }))
+    .toEqual(['GH_TOKEN']);
+  const env = buildSandboxEnv(host, {
+    sandboxHome: '/tmp/sbx', passthrough: sandboxEnvPassthrough(legacy),
+  });
+  expect(env.GH_TOKEN).toBeUndefined();
+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(env.RANDOM_HOST_VAR).toBeUndefined();
 });
 
 it('scrub drops credential-shaped values smuggled under innocuous names', () => {
