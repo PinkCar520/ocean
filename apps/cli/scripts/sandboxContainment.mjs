@@ -27,6 +27,7 @@ try {
   const policy = { enabled: true, config: {
     network: { allowedDomains: [], deniedDomains: [], allowLocalBinding: false },
     filesystem: { allowWrite: [workspace], denyWrite: [protectedFile, gitDir], denyRead: [deniedRead] },
+    env: { passthrough: [] },
   } };
   const run = command => wrapWithSandbox(command, policy, { cwd: workspace, timeout: 30000, maxBuffer: 65536 });
   const expectDenied = async (command, marker) => {
