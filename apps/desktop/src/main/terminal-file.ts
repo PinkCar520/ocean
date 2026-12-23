@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
-  lstatSync, readFileSync, readdirSync, realpathSync, renameSync,
-  statSync, unlinkSync, writeFileSync, chmodSync
+  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync,
+  readdirSync, realpathSync, renameSync, statSync, unlinkSync,
+  writeFileSync, chmodSync, type Stats
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -139,13 +140,31 @@ export interface WorkspaceFileContent {
   truncated: boolean
 }
 
+/** Open once and operate on the descriptor, so the checked file is the
+ * file read (no stat-then-read race; O_NOFOLLOW where available). */
+function openWorkspaceFile(file: string, relPath: string): { fd: number; stat: Stats } {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile()) {
+      throw new TerminalFileError('NOT_A_FILE', `Not a file: ${relPath}`)
+    }
+    return { fd, stat }
+  } catch (error) {
+    closeSync(fd)
+    throw error
+  }
+}
+
 export function readWorkspaceFile(workspace: string, relPath: string): WorkspaceFileContent {
   const file = resolveWorkspacePath(workspace, relPath)
-  const stat = statSync(file)
-  if (!stat.isFile()) {
-    throw new TerminalFileError('NOT_A_FILE', `Not a file: ${relPath}`)
+  const { fd, stat } = openWorkspaceFile(file, relPath)
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(fd)
+  } finally {
+    closeSync(fd)
   }
-  const bytes = readFileSync(file)
   const binary = bytes.subarray(0, 8192).includes(0)
   const truncated = bytes.length > MAX_FILE_BYTES
   return {
@@ -182,10 +201,9 @@ export function writeWorkspaceFile(
     throw new TerminalFileError('FILE_TOO_LARGE', `Content exceeds ${MAX_FILE_BYTES} bytes.`)
   }
   const file = resolveWorkspacePath(workspace, relPath)
-  const stat = statSync(file)
-  if (!stat.isFile()) {
-    throw new TerminalFileError('NOT_A_FILE', `Not a file: ${relPath}`)
-  }
+  const opened = openWorkspaceFile(file, relPath)
+  const stat = opened.stat
+  closeSync(opened.fd)
   if (options.expectedMtimeMs !== undefined
       && Math.abs(stat.mtimeMs - options.expectedMtimeMs) > 1) {
     throw new TerminalFileError(
