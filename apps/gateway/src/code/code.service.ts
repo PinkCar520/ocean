@@ -1,6 +1,7 @@
 import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
+import { createBoundWorkspaceReader } from '../tool/code-read.tools';
 
 export interface CreateRepositoryDto {
   name: string;
@@ -239,6 +240,23 @@ export class CodeService {
       });
     }
     return command;
+  }
+
+  /**
+   * 会话绑定云端仓库只读文件树/预览（A7 Web 右栏）。绑定解析、成员
+   * 复查与路径安全与 code.read 工具同一实现；不走 Code Space guard，
+   * 仓库可属任意 space，reader 按仓库 space 复查成员资格。
+   */
+  async listBoundFiles(userId: string, sessionId: string, path: string) {
+    return createBoundWorkspaceReader(this.prisma).listBoundFiles(
+      userId, sessionId, path,
+    );
+  }
+
+  async readBoundFile(userId: string, sessionId: string, path: string) {
+    return createBoundWorkspaceReader(this.prisma).readBoundFile(
+      userId, sessionId, path,
+    );
   }
 
   /** 终端详情（含完整命令历史）。 */

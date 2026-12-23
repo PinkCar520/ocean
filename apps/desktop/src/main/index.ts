@@ -2,6 +2,10 @@ import { app, shell, BrowserWindow, ipcMain, dialog, type IpcMainInvokeEvent } f
 import { isAbsolute, join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
+import {
+  TerminalManager, listWorkspaceDir, readWorkspaceFile, writeWorkspaceFile,
+  type PermissionMode
+} from './terminal-file'
 import * as fs from 'fs'
 import * as os from 'os'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -219,11 +223,99 @@ function createWindow(): void {
     return workspaceHost.applyLocalRewind(query.sessionId, query.workspace, query.target)
   })
 
-  mainWindow.webContents.on('render-process-gone', () => void workspaceHost.stop())
+  // User terminal/file surface (A7): real shell over pipes (no PTY dep)
+  // plus workspace-confined file tree/read/save. Manual tier requires
+  // the UI confirmation flag; traversal/symlink guards live in
+  // terminal-file.ts.
+  const terminals = new TerminalManager((id, event) => {
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('local-terminal-event', { id, event })
+    }
+  })
+  const validWorkspace = (value: unknown): value is string =>
+    typeof value === 'string' && !!value && value.length <= 4096 && isAbsolute(value)
+  const validRelPath = (value: unknown): value is string =>
+    typeof value === 'string' && value.length <= 4096 && !value.includes('\0')
+  const validMode = (value: unknown): value is PermissionMode =>
+    value === 'manual' || value === 'auto' || value === 'bypass'
+  ipcMain.handle('local-terminal-start', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted terminal request.')
+    const req = request as {
+      id?: unknown; workspace?: unknown; permissionMode?: unknown; confirmed?: unknown
+    } | null
+    if (!req || typeof req.id !== 'string' || !req.id || req.id.length > 128 ||
+        !validWorkspace(req.workspace) || !validMode(req.permissionMode) ||
+        (req.confirmed !== undefined && typeof req.confirmed !== 'boolean')) {
+      throw new Error('Invalid terminal request.')
+    }
+    return terminals.start({
+      id: req.id, workspace: req.workspace,
+      permissionMode: req.permissionMode, confirmed: req.confirmed
+    })
+  })
+  ipcMain.handle('local-terminal-write', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted terminal request.')
+    const req = request as { id?: unknown; data?: unknown } | null
+    if (!req || typeof req.id !== 'string' || req.id.length > 128 ||
+        typeof req.data !== 'string' || req.data.length > 65_536) {
+      throw new Error('Invalid terminal request.')
+    }
+    terminals.write(req.id, req.data)
+  })
+  ipcMain.handle('local-terminal-interrupt', (event, id: unknown) => {
+    if (!trusted(event)) return
+    if (typeof id === 'string' && id.length <= 128) terminals.interrupt(id)
+  })
+  ipcMain.handle('local-terminal-kill', (event, id: unknown) => {
+    if (!trusted(event)) return
+    if (typeof id === 'string' && id.length <= 128) terminals.kill(id)
+  })
+  ipcMain.handle('local-file-list', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const req = request as { workspace?: unknown; path?: unknown } | null
+    if (!req || !validWorkspace(req.workspace) || !validRelPath(req.path)) {
+      throw new Error('Invalid file request.')
+    }
+    return listWorkspaceDir(req.workspace, req.path)
+  })
+  ipcMain.handle('local-file-read', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const req = request as { workspace?: unknown; path?: unknown } | null
+    if (!req || !validWorkspace(req.workspace) || !validRelPath(req.path) || !req.path) {
+      throw new Error('Invalid file request.')
+    }
+    return readWorkspaceFile(req.workspace, req.path)
+  })
+  ipcMain.handle('local-file-write', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const req = request as {
+      workspace?: unknown; path?: unknown; content?: unknown
+      permissionMode?: unknown; confirmed?: unknown; expectedMtimeMs?: unknown
+    } | null
+    if (!req || !validWorkspace(req.workspace) || !validRelPath(req.path) || !req.path ||
+        typeof req.content !== 'string' || req.content.length > 1_048_576 ||
+        !validMode(req.permissionMode) ||
+        (req.confirmed !== undefined && typeof req.confirmed !== 'boolean') ||
+        (req.expectedMtimeMs !== undefined &&
+          (typeof req.expectedMtimeMs !== 'number' || !Number.isFinite(req.expectedMtimeMs)))) {
+      throw new Error('Invalid file request.')
+    }
+    return writeWorkspaceFile(req.workspace, req.path, req.content, {
+      permissionMode: req.permissionMode,
+      confirmed: req.confirmed,
+      expectedMtimeMs: req.expectedMtimeMs
+    })
+  })
+
+  mainWindow.webContents.on('render-process-gone', () => {
+    terminals.disposeAll()
+    void workspaceHost.stop()
+  })
   mainWindow.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) void workspaceHost.stop()
   })
   mainWindow.on('closed', () => {
+    terminals.disposeAll()
     void workspaceHost.stop()
     ipcMain.removeHandler('workspace-host-session')
     ipcMain.removeHandler('workspace-host-info')
@@ -237,6 +329,13 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-rewind-list')
     ipcMain.removeHandler('workspace-host-local-rewind-preview')
     ipcMain.removeHandler('workspace-host-local-rewind-apply')
+    ipcMain.removeHandler('local-terminal-start')
+    ipcMain.removeHandler('local-terminal-write')
+    ipcMain.removeHandler('local-terminal-interrupt')
+    ipcMain.removeHandler('local-terminal-kill')
+    ipcMain.removeHandler('local-file-list')
+    ipcMain.removeHandler('local-file-read')
+    ipcMain.removeHandler('local-file-write')
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {

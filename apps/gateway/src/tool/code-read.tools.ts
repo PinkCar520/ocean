@@ -196,10 +196,10 @@ const defaultGitRunner: GitRunner = (repoPath, subcommand, args, signal) =>
     );
   });
 
-export function createCodeReadTools(
+function createCodeReadCore(
   db: CodeReadDb,
   git: GitRunner = defaultGitRunner,
-): Tool[] {
+) {
   async function runGit(
     repo: BoundRepository,
     subcommand: string,
@@ -237,8 +237,16 @@ export function createCodeReadTools(
         'Code tools require a conversation session bound to a cloud repository.',
       );
     }
+    return resolveBoundRepositoryForSession(ctx.userId, sessionId);
+  }
+
+  /** session → cloud 绑定 → 仓库（用户面只读文件树与 agent 工具共用）。 */
+  async function resolveBoundRepositoryForSession(
+    userId: string,
+    sessionId: string,
+  ): Promise<BoundRepository | CodeToolError> {
     const session = await db.session.findFirst({
-      where: { id: sessionId, userId: ctx.userId },
+      where: { id: sessionId, userId },
       select: {
         bindingEnvironment: true,
         bindingBranch: true,
@@ -263,7 +271,7 @@ export function createCodeReadTools(
     // 绑定时已校验成员资格；执行时复查，防绑定后权限被回收。
     const membership = await db.membership.findUnique({
       where: {
-        spaceId_userId: { spaceId: repository.spaceId, userId: ctx.userId },
+        spaceId_userId: { spaceId: repository.spaceId, userId },
       },
       select: { id: true },
     });
@@ -552,7 +560,132 @@ export function createCodeReadTools(
     },
   };
 
-  return [readTool, grepTool, globTool, diffTool];
+  /**
+   * 用户面只读文件树（A7 Web 云端）：与 code.read 同一绑定解析与
+   * 安全边界，ls-tree 非递归列一层，show 读文件；无写面。
+   */
+  async function listBoundFiles(
+    userId: string,
+    sessionId: string,
+    dirPath: string,
+  ): Promise<BoundFileListing | CodeToolError> {
+    if (dirPath !== '' && !isSafeRepoPath(dirPath)) {
+      return toolError('INVALID_PATH', `Path must stay within the repository: ${dirPath}`);
+    }
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    const missing = await verifyBranch(repo, repo.branch);
+    if (missing) return missing;
+    const treeish = dirPath ? `${repo.branch}:${dirPath}` : repo.branch;
+    const result = await runGit(repo, 'ls-tree', [
+      '-z', '--format=%(objecttype)%x09%(objectsize)%x09%(path)', treeish, '--',
+    ]);
+    if (result.code !== 0) {
+      return toolError('PATH_NOT_FOUND', `Path not found at ${repo.branch}: ${dirPath || '.'}`);
+    }
+    const rows = result.stdout.toString('utf8').split('\0').filter(Boolean);
+    const entries = rows.slice(0, CODE_GLOB_MAX_PATHS).map((row) => {
+      const [type, size, name] = row.split('\t');
+      const path = dirPath ? `${dirPath}/${name}` : name;
+      return {
+        name,
+        path,
+        kind: type === 'tree' ? ('directory' as const) : ('file' as const),
+        ...(type === 'blob' && /^\d+$/.test(size ?? '')
+          ? { sizeBytes: Number(size) }
+          : {}),
+      };
+    });
+    entries.sort((a, b) =>
+      (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1)
+      || a.name.localeCompare(b.name));
+    return {
+      path: dirPath,
+      branch: repo.branch,
+      repository: repo.name,
+      entries,
+      truncated: rows.length > CODE_GLOB_MAX_PATHS,
+    };
+  }
+
+  async function readBoundFile(
+    userId: string,
+    sessionId: string,
+    filePath: string,
+  ): Promise<BoundFileContent | CodeToolError> {
+    if (!isSafeRepoPath(filePath)) {
+      return toolError('INVALID_PATH', `Path must stay within the repository: ${filePath}`);
+    }
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    const missing = await verifyBranch(repo, repo.branch);
+    if (missing) return missing;
+    const result = await runGit(repo, 'show', [`${repo.branch}:${filePath}`]);
+    if (result.code !== 0) {
+      return toolError('PATH_NOT_FOUND', `Path not found at ${repo.branch}: ${filePath}`);
+    }
+    const bytes = result.stdout;
+    const binary = bytes.subarray(0, 8192).includes(0);
+    const truncated = bytes.length > CODE_READ_MAX_BYTES;
+    return {
+      path: filePath,
+      branch: repo.branch,
+      content: binary ? '' : new TextDecoder().decode(
+        truncated ? bytes.subarray(0, CODE_READ_MAX_BYTES) : bytes,
+      ),
+      binary,
+      sizeBytes: bytes.length,
+      mtimeMs: 0,
+      truncated,
+    };
+  }
+
+  return {
+    tools: [readTool, grepTool, globTool, diffTool],
+    listBoundFiles,
+    readBoundFile,
+  };
+}
+
+export interface BoundFileEntry {
+  name: string;
+  path: string;
+  kind: 'directory' | 'file';
+  sizeBytes?: number;
+}
+
+export interface BoundFileListing {
+  path: string;
+  branch: string;
+  repository: string;
+  entries: BoundFileEntry[];
+  truncated: boolean;
+}
+
+export interface BoundFileContent {
+  path: string;
+  branch: string;
+  content: string;
+  binary: boolean;
+  sizeBytes: number;
+  mtimeMs: number;
+  truncated: boolean;
+}
+
+export function createCodeReadTools(
+  db: CodeReadDb,
+  git: GitRunner = defaultGitRunner,
+): Tool[] {
+  return createCodeReadCore(db, git).tools;
+}
+
+/** 用户面只读面：会话绑定云端仓库的文件树/预览（A7）。 */
+export function createBoundWorkspaceReader(
+  db: CodeReadDb,
+  git: GitRunner = defaultGitRunner,
+) {
+  const core = createCodeReadCore(db, git);
+  return { listBoundFiles: core.listBoundFiles, readBoundFile: core.readBoundFile };
 }
 
 /** glob → 路径匹配：`**` 跨目录、`*` 单段、`?` 单字符；无 `/` 时匹配 basename。 */

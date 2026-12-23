@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { diffCardSchema } from '@ocean/contracts';
 import {
   buildDiffCard,
+  createBoundWorkspaceReader,
   createCodeReadTools,
   type CodeReadDb,
 } from './code-read.tools';
@@ -259,6 +260,36 @@ describe('code read tools against a real git repository', () => {
       },
       select: { id: true },
     });
+  });
+
+  it('bound workspace reader lists one level and reads files (A7 user surface)', async () => {
+    const reader = createBoundWorkspaceReader(db);
+    const root = await reader.listBoundFiles('user-1', 'session-1', '');
+    expect(root).toMatchObject({ branch: 'feature', repository: 'fixture' });
+    if ('error' in root) throw new Error(root.error.code);
+    expect(root.entries).toContainEqual(
+      expect.objectContaining({ name: 'src', path: 'src', kind: 'directory' }),
+    );
+    const src = await reader.listBoundFiles('user-1', 'session-1', 'src');
+    if ('error' in src) throw new Error(src.error.code);
+    expect(src.entries.map((entry) => entry.path)).toContain('src/a.ts');
+    await expect(
+      reader.readBoundFile('user-1', 'session-1', 'src/a.ts'),
+    ).resolves.toMatchObject({ content: 'export const a = 2;\n', binary: false });
+    await expect(
+      reader.listBoundFiles('user-1', 'session-1', '../outside'),
+    ).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
+    await expect(
+      reader.readBoundFile('user-1', 'session-1', '../../etc/passwd'),
+    ).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
+  });
+
+  it('bound workspace reader rechecks space membership', async () => {
+    db.membership.findUnique.mockResolvedValue(null);
+    const reader = createBoundWorkspaceReader(db);
+    await expect(
+      reader.listBoundFiles('user-1', 'session-1', ''),
+    ).resolves.toMatchObject({ error: { code: 'SPACE_ACCESS_DENIED' } });
   });
 });
 

@@ -135,6 +135,34 @@ export type LocalChatEvent =
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
+export type LocalTerminalEvent =
+  | { type: 'data'; data: string }
+  | { type: 'exit'; exitCode: number | null; signal: string | null }
+  | { type: 'error'; message: string };
+
+export interface LocalWorkspaceEntry {
+  name: string;
+  path: string;
+  kind: 'directory' | 'file' | 'symlink' | 'other';
+  sizeBytes?: number;
+  mtimeMs?: number;
+}
+
+export interface LocalWorkspaceDirListing {
+  path: string;
+  entries: LocalWorkspaceEntry[];
+  truncated: boolean;
+}
+
+export interface LocalWorkspaceFileContent {
+  path: string;
+  content: string;
+  binary: boolean;
+  sizeBytes: number;
+  mtimeMs: number;
+  truncated: boolean;
+}
+
 export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
@@ -168,6 +196,24 @@ export interface LocalSessionBridge {
   applyLocalRewind?: (
     sessionId: string, workspace: string, target: LocalRewindTarget,
   ) => Promise<LocalRewindPreview>;
+  /** User terminal/file surface (A7); absent on hosts without it. */
+  startLocalTerminal?: (request: {
+    id: string; workspace: string;
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean;
+  }) => Promise<{ id: string; shell: string; cwd: string }>;
+  writeLocalTerminal?: (id: string, data: string) => Promise<void>;
+  interruptLocalTerminal?: (id: string) => Promise<void>;
+  killLocalTerminal?: (id: string) => Promise<void>;
+  onLocalTerminalEvent?: (
+    listener: (payload: { id: string; event: LocalTerminalEvent }) => void,
+  ) => () => void;
+  listLocalFiles?: (workspace: string, path: string) => Promise<LocalWorkspaceDirListing>;
+  readLocalFile?: (workspace: string, path: string) => Promise<LocalWorkspaceFileContent>;
+  writeLocalFile?: (request: {
+    workspace: string; path: string; content: string;
+    permissionMode: 'manual' | 'auto' | 'bypass';
+    confirmed?: boolean; expectedMtimeMs?: number;
+  }) => Promise<{ path: string; sizeBytes: number; mtimeMs: number }>;
   /** Manual worktree cleanup; absent on hosts without worktree support. */
   listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
   removeLocalWorktree?: (

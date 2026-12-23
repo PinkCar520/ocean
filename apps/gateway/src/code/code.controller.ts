@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Req } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, Req } from '@nestjs/common';
 import { CodeService } from './code.service';
 
 /**
@@ -107,6 +107,39 @@ export class CodeController {
         durationMs: body.durationMs,
       }),
     };
+  }
+
+  /** 会话绑定云端仓库文件树（只读，A7）；path 为仓库相对目录，空=根。 */
+  @Get('sessions/:sessionId/files')
+  async listBoundFiles(
+    @Param('sessionId') sessionId: string,
+    @Query('path') path: string | undefined,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    const data = await this.codeService.listBoundFiles(
+      userId, sessionId, typeof path === 'string' ? path : '',
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
+  /** 会话绑定云端仓库文件预览（只读，A7）。 */
+  @Get('sessions/:sessionId/file')
+  async readBoundFile(
+    @Param('sessionId') sessionId: string,
+    @Query('path') path: string | undefined,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    if (typeof path !== 'string' || !path) {
+      return { success: false, error: { code: 'INVALID_PATH', message: 'path is required' } };
+    }
+    const data = await this.codeService.readBoundFile(userId, sessionId, path);
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
   }
 
   @Post('diffs/:id/reviews')

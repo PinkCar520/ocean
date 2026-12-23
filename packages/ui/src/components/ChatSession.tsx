@@ -41,6 +41,7 @@ import { cardActionToEvent, dispatchUiAction } from '../lib/ui-action';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { LocalSidePanes } from './chat/LocalSidePanes';
+import { CloudFilePane } from './chat/CloudFilePane';
 import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
 import { localInquirySteps } from '../lib/local-session';
@@ -1132,6 +1133,8 @@ export function ChatSession({
           worktrees={local.worktrees}
           worktreeError={local.worktreeError}
           onRemoveWorktree={(name) => void local.removeWorktree(name)}
+          bridge={localBridge}
+          permissionMode={permissionMode}
           onRevertCheckpoint={rewindAvailable
             ? (checkpointId) => openRewind({ checkpointId })
             : undefined}
@@ -1266,6 +1269,14 @@ export function ChatSession({
                 else onFormSubmit({ content: action, role: 'user' });
               }}
             />
+            {!local.isLocal && sessionId
+              && bindingInit?.sessionId === sessionId
+              && bindingInit.binding
+              && bindingInit.binding.environment === 'cloud'
+              && !('stale' in bindingInit.binding) && (
+              <CloudFilePane sessionId={sessionId}
+                apiGet={host.transport.api.get} t={t} />
+            )}
           </div>
         )}
       </aside>
