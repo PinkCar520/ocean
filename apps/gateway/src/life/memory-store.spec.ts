@@ -136,6 +136,19 @@ describe('memory-store (A5)', () => {
     expect(await memoryInjectionBlock(prisma, 'u1')).toContain('No memories saved yet');
   });
 
+  it('without the write tool, injection is read-only and never points at the tool (issue 5)', async () => {
+    const { prisma } = fakePrisma();
+    // No memories + no write tool: nothing injected at all.
+    expect(await memoryInjectionBlock(prisma, 'u1', { read: false, write: false })).toBeUndefined();
+    await saveMemory(prisma, 'u1', { content: '偏好中文回答' });
+    const block = await memoryInjectionBlock(prisma, 'u1', { read: false, write: false });
+    expect(block).toContain('偏好中文回答');
+    expect(block).not.toContain('memory tool');
+    // Read-only tool access: list guidance only, no save guidance.
+    const readOnly = await memoryInjectionBlock(prisma, 'u1', { read: true, write: false });
+    expect(readOnly).not.toContain('save it with the memory tool');
+  });
+
   it('injection block carries guidance and caps recalled chars', async () => {
     const { prisma } = fakePrisma();
     for (let i = 0; i < 10; i++) {
@@ -146,5 +159,8 @@ describe('memory-store (A5)', () => {
     expect(block).toContain('memory tool');
     expect(block).toContain('older memories omitted');
     expect(block!.length).toBeLessThan(8_000);
+    const noTool = await memoryInjectionBlock(prisma, 'u1', { read: false, write: false });
+    expect(noTool).toContain('older memories omitted.)');
+    expect(noTool).not.toContain('memory tool');
   });
 });

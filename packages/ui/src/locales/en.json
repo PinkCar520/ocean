@@ -462,7 +462,10 @@
     "memory_save_failed": "Failed to save the memory switch",
     "incognito": "Incognito",
     "incognito_desc": "Incognito chat: no history saved, no memory read or written",
-    "incognito_active": "Incognito chat: this conversation is not saved to history and memory is neither read nor written."
+    "incognito_active": "Incognito chat: this conversation is not saved to history and memory is neither read nor written.",
+      "memory_saved_notice": "Saved a memory. View or delete it in Settings - Memory.",
+      "memory_forgotten_notice_one": "Deleted {{count}} memory.",
+      "memory_forgotten_notice_other": "Deleted {{count}} memories."
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -875,7 +878,7 @@
     "memory": {
       "title": "Memory",
       "enabled": "Generate memory",
-      "enabled_desc": "When on, Ocean automatically saves preferences, decisions and facts worth keeping across chats and recalls them later. When off, memory is neither read nor written; saved memories are kept. Sensitive content (IDs, accounts, finances) is never saved.",
+      "enabled_desc": "When on, Ocean automatically saves preferences, decisions and facts worth keeping across chats and recalls them later. When off, memory is neither read nor written; saved memories are kept. Sensitive content (IDs, accounts, finances, and sensitive topics such as health, religion or politics) is never saved.",
       "on": "On",
       "off": "Off",
       "add_placeholder": "Add a memory…",

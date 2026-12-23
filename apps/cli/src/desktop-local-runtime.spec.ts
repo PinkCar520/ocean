@@ -627,6 +627,35 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('denied project_memory gets no write guidance and no recall (issue 5)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      const { updateProjectMemory } = await import(
+        '@ocean/local-tools/utils/project-context.js');
+      await updateProjectMemory(workspace, 'lang', '偏好中文回答', home);
+      mkdirSync(join(workspace, '.ocean'), { recursive: true });
+      writeFileSync(join(workspace, '.ocean', 'settings.json'),
+        JSON.stringify({ deny: ['project_memory'] }));
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.systemPrompt = options.systemPrompt;
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral, undefined, home);
+      await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'manual' },
+        () => {},
+      );
+      expect(seen.systemPrompt).not.toContain('project_memory tool');
+      expect(seen.systemPrompt).not.toContain('偏好中文回答');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('worktree opt-in isolates the run workspace and reports the branch', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-wt-'));
     try {

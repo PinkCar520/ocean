@@ -350,6 +350,29 @@ describe('ChatService unified-entry escalation', () => {
       expect.objectContaining({ kind: 'escalate', sessionId: 'session', runId: 'run_1' }));
   });
 
+  it('surfaces memory write-back as a visible notice, without content (issue 5)', async () => {
+    const run = runServiceMock() as any;
+    const service = new ChatService(configOf('true'), run);
+    const chunks: any[] = [];
+    const pending = service.runChatStream([{ role: 'user', content: 'remember I like tea' }],
+      { userId: 'u1', autoEscalation: true }, 'model-x', 'session', c => chunks.push(c));
+    run._eventsByRun.get('run_1').push(
+      { sequence: 1, type: 'tool.requested', toolCall: { id: 'tc1', name: 'memory', input: { action: 'save', content: 'likes tea' } } },
+      { sequence: 2, type: 'tool.completed', toolCallId: 'tc1', result: { saved: true, id: 'm1', deduplicated: false } },
+      { sequence: 3, type: 'tool.requested', toolCall: { id: 'tc2', name: 'memory', input: { action: 'save', content: 'password: x' } } },
+      { sequence: 4, type: 'tool.completed', toolCallId: 'tc2', result: { saved: false, error: 'refused' } },
+      done,
+    );
+    await pending;
+    const notices = chunks.filter(c => c.type === 'data-memory');
+    expect(notices).toEqual([
+      { type: 'data-memory', data: { action: 'saved', runId: 'run_1', toolCallId: 'tc1' } },
+    ]);
+    expect(JSON.stringify(notices)).not.toContain('likes tea');
+    // Memory write-back alone is not a work escalation.
+    expect(chunks.some(c => c.type === 'data-conversation-escalation')).toBe(false);
+  });
+
   it('does not escalate while the master switch is off', async () => {
     const run = runServiceMock() as any;
     const audit = { recordEscalation: jest.fn(async () => ({ id: 'e1' })) };

@@ -247,11 +247,27 @@ export class ChatService {
                   ...(event.toolCall.name === 'ExitPlanMode' && {interactionMode:ctx.interactionMode ?? 'manual'}) } });
             }
           }
-        } else if (event.type === 'tool.completed' && nonInteractive) {
+        } else if (event.type === 'tool.completed') {
           const call = toolCalls.get(event.toolCallId);
-          if (call) onChunk({ type: 'data-ocean-tool', data: {
+          if (call && nonInteractive) onChunk({ type: 'data-ocean-tool', data: {
             type: 'tool_result', name: call.name, result: event.result,
           } });
+          // Visible write-back notice (issue 5): automatic memory
+          // saves/forgets surface in the chat instead of only being
+          // discoverable later in the management tab. No content is
+          // echoed — the notice says it happened, settings show what.
+          if (call?.name === 'memory' && event.result && typeof event.result === 'object') {
+            const result = event.result as { saved?: unknown; forgotten?: unknown };
+            if (result.saved === true) {
+              onChunk({ type: 'data-memory', data: {
+                action: 'saved', runId, toolCallId: event.toolCallId,
+              } });
+            } else if (typeof result.forgotten === 'number' && result.forgotten > 0) {
+              onChunk({ type: 'data-memory', data: {
+                action: 'forgotten', count: result.forgotten, runId, toolCallId: event.toolCallId,
+              } });
+            }
+          }
         } else if (event.type === 'approval.requested') {
           const call = toolCalls.get(event.approval.toolCallId);
           if (call && event.approval.status === 'pending') {
