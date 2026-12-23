@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type { SandboxConfig } from './config.js';
+import { sandboxEnvPassthrough, type SandboxConfig } from './config.js';
 import { buildSandboxEnv } from './env.js';
 import { getSandboxPlatform, getSandboxUnavailableReason } from './platform.js';
 
@@ -82,7 +82,7 @@ export async function runSandboxedCommand(
     // and provider keys). Passthrough values travel in the private
     // settings file, not in any process environment.
     const env = buildSandboxEnv(process.env, {
-      sandboxHome: writableTmp, passthrough: config.env.passthrough,
+      sandboxHome: writableTmp, passthrough: sandboxEnvPassthrough(config),
     });
     const settings = path.join(dir, 'settings.json');
     await writeFile(settings, JSON.stringify({ config, helperPath, writableTmp, env }), { flag: 'wx', mode: 0o600 });

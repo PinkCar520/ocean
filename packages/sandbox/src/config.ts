@@ -7,6 +7,15 @@ export interface SandboxConfig {
   filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
   /** Environment policy: built from empty (see env.ts). `passthrough`
    * names the only host variables authorized to enter, projected by
-   * the host from user/managed settings only. */
-  env: { passthrough: string[] };
+   * the host from user/managed settings only. Optional at the library
+   * boundary: a config without `env` (or without `passthrough`) means
+   * no passthrough — fail-closed, never host-environment inheritance. */
+  env?: { passthrough?: string[] };
+}
+
+/** The passthrough names a config authorizes; absent env means none. */
+export function sandboxEnvPassthrough(
+  config: Pick<SandboxConfig, 'env'>,
+): readonly string[] {
+  return config.env?.passthrough ?? [];
 }
