@@ -3985,9 +3985,11 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect.objectContaining({ function: expect.objectContaining({ name: 'echo' }) }),
    ]));
    for (const providerRequest of providerContract.requests.slice(requestsBeforeCancellation)) {
-    expect(providerRequest.messages.filter(message => message.role === 'system')).toEqual([
-     expect.objectContaining({ role: 'system', content: 'System fixture\n\nExtra fixture' }),
-    ]);
+    const systemMessages = providerRequest.messages.filter(message => message.role === 'system');
+    expect(systemMessages).toHaveLength(1);
+    // Custom prompt stays at the head; recalled memory rides at the
+    // system tail (A5/#262), never as a trailing user message.
+    expect(systemMessages[0].content).toMatch(/^System fixture\n\nExtra fixture\n\n\[Ocean memory\]/);
     expect(providerRequest.messages.some(message => message.role === 'user')).toBe(true);
    }
    const toolMessage = providerContract.requests[requestsBeforeCancellation + 1].messages.find(({ role }) => role === 'tool');
@@ -4672,9 +4674,11 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(providerContract.requests.slice(firstRequest)).toHaveLength(2);
    // The custom prompt must survive interruption, together with the exact
    // shared planning guidance. Neither may be lost or replaced on resume.
-   expect(providerContract.requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
-    role: 'system', content: ['Control fixture', taskAnalysisInstructions].join('\n\n'),
-   }));
+   // Recalled memory follows at the system tail (A5/#262).
+   const resumedSystem = providerContract.requests.at(-1)?.messages
+    .find(message => message.role === 'system')?.content;
+   expect(resumedSystem?.startsWith(['Control fixture', taskAnalysisInstructions].join('\n\n'))).toBe(true);
+   expect(resumedSystem).toContain('\n\n[Ocean memory]');
   } finally {
    child.kill();
    lines.close();
