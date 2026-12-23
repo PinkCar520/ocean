@@ -65,7 +65,14 @@ export interface PermissionSettings {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
   maxMcpOutputTokens?: number;
-  sandbox?: { enabled?: boolean; [key: string]: unknown };
+  sandbox?: {
+    enabled?: boolean;
+    /** Named host variables allowed into the sandbox environment.
+     * Only user/managed layers may grant this; workspace layers are
+     * stripped (stripWorkspaceEscalation) and never projected. */
+    env?: { passthrough?: string[] };
+    [key: string]: unknown;
+  };
 }
 
 export interface PermissionRuleOrigin {
@@ -126,7 +133,12 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && validClassifierList(classifier.allow));
   const sandbox = settings.sandbox;
   const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
-    && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean'));
+    && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean')
+    && (sandbox.env === undefined || (!!sandbox.env && typeof sandbox.env === 'object' && !Array.isArray(sandbox.env)
+      && (sandbox.env.passthrough === undefined || (Array.isArray(sandbox.env.passthrough)
+        && sandbox.env.passthrough.length <= 64
+        && sandbox.env.passthrough.every((name: unknown) =>
+          typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))))));
   return validPermissions && validSandbox && validAutoPolicies && validClassifier
     && (settings.planning === undefined || typeof settings.planning === 'boolean')
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
@@ -160,10 +172,14 @@ export function parsePermissionSettings(value: unknown): PermissionSettings | nu
  * from those layers is ignored; only user/managed/session/command
  * sources may grant them. Downgrading (manual, acceptEdits, dontAsk) stays. */
 export function stripWorkspaceEscalation(settings: PermissionSettings): PermissionSettings {
-  const { mode, permissions, classifier: _classifier, ...rest } = settings;
+  const { mode, permissions, classifier: _classifier, sandbox, ...rest } = settings;
   const { defaultMode, ...nestedRest } = permissions ?? {};
+  // A workspace layer must not authorize host credentials into the
+  // sandbox environment; env passthrough is user/managed only.
+  const { env: _env, ...sandboxRest } = sandbox ?? {};
   return {
     ...rest,
+    ...(sandbox ? { sandbox: sandboxRest } : {}),
     ...(mode !== undefined && mode === 'manual' ? { mode } : {}),
     ...(permissions ? { permissions: { ...nestedRest,
       ...(defaultMode !== undefined && defaultMode === 'manual' ? { defaultMode } : {}) } } : {}),

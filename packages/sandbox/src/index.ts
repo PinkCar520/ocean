@@ -1,4 +1,6 @@
 export type { SandboxConfig } from './config.js';
+export { buildSandboxEnv, isSandboxEnvHardDenied, isSandboxEnvValueScrubbed, SANDBOX_BASE_ENV_ALLOWLIST } from './env.js';
+export type { SandboxEnvOptions } from './env.js';
 export { getSandboxPlatform, getSandboxUnavailableReason } from './platform.js';
 export type { SandboxPlatform, SandboxPlatformInfo } from './platform.js';
 export { buildSandboxInvocation, buildSeatbeltProfile } from './backend.js';

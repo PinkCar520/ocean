@@ -53,9 +53,11 @@ export function buildSandboxInvocation(
   platform: SandboxPlatform,
   config: SandboxConfig,
   command: string,
-  options: { helperPath?: string; writableTmp: string; proxyPort?: number },
+  options: { helperPath?: string; writableTmp: string; proxyPort?: number;
+    /** Prebuilt sandbox environment (env.ts); system vars below win. */
+    env?: Record<string, string> },
 ): SandboxInvocation {
-  const env: Record<string, string> = { TMPDIR: options.writableTmp };
+  const env: Record<string, string> = { ...options.env, TMPDIR: options.writableTmp };
   if (options.proxyPort !== undefined) {
     const proxy = `http://127.0.0.1:${options.proxyPort}`;
     env.HTTP_PROXY = proxy;

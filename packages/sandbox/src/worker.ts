@@ -15,8 +15,9 @@ async function main(): Promise<void> {
   if (!settingsPath || !command) throw new Error('Missing sandbox invocation');
   const settings = JSON.parse(await readFile(settingsPath, 'utf8')) as {
     config: SandboxConfig; helperPath?: string; writableTmp: string;
+    env: Record<string, string>;
   };
-  const { config, helperPath, writableTmp } = settings;
+  const { config, helperPath, writableTmp, env } = settings;
   let proxy: SandboxProxy | undefined;
   let child: ChildProcess | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -37,17 +38,14 @@ async function main(): Promise<void> {
     if (config.network.allowedDomains.length > 0)
       proxy = await startSandboxProxy(config.network.allowedDomains, config.network.deniedDomains);
     const invocation = buildSandboxInvocation(getSandboxPlatform().platform, config, command, {
-      helperPath, writableTmp, proxyPort: proxy?.port,
+      helperPath, writableTmp, proxyPort: proxy?.port, env,
     });
-    // Scrub inherited proxy settings (they may carry host credentials
-    // and would bypass the allowlist); invocation.env re-adds only the
-    // sandbox proxy when domains are allowed.
-    const env = { ...process.env };
-    for (const key of Object.keys(env))
-      if (/^(https?|all|no)_proxy$/i.test(key)) delete env[key];
+    // Exactly the runner-built environment plus system-injected
+    // sandbox proxy variables. The host process environment is never
+    // inherited: it holds platform/provider keys (G1).
     child = spawn(invocation.argv[0], invocation.argv.slice(1), {
       detached: true, stdio: ['ignore', 'inherit', 'inherit'],
-      env: { ...env, ...invocation.env },
+      env: invocation.env,
     });
     const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       child!.once('error', reject);

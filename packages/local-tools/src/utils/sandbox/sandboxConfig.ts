@@ -15,6 +15,7 @@ export interface SandboxProjection {
   deniedDomains: string[];
   denyRead: string[];
   denyWrite: string[];
+  envPassthrough: string[];
 }
 const unique = (items: string[]) => [...new Set(items)];
 const contains = (root: string, target: string) => {
@@ -87,7 +88,7 @@ export function projectSandboxSettings(
 ): SandboxProjection {
   const parsed = layers.map(layer => {
     const sandbox = object(layer.settings.sandbox,
-      ['enabled', 'enabledPlatforms', 'excludedCommands', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
+      ['enabled', 'enabledPlatforms', 'excludedCommands', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem', 'env'],
       'sandbox');
     if (sandbox.failIfUnavailable !== undefined && !boolean(sandbox.failIfUnavailable, 'failIfUnavailable') ||
         boolean(sandbox.autoAllowBashIfSandboxed, 'autoAllowBashIfSandboxed') ||
@@ -95,19 +96,30 @@ export function projectSandboxSettings(
       throw new Error('Unsupported sandbox settings: weakening or automatic approval');
     const network = object(sandbox.network, ['allowedDomains', 'deniedDomains', 'allowManagedDomainsOnly'], 'network');
     const filesystem = object(sandbox.filesystem, ['denyRead', 'denyWrite', 'allowRead', 'allowWrite', 'allowManagedReadPathsOnly'], 'filesystem');
-    return { layer, network, filesystem,
+    const env = object(sandbox.env, ['passthrough'], 'env');
+    const envPassthrough = strings(env.passthrough, 'env.passthrough');
+    if (envPassthrough.length > 64 ||
+        envPassthrough.some(name => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))
+      throw new Error('Invalid sandbox settings: env.passthrough names');
+    return { layer, network, filesystem, envPassthrough,
       managedDomainsOnly: boolean(network.allowManagedDomainsOnly, 'allowManagedDomainsOnly'),
       managedReadOnly: boolean(filesystem.allowManagedReadPathsOnly, 'allowManagedReadPathsOnly') };
   });
   const managedDomainsOnly = managedRulesOnly || parsed.some(p => p.layer.source === 'managed' && p.managedDomainsOnly);
   const managedReadOnly = managedRulesOnly || parsed.some(p => p.layer.source === 'managed' && p.managedReadOnly);
-  const output: SandboxProjection = { allowedDomains: [], deniedDomains: [], denyRead: [], denyWrite: [] };
-  for (const { layer, network, filesystem } of parsed) {
+  const output: SandboxProjection = { allowedDomains: [], deniedDomains: [], denyRead: [], denyWrite: [], envPassthrough: [] };
+  for (const { layer, network, filesystem, envPassthrough } of parsed) {
     const trusted = layer.source === 'managed' || layer.source === 'user';
     const canAllowNetwork = trusted && (!managedDomainsOnly || layer.source === 'managed');
     const allowed = strings(network.allowedDomains, 'allowedDomains').map(domain);
     const denied = strings(network.deniedDomains, 'deniedDomains').map(domain);
     if (canAllowNetwork) output.allowedDomains.push(...allowed);
+    // Env passthrough authorizes a named host credential to enter the
+    // sandbox, so only user/managed layers may grant it (managed-only
+    // when managed rules govern); a project/repository layer naming a
+    // variable is not honored, so a cloned repo cannot self-authorize
+    // exfiltration of the host's GH_TOKEN etc.
+    if (canAllowNetwork) output.envPassthrough.push(...envPassthrough);
     output.deniedDomains.push(...denied);
     const rules = normalizeRules(layer.settings, { settingsRoot: layer.sourceRoot, workspaceRoot: workspace, homeRoot: home });
     for (const rule of rules) {
@@ -136,6 +148,7 @@ export function projectSandboxSettings(
     deniedDomains: unique(output.deniedDomains).sort(),
     denyRead: unique(output.denyRead),
     denyWrite: unique(output.denyWrite),
+    envPassthrough: unique(output.envPassthrough).sort(),
   };
 }
 
@@ -226,6 +239,7 @@ export function convertToSandboxConfig(
   return {
     network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
     filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
+    env: { passthrough: projection.envPassthrough },
   };
 }
 

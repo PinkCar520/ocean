@@ -11,6 +11,7 @@ const config: SandboxConfig = {
     denyWrite: ['/workspace/.git'],
     denyRead: ['/home/test/.ssh', '/workspace/.env'],
   },
+  env: { passthrough: [] },
 };
 
 it('builds Linux helper and macOS Seatbelt invocations from the same policy', () => {
