@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { SandboxConfig } from './config.js';
+import { buildSandboxEnv } from './env.js';
 import { getSandboxPlatform, getSandboxUnavailableReason } from './platform.js';
 
 const inside = (root: string, target: string) => {
@@ -75,15 +76,26 @@ export async function runSandboxedCommand(
   const dir = await mkdtemp(path.join(base, 'ocean-sandbox-'));
   const writableTmp = await mkdtemp(path.join(base, 'ocean-sandbox-tmp-'));
   try {
+    // Resolve the sandbox environment here, on the host: the worker
+    // and the sandboxed command only ever see this built-from-empty
+    // map, never the host process environment (which holds platform
+    // and provider keys). Passthrough values travel in the private
+    // settings file, not in any process environment.
+    const env = buildSandboxEnv(process.env, {
+      sandboxHome: writableTmp, passthrough: config.env.passthrough,
+    });
     const settings = path.join(dir, 'settings.json');
-    await writeFile(settings, JSON.stringify({ config, helperPath, writableTmp }), { flag: 'wx', mode: 0o600 });
+    await writeFile(settings, JSON.stringify({ config, helperPath, writableTmp, env }), { flag: 'wx', mode: 0o600 });
     options.verifyPolicy?.();
     options.signal?.throwIfAborted();
     const worker = fileURLToPath(new URL('./worker.js', import.meta.url));
     const child = execFileAsync(
       process.execPath, [worker, settings, command],
       { cwd: options.cwd, timeout: options.timeout, maxBuffer: options.maxBuffer,
-        signal: options.signal, encoding: 'utf8', windowsHide: true },
+        signal: options.signal, encoding: 'utf8', windowsHide: true,
+        // The worker itself also runs with a minimal environment, so
+        // host keys are not readable through its /proc entry either.
+        env: { PATH: env.PATH, TMPDIR: writableTmp } },
     ) as Promise<{ stdout: string; stderr: string }> & { child: ChildProcess };
     return await (options.observe ? options.observe(child) : child);
   } finally {

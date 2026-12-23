@@ -5,4 +5,8 @@
 export interface SandboxConfig {
   network: { allowedDomains: string[]; deniedDomains: string[]; allowLocalBinding: false };
   filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
+  /** Environment policy: built from empty (see env.ts). `passthrough`
+   * names the only host variables authorized to enter, projected by
+   * the host from user/managed settings only. */
+  env: { passthrough: string[] };
 }

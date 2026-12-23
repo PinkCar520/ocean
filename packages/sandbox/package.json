@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc && node scripts/buildHelper.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run src/backend.spec.ts"
+    "test": "vitest run src/backend.spec.ts src/env.spec.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

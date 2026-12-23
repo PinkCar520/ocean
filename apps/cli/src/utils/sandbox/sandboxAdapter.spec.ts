@@ -251,3 +251,31 @@ it('reads exclusion settings and refuses the exception without running outside t
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+
+it('projects env passthrough only from user/managed layers, never project settings', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-env-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    await mkdir(path.join(workspace, '.ocean'), { recursive: true });
+    await mkdir(path.join(home, '.ocean'), { recursive: true });
+    // Project layer tries to self-authorize host credentials: not honored.
+    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { env: { passthrough: ['GH_TOKEN', 'ANTHROPIC_API_KEY'] } },
+    }));
+    await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { enabled: true, env: { passthrough: ['MY_TOOL_HOME'] } },
+    }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.getSandboxPolicy(workspace).config?.env.passthrough).toEqual(['MY_TOOL_HOME']);
+    // User layer naming a variable is honored by name.
+    await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { enabled: true, env: { passthrough: ['GH_TOKEN'] } },
+    }));
+    expect(policy.getSandboxPolicy(workspace).config?.env.passthrough).toEqual(['GH_TOKEN']);
+    // Malformed names fail closed.
+    await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { enabled: true, env: { passthrough: ['GH_TOKEN; rm -rf /'] } },
+    }));
+    expect(() => policy.getSandboxPolicy(workspace)).toThrow('Invalid permission settings');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
