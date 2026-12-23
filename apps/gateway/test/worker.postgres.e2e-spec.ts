@@ -4344,7 +4344,18 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     tools: call.tools ?? [],
    });
    expect(checkpoint(calls[1])).toEqual(checkpoint(calls[0]));
-   expect(checkpoint(calls[2])).toEqual(checkpoint(calls[1]));
+   // The Gateway Worker appends recalled life memory at the system tail
+   // (A5/#262); the CLI --system-prompt override is exact. Everything
+   // else about the replayed model input must match byte for byte.
+   const gatewayCheckpoint = checkpoint(calls[2]);
+   const gatewaySystem = gatewayCheckpoint.messages.find(message => message.role === 'system');
+   expect(gatewaySystem?.content).toMatch(/^Resume fixture\n\n\[Ocean memory\]/);
+   expect({
+    ...gatewayCheckpoint,
+    messages: gatewayCheckpoint.messages.map(message => message.role === 'system'
+     ? { ...message, content: message.content?.split('\n\n[Ocean memory]')[0] }
+     : message),
+   }).toEqual(checkpoint(calls[1]));
   } finally {
    worker.stop();
    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');

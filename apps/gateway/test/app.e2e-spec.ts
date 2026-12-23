@@ -60,11 +60,11 @@ describe('Gateway HTTP boundary', () => {
   const decision = await request(app.getHttpServer()).post('/api/approvals/approval-test/decide').auth(token(), { type: 'bearer' })
    .send({ decision: 'approved' }).expect(201);
   expect(decision.body.status).toBe('approved');
-  expect(service.decideExternalApproval).toHaveBeenCalledWith('approval-test', 'user-test', 'approved', 'once');
+  expect(service.decideExternalApproval).toHaveBeenCalledWith('approval-test', 'user-test', 'approved', 'once', undefined);
   const sessionDecision = await request(app.getHttpServer()).post('/api/approvals/approval-test/decide').auth(token(), { type: 'bearer' })
    .send({ decision: 'approved', scope: 'session' }).expect(201);
   expect(sessionDecision.body.status).toBe('approved');
-  expect(service.decideExternalApproval).toHaveBeenLastCalledWith('approval-test', 'user-test', 'approved', 'session');
+  expect(service.decideExternalApproval).toHaveBeenLastCalledWith('approval-test', 'user-test', 'approved', 'session', undefined);
  });
  it('looks up a session grant through HTTP', async () => {
   const response = await request(app.getHttpServer()).post('/api/approvals/session-grant/lookup').auth(token(), { type: 'bearer' })
