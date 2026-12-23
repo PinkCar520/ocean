@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, skillPermissionContextDigest, skillApprovalPolicyVersion, canonicalPermissionInput, type SkillBinding, type PermissionDecision } from '@ocean/core';
 import { parseSkillPolicyToolList, parseSkillAllowedToolRules, readSkillManifestPolicy } from '../skill/policy-tool-list';
 import { parseBooleanFrontmatter } from '@ocean/core';
+import { agpDeclarationFromManifest, parseAgpStepDeclaration, type AgpStepDeclaration } from '@ocean/contracts';
+import { TODO_METADATA_KEY, todoFromAgpDeclarations } from './todo';
 
 const MAX_SKILLS = 8;
 const MAX_GUIDANCE_TOKENS = 2048;
@@ -20,7 +22,8 @@ export async function selectedRunSkillMetadata(
   if (!metadata) return;
   const { selectedSkillRefs: raw, selectedSkillGuidance: _guidance,
     selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, selectedSkillCommandPolicyVersion: _command, selectedSkillActivationPolicyVersion: _activation,
-    selectedSkillActivationApprovalId: _activationApproval, registryFork: _registryFork, inlineMcpOwner: _inlineMcpOwner, ...result } = metadata;
+    selectedSkillActivationApprovalId: _activationApproval, registryFork: _registryFork, inlineMcpOwner: _inlineMcpOwner,
+    [TODO_METADATA_KEY]: _forgedTodo, ...result } = metadata;
   const scope = runToolNamesSchema.safeParse(result.toolNames);
   if (!scope.success) throw new BadRequestException('Invalid Run tool scope.');
   if (raw === undefined) return result as Prisma.InputJsonObject;
@@ -67,6 +70,7 @@ export async function selectedRunSkillMetadata(
   const approval = new Set<string>();
   const guidance: Array<{ skill: string; content: string }> = [];
   const bindings: RegistrySkillBinding[] = [];
+  const agpDeclarations: Array<{ declaration: AgpStepDeclaration; skillSlug: string }> = [];
   for (const skill of selected) {
     const manifest = skill.manifest;
     if (manifest && typeof manifest === 'object' && !Array.isArray(manifest) && manifest.context === 'fork')
@@ -81,6 +85,12 @@ export async function selectedRunSkillMetadata(
     const content = skill.content;
     if (!content?.trim()) throw new BadRequestException('A selected skill is unavailable.');
     if (content.length > 16000) throw new BadRequestException('Selected skill guidance exceeds the Run budget.');
+    // A9 AGP producer: a declared step list (manifest.agp, preserved at
+    // import/sync; or AGP frontmatter still present in stored content)
+    // becomes the Run's persisted todo declaration.
+    const declaration = agpDeclarationFromManifest(skill.manifest)
+      ?? parseAgpStepDeclaration(content);
+    if (declaration) agpDeclarations.push({ declaration, skillSlug: skill.slug });
     guidance.push({ skill: skill.slug, content });
     bindings.push({ id: skill.id, source: 'registry', slug: skill.slug,
       revision: registryRevision(skill.id, skill.slug, content, tools, requirements),
@@ -103,8 +113,10 @@ export async function selectedRunSkillMetadata(
   if (countTextTokens(selectedSkillGuidance) > MAX_GUIDANCE_TOKENS) {
     throw new BadRequestException('Selected skill guidance exceeds the Run budget.');
   }
+  const todo = todoFromAgpDeclarations(agpDeclarations, Date.now());
   return {
     ...result as Prisma.InputJsonObject,
+    ...(todo && { [TODO_METADATA_KEY]: todo as unknown as Prisma.InputJsonValue }),
     ...(allowed !== undefined && { toolNames: allowed }),
     selectedSkillGuidance,
     ...(commandVersion && { selectedSkillCommandPolicyVersion: commandVersion }),

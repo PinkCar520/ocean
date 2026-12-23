@@ -1,5 +1,5 @@
 import { isRunInquiryTool, parseStoredRunInquiry } from '../run/run-inquiry';
-import type { AttachmentRef, ReasoningEffort } from '@ocean/contracts';
+import type { AttachmentRef, ReasoningEffort, TodoMeasurementRecord } from '@ocean/contracts';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AuditService } from '../audit/audit.service';
 import { ConfigService } from '@nestjs/config';
@@ -67,6 +67,18 @@ export class ChatService {
 
   getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
     return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds);
+  }
+
+  getSessionTodo(sessionId: string, userId: string) {
+    return this.runService.getSessionTodo(sessionId, userId);
+  }
+
+  confirmSessionTodoStep(sessionId: string, userId: string, stepId: string) {
+    return this.runService.confirmSessionTodoStep(sessionId, userId, stepId);
+  }
+
+  recordTodoMeasurement(sessionId: string, userId: string, record?: TodoMeasurementRecord) {
+    return this.runService.recordTodoMeasurement(sessionId, userId, record);
   }
 
   /** Read only the same public answer events used by runChatStream. Validate

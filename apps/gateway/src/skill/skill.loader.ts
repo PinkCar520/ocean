@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import { parseBooleanFrontmatter } from '@ocean/core';
+import { agpDeclarationFromManifest, parseAgpStepDeclaration, type AgpStepDeclaration } from '@ocean/contracts';
 import { parseSkillAllowedToolRules, parseSkillPolicyToolList, readSkillManifestPolicy } from './policy-tool-list';
 
 /**
@@ -31,6 +32,8 @@ export interface SkillEntry {
   locales?: Record<string, { displayName?: string; description?: string }>;
   /** Multi-step inquiry wizard definition from AGP manifest */
   inquiries?: any[];
+  /** AGP step declaration (only the step-declaration block uses AGP). */
+  agp?: AgpStepDeclaration;
 }
 
 /**
@@ -140,6 +143,7 @@ export class SkillLoader {
             dbSkill.manifest && (dbSkill.manifest as any)['inquiries']
               ? (dbSkill.manifest as any)['inquiries']
               : undefined,
+          agp: agpDeclarationFromManifest(dbSkill.manifest) ?? undefined,
         };
         this.catalog.set(name, entry);
         return entry;
@@ -267,6 +271,16 @@ export class SkillLoader {
       return null;
     }
 
+    // A9: preserve the AGP step declaration before frontmatter is stripped.
+    // A declared-but-invalid AGP block fails closed (skill skipped).
+    let agp: AgpStepDeclaration | undefined;
+    if (fm['protocol'] === 'AGP/1.0') {
+      agp = parseAgpStepDeclaration(raw.replace(/\r\n/g, '\n')) ?? undefined;
+      if (!agp) {
+        this.logger.warn(`Invalid AGP step declaration in ${skillMdPath}; skipping.`);
+        return null;
+      }
+    }
     let allowedTools: string[] | undefined;
     let requiresApproval: string[] | undefined;
     try {
@@ -296,6 +310,7 @@ export class SkillLoader {
           >)
         : undefined,
       inquiries: fm['inquiries'] ? (fm['inquiries'] as any[]) : undefined,
+      agp,
     };
   }
 

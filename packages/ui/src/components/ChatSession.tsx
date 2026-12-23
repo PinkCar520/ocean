@@ -45,7 +45,8 @@ import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
 import { localInquirySteps } from '../lib/local-session';
 import { TodoBar } from './chat/TodoBar';
-import { logTodoMeasurement, projectTodo } from '../lib/todo-projection';
+import { projectTodo } from '../lib/todo-projection';
+import { localMeasurementRecord, reportTodoMeasurement, useServerTodo } from '../lib/useServerTodo';
 import type {
   LocalRewindPreview, LocalRewindTarget, LocalSessionBridge,
 } from '../lib/local-session';
@@ -466,25 +467,41 @@ export function ChatSession({
   const [isDragging, setIsDragging] = useState(false);
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
-  // Todo driver: steps from approved plan, status from evidence events.
+  // Todo driver (A9): cloud sessions read the server-owned projection
+  // (Gateway produces the declaration on plan approval / AGP and derives
+  // status from RunStep evidence). Desktop-local sessions have no Gateway
+  // Run, so they keep the local projection from the approved plan text.
+  const serverTodo = useServerTodo({
+    sessionId, token, enabled: !local.isLocal,
+    active: isLoading || Boolean(pendingInquiry) || Boolean(pendingApproval),
+    client: host.transport.api,
+  });
   const [todoPlanText, setTodoPlanText] = useState<string | null>(null);
   const [todoConfirmed, setTodoConfirmed] = useState<string[]>([]);
   useEffect(() => { setTodoPlanText(null); setTodoConfirmed([]); }, [sessionId]);
   useEffect(() => {
-    const text = pendingInquiry?.planReview?.text
-      ?? local.runState.approvals.find(a => a.planReview)?.planReview?.text;
+    if (!local.isLocal) return;
+    const text = local.runState.approvals.find(a => a.planReview)?.planReview?.text;
     if (text) setTodoPlanText(text);
-  }, [pendingInquiry, local.runState.approvals]);
-  const todoSnapshot = useMemo(
-    () => projectTodo(todoPlanText, messages as never[], isLoading, todoConfirmed),
-    [todoPlanText, messages, isLoading, todoConfirmed]);
+  }, [local.isLocal, local.runState.approvals]);
+  const localTodoSnapshot = useMemo(
+    () => local.isLocal
+      ? projectTodo(todoPlanText, messages as never[], isLoading, todoConfirmed)
+      : null,
+    [local.isLocal, todoPlanText, messages, isLoading, todoConfirmed]);
+  const todoSnapshot = local.isLocal ? localTodoSnapshot : serverTodo.snapshot;
   const todoLoggedRef = useRef<string>('');
   useEffect(() => {
-    if (todoSnapshot?.closed) {
-      const key = JSON.stringify(todoSnapshot.steps.map(s => s.status));
-      if (todoLoggedRef.current !== key) { todoLoggedRef.current = key; logTodoMeasurement(todoSnapshot); }
-    }
-  }, [todoSnapshot]);
+    // Local measurement reporting: validated + stored by the Gateway
+    // endpoint instead of localStorage. Cloud measurement is reported by
+    // useServerTodo and computed server-side.
+    if (!local.isLocal || !sessionId || !localTodoSnapshot?.closed) return;
+    const key = JSON.stringify(localTodoSnapshot.steps.map(s => s.status));
+    if (todoLoggedRef.current === key) return;
+    todoLoggedRef.current = key;
+    void reportTodoMeasurement(host.transport.api, sessionId,
+      localMeasurementRecord(localTodoSnapshot)).catch(() => undefined);
+  }, [local.isLocal, sessionId, localTodoSnapshot, host.transport.api]);
   // Plan-review mode is transient: it never writes back into the
   // session selection or the stamped permissionMode (#2).
   const [activeCapsule, setActiveCapsule] = useState<{
@@ -876,8 +893,9 @@ export function ChatSession({
                 description={activeInquiryPart.result?.ui?.props?.description || activeInquiryPart.output?.ui?.props?.description}
                 inquiries={activeInquiryPart.result?.ui?.props?.inquiries || activeInquiryPart.output?.ui?.props?.inquiries}
                 onComplete={async (answers) => {
-                  // Confirmation sync: confirmed answers become a tracked step.
-                  setTodoPlanText(prev => prev
+                  // Confirmation sync (local projection only; cloud todo is
+                  // server-derived from AskUserQuestion evidence).
+                  if (local.isLocal) setTodoPlanText(prev => prev
                     ? `${prev}\n- 确认：${Object.values(answers).flat().join('、')}`.slice(0, 4000)
                     : prev);
                   const props = activeInquiryPart.result?.ui?.props || activeInquiryPart.output?.ui?.props || {};
@@ -967,7 +985,9 @@ export function ChatSession({
         )}
         {todoSnapshot && (
           <TodoBar snapshot={todoSnapshot} t={t}
-            onConfirmStep={(stepId) => setTodoConfirmed(prev => [...new Set([...prev, stepId])])} />
+            onConfirmStep={(stepId) => local.isLocal
+              ? setTodoConfirmed(prev => [...new Set([...prev, stepId])])
+              : void serverTodo.confirmStep(stepId)} />
         )}
         <ChatInput
           client={host.transport.api}

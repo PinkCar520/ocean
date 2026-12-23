@@ -59,6 +59,15 @@ describe('todo state machine', () => {
     expect(revised.steps[0].status).toBe('completed');
   });
 
+  it('explicit confirmation completes an inconclusive test step', () => {
+    let snap = stepsFromPlanMarkdown('- 修复代码\n- 测试通过')!;
+    snap = applyTodoEvent(snap, { type: 'tool_succeeded', eventId: 'e1', toolName: 'file_edit', path: 'src/a.ts', at: 1 });
+    snap = applyTodoEvent(snap, { type: 'tool_succeeded', eventId: 'e2', toolName: 'bash', command: 'pnpm test', at: 2 });
+    expect(snap.steps[1].status).toBe('pending_confirmation');
+    snap = applyTodoEvent(snap, { type: 'user_confirmed', eventId: 'e3', stepId: 'step-2', at: 3 });
+    expect(snap.steps[1].status).toBe('completed');
+  });
+
   it('measurement record counts statuses', () => {
     const snap = stepsFromPlanMarkdown(plan)!;
     const rec = measurementRecord(snap, 99);
