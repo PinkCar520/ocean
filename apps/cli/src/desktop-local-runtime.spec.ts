@@ -94,7 +94,7 @@ describe('desktop local runtime', () => {
     expect(result.text).toBe('hello from local');
     // No explicit selection: resolveModel() is where applyPeakRouting runs.
     expect(router.resolveModel).toHaveBeenCalledWith(undefined);
-    expect(router.getModel).toHaveBeenCalledWith();
+    expect(router.getModel).toHaveBeenCalledWith(undefined, 'agent', undefined);
     // Wired into the authorization chain, never invoked without tools.
     expect(classify).not.toHaveBeenCalled();
     expect(typeof runtime.classify).toBe('function');
@@ -158,11 +158,28 @@ describe('desktop local runtime', () => {
       event => events.push(event),
     );
     expect(router.resolveModel).toHaveBeenCalledWith('picked-model');
-    expect(router.getModel).toHaveBeenCalledWith('picked-model');
+    expect(router.getModel).toHaveBeenCalledWith('picked-model', 'agent', undefined);
     expect(result.model).toEqual({ id: 'picked-model', provider: 'deepseek' });
     expect(events[0]).toMatchObject({
       type: 'started', model: { id: 'picked-model', provider: 'deepseek' },
     });
+  });
+
+  test('per-turn reasoning effort reaches the router, same pick as cloud', async () => {
+    const router = fakeRouter();
+    const runtime = await createDesktopLocalRuntime({
+      env: {},
+      router,
+      classify: vi.fn(async () => 'allow'),
+      runEphemeral: fakeEphemeral() as never,
+      now: () => OFF_PEAK,
+      workspace: '/workspace',
+    });
+    await runtime.runChat(
+      { prompt: 'hi', sessionId: 'session-1', reasoningEffort: 'max' },
+      () => undefined,
+    );
+    expect(router.getModel).toHaveBeenCalledWith(undefined, 'agent', 'max');
   });
 
   test('off-peak tier outside peak windows', async () => {
@@ -1003,7 +1020,7 @@ describe('desktop local host approval and branch protocol', () => {
     }));
   });
 
-  test('invalid workspace and permission mode are rejected by the handler', async () => {
+  test('invalid workspace, permission mode and reasoning effort are rejected by the handler', async () => {
     const posted: any[] = [];
     const createRuntime = vi.fn(async () => { throw new Error('must not run'); });
     const handle = createDesktopLocalHostHandler({
@@ -1012,10 +1029,12 @@ describe('desktop local host approval and branch protocol', () => {
     });
     await handle({ type: 'local-chat', requestId: 'r1', prompt: 'hi', workspace: 'relative' });
     await handle({ type: 'local-chat', requestId: 'r2', prompt: 'hi', permissionMode: 'yolo' });
+    await handle({ type: 'local-chat', requestId: 'r3', prompt: 'hi', reasoningEffort: 'medium' });
     expect(createRuntime).not.toHaveBeenCalled();
     expect(posted).toEqual([
       { type: 'local-chat-event', requestId: 'r1', event: { type: 'error', message: 'Invalid local chat request.' } },
       { type: 'local-chat-event', requestId: 'r2', event: { type: 'error', message: 'Invalid local chat request.' } },
+      { type: 'local-chat-event', requestId: 'r3', event: { type: 'error', message: 'Invalid local chat request.' } },
     ]);
   });
 

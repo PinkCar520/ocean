@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@ocean/contracts';
 import type { DiffCardData } from './diff-card';
 import type { UIInquiryStep } from '../types/ui-protocol';
 
@@ -187,6 +188,9 @@ export interface LocalSessionBridge {
     permissionMode?: 'manual' | 'auto' | 'bypass';
     /** Explicit model pick for this turn; absent = host routing. */
     modelId?: string;
+    /** Reasoning-effort pick for this turn, same values as the cloud
+     * request; absent = host default. Applied on DeepSeek turns. */
+    reasoningEffort?: ReasoningEffort;
     /** Isolate in a managed git worktree; default off. */
     worktree?: boolean;
     attachments?: LocalAttachmentInput[];

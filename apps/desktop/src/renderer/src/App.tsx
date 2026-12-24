@@ -172,6 +172,7 @@ function getWorkspaceHostBridge() {
         workspace?: string;
         permissionMode?: 'manual' | 'auto' | 'bypass';
         modelId?: string;
+        reasoningEffort?: 'low' | 'high' | 'max';
         worktree?: boolean;
       }) => Promise<void>;
       cancelLocalChat?: (requestId: string) => Promise<void>;

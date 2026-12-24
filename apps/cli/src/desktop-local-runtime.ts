@@ -23,7 +23,9 @@ import {
 import type { ClassifierAuditRecord, ClassifyFn } from '@ocean/core/auto-classifier';
 import {
   askUserQuestionResponseSchema,
+  reasoningEffortSchema,
   type AskUserQuestionResponse,
+  type ReasoningEffort,
 } from '@ocean/contracts';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { readProjectMemory } from '@ocean/local-tools/utils/project-context.js';
@@ -201,6 +203,12 @@ export interface DesktopLocalChatInput {
    */
   modelId?: string;
   /**
+   * Reasoning-effort pick for this turn (composer, same low/high/max
+   * as the cloud request). Applied when the turn runs on DeepSeek;
+   * absent keeps the saved selection / configured default.
+   */
+  reasoningEffort?: ReasoningEffort;
+  /**
    * Isolate the run in a managed git worktree of the workspace
    * (default off, session-level opt-in). Requires a workspace.
    */
@@ -265,7 +273,10 @@ export interface DesktopLocalRuntime {
 
 /** Structural subset of the CLI model router this runtime depends on. */
 export interface DesktopModelRouter {
-  getModel(modelId?: string): LanguageModel;
+  getModel(
+    modelId?: string, purpose?: 'agent' | 'summary',
+    effort?: ReasoningEffort,
+  ): LanguageModel;
   getProviderModel(provider: string, modelId: string): LanguageModel;
   resolveModel(modelId?: string): DesktopLocalModelInfo;
   getSelection(): { model: string | null };
@@ -920,7 +931,7 @@ export async function createDesktopLocalRuntime(
           prompt: promptContent,
           history,
           workspace,
-          model: input.modelId ? router.getModel(input.modelId) : router.getModel(),
+          model: router.getModel(input.modelId, 'agent', input.reasoningEffort),
           systemPrompt,
           tools,
           // Policy/approval denials settle as tool results the model can
@@ -1042,6 +1053,7 @@ export type DesktopLocalHostMessage =
       workspace?: string;
       permissionMode?: PermissionMode;
       modelId?: string;
+      reasoningEffort?: ReasoningEffort;
       worktree?: boolean;
       attachments?: DesktopLocalAttachment[];
       additionalDirectories?: string[];
@@ -1371,14 +1383,19 @@ export function createDesktopLocalHostHandler(deps: {
 
     const {
       prompt, history: rawHistory, sessionId, workspace, permissionMode, modelId,
+      reasoningEffort: rawReasoningEffort,
       worktree, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
       workspace?: unknown; permissionMode?: unknown; modelId?: unknown;
+      reasoningEffort?: unknown;
       worktree?: unknown;
       attachments?: unknown; additionalDirectories?: unknown;
     };
+    const reasoningEffort = rawReasoningEffort === undefined
+      ? undefined
+      : reasoningEffortSchema.safeParse(rawReasoningEffort).data;
     const history = parseHistory(rawHistory);
     const attachments = parseAttachments(rawAttachments);
     const additionalDirectories =
@@ -1393,6 +1410,7 @@ export function createDesktopLocalHostHandler(deps: {
           && permissionMode !== 'bypass') ||
         (modelId !== undefined && (typeof modelId !== 'string'
           || !modelId || modelId.length > 128)) ||
+        (rawReasoningEffort !== undefined && reasoningEffort === undefined) ||
         (worktree !== undefined && typeof worktree !== 'boolean') ||
         (worktree === true && workspace === undefined) ||
         (rawAttachments !== undefined && attachments === undefined) ||
@@ -1446,6 +1464,7 @@ export function createDesktopLocalHostHandler(deps: {
           workspace: workspace as string | undefined,
           permissionMode: permissionMode as PermissionMode | undefined,
           modelId: modelId as string | undefined,
+          reasoningEffort,
           worktree: worktree === true,
           attachments,
           additionalDirectories,

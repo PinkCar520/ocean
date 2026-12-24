@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReasoningEffort } from '@ocean/contracts';
 import { wireModelId } from './model-selection';
 import {
   answerApproval, applyLocalEvent, initialLocalRunState, insertForkMarker,
@@ -27,6 +28,9 @@ interface UseLocalSessionProps {
   permissionMode: 'manual' | 'auto' | 'bypass';
   /** Composer model pick; Auto leaves local routing to the host. */
   selectedModelId?: string;
+  /** Composer reasoning-effort pick, same as the cloud request;
+   * the host applies it when the local turn runs on DeepSeek. */
+  reasoningEffort?: ReasoningEffort;
   /** Workspace bound to this conversation, when one is selected. */
   workspacePath?: string;
   client: { post: <T>(url: string, data?: any) => Promise<T> };
@@ -46,8 +50,8 @@ interface UseLocalSessionProps {
  * to the Gateway; audit reporting stays metadata-only and incremental.
  */
 export function useLocalSession({
-  bridge, sessionId, spaceId, permissionMode, selectedModelId, workspacePath,
-  client, serverEnvironment, onRunSettled,
+  bridge, sessionId, spaceId, permissionMode, selectedModelId, reasoningEffort,
+  workspacePath, client, serverEnvironment, onRunSettled,
 }: UseLocalSessionProps) {
   const [draftEnvironment, setDraftEnvironment] =
     useState<SessionEnvironment>('cloud');
@@ -237,6 +241,7 @@ export function useLocalSession({
         // Explicit pick wins on the local turn; Auto sends nothing so
         // the host's selection/peak routing decides, as before.
         modelId: wireModelId(selectedModelId),
+        reasoningEffort,
         worktree: worktree && workspacePath ? true : undefined,
         attachments: attachments?.length
           ? attachments.map(({ previewUrl: _preview, ...rest }) => rest)
@@ -252,8 +257,8 @@ export function useLocalSession({
         : previous);
       return true;
     }
-  }, [additionalDirectories, bridge, permissionMode, running, selectedModelId,
-    sessionId, workspacePath, worktree]);
+  }, [additionalDirectories, bridge, permissionMode, reasoningEffort, running,
+    selectedModelId, sessionId, workspacePath, worktree]);
 
   // When a run settles, freeze its assistant message into the flow so
   // the next turn starts from a clean run state.

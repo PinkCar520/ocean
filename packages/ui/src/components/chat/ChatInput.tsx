@@ -182,6 +182,38 @@ export function ModelSelectionMenuItems({ models, selectedModelId, setSelectedMo
 }
 
 /**
+ * Reasoning-effort section of the model menu. One control for cloud
+ * and local alike: the parent passes onReasoningEffortChange only
+ * when the pick can take effect (Auto or a DeepSeek model), and the
+ * choice rides both the cloud request and the local turn.
+ */
+export function ReasoningEffortMenuItems({ reasoningEffort, onReasoningEffortChange, t }: {
+  reasoningEffort?: ReasoningEffort;
+  onReasoningEffortChange: (effort: ReasoningEffort | undefined) => void;
+  t: any;
+}) {
+  return (
+    <>
+      <DropdownMenuSeparator className="bg-border/40" />
+      <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">
+        {t('chat.reasoning_effort')}
+      </DropdownMenuLabel>
+      {(['default', 'low', 'high', 'max'] as const).map(effort => (
+        <DropdownMenuItem
+          key={effort}
+          data-reasoning-effort={effort}
+          className="min-h-0 gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
+          onSelect={() => onReasoningEffortChange(effort === 'default' ? undefined : effort)}
+        >
+          {t(`chat.reasoning_effort_${effort}`)}
+          {(reasoningEffort ?? 'default') === effort && <Check className="ml-auto h-4 w-4 text-primary" />}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
+/**
  * Memory row of the "+" menu: check = memory on for this chat. Locked
  * once the first message is sent (or in incognito, where memory is
  * always off); a locked row is disabled and carries a lock mark.
@@ -1200,24 +1232,14 @@ export const ChatInput = React.memo(({
         t={t}
       />
     </div>
-    {/* Reasoning effort is cloud-only; local turns take the model pick. */}
-    {onReasoningEffortChange && !localEnvironment && (
-      <>
-        <DropdownMenuSeparator className="bg-border/40" />
-        <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">
-          {t('chat.reasoning_effort')}
-        </DropdownMenuLabel>
-        {(['default', 'low', 'high', 'max'] as const).map(effort => (
-          <DropdownMenuItem
-            key={effort}
-            className="min-h-0 gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
-            onSelect={() => onReasoningEffortChange(effort === 'default' ? undefined : effort)}
-          >
-            {t(`chat.reasoning_effort_${effort}`)}
-            {(reasoningEffort ?? 'default') === effort && <Check className="ml-auto h-4 w-4 text-primary" />}
-          </DropdownMenuItem>
-        ))}
-      </>
+    {/* Same model menu in both environments: reasoning effort shows
+        whenever the parent enables it (Auto / DeepSeek), local too. */}
+    {onReasoningEffortChange && (
+      <ReasoningEffortMenuItems
+        reasoningEffort={reasoningEffort}
+        onReasoningEffortChange={onReasoningEffortChange}
+        t={t}
+      />
     )}
   </DropdownMenuContent>
 </DropdownMenu>
