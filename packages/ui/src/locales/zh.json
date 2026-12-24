@@ -453,7 +453,6 @@
         "local_desc": "在本机运行，文件夹为本机目录，历史不上云",
         "locked": "环境在首条消息前选定，发出后锁定；新建会话可重新选择"
       },
-      "attachments_unsupported": "本地会话暂不支持附件",
       "unavailable": "本地会话不可用",
       "approval_once": "允许一次",
       "approval_session": "本会话内允许",
@@ -463,7 +462,22 @@
       "approval_rule_persistent": "持久规则（写入本地设置）",
       "approval_feedback": "拒绝理由（可选，会告知模型）",
       "approval_expired": "已自动拒绝（超时）",
-      "approval_countdown": "{{seconds}} 秒后自动拒绝"
+      "approval_countdown": "{{seconds}} 秒后自动拒绝",
+      "attachments_too_large": "附件超过上限（最多 10 个、单个 25MiB、合计 50MiB）",
+      "attachments_only_prompt": "请查看附件",
+      "attachments_notice": "本地附件不会上传到 Ocean 服务器，但内容会随本次模型请求发送给模型服务商。",
+      "add_folder": "添加附加文件夹",
+      "switch_folder": "切换主目录",
+      "add_folder_desc": "该文件夹将加入本会话，Ocean 可在其中读写（仍走同一权限审批链），可随时移除。下一条消息起生效。",
+      "switch_folder_desc": "保留当前对话；下一条消息起从新目录重载项目指令、规则与权限。回滚（rewind）范围按新目录重新计算，旧目录的检查点不再可用。",
+      "folder_trust_desc": "此文件夹尚未受信任。确认后将记录信任，Ocean 才能在其中执行工具。",
+      "folder_trust_confirm": "信任并继续",
+      "folder_already_added": "该文件夹已在本会话中",
+      "folder_unavailable": "文件夹不可用或操作失败",
+      "folder_added": "已添加附加文件夹：{{path}}",
+      "folder_switched": "已切换主目录：{{path}}",
+      "additional_folders": "附加文件夹：",
+      "remove_folder": "移除附加文件夹 {{path}}"
     },
     "cli_sync_readonly": "这是从 CLI 同步的会话，在此为只读镜像；Fork 一份即可在此继续，副本与 CLI 原会话互不影响。",
     "cli_sync_readonly_placeholder": "CLI 同步会话只读，无法在此发送",
@@ -491,8 +505,14 @@
     "incognito": "无痕",
     "incognito_desc": "无痕对话：不保存历史、不读不写记忆",
     "incognito_active": "无痕对话中：本次对话不会保存到历史，也不会读取或写入记忆。",
-      "memory_saved_notice": "已保存一条记忆，可在设置-记忆中查看或删除。",
-      "memory_forgotten_notice": "已删除 {{count}} 条记忆。"
+    "memory_saved_notice": "已保存一条记忆，可在设置-记忆中查看或删除。",
+    "memory_forgotten_notice": "已删除 {{count}} 条记忆。",
+    "cloud": {
+      "ask_modify": "让 Ocean 修改此文件",
+      "readonly_note": "云端文件只读。让 Ocean 修改会生成待审 diff 提案，不会直接改仓库。",
+      "ask_modify_prompt": "请修改绑定仓库中的文件 `{{path}}`：先用 code.read 读取原文，再用 code.edit 生成 diff 提案。我的修改要求是：",
+      "proposal_note": "这是待审提案，尚未应用到仓库。批准/评论后需另行提交到分支或 PR。"
+    }
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -596,7 +616,10 @@
     "delete_chat_desc": "这将永久删除对话 \"{{title}}\" 及其消息历史。此操作无法撤销。",
     "admin": "管理员",
     "cli_synced": "CLI · 已同步",
-    "cli_synced_hint": "由 CLI 同步：消息文本和工具活动已上传到 Gateway。在 CLI 关闭同步即可将其移出列表并删除已同步副本。"
+    "cli_synced_hint": "由 CLI 同步：消息文本和工具活动已上传到 Gateway。在 CLI 关闭同步即可将其移出列表并删除已同步副本。",
+    "new_chat_kind": "选择新建会话类型",
+    "new_work_chat": "新建工作会话",
+    "new_life_chat": "新建生活会话"
   },
   "projects": {
     "title": "项目",

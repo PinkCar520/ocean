@@ -148,6 +148,10 @@ export class SessionService {
       permissionMode?: 'manual' | 'auto' | 'bypass';
       executionEnvironment?: 'local' | 'cloud';
       memoryEnabled?: boolean;
+      /** Entry 7: new-session menu kind. 'life' resolves to the
+       * caller's own Life Space server-side (ensured on first use);
+       * the client never names another user's life space. */
+      spaceKind?: 'work' | 'life';
     } = {},
   ) {
     if (
@@ -168,6 +172,33 @@ export class SessionService {
       throw new BadRequestException(
         `Invalid execution environment: ${stamps.executionEnvironment}`,
       );
+    }
+    if (
+      stamps.spaceKind !== undefined &&
+      stamps.spaceKind !== 'work' &&
+      stamps.spaceKind !== 'life'
+    ) {
+      throw new BadRequestException(
+        `Invalid space kind: ${stamps.spaceKind}`,
+      );
+    }
+    if (stamps.spaceKind === 'life') {
+      // The menu kind wins over a defaulted spaceId; an explicit
+      // non-default spaceId that is not the caller's own Life Space
+      // is a contradiction, not a way into someone else's space.
+      const lifeId = SpaceService.lifeSpaceIdFor(userId);
+      if (
+        spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID &&
+        spaceId !== lifeId
+      ) {
+        throw new BadRequestException(
+          'A life session can only be created in your own Life Space',
+        );
+      }
+      spaceId = (await this.spaceService.ensureLifeSpace(userId)).id;
+    } else if (spaceId === SpaceService.lifeSpaceIdFor(userId)) {
+      // Naming your own Life Space directly also ensures it exists.
+      await this.spaceService.ensureLifeSpace(userId);
     }
     await this.spaceService.requireAccessibleSpace(userId, spaceId);
     // 建会话时传 workspaceId 即 local 绑定（2.1；CLI 改传 workspaceId，

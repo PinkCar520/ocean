@@ -253,6 +253,7 @@ describe('desktop local host message dispatch', () => {
       }),
       classify: vi.fn(async () => 'allow'),
       loadHistory: vi.fn(async () => []),
+      workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
         restore: [], remove: [], conflicts: [], conflictReasons: {},
@@ -892,6 +893,7 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
         restore: [], remove: [], conflicts: [], conflictReasons: {},
@@ -950,6 +952,7 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
         restore: [], remove: [], conflicts: [], conflictReasons: {},
@@ -1198,7 +1201,8 @@ describe('desktop local rewind (#5)', () => {
         runChat: vi.fn() as never,
         classify: vi.fn(async () => 'allow') as never,
         loadHistory: vi.fn(async () => []),
-        listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
+        workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
         previewRewind,
         applyRewind: vi.fn(async () => ({
           restore: [], remove: [], conflicts: [], conflictReasons: {},

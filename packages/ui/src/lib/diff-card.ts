@@ -52,7 +52,7 @@ export function diffCardFromToolResult(
   if (!record) return null;
   // 流内工具名可能带 tool- 前缀或下划线形态，归一后判定。
   const normalized = toolName.replace(/^tool-/, '').replace(/_/g, '.');
-  if (normalized === 'code.diff') {
+  if (normalized === 'code.diff' || normalized === 'code.edit') {
     return parseCard(record);
   }
   if ('diff' in record) return parseCard(record.diff);

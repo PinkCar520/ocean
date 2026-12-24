@@ -11,6 +11,8 @@ export async function createSession(
   stamps?: {
     permissionMode?: 'manual' | 'auto' | 'bypass';
     executionEnvironment?: 'local' | 'cloud';
+    memoryEnabled?: boolean;
+    spaceKind?: 'work' | 'life';
   },
 ) {
   const result = await mutateGateway<any>('/api/sessions', 'POST', {
@@ -19,6 +21,10 @@ export async function createSession(
     ...(stamps?.executionEnvironment
       ? { executionEnvironment: stamps.executionEnvironment }
       : {}),
+    ...(stamps?.memoryEnabled !== undefined
+      ? { memoryEnabled: stamps.memoryEnabled }
+      : {}),
+    ...(stamps?.spaceKind ? { spaceKind: stamps.spaceKind } : {}),
   });
   revalidatePath('/app', 'layout');
   return result;

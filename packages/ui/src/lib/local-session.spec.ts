@@ -5,6 +5,7 @@ import {
   localInquirySteps, localRunAssistantMessage, localTurnIndexOf, localTurnsToMessages,
   parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
+  parseSessionAdditionalDirs,
   resolveSessionEnvironment,
   type LocalAuditBatch, type LocalChatEvent,
 } from './local-session';
@@ -270,5 +271,16 @@ describe('local environment authority + title overlay (#3)', () => {
     expect(localInquirySteps('bash', input)).toBeUndefined();
     expect(localInquirySteps('AskUserQuestion', { questions: [] })).toBeUndefined();
     expect(localInquirySteps('AskUserQuestion', null)).toBeUndefined();
+  });
+});
+
+
+describe('session additional directories (entry 7)', () => {
+  it('parses per-session folder lists defensively', () => {
+    expect(parseSessionAdditionalDirs(
+      '{"s1":["/a","/b","/a"],"s2":[],"s3":"nope","__proto__":["/x"]}'))
+      .toEqual({ s1: ['/a', '/b'] });
+    expect(parseSessionAdditionalDirs('junk')).toEqual({});
+    expect(parseSessionAdditionalDirs(null)).toEqual({});
   });
 });

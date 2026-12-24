@@ -284,6 +284,52 @@ describe('code read tools against a real git repository', () => {
     ).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
   });
 
+  it('code.edit proposes a diff without modifying the repository', async () => {
+    const edit = tools.get('code.edit')!;
+    expect(edit.effect).toBe('non-idempotent-write');
+    const result = await edit.execute(
+      { path: 'src/a.ts', oldText: 'export const a = 2;', newText: 'export const a = 3;' },
+      ctx,
+    ) as Record<string, unknown>;
+    expect(diffCardSchema.parse(result)).toMatchObject({
+      diffId: 'diff-1',
+      proposal: true,
+      baseRef: 'feature',
+      headRef: 'feature',
+      totalAdditions: 1,
+      totalDeletions: 1,
+    });
+    expect(db.codeDiff.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        repositoryId: 'repo-1', filesChanged: 1,
+      }),
+    }));
+    // Proposal only: the bound branch content is unchanged.
+    await expect(
+      tools.get('code.read')!.execute({ path: 'src/a.ts' }, ctx),
+    ).resolves.toMatchObject({ content: 'export const a = 2;\n' });
+  });
+
+  it('code.edit rejects missing, ambiguous, binary and escaping edits', async () => {
+    const edit = tools.get('code.edit')!;
+    await expect(edit.execute(
+      { path: 'src/a.ts', oldText: 'nope', newText: 'x' }, ctx,
+    )).resolves.toMatchObject({ error: { code: 'OLD_TEXT_NOT_FOUND' } });
+    await expect(edit.execute(
+      { path: 'many.txt', oldText: 'needle line', newText: 'x' }, ctx,
+    )).resolves.toMatchObject({ error: { code: 'OLD_TEXT_NOT_UNIQUE' } });
+    await expect(edit.execute(
+      { path: 'bin2.dat', oldText: 'x', newText: 'y' }, ctx,
+    )).resolves.toMatchObject({ error: { code: 'BINARY_FILE' } });
+    await expect(edit.execute(
+      { path: '../secret', oldText: 'x', newText: 'y' }, ctx,
+    )).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
+    await expect(edit.execute(
+      { path: 'src/a.ts', oldText: 'same', newText: 'same' }, ctx,
+    )).resolves.toMatchObject({ error: { code: 'NO_CHANGE' } });
+    expect(db.codeDiff.create).not.toHaveBeenCalled();
+  });
+
   it('bound workspace reader rechecks space membership', async () => {
     db.membership.findUnique.mockResolvedValue(null);
     const reader = createBoundWorkspaceReader(db);

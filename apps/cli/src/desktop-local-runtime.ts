@@ -57,6 +57,15 @@ import {
   type RewindResult,
 } from './local-rewind.js';
 import {
+  localAttachmentSummary,
+  resolveLocalAttachments,
+  type DesktopLocalAttachment,
+} from './desktop-local-attachments.js';
+import {
+  ensureWorkspaceTrust,
+  isPathTrusted,
+} from './utils/permissions/workspaceTrust.js';
+import {
   ensureDesktopWorktree,
   listDesktopWorktrees,
   removeDesktopWorktree,
@@ -65,6 +74,7 @@ import {
 } from './desktop-worktree.js';
 
 export type { DesktopWorktreeEntry, DesktopWorktreeInfo };
+export type { DesktopLocalAttachment } from './desktop-local-attachments.js';
 export type { RewindList, RewindMode, RewindPreview, RewindResult } from './local-rewind.js';
 
 export type { DesktopLocalBranchResult, DesktopSandboxStatus };
@@ -189,6 +199,11 @@ export interface DesktopLocalChatInput {
    * (default off, session-level opt-in). Requires a workspace.
    */
   worktree?: boolean;
+  /** Entry 7: this turn's attachments (inline bytes or @ references). */
+  attachments?: readonly DesktopLocalAttachment[];
+  /** Entry 7: folders added mid-session; readable/writable roots
+   * beside the primary workspace, same permission chain. */
+  additionalDirectories?: readonly string[];
   /**
    * Ask the user to approve one tool call. Absent or returning false
    * denies; the host handler supplies the protocol-backed version.
@@ -228,6 +243,11 @@ export interface DesktopLocalRuntime {
   applyRewind(
     sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
   ): Promise<RewindResult & { retainedTurns?: number }>;
+  /** Entry 7: is this folder trusted? With confirm=true the human
+   * consent given in the renderer dialog is recorded host-side. */
+  workspaceTrust(
+    workspacePath: string, confirm?: boolean,
+  ): Promise<{ trusted: boolean; path: string }>;
   runChat(
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
@@ -276,6 +296,7 @@ const CONVERSATION_SYSTEM_PROMPT = [
 function workspaceSystemPrompt(
   workspace: string,
   sandbox: DesktopSandboxStatus,
+  additionalDirectories: readonly string[] = [],
   projectMemory: ReadonlyArray<{ key: string; text: string }> = [],
   skills: readonly LoadedSkill[] = [],
   // Issue 5: write guidance only when project_memory save is actually
@@ -287,6 +308,9 @@ function workspaceSystemPrompt(
     'You are Ocean, running locally in Ocean Desktop with local tools.',
     'Answer in the user\'s language, concisely and directly.',
     `The bound workspace is ${workspace}. File, shell and git tools operate there;`,
+    ...(additionalDirectories.length
+      ? [`Additional session directories (also readable/writable under the same permission chain): ${additionalDirectories.join(', ')}.`]
+      : []),
     'paths outside it need explicit permission rules.',
     sandbox.available
       ? 'Shell commands run inside the OS sandbox. The sandbox is not a security boundary: file tools, hooks and MCP servers run outside it under the permission chain.'
@@ -540,6 +564,24 @@ export async function createDesktopLocalRuntime(
       }
       return result;
     },
+    async workspaceTrust(workspacePath, confirm) {
+      if (!path.isAbsolute(workspacePath)) {
+        throw new Error('Local workspace path must be absolute.');
+      }
+      const info = await stat(workspacePath).catch(() => undefined);
+      if (!info?.isDirectory()) {
+        throw new Error('Local workspace path does not exist or is not a directory.');
+      }
+      const home = deps.home ?? homedir();
+      if (isPathTrusted(workspacePath, home)) {
+        return { trusted: true, path: workspacePath };
+      }
+      if (!confirm) return { trusted: false, path: workspacePath };
+      // The renderer dialog is the human consent surface; recording
+      // it here keeps one trust store shared with the CLI.
+      await ensureWorkspaceTrust(workspacePath, async () => true, home);
+      return { trusted: true, path: workspacePath };
+    },
     async runChat(input, onEvent, signal) {
       const emit = (event: DesktopLocalChatEvent) => {
         try { onEvent(event); } catch { /* a broken event sink must not fail the run */ }
@@ -560,6 +602,7 @@ export async function createDesktopLocalRuntime(
         let worktree: DesktopWorktreeInfo | undefined;
         let sessionWorkspace = defaultWorkspace;
         let skills: LoadedSkill[] = [];
+        let sessionAdditionalDirectories: string[] = [];
         let agentMcpHost: ReturnType<typeof createAgentMcpHost> | undefined;
 
         if (input.workspace !== undefined) {
@@ -572,6 +615,21 @@ export async function createDesktopLocalRuntime(
           }
           workspace = input.workspace;
           sessionWorkspace = input.workspace;
+          // Entry 7: additional directories are validated like the
+          // primary (absolute, existing directory), deduplicated and
+          // capped; they join the policy, tools and skill discovery
+          // for this run, so adding/removing one mid-session takes
+          // effect on the next turn with rules reloaded.
+          const additionalDirectories: string[] = [];
+          for (const directory of input.additionalDirectories ?? []) {
+            if (additionalDirectories.length >= 16) break;
+            if (!path.isAbsolute(directory)
+                || directory === sessionWorkspace
+                || additionalDirectories.includes(directory)) continue;
+            const dirInfo = await stat(directory).catch(() => undefined);
+            if (dirInfo?.isDirectory()) additionalDirectories.push(directory);
+          }
+          sessionAdditionalDirectories = additionalDirectories;
           if (input.worktree) {
             worktree = await ensureDesktopWorktree({
               workspace, sessionId, env: deps.env,
@@ -581,6 +639,7 @@ export async function createDesktopLocalRuntime(
           const policy = new PermissionPolicy(workspace, deps.home, {
             mode: input.permissionMode,
             sessionId,
+            additionalDirectories: sessionAdditionalDirectories,
             onClassifierAudit: record => emit({ type: 'classifier', record }),
           });
           permissionMode = policy.getSelectedMode();
@@ -589,7 +648,8 @@ export async function createDesktopLocalRuntime(
           // A broken skill directory must not fail the run.
           try {
             skills = new SkillAvailability(
-              discoverSkills(workspace, deps.home), workspace, deps.home,
+              discoverSkills(workspace, deps.home, sessionAdditionalDirectories),
+              workspace, deps.home,
             ).enabled;
           } catch { skills = []; }
           // A6: MCP direct connection, same config/trust rules as the
@@ -612,6 +672,7 @@ export async function createDesktopLocalRuntime(
             signal,
             skills,
             mcpManager,
+            additionalDirectories: sessionAdditionalDirectories,
           };
           const localTools = await createDesktopLocalTools(toolsInput);
           agentMcpHost = createAgentMcpHost(desktopToolContext(toolsInput));
@@ -783,7 +844,7 @@ export async function createDesktopLocalRuntime(
           } catch { /* unreadable memory never fails the run */ }
           const memoryWriteGuidance = 'project_memory' in tools
             && policy.evaluate('project_memory', { action: 'save', key: 'probe', text: 'probe' }) !== 'deny';
-          systemPrompt = workspaceSystemPrompt(workspace, sandbox, projectMemory, skills, memoryWriteGuidance);
+          systemPrompt = workspaceSystemPrompt(workspace, sandbox, sessionAdditionalDirectories, projectMemory, skills, memoryWriteGuidance);
         }
 
         emit({
@@ -831,11 +892,25 @@ export async function createDesktopLocalRuntime(
             prompt: input.prompt,
           }));
         }
+        // Entry 7: attachments inline into this turn's user content
+        // (image/PDF parts, extracted text, explicit notes). @
+        // references read host-side, confined to the session roots.
+        const attachmentParts = await resolveLocalAttachments(
+          input.attachments,
+          input.workspace !== undefined
+            ? [sessionWorkspace, ...sessionAdditionalDirectories]
+            : [],
+        );
+        const promptContent = attachmentParts.length
+          ? [{ type: 'text' as const, text: input.prompt }, ...attachmentParts]
+          : input.prompt;
+        const historyPrompt = input.prompt
+          + localAttachmentSummary(input.attachments);
         let result;
         try {
           result = await runEphemeral({
           sessionId,
-          prompt: input.prompt,
+          prompt: promptContent,
           history,
           workspace,
           model: router.getModel(),
@@ -921,13 +996,13 @@ export async function createDesktopLocalRuntime(
         } catch (error) {
           await Promise.all(checkpointRecords);
           await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
-            [...priorTurns, { role: 'user', content: input.prompt }]);
+            [...priorTurns, { role: 'user', content: historyPrompt }]);
           throw error;
         }
         await Promise.all(checkpointRecords);
         await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
           [...priorTurns,
-            { role: 'user', content: input.prompt },
+            { role: 'user', content: historyPrompt },
             { role: 'assistant', content: result.text }]);
         await mcpManager?.disconnectAll().catch(() => undefined);
         emit({ type: 'completed', text: result.text, model, priceTier: tier });
@@ -960,6 +1035,12 @@ export type DesktopLocalHostMessage =
       workspace?: string;
       permissionMode?: PermissionMode;
       worktree?: boolean;
+      attachments?: DesktopLocalAttachment[];
+      additionalDirectories?: string[];
+    }
+  | {
+      type: 'local-workspace-trust';
+      requestId: string; workspacePath: string; confirm?: boolean;
     }
   | { type: 'local-chat-cancel'; requestId: string }
   | { type: 'local-worktrees'; requestId: string; workspacePath: string }
@@ -1006,6 +1087,54 @@ function parseHistory(value: unknown): DesktopLocalChatMessage[] | undefined {
   return history;
 }
 
+function parseAttachments(value: unknown): DesktopLocalAttachment[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 10) return undefined;
+  const attachments: DesktopLocalAttachment[] = [];
+  let totalBase64 = 0;
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') return undefined;
+    const { name, mediaType, dataBase64, referencePath } = entry as {
+      name?: unknown; mediaType?: unknown;
+      dataBase64?: unknown; referencePath?: unknown;
+    };
+    if (typeof name !== 'string' || !name || name.length > 512
+        || typeof mediaType !== 'string' || mediaType.length > 128) {
+      return undefined;
+    }
+    const hasData = typeof dataBase64 === 'string' && dataBase64.length > 0;
+    const hasReference = typeof referencePath === 'string'
+      && referencePath.length > 0 && referencePath.length <= MAX_WORKSPACE_CHARS;
+    if (hasData === hasReference) return undefined;
+    if (hasData) {
+      // 25MiB per file / 50MiB per message, base64-inflated.
+      if ((dataBase64 as string).length > 36 * 1024 * 1024) return undefined;
+      totalBase64 += (dataBase64 as string).length;
+      if (totalBase64 > 72 * 1024 * 1024) return undefined;
+    }
+    attachments.push({
+      name, mediaType,
+      ...(hasData ? { dataBase64: dataBase64 as string } : {}),
+      ...(hasReference ? { referencePath: referencePath as string } : {}),
+    });
+  }
+  return attachments;
+}
+
+function parseAdditionalDirectories(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 16) return undefined;
+  const directories: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !entry
+        || entry.length > MAX_WORKSPACE_CHARS || !path.isAbsolute(entry)) {
+      return undefined;
+    }
+    directories.push(entry);
+  }
+  return directories;
+}
+
 export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHostMessage {
   if (!data || typeof data !== 'object') return false;
   const type = (data as { type?: unknown }).type;
@@ -1014,7 +1143,7 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-worktrees' || type === 'local-worktree-remove'
     || type === 'local-history'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
-    || type === 'local-rewind-apply';
+    || type === 'local-rewind-apply' || type === 'local-workspace-trust';
 }
 
 export function createDesktopLocalHostHandler(deps: {
@@ -1192,6 +1321,32 @@ export function createDesktopLocalHostHandler(deps: {
       }
       return true;
     }
+    if (message.type === 'local-workspace-trust') {
+      const { workspacePath, confirm } = data as {
+        workspacePath?: unknown; confirm?: unknown;
+      };
+      if (typeof workspacePath !== 'string' || !workspacePath
+          || workspacePath.length > MAX_WORKSPACE_CHARS
+          || !path.isAbsolute(workspacePath)
+          || (confirm !== undefined && typeof confirm !== 'boolean')) {
+        deps.post({
+          type: 'local-workspace-trust-result', requestId,
+          error: 'Invalid workspace trust request.',
+        });
+        return true;
+      }
+      try {
+        const result = await (await runtime()).workspaceTrust(
+          workspacePath, confirm === true);
+        deps.post({ type: 'local-workspace-trust-result', requestId, result });
+      } catch (error) {
+        deps.post({
+          type: 'local-workspace-trust-result', requestId,
+          error: error instanceof Error ? error.message : 'Workspace trust check failed.',
+        });
+      }
+      return true;
+    }
     if (message.type === 'local-status') {
       try {
         const status = (await runtime()).status();
@@ -1208,11 +1363,17 @@ export function createDesktopLocalHostHandler(deps: {
 
     const {
       prompt, history: rawHistory, sessionId, workspace, permissionMode, worktree,
+      attachments: rawAttachments,
+      additionalDirectories: rawAdditionalDirectories,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
       workspace?: unknown; permissionMode?: unknown; worktree?: unknown;
+      attachments?: unknown; additionalDirectories?: unknown;
     };
     const history = parseHistory(rawHistory);
+    const attachments = parseAttachments(rawAttachments);
+    const additionalDirectories =
+      parseAdditionalDirectories(rawAdditionalDirectories);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS ||
         (rawHistory !== undefined && history === undefined) ||
         (sessionId !== undefined && !validRequestId(sessionId)) ||
@@ -1222,7 +1383,10 @@ export function createDesktopLocalHostHandler(deps: {
           && permissionMode !== 'manual' && permissionMode !== 'auto'
           && permissionMode !== 'bypass') ||
         (worktree !== undefined && typeof worktree !== 'boolean') ||
-        (worktree === true && workspace === undefined)) {
+        (worktree === true && workspace === undefined) ||
+        (rawAttachments !== undefined && attachments === undefined) ||
+        (rawAdditionalDirectories !== undefined
+          && additionalDirectories === undefined)) {
       postError(requestId, 'Invalid local chat request.');
       return true;
     }
@@ -1271,6 +1435,8 @@ export function createDesktopLocalHostHandler(deps: {
           workspace: workspace as string | undefined,
           permissionMode: permissionMode as PermissionMode | undefined,
           worktree: worktree === true,
+          attachments,
+          additionalDirectories,
           approve,
         },
         event => {

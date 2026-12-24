@@ -65,6 +65,8 @@ export const diffCardSchema = z
     totalAdditions: z.number().int().min(0),
     totalDeletions: z.number().int().min(0),
     truncated: z.boolean(),
+    // 编号 7 code.edit 提案：尚未应用到仓库，卡片必须明示。
+    proposal: z.boolean().optional(),
   })
   .strict();
 

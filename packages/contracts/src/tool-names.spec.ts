@@ -16,9 +16,9 @@ describe('canonical built-in tool identity', () => {
   });
 });
 
-describe('cloud read-only code tool identity', () => {
-  it('registers the four code.* names distinctly from local builtins', () => {
-    expect(Object.values(CODE_TOOL_NAMES)).toEqual(['code.read', 'code.grep', 'code.glob', 'code.diff']);
+describe('cloud code tool identity', () => {
+  it('registers the five code.* names distinctly from local builtins', () => {
+    expect(Object.values(CODE_TOOL_NAMES)).toEqual(['code.read', 'code.grep', 'code.glob', 'code.diff', 'code.edit']);
     expect(Object.isFrozen(CODE_TOOL_NAMES)).toBe(true);
     for (const name of Object.values(CODE_TOOL_NAMES)) {
       expect(isCodeToolName(name)).toBe(true);

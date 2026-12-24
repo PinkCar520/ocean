@@ -25,15 +25,17 @@ export function isBuiltinToolName(name: string): name is BuiltinToolName {
 }
 
 /**
- * Cloud 只读代码工具（绑定 cloud 仓库时才加载，见 Gateway tool-groups）。
+ * Cloud 代码工具（绑定 cloud 仓库时才加载，见 Gateway tool-groups）。
  * 名字与本地 Read/Grep/Glob 区分：执行面是服务端仓库的只读 git，
- * 不是本地 workspace 文件面。
+ * 不是本地 workspace 文件面。code.edit 只生成待审 diff 提案，
+ * 不直写共享仓库（编号 7）。
  */
 export const CODE_TOOL_NAMES = Object.freeze({
   Read: 'code.read',
   Grep: 'code.grep',
   Glob: 'code.glob',
   Diff: 'code.diff',
+  Edit: 'code.edit',
 } as const);
 
 export type CodeToolName = typeof CODE_TOOL_NAMES[keyof typeof CODE_TOOL_NAMES];
