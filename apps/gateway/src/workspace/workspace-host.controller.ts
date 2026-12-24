@@ -14,6 +14,13 @@ import { WorkspaceHostService } from './workspace-host.service';
 export class WorkspaceHostController {
   constructor(private readonly hosts: WorkspaceHostService) {}
 
+  @Get()
+  async list(@Req() req: any) {
+    const userId = req.user?.dbId ?? req.user?.id;
+    if (!userId) throw new UnauthorizedException();
+    return { success: true, data: await this.hosts.list(userId) };
+  }
+
   @Get('account')
   account(@Req() req: any) {
     const accountId = req.user?.dbId;

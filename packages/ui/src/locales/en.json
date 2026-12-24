@@ -433,9 +433,12 @@
         "label": "Environment",
         "cloud": "Cloud",
         "local": "Local",
-        "cloud_desc": "Runs in the cloud; the folder is the bound cloud repository",
+        "cloud_desc": "Runs in the cloud; the folder is the bound cloud repository. Attachments upload as usual, independent of the environment",
         "local_desc": "Runs on this computer; the folder is a local directory and history stays off-cloud",
-        "locked": "Environment is chosen before the first message and locked after; start a new session to change it"
+        "host_offline": "Offline; selectable once the machine is online",
+        "host_desktop_only": "Online; start the local session from Desktop",
+        "connect_desktop": "Connect Desktop to run locally",
+        "connect_desktop_desc": "Open Ocean Desktop on your computer and sign in; that machine will appear here"
       },
       "unavailable": "Not available in local sessions",
       "approval_once": "Allow once",

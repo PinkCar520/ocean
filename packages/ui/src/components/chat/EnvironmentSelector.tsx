@@ -1,86 +1,152 @@
 'use client';
 
 import React from 'react';
-import { Check, ChevronDown, Cloud, Laptop, Lock } from 'lucide-react';
+import { Check, Cloud, Laptop } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger,
+  DropdownMenuPortal,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from '../ui/dropdown-menu';
 
 export type ExecutionEnvironment = 'cloud' | 'local';
 
-const ENVIRONMENTS = ['cloud', 'local'] as const;
+/**
+ * One selectable environment. Web and Desktop share this menu; only
+ * the option list differs: Desktop lists cloud + this machine, Web
+ * lists cloud + the user's registered hosts (machine name, greyed
+ * when offline), or cloud alone with a connect-Desktop hint when no
+ * host is registered.
+ */
+export interface EnvironmentOption {
+  environment: ExecutionEnvironment;
+  /** Machine name for a local host option; falls back to "本地". */
+  hostName?: string;
+  /** Local host reachability; offline options are greyed out. */
+  online?: boolean;
+  /** Listed but not selectable here (offline, or local execution
+   * only starts from Desktop); desc explains why. */
+  disabled?: boolean;
+}
 
 /**
- * Environment selector (#12): where the session runs, kept separate
- * from the folder (workspace) beside it. A single selector like the
- * permission/model controls beside it: the trigger shows the current
- * environment and opens a menu to pick cloud/local, switchable only
- * before the first message (onChange present); afterwards a single
- * locked chip explains why. This is a selector, not a session
- * label/badge.
+ * Environment entry (#12, deviation 1+2): not resident in the bottom
+ * context bar. Like Anthropic's "Work in" picker it lives in the
+ * new-session composer menu — the default is cloud and sending needs
+ * no choice; open this only to run locally / on a specific machine.
+ * Environment is where the session runs, kept separate from the
+ * folder (workspace) and from attachments, which upload the same way
+ * in either environment. Rendered only before the first message;
+ * afterwards the environment is locked and shown nowhere resident.
  */
-export function EnvironmentSelector({ environment, onChange, t }: {
+/** The menu entry row: label plus current environment on the right. */
+export function EnvironmentMenuEntry({ environment, options, t }: {
   environment: ExecutionEnvironment;
-  onChange?: (env: ExecutionEnvironment) => void;
+  options?: EnvironmentOption[];
   t: (key: string) => string;
 }) {
-  const CurrentIcon = environment === 'cloud' ? Cloud : Laptop;
-  const currentLabel = t(`chat.local.environment.${environment}`);
-
-  if (!onChange) {
-    return (
-      <button type="button" disabled
-        aria-label={`${t('chat.local.environment.label')}: ${currentLabel}`}
-        title={t('chat.local.environment.locked')}
-        className="flex h-7 shrink-0 cursor-default items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground">
-        <CurrentIcon className="h-3.5 w-3.5" />
+  const current = options?.find((option) => option.environment === environment);
+  const currentLabel = current?.hostName
+    ?? t(`chat.local.environment.${environment}`);
+  return (
+    <>
+      <Laptop className="w-4 h-4 text-muted-foreground shrink-0" />
+      <span className="text-sm font-medium text-foreground flex-1">
+        {t('chat.local.environment.label')}
+      </span>
+      <span className="text-xs text-muted-foreground truncate max-w-[96px]">
         {currentLabel}
-        <Lock className="h-3 w-3 text-muted-foreground" />
-      </button>
-    );
-  }
+      </span>
+    </>
+  );
+}
+
+export function EnvironmentMenuSubmenu({ environment, options, connectHint, onChange, t }: {
+  environment: ExecutionEnvironment;
+  options?: EnvironmentOption[];
+  /** No local host available: show how to get one instead of a
+   * fake locked local option. */
+  connectHint?: boolean;
+  onChange: (env: ExecutionEnvironment) => void;
+  t: (key: string) => string;
+}) {
+  const list: EnvironmentOption[] = options
+    ?? [{ environment: 'cloud' }, { environment: 'local' }];
+  const current = list.find((option) => option.environment === environment)
+    ?? { environment };
+  const currentLabel = current.hostName
+    ?? t(`chat.local.environment.${environment}`);
+
+  const optionDesc = (option: EnvironmentOption) => {
+    if (option.environment === 'local' && option.online === false) {
+      return t('chat.local.environment.host_offline');
+    }
+    if (option.environment === 'local' && option.disabled) {
+      return t('chat.local.environment.host_desktop_only');
+    }
+    return t(`chat.local.environment.${option.environment}_desc`);
+  };
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button"
-          aria-label={`${t('chat.local.environment.label')}: ${currentLabel}`}
-          title={t(`chat.local.environment.${environment}_desc`)}
-          className={cn(
-            'flex h-7 shrink-0 items-center gap-1 rounded-full px-2 font-medium transition-colors',
-            'bg-muted text-foreground hover:bg-muted/80',
-          )}>
-          <CurrentIcon className="h-3.5 w-3.5" />
-          {currentLabel}
-          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" className="mb-2 w-60 p-1.5">
-        {ENVIRONMENTS.map((env) => {
-          const EnvIcon = env === 'cloud' ? Cloud : Laptop;
-          const active = environment === env;
-          return (
-            <DropdownMenuItem key={env}
-              className="min-h-0 items-start gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
-              onSelect={() => onChange(env)}>
-              <EnvIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className={cn('block', active && 'font-medium')}>
-                  {t(`chat.local.environment.${env}`)}
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger
+        aria-label={`${t('chat.local.environment.label')}: ${currentLabel}`}
+        className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
+        <EnvironmentMenuEntry environment={environment} options={list} t={t} />
+      </DropdownMenuSubTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuSubContent className="w-60 p-1.5">
+          {list.map((option, index) => {
+            const OptionIcon = option.environment === 'cloud' ? Cloud : Laptop;
+            const active = environment === option.environment
+              && (option.environment === 'cloud'
+                || list.filter((o) => o.environment === 'local').length === 1
+                || option.hostName === current.hostName);
+            const disabled = option.disabled || option.online === false;
+            return (
+              <DropdownMenuItem key={`${option.environment}-${option.hostName ?? index}`}
+                disabled={disabled}
+                className={cn(
+                  'min-h-0 items-start gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted',
+                  disabled && 'opacity-50',
+                )}
+                onSelect={() => onChange(option.environment)}>
+                <OptionIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1">
+                  <span className={cn('block truncate', active && 'font-medium')}>
+                    {option.hostName
+                      ?? t(`chat.local.environment.${option.environment}`)}
+                  </span>
+                  <span className="block text-[11px] leading-snug text-muted-foreground">
+                    {optionDesc(option)}
+                  </span>
                 </span>
-                <span className="block text-[11px] leading-snug text-muted-foreground">
-                  {t(`chat.local.environment.${env}_desc`)}
+                {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />}
+              </DropdownMenuItem>
+            );
+          })}
+          {connectHint && (
+            <>
+              <DropdownMenuSeparator className="bg-border/40" />
+              <DropdownMenuItem disabled
+                className="min-h-0 items-start gap-2 px-3 py-1.5 opacity-70">
+                <Laptop className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1">
+                  <span className="block">
+                    {t('chat.local.environment.connect_desktop')}
+                  </span>
+                  <span className="block text-[11px] leading-snug text-muted-foreground">
+                    {t('chat.local.environment.connect_desktop_desc')}
+                  </span>
                 </span>
-              </span>
-              {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />}
-            </DropdownMenuItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuSubContent>
+      </DropdownMenuPortal>
+    </DropdownMenuSub>
   );
 }

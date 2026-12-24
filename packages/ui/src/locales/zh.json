@@ -448,9 +448,12 @@
         "label": "运行环境",
         "cloud": "云端",
         "local": "本地",
-        "cloud_desc": "在云端运行，文件夹为绑定的云端仓库",
+        "cloud_desc": "在云端运行，文件夹为绑定的云端仓库；附件照常上传，与运行环境无关",
         "local_desc": "在本机运行，文件夹为本机目录，历史不上云",
-        "locked": "环境在首条消息前选定，发出后锁定；新建会话可重新选择"
+        "host_offline": "离线，机器上线后可选择",
+        "host_desktop_only": "在线；在 Desktop 上开始本地会话",
+        "connect_desktop": "连接 Desktop 后可选择本地运行",
+        "connect_desktop_desc": "在你的电脑上打开 Ocean Desktop 并登录，这台机器会出现在这里"
       },
       "unavailable": "本地会话不可用",
       "approval_once": "允许一次",

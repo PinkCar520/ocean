@@ -98,4 +98,29 @@ describe('WorkspaceHostService', () => {
     await expect(service.authenticate(registration.hostId, credential)).resolves.toBeNull();
     expect(workspaceHost.update).toHaveBeenCalledTimes(1);
   });
+
+  it('lists own non-revoked hosts with live online state', async () => {
+    const workspaceHost = {
+      findMany: jest.fn().mockResolvedValue([
+        { hostId: 'host-a', name: 'MacBook', platform: 'darwin', lastSeenAt: null },
+        { hostId: 'host-b', name: 'ThinkPad', platform: 'win32', lastSeenAt: new Date(0) },
+      ]),
+    };
+    const service = new WorkspaceHostService({ workspaceHost } as never);
+    service.markOnline('host-a');
+
+    await expect(service.list('user-1')).resolves.toEqual([
+      { hostId: 'host-a', name: 'MacBook', platform: 'darwin', lastSeenAt: null, online: true },
+      { hostId: 'host-b', name: 'ThinkPad', platform: 'win32', lastSeenAt: new Date(0), online: false },
+    ]);
+    expect(workspaceHost.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'user-1', revokedAt: null },
+    }));
+
+    service.markOffline('host-a');
+    await expect(service.list('user-1')).resolves.toEqual([
+      expect.objectContaining({ hostId: 'host-a', online: false }),
+      expect.objectContaining({ hostId: 'host-b', online: false }),
+    ]);
+  });
 });

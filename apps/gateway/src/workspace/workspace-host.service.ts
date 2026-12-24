@@ -22,7 +22,35 @@ function hashCredential(credential: string): Buffer {
 
 @Injectable()
 export class WorkspaceHostService {
+  // Live host presence, marked by RpcGateway on socket connect/disconnect.
+  // In-memory like the gateway's own host map: a restart drops both.
+  private readonly onlineHosts = new Set<string>();
+
   constructor(@Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient) {}
+
+  markOnline(hostId: string) {
+    this.onlineHosts.add(hostId);
+  }
+
+  markOffline(hostId: string) {
+    this.onlineHosts.delete(hostId);
+  }
+
+  /** The user's registered hosts for the environment selector: machine
+   * name plus live online state; revoked hosts are gone, not greyed. */
+  async list(userId: string) {
+    const hosts = await this.prisma.workspaceHost.findMany({
+      where: { userId, revokedAt: null },
+      select: {
+        hostId: true, name: true, platform: true, lastSeenAt: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return hosts.map((host) => ({
+      ...host,
+      online: this.onlineHosts.has(host.hostId),
+    }));
+  }
 
   async register(userId: string, value: unknown) {
     const parsed = registrationSchema.safeParse(value);
