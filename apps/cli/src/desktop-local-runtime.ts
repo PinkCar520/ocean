@@ -195,6 +195,12 @@ export interface DesktopLocalChatInput {
   workspace?: string;
   permissionMode?: PermissionMode;
   /**
+   * Explicit model pick for this turn (composer selection). Wins over
+   * the CLI selection and is never peak-rerouted; absent keeps the
+   * shared selection/peak routing.
+   */
+  modelId?: string;
+  /**
    * Isolate the run in a managed git worktree of the workspace
    * (default off, session-level opt-in). Requires a workspace.
    */
@@ -486,8 +492,9 @@ export async function createDesktopLocalRuntime(
   // peak-rerouted; otherwise resolveModel applies applyPeakRouting. The
   // router's resolved config carries the provider credential, so project
   // it down to identity fields before anything leaves this process.
-  const resolveModel = (): DesktopLocalModelInfo => {
-    const resolved = router.resolveModel(router.getSelection().model ?? undefined);
+  const resolveModel = (modelId?: string): DesktopLocalModelInfo => {
+    const resolved = router.resolveModel(
+      modelId ?? router.getSelection().model ?? undefined);
     return { id: resolved.id, provider: resolved.provider };
   };
   const statusSandbox = (): DesktopSandboxStatus =>
@@ -589,7 +596,7 @@ export async function createDesktopLocalRuntime(
       let mcpManager: McpClientManager | undefined;
       try {
         if (!input.prompt?.trim()) throw new Error('A local chat prompt is required.');
-        const model = resolveModel();
+        const model = resolveModel(input.modelId);
         const tier = priceTier();
         const sessionId = input.sessionId || randomUUID();
 
@@ -913,7 +920,7 @@ export async function createDesktopLocalRuntime(
           prompt: promptContent,
           history,
           workspace,
-          model: router.getModel(),
+          model: input.modelId ? router.getModel(input.modelId) : router.getModel(),
           systemPrompt,
           tools,
           // Policy/approval denials settle as tool results the model can
@@ -1034,6 +1041,7 @@ export type DesktopLocalHostMessage =
       sessionId?: string;
       workspace?: string;
       permissionMode?: PermissionMode;
+      modelId?: string;
       worktree?: boolean;
       attachments?: DesktopLocalAttachment[];
       additionalDirectories?: string[];
@@ -1362,12 +1370,13 @@ export function createDesktopLocalHostHandler(deps: {
     }
 
     const {
-      prompt, history: rawHistory, sessionId, workspace, permissionMode, worktree,
-      attachments: rawAttachments,
+      prompt, history: rawHistory, sessionId, workspace, permissionMode, modelId,
+      worktree, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
-      workspace?: unknown; permissionMode?: unknown; worktree?: unknown;
+      workspace?: unknown; permissionMode?: unknown; modelId?: unknown;
+      worktree?: unknown;
       attachments?: unknown; additionalDirectories?: unknown;
     };
     const history = parseHistory(rawHistory);
@@ -1382,6 +1391,8 @@ export function createDesktopLocalHostHandler(deps: {
         (permissionMode !== undefined
           && permissionMode !== 'manual' && permissionMode !== 'auto'
           && permissionMode !== 'bypass') ||
+        (modelId !== undefined && (typeof modelId !== 'string'
+          || !modelId || modelId.length > 128)) ||
         (worktree !== undefined && typeof worktree !== 'boolean') ||
         (worktree === true && workspace === undefined) ||
         (rawAttachments !== undefined && attachments === undefined) ||
@@ -1434,6 +1445,7 @@ export function createDesktopLocalHostHandler(deps: {
           sessionId: sessionId as string | undefined,
           workspace: workspace as string | undefined,
           permissionMode: permissionMode as PermissionMode | undefined,
+          modelId: modelId as string | undefined,
           worktree: worktree === true,
           attachments,
           additionalDirectories,

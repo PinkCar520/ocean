@@ -10,7 +10,7 @@ import { build } from 'esbuild'
 
 const { outputFiles: [bundle] } = await build({
   stdin: {
-    contents: 'export * from "./workspace-host"; export * from "./workspace-host-identity";',
+    contents: 'export * from "./workspace-host"; export * from "./workspace-host-identity"; export * from "./machine-name";',
     resolveDir: fileURLToPath(new URL('.', import.meta.url))
   },
   format: 'esm',
@@ -58,7 +58,7 @@ globalThis.workspaceHostTestElectron = {
     }
   }
 }
-const { WorkspaceHost, workspaceHostIdentity } = await import(
+const { WorkspaceHost, workspaceHostIdentity, machineDisplayName } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.contents).toString('base64')}`
 )
 delete globalThis.workspaceHostTestElectron
@@ -86,9 +86,14 @@ test('account switch stops the previous process and switching back uses its encr
   const host = new WorkspaceHost('https://gateway', directory, 'host.cjs')
   const previousFetch = globalThis.fetch
   const registrations = []
+  const renames = []
   globalThis.fetch = async (url, request) => {
     const accountId = request.headers.Authorization.slice('Bearer '.length)
     if (url.endsWith('/account')) return Response.json({ accountId })
+    if (url.endsWith('/name')) {
+      renames.push({ accountId, ...JSON.parse(request.body) })
+      return Response.json({ success: true, data: {} })
+    }
     assert.equal(children.at(-1)?.listenerCount('exit') ?? 0, 0)
     const { hostId } = JSON.parse(request.body)
     const credential = 'ocean_wh_' + (accountId === 'alice' ? 'ab' : 'cd').repeat(32)
@@ -114,6 +119,12 @@ test('account switch stops the previous process and switching back uses its encr
     host.login('alice')
     assert.deepEqual(await waitOnline(), alice)
     assert.deepEqual(registrations.map(({ accountId }) => accountId), ['alice', 'bob'])
+    // Existing registration: stored name refreshed, no re-register.
+    assert.equal(renames.length, 1)
+    assert.equal(renames[0].accountId, 'alice')
+    assert.equal(renames[0].hostId, alice.status.info.hostId)
+    assert.equal(renames[0].name, alice.status.info.name)
+    assert.ok(renames[0].name.length > 0)
     const files = readdirSync(directory).filter((name) => name.endsWith('.credential'))
     assert.equal(files.length, 2)
     for (const name of files) {
@@ -343,4 +354,32 @@ test('local approval asks forward to the chat listener and answers return to the
     globalThis.fetch = previousFetch
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('machine display name is the system friendly name verbatim, never guessed', async () => {
+  const calls = []
+  const mac = await machineDisplayName('darwin', async (command, args) => {
+    calls.push([command, args])
+    return "John's MacBook Air\n"
+  }, () => 'Johns-MacBook-Air.local')
+  assert.equal(mac, "John's MacBook Air")
+  assert.deepEqual(calls, [['/usr/sbin/scutil', ['--get', 'ComputerName']]])
+
+  // Friendly source unavailable: hostname verbatim, no hyphen/apostrophe
+  // guessing and no .local stripping.
+  const fallback = await machineDisplayName('darwin',
+    async () => { throw new Error('scutil failed') },
+    () => 'Johns-MacBook-Air.local')
+  assert.equal(fallback, 'Johns-MacBook-Air.local')
+
+  const linux = await machineDisplayName('linux',
+    async () => 'Studio Workstation\n', () => 'studio-ws')
+  assert.equal(linux, 'Studio Workstation')
+  const linuxEmpty = await machineDisplayName('linux',
+    async () => '\n', () => 'studio-ws')
+  assert.equal(linuxEmpty, 'studio-ws')
+
+  const windows = await machineDisplayName('win32',
+    async () => { throw new Error('must not run') }, () => 'DESKTOP-ABC123')
+  assert.equal(windows, 'DESKTOP-ABC123')
 })

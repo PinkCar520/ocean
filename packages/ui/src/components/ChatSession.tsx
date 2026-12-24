@@ -233,6 +233,12 @@ export function ChatSession({
   // onto the new session row and is locked from then on.
   const [incognito, setIncognito] = useState(false);
   const [draftMemoryOff, setDraftMemoryOff] = useState(false);
+  // Cloud draft repository (deviation 3): optional pick before the
+  // first message, remembered here and bound atomically when sending
+  // creates the session; no pick sends unbound, as before.
+  const [draftRepository, setDraftRepository] = useState<{
+    repositoryId: string; label?: string; branch?: string;
+  } | null>(null);
   const sessionMemoryEnabled = conversation?.memoryEnabled !== false;
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
@@ -258,6 +264,7 @@ export function ChatSession({
     // The draft stamp is on the session row now; the next new chat
     // starts from the default again.
     setDraftMemoryOff(false);
+    setDraftRepository(null);
     if (incognito) {
       // Navigating to a saved chat closes the incognito one for good:
       // drop its messages so they cannot resurface in a later draft.
@@ -296,6 +303,7 @@ export function ChatSession({
     sessionId,
     spaceId,
     permissionMode,
+    selectedModelId,
     workspacePath: localWorkspacePath,
     client: host.transport.api,
     serverEnvironment: conversation?.executionEnvironment,
@@ -314,10 +322,22 @@ export function ChatSession({
             ? { executionEnvironment: local.draftEnvironment }
             : {}),
           ...(draftMemoryOff ? { memoryEnabled: false } : {}),
+          // Only a cloud draft binds its repository; a local draft or
+          // an incognito chat (no session row) never carries it.
+          ...(draftRepository && !incognito
+            && (!localBridge || local.draftEnvironment === 'cloud')
+            ? {
+                repositoryId: draftRepository.repositoryId,
+                ...(draftRepository.branch
+                  ? { bindingBranch: draftRepository.branch }
+                  : {}),
+              }
+            : {}),
         },
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot,
-      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff],
+      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff,
+      draftRepository, incognito],
   );
   const messages = local.isLocal ? local.messages : cloudMessages;
 
@@ -1440,6 +1460,9 @@ export function ChatSession({
               initialBinding={bindingInit?.sessionId === sessionId ? bindingInit.binding : null}
               initialBindingLoaded={!sessionId || bindingInit?.sessionId === sessionId}
               branchNotFoundCount={countBranchNotFound(data)}
+              draftSelection={!sessionId && !incognitoActive ? draftRepository : null}
+              onDraftSelect={!sessionId && !incognitoActive
+                ? setDraftRepository : undefined}
             />
           )}
           memory={!local.isLocal && !composerReadOnly ? {

@@ -16,6 +16,13 @@ const registrationSchema = z
   })
   .strict();
 
+const renameSchema = z
+  .object({
+    hostId: z.string().uuid(),
+    name: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 function hashCredential(credential: string): Buffer {
   return createHash('sha256').update(credential).digest();
 }
@@ -98,6 +105,28 @@ export class WorkspaceHostService {
       credential,
       createdAt: host.createdAt,
     };
+  }
+
+  /**
+   * Refresh the stored display name from the machine's friendly name
+   * (Desktop sends it verbatim on connect; older registrations carry
+   * the DNS hostname). Name only — credential and identity untouched.
+   */
+  async rename(userId: string, value: unknown) {
+    const parsed = renameSchema.safeParse(value);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        `Invalid Workspace Host name: ${parsed.error.issues[0]?.message ?? 'invalid data'}`,
+      );
+    }
+    const result = await this.prisma.workspaceHost.updateMany({
+      where: { userId, hostId: parsed.data.hostId, revokedAt: null },
+      data: { name: parsed.data.name },
+    });
+    if (result.count !== 1) {
+      throw new ConflictException('Workspace Host is not registered or is already revoked');
+    }
+    return { hostId: parsed.data.hostId, name: parsed.data.name };
   }
 
   async revoke(userId: string, hostId: string) {

@@ -64,6 +64,22 @@ describe('BindingPickerView', () => {
     expect(html).toContain('disabled=""');
     expect(html).not.toContain('项目');
   });
+
+  it('draft mode is a cloud repository picker with an explicit no-bind choice', () => {
+    const html = renderToStaticMarkup(
+      <BindingPickerView t={t} loading={false} error={false} onPick={noop}
+        cloudOnly onPickNone={noop}
+        repositories={[
+          { id: 'a', name: 'ocean', defaultBranch: 'main', available: true },
+        ]}
+        workspaces={[{ id: 'w1', name: 'desk' }]} />);
+    expect(html).toContain('云端仓库');
+    expect(html).toContain('ocean');
+    expect(html).toContain('不绑定仓库');
+    expect(html).toContain('不选也可直接发送');
+    expect(html).not.toContain('本地文件夹');
+    expect(html).not.toContain('desk');
+  });
 });
 
 describe('BindingMenuView', () => {

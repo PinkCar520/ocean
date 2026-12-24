@@ -24,13 +24,21 @@ function createService() {
       update: jest.fn().mockResolvedValue({}),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn((args: { data: Record<string, unknown> }) =>
-        Promise.resolve(args.data),
+        Promise.resolve({ id: 'session-new', ...args.data }),
       ),
     },
     workspace: {
       findFirst: jest.fn().mockResolvedValue({
         id: 'ws-1',
         name: 'Project Workspace',
+      }),
+    },
+    codeRepository: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'repo-1',
+        name: 'ocean',
+        defaultBranch: 'main',
+        spaceId: 'code',
       }),
     },
     membership: {
@@ -57,6 +65,7 @@ function createService() {
       spaceService as never,
     ),
     prisma,
+    spaceService,
   };
 }
 
@@ -157,6 +166,122 @@ describe('SessionService.createSession workspace binding (2.1)', () => {
       }),
     });
     expect(created.binding).toBeNull();
+  });
+
+  it('binds a cloud repository atomically when the draft picked one', async () => {
+    const { service, prisma } = createService();
+
+    const created = await service.createSession(
+      'user-1',
+      'web',
+      'New Chat',
+      undefined,
+      'work',
+      undefined,
+      undefined,
+      { executionEnvironment: 'cloud', repositoryId: 'repo-1' },
+    );
+
+    expect(prisma.codeRepository.findUnique).toHaveBeenCalledWith({
+      where: { id: 'repo-1' },
+      select: { id: true, name: true, defaultBranch: true, spaceId: true },
+    });
+    // One insert carries session + binding; audit rides the same tx.
+    expect(prisma.session.create).toHaveBeenCalledTimes(1);
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        workspaceId: null,
+        bindingRepositoryId: 'repo-1',
+        bindingEnvironment: 'cloud',
+        bindingBranch: 'main',
+        bindingBranchVerified: true,
+        boundAt: expect.any(Date),
+      }),
+    });
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'conversation.workspace_binding',
+        sessionId: 'session-new',
+        inputJson: expect.objectContaining({
+          kind: 'bind',
+          environment: 'cloud',
+          repositoryId: 'repo-1',
+          branch: 'main',
+        }),
+      }),
+    });
+    expect(created.binding).toEqual(
+      expect.objectContaining({
+        environment: 'cloud',
+        repositoryId: 'repo-1',
+        label: 'ocean',
+        branch: 'main',
+        branchVerified: true,
+      }),
+    );
+  });
+
+  it('honours a draft branch and marks it unverified off the default', async () => {
+    const { service, prisma } = createService();
+
+    const created = await service.createSession(
+      'user-1', 'web', 'New Chat', undefined, 'work', undefined, 'feat/x',
+      { repositoryId: 'repo-1' },
+    );
+
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        bindingBranch: 'feat/x',
+        bindingBranchVerified: false,
+      }),
+    });
+    expect(created.binding).toEqual(
+      expect.objectContaining({ branch: 'feat/x', branchVerified: false }),
+    );
+  });
+
+  it('creates no session when the draft repository is missing or inaccessible', async () => {
+    const missing = createService();
+    missing.prisma.codeRepository.findUnique.mockResolvedValue(null);
+    await expect(
+      missing.service.createSession(
+        'user-1', 'web', 'New Chat', undefined, 'work', undefined, undefined,
+        { repositoryId: 'repo-gone' },
+      ),
+    ).rejects.toThrow('Repository repo-gone not found');
+    expect(missing.prisma.session.create).not.toHaveBeenCalled();
+
+    const denied = createService();
+    const { ForbiddenException } = await import('@nestjs/common');
+    denied.spaceService.requireAccessibleSpace
+      .mockResolvedValueOnce(undefined) // session space
+      .mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      denied.service.createSession(
+        'user-1', 'web', 'New Chat', undefined, 'work', undefined, undefined,
+        { repositoryId: 'repo-1' },
+      ),
+    ).rejects.toThrow('User has no access to space code');
+    expect(denied.prisma.session.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects binding both a workspace and a repository, or a repository locally', async () => {
+    const { service, prisma } = createService();
+
+    await expect(
+      service.createSession(
+        'user-1', 'desktop', 'New Chat', undefined, 'work', 'ws-1', undefined,
+        { repositoryId: 'repo-1' },
+      ),
+    ).rejects.toThrow('cannot bind both');
+    await expect(
+      service.createSession(
+        'user-1', 'desktop', 'New Chat', undefined, 'work', undefined,
+        undefined,
+        { executionEnvironment: 'local', repositoryId: 'repo-1' },
+      ),
+    ).rejects.toThrow('cannot be bound to a local session');
+    expect(prisma.session.create).not.toHaveBeenCalled();
   });
 
   it('does not attach another user’s Workspace', async () => {

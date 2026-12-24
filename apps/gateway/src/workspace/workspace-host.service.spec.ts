@@ -123,4 +123,33 @@ describe('WorkspaceHostService', () => {
       expect.objectContaining({ hostId: 'host-b', online: false }),
     ]);
   });
+
+  it('renames only the owner’s active host, name verbatim', async () => {
+    const workspaceHost = {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    };
+    const service = new WorkspaceHostService({ workspaceHost } as never);
+
+    await expect(
+      service.rename('user-1', {
+        hostId: registration.hostId,
+        name: "John's MacBook Air",
+      }),
+    ).resolves.toEqual({
+      hostId: registration.hostId,
+      name: "John's MacBook Air",
+    });
+    expect(workspaceHost.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', hostId: registration.hostId, revokedAt: null },
+      data: { name: "John's MacBook Air" },
+    });
+
+    workspaceHost.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      service.rename('user-2', {
+        hostId: registration.hostId,
+        name: "John's MacBook Air",
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
 });

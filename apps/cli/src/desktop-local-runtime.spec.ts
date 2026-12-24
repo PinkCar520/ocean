@@ -142,6 +142,29 @@ describe('desktop local runtime', () => {
     expect(router.resolveModel).toHaveBeenCalledWith('chosen-model');
   });
 
+  test('explicit per-turn model pick wins over the CLI selection', async () => {
+    const router = fakeRouter('cli-chosen-model');
+    const runtime = await createDesktopLocalRuntime({
+      env: {},
+      router,
+      classify: vi.fn(async () => 'allow'),
+      runEphemeral: fakeEphemeral() as never,
+      now: () => PEAK,
+      workspace: '/workspace',
+    });
+    const events: DesktopLocalChatEvent[] = [];
+    const result = await runtime.runChat(
+      { prompt: 'hi', sessionId: 'session-1', modelId: 'picked-model' },
+      event => events.push(event),
+    );
+    expect(router.resolveModel).toHaveBeenCalledWith('picked-model');
+    expect(router.getModel).toHaveBeenCalledWith('picked-model');
+    expect(result.model).toEqual({ id: 'picked-model', provider: 'deepseek' });
+    expect(events[0]).toMatchObject({
+      type: 'started', model: { id: 'picked-model', provider: 'deepseek' },
+    });
+  });
+
   test('off-peak tier outside peak windows', async () => {
     const runtime = await createDesktopLocalRuntime({
       env: {},

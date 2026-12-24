@@ -38,6 +38,10 @@ export interface CreateSessionStamps {
   permissionMode?: 'manual' | 'auto' | 'bypass';
   executionEnvironment?: 'local' | 'cloud';
   memoryEnabled?: boolean;
+  /** Cloud repository picked on the draft; bound atomically at create. */
+  repositoryId?: string;
+  /** Draft binding branch; omitted means the repository default. */
+  bindingBranch?: string;
 }
 
 interface UseConversationsArgs {

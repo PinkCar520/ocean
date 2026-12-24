@@ -148,6 +148,8 @@ export class SessionService {
       permissionMode?: 'manual' | 'auto' | 'bypass';
       executionEnvironment?: 'local' | 'cloud';
       memoryEnabled?: boolean;
+      /** Cloud draft repository picked before the first message. */
+      repositoryId?: string;
     } = {},
   ) {
     if (
@@ -189,6 +191,66 @@ export class SessionService {
       boundAt: null,
     };
     let workspaceName: string | undefined;
+    let repository: {
+      id: string;
+      name: string;
+      defaultBranch: string;
+    } | undefined;
+    if (workspaceId !== undefined && stamps.repositoryId !== undefined) {
+      throw new BadRequestException({
+        code: 'INVALID_BINDING',
+        message: 'A session cannot bind both a local workspace and a cloud repository',
+      });
+    }
+    if (stamps.repositoryId !== undefined) {
+      // Cloud draft picked a repository before the first message:
+      // validate exactly like PUT workspace-binding, then the single
+      // session insert below carries the binding columns, so creating
+      // the session and binding the repository are one atomic write.
+      if (stamps.executionEnvironment === 'local') {
+        throw new BadRequestException({
+          code: 'INVALID_BINDING',
+          message: 'A cloud repository cannot be bound to a local session',
+        });
+      }
+      const found = await this.prisma.codeRepository.findUnique({
+        where: { id: stamps.repositoryId },
+        select: { id: true, name: true, defaultBranch: true, spaceId: true },
+      });
+      if (!found) {
+        throw new NotFoundException({
+          code: 'REPOSITORY_NOT_FOUND',
+          message: `Repository ${stamps.repositoryId} not found`,
+        });
+      }
+      try {
+        await this.spaceService.requireAccessibleSpace(userId, found.spaceId);
+      } catch (error) {
+        if (error instanceof ForbiddenException) {
+          throw new ForbiddenException({
+            code: 'SPACE_ACCESS_DENIED',
+            message: `User has no access to space ${found.spaceId}`,
+          });
+        }
+        throw error;
+      }
+      const branch = bindingBranch ?? found.defaultBranch;
+      if (!workspaceBindingBranchSchema.safeParse(branch).success) {
+        throw new BadRequestException({
+          code: 'INVALID_BINDING',
+          message: `Invalid branch name: ${branch}`,
+        });
+      }
+      repository = found;
+      binding = {
+        workspaceId: null,
+        bindingRepositoryId: found.id,
+        bindingEnvironment: 'cloud',
+        bindingBranch: branch,
+        bindingBranchVerified: branch === found.defaultBranch,
+        boundAt: new Date(),
+      };
+    }
     if (workspaceId !== undefined) {
       if (spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID) {
         throw new BadRequestException(
@@ -225,20 +287,35 @@ export class SessionService {
         boundAt: new Date(),
       };
     }
-    const created = await this.prisma.session.create({
-      data: {
-        userId,
-        channel,
-        title,
-        status: 'active',
-        activeSkillId,
-        spaceId,
-        permissionMode: stamps.permissionMode ?? null,
-        executionEnvironment: stamps.executionEnvironment ?? null,
-        memoryEnabled: stamps.memoryEnabled ?? null,
-        ...binding,
-      },
-    });
+    const createData = {
+      userId,
+      channel,
+      title,
+      status: 'active',
+      activeSkillId,
+      spaceId,
+      permissionMode: stamps.permissionMode ?? null,
+      executionEnvironment: stamps.executionEnvironment ?? null,
+      memoryEnabled: stamps.memoryEnabled ?? null,
+      ...binding,
+    };
+    // A repository bound at creation is audited like a PUT bind, in
+    // the same transaction as the session insert: no session row can
+    // exist half-bound, and a failed bind leaves no orphan session.
+    const created = repository
+      ? await this.prisma.$transaction(async (tx) => {
+          const session = await tx.session.create({ data: createData });
+          await tx.auditLog.create({
+            data: workspaceBindingAuditData(userId, spaceId, session.id, {
+              kind: 'bind',
+              environment: 'cloud',
+              repositoryId: repository.id,
+              branch: binding.bindingBranch,
+            }),
+          });
+          return session;
+        })
+      : await this.prisma.session.create({ data: createData });
     return {
       ...created,
       binding: normalizeWorkspaceBinding({
@@ -250,7 +327,7 @@ export class SessionService {
               status: 'active',
             }
           : null,
-        bindingRepository: null,
+        bindingRepository: repository ?? null,
       }),
     };
   }

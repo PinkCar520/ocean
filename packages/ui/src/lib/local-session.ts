@@ -185,6 +185,8 @@ export interface LocalSessionBridge {
     sessionId?: string;
     workspace?: string;
     permissionMode?: 'manual' | 'auto' | 'bypass';
+    /** Explicit model pick for this turn; absent = host routing. */
+    modelId?: string;
     /** Isolate in a managed git worktree; default off. */
     worktree?: boolean;
     attachments?: LocalAttachmentInput[];

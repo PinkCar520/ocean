@@ -61,10 +61,14 @@ export class SessionController {
         body.executionEnvironment !== 'local' &&
         body.executionEnvironment !== 'cloud') ||
       (body.memoryEnabled !== undefined &&
-        typeof body.memoryEnabled !== 'boolean')
+        typeof body.memoryEnabled !== 'boolean') ||
+      (body.repositoryId !== undefined &&
+        (typeof body.repositoryId !== 'string' ||
+          !body.repositoryId.trim() ||
+          body.repositoryId.length > 200))
     ) {
       throw new BadRequestException(
-        'Invalid permissionMode, executionEnvironment or memoryEnabled',
+        'Invalid permissionMode, executionEnvironment, memoryEnabled or repositoryId',
       );
     }
     const session = await this.sessionService.createSession(
@@ -79,6 +83,9 @@ export class SessionController {
         permissionMode: body.permissionMode,
         executionEnvironment: body.executionEnvironment,
         memoryEnabled: body.memoryEnabled,
+        // Optional cloud-draft repository: bound atomically with the
+        // session insert; absent means send unbound, as before.
+        repositoryId: body.repositoryId,
       },
     );
     return { success: true, data: session };

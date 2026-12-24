@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { wireModelId } from './model-selection';
 import {
   answerApproval, applyLocalEvent, initialLocalRunState, insertForkMarker,
   localAuditEvent, localAuditStorage, LocalAuditReporter,
@@ -24,6 +25,8 @@ interface UseLocalSessionProps {
   sessionId: string | null;
   spaceId?: string;
   permissionMode: 'manual' | 'auto' | 'bypass';
+  /** Composer model pick; Auto leaves local routing to the host. */
+  selectedModelId?: string;
   /** Workspace bound to this conversation, when one is selected. */
   workspacePath?: string;
   client: { post: <T>(url: string, data?: any) => Promise<T> };
@@ -43,8 +46,8 @@ interface UseLocalSessionProps {
  * to the Gateway; audit reporting stays metadata-only and incremental.
  */
 export function useLocalSession({
-  bridge, sessionId, spaceId, permissionMode, workspacePath, client,
-  serverEnvironment, onRunSettled,
+  bridge, sessionId, spaceId, permissionMode, selectedModelId, workspacePath,
+  client, serverEnvironment, onRunSettled,
 }: UseLocalSessionProps) {
   const [draftEnvironment, setDraftEnvironment] =
     useState<SessionEnvironment>('cloud');
@@ -231,6 +234,9 @@ export function useLocalSession({
         sessionId,
         workspace: workspacePath,
         permissionMode,
+        // Explicit pick wins on the local turn; Auto sends nothing so
+        // the host's selection/peak routing decides, as before.
+        modelId: wireModelId(selectedModelId),
         worktree: worktree && workspacePath ? true : undefined,
         attachments: attachments?.length
           ? attachments.map(({ previewUrl: _preview, ...rest }) => rest)
@@ -246,8 +252,8 @@ export function useLocalSession({
         : previous);
       return true;
     }
-  }, [additionalDirectories, bridge, permissionMode, running, sessionId,
-    workspacePath, worktree]);
+  }, [additionalDirectories, bridge, permissionMode, running, selectedModelId,
+    sessionId, workspacePath, worktree]);
 
   // When a run settles, freeze its assistant message into the flow so
   // the next turn starts from a clean run state.

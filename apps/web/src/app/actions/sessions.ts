@@ -12,6 +12,8 @@ export async function createSession(
     permissionMode?: 'manual' | 'auto' | 'bypass';
     executionEnvironment?: 'local' | 'cloud';
     memoryEnabled?: boolean;
+    repositoryId?: string;
+    bindingBranch?: string;
   },
 ) {
   const result = await mutateGateway<any>('/api/sessions', 'POST', {
@@ -23,6 +25,8 @@ export async function createSession(
     ...(stamps?.memoryEnabled !== undefined
       ? { memoryEnabled: stamps.memoryEnabled }
       : {}),
+    ...(stamps?.repositoryId ? { repositoryId: stamps.repositoryId } : {}),
+    ...(stamps?.bindingBranch ? { bindingBranch: stamps.bindingBranch } : {}),
   });
   revalidatePath('/app', 'layout');
   return result;
