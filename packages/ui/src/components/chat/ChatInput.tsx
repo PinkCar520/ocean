@@ -5,7 +5,7 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus, FileText, X as CloseIcon, Search,
-  ChevronDown, Paperclip, ArrowUp, Square, Globe, Database, Check, Sparkles, FolderPlus, Folder, Laptop, Wand2, Plug, BookOpen, Wrench, Briefcase, Archive, Settings2, Bug, Puzzle, Mic, AudioLines, LoaderCircle
+  ChevronDown, Paperclip, ArrowUp, Square, Globe, Database, Check, Sparkles, FolderPlus, Folder, Laptop, Wand2, Plug, BookOpen, Wrench, Briefcase, Archive, Settings2, Bug, Puzzle, Mic, AudioLines, LoaderCircle, Brain, Lock
 } from 'lucide-react';
 import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -130,6 +130,14 @@ interface ChatInputProps {
   onAddFolder?: () => void;
   /** Entry 7: switch the primary folder mid-session (local only). */
   onSwitchFolder?: () => void;
+  /** Per-chat memory switch (Anthropic shape): lives in the "+" menu,
+   *  changeable only before the first message, locked afterwards.
+   *  Absent hides the item (local / read-only composers). */
+  memory?: {
+    enabled: boolean;
+    locked: boolean;
+    onChange: (enabled: boolean) => void;
+  };
 }
 
 /**
@@ -162,6 +170,37 @@ export function ModelSelectionMenuItems({ models, selectedModelId, setSelectedMo
         </DropdownMenuItem>
       ))}
     </>
+  );
+}
+
+/**
+ * Memory row of the "+" menu: check = memory on for this chat. Locked
+ * once the first message is sent (or in incognito, where memory is
+ * always off); a locked row is disabled and carries a lock mark.
+ */
+export function MemoryMenuItem({ memory, t }: {
+  memory: NonNullable<ChatInputProps['memory']>;
+  t: any;
+}) {
+  return (
+    <DropdownMenuItem
+      data-memory-toggle
+      disabled={memory.locked}
+      title={t('chat.memory_toggle_desc')}
+      onClick={() => { if (!memory.locked) memory.onChange(!memory.enabled); }}
+      className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5"
+    >
+      <div className="flex items-center gap-3">
+        <Brain className="w-4 h-4 text-muted-foreground" />
+        <span className="text-sm font-medium text-foreground">{t('chat.memory_toggle')}</span>
+      </div>
+      <span className="flex items-center gap-1.5">
+        {memory.locked && (
+          <Lock className="w-3.5 h-3.5 text-muted-foreground" aria-label={t('chat.memory_locked')} />
+        )}
+        {memory.enabled && <Check className="w-4 h-4 text-primary" />}
+      </span>
+    </DropdownMenuItem>
   );
 }
 
@@ -217,6 +256,7 @@ export const ChatInput = React.memo(({
   onMentionFilesChange,
   onAddFolder,
   onSwitchFolder,
+  memory,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
   const activeDisplayName = isAutoModelId(selectedModelId)
@@ -850,6 +890,9 @@ export const ChatInput = React.memo(({
                     </div>
                     {isKnowledgeMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
+                  {memory && !localEnvironment && (
+                    <MemoryMenuItem memory={memory} t={t} />
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
 
