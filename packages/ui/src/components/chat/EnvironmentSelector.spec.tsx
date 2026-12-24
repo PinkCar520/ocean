@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
-import { EnvironmentMenuEntry, type EnvironmentOption } from './EnvironmentSelector';
+import { EnvironmentMenuEntry, EnvironmentSelector, type EnvironmentOption } from './EnvironmentSelector';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -50,10 +50,46 @@ describe('EnvironmentMenuEntry (#12)', () => {
       expect(locale.chat.local.environment.cloud_desc).toBeTruthy();
       expect(locale.chat.local.environment.local_desc).toBeTruthy();
       expect(locale.chat.local.environment.label).toBeTruthy();
+      expect(locale.chat.local.environment.locked).toBeTruthy();
       expect(locale.chat.local.environment.host_offline).toBeTruthy();
       expect(locale.chat.local.environment.host_desktop_only).toBeTruthy();
       expect(locale.chat.local.environment.connect_desktop).toBeTruthy();
       expect(locale.chat.local.environment.connect_desktop_desc).toBeTruthy();
     }
+  });
+});
+
+describe('EnvironmentSelector (Desktop context bar)', () => {
+  it('is a single selector showing the current environment before the first message', () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentSelector environment="cloud" onChange={() => undefined} t={t} />);
+    expect(html).toContain('data-environment-selector');
+    expect(html).toContain('aria-label="运行环境: 云端"');
+    expect(html).toContain('云端');
+    // Single selector, not the old cloud/local dual pill.
+    expect(html).not.toContain('aria-pressed');
+    expect(html).not.toContain('本地');
+    expect(html).not.toContain('disabled');
+  });
+
+  it('shows this machine as the current environment when local is picked', () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentSelector environment="local"
+        options={[
+          { environment: 'cloud' },
+          { environment: 'local', hostName: 'MacBook', online: true },
+        ]}
+        onChange={() => undefined} t={t} />);
+    expect(html).toContain('aria-label="运行环境: 本地"');
+    expect(html).toContain('本地');
+  });
+
+  it('locks after the first message with the reason in the tooltip', () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentSelector environment="local" t={t} />);
+    expect(html).toContain('data-environment-selector');
+    expect(html).toContain('aria-label="运行环境: 本地"');
+    expect(html).toContain('disabled');
+    expect(html).toContain('环境在首条消息前选定，发出后锁定');
   });
 });
