@@ -58,6 +58,28 @@ describe('DeepSeek reasoning effort configuration', () => {
     expect(body.reasoning_effort).toBe('high');
   });
 
+  it('per-turn effort pick overrides the configured default for that model only', async () => {
+    const chatMock = vi.fn();
+    createDeepSeekMock.mockReturnValue(chatMock);
+    const router = createModelRouter({
+      deepseekApiKey: 'k', deepseekBaseUrl: 'https://api.deepseek.com', deepseekModel: 'deepseek-chat',
+      deepseekReasoningEffort: 'low',
+    });
+    router.getModel('deepseek-chat', 'agent', 'max');
+    const fetch = createDeepSeekMock.mock.calls[0][0].fetch;
+    const init: any = { method: 'POST', body: JSON.stringify({ model: 'deepseek-chat' }) };
+    await fetch('https://api.deepseek.com/v1/chat/completions', init);
+    const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body);
+    expect(body.reasoning_effort).toBe('max');
+    // The override is per model instance: a plain getModel still
+    // follows the configured default, nothing was persisted.
+    router.getModel('deepseek-chat');
+    const plainFetch = createDeepSeekMock.mock.calls[1][0].fetch;
+    await plainFetch('https://api.deepseek.com/v1/chat/completions', init);
+    const plainBody = JSON.parse((globalThis.fetch as any).mock.calls[1][1].body);
+    expect(plainBody.reasoning_effort).toBe('low');
+  });
+
   it('disables thinking when deepseekThinking is false', async () => {
     const fetch = captureFetch('deepseek-chat', {
       deepseekApiKey: 'k', deepseekBaseUrl: 'https://api.deepseek.com', deepseekModel: 'deepseek-chat',

@@ -84,6 +84,7 @@ export interface LocalChatRequest {
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
   modelId?: string
+  reasoningEffort?: 'low' | 'high' | 'max'
   worktree?: boolean
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]

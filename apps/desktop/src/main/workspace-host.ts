@@ -97,6 +97,8 @@ export interface LocalChatRequest {
   permissionMode?: 'manual' | 'auto' | 'bypass'
   /** Explicit model pick for this turn; absent = host routing. */
   modelId?: string
+  /** Reasoning-effort pick for this turn; absent = host default. */
+  reasoningEffort?: 'low' | 'high' | 'max'
   worktree?: boolean
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]

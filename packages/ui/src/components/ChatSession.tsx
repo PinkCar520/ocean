@@ -243,7 +243,8 @@ export function ChatSession({
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   // Auto may route to a DeepSeek model off-peak, so the effort menu
-  // stays available; the Gateway only applies it for DeepSeek.
+  // stays available in both environments; each side applies it only
+  // when the turn actually runs on DeepSeek.
   const supportsReasoningEffort = isAutoModelId(selectedModelId)
     || selectedModel?.provider === 'deepseek';
   const reasoningEffort = supportsReasoningEffort ? selectedReasoningEffort : undefined;
@@ -304,6 +305,9 @@ export function ChatSession({
     spaceId,
     permissionMode,
     selectedModelId,
+    // Same effort pick as the cloud request; the local host applies
+    // it on DeepSeek turns and ignores it otherwise.
+    reasoningEffort,
     workspacePath: localWorkspacePath,
     client: host.transport.api,
     serverEnvironment: conversation?.executionEnvironment,

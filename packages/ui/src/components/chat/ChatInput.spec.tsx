@@ -1,7 +1,7 @@
 import React from 'react';
 import { Check, Lock } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { MemoryMenuItem, ModelSelectionMenuItems } from './ChatInput';
+import { MemoryMenuItem, ModelSelectionMenuItems, ReasoningEffortMenuItems } from './ChatInput';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -68,6 +68,35 @@ describe('ChatInput model menu (A2 auto)', () => {
     const concreteItem = findByModelId(tree, 'gpt-6-luna');
     concreteItem.props.onSelect({ preventDefault: () => undefined });
     expect(setSelectedModelId).toHaveBeenCalledWith('gpt-6-luna');
+  });
+});
+
+describe('ChatInput reasoning effort menu (same in both environments)', () => {
+  it('renders default/low/high/max with a check on the pick and reports changes', () => {
+    const onReasoningEffortChange = vi.fn();
+    const tree = ReasoningEffortMenuItems({
+      reasoningEffort: 'high', onReasoningEffortChange, t,
+    }) as React.ReactElement<any>;
+    const items = React.Children.toArray(tree.props.children)
+      .filter((child): child is React.ReactElement<any> =>
+        React.isValidElement(child)
+        && Boolean((child as React.ReactElement<any>).props['data-reasoning-effort']));
+    expect(items.map(item => item.props['data-reasoning-effort']))
+      .toEqual(['default', 'low', 'high', 'max']);
+    const text = JSON.stringify(tree.props.children, (key, value) =>
+      key === 'type' || key === '_owner' ? undefined : value);
+    expect(text).toContain('推理强度');
+    const hasCheck = (node: unknown): boolean => {
+      if (!node || typeof node !== 'object') return false;
+      const element = node as React.ReactElement<any>;
+      if (element.type === Check) return true;
+      return React.Children.toArray(element.props?.children).some(hasCheck);
+    };
+    expect(items.map(hasCheck)).toEqual([false, false, true, false]);
+    items[3].props.onSelect();
+    expect(onReasoningEffortChange).toHaveBeenCalledWith('max');
+    items[0].props.onSelect();
+    expect(onReasoningEffortChange).toHaveBeenCalledWith(undefined);
   });
 });
 

@@ -9,9 +9,12 @@ import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
 import { knownModelBlockingLimit } from './autoCompact.js';
 import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection, writeModelSelection } from './modelSelection.js';
+import type { ReasoningEffort } from '@ocean/contracts';
 
 interface ModelRouter {
-  getModel(modelId?: string, purpose?: 'agent' | 'summary'): LanguageModel;
+  /** effort overrides the saved selection for this model instance
+   * only (one turn); it never writes the preference file. */
+  getModel(modelId?: string, purpose?: 'agent' | 'summary', effort?: ReasoningEffort): LanguageModel;
   getProviderModel(provider: string, modelId: string): LanguageModel;
   getCompactionOptions(modelId?: string): { contextWindow?: number; budget?: number; outputReserve?: number; toolReserve?: number; hardBudget?: number; summaryModel?: LanguageModel };
   refreshModelCapabilities(modelId?: string): Promise<void>;
@@ -114,8 +117,8 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     selection = next;
   }
 
-  function getModel(modelId?: string, purpose: 'agent' | 'summary' = 'agent') {
-    return buildModel(resolveModel(modelId ?? selection.model ?? undefined), purpose);
+  function getModel(modelId?: string, purpose: 'agent' | 'summary' = 'agent', effort?: ReasoningEffort) {
+    return buildModel(resolveModel(modelId ?? selection.model ?? undefined), purpose, effort);
   }
 
   /** Model on an explicit provider (classifier defaults are per-provider and
@@ -130,7 +133,7 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     return buildModel({ id: modelId, provider: provider as ModelConfig['provider'], baseURL: prov[0], apiKey: prov[1] }, 'summary');
   }
 
-  function buildModel(resolved: ModelConfig, purpose: 'agent' | 'summary') {
+  function buildModel(resolved: ModelConfig, purpose: 'agent' | 'summary', effort?: ReasoningEffort) {
 
     if (resolved.provider === 'anthropic') {
       return createAnthropic({ apiKey: resolved.apiKey, fetch: (input, init) => diagnosticProviderFetch('anthropic', purpose, input, init) })(resolved.id);
@@ -144,7 +147,9 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     // drops DeepSeek's reasoning_content on both input and output.
     if (resolved.provider === 'deepseek') {
       const thinkingEnabled = purpose !== 'summary' && config.deepseekThinking !== false;
-      const reasoningEffort = selection.effort ?? config.deepseekReasoningEffort ?? 'medium';
+      // Per-turn pick (composer, same low/high/max as cloud) wins over
+      // the saved CLI selection and the configured default.
+      const reasoningEffort = effort ?? selection.effort ?? config.deepseekReasoningEffort ?? 'medium';
       const deepseek = createDeepSeek({
         baseURL: resolved.baseURL, apiKey: resolved.apiKey,
         fetch: async (input, init) => {
