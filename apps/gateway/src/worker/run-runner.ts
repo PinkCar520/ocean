@@ -296,7 +296,8 @@ export class RunRunner {
         return { jobId: job.id, runId, status: 'succeeded' };
 
       // Issue 2: attachment refs only locate records; load just the
-      // Run owner's records in the Run's space. Foreign/legacy refs
+      // Run owner's records in the Run's space/workspace with live
+      // membership. Foreign/legacy refs
       // stay absent and degrade to unavailable notes in the resolver.
       const attachmentRecords = await this.loadAttachmentRecords(
         takeover.settings, userId, takeover.spaceId,
@@ -741,7 +742,18 @@ export class RunRunner {
       }
     }
     if (!ids.length) return new Map();
-    return this.attachmentService.loadOwnedRecords(ids, userId, spaceId);
+    // Workspace context comes from the Run's session row (never the
+    // request): bound attachments only inline in their workspace.
+    let workspaceId: string | null = null;
+    const sessionId = typeof settings.sessionId === 'string' ? settings.sessionId : null;
+    if (sessionId) {
+      const session = await this.prisma.session.findFirst({
+        where: { id: sessionId, userId },
+        select: { workspaceId: true },
+      });
+      workspaceId = session?.workspaceId ?? null;
+    }
+    return this.attachmentService.loadOwnedRecords(ids, userId, spaceId, workspaceId);
   }
 
   private async compactCurrentToolHistory(

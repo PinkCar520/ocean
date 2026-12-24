@@ -35,7 +35,12 @@ export function toAttachmentRef(record: Pick<Attachment, 'id' | 'originalName' |
  * The attachment record is the single authorization layer: upload
  * binds owner + space (+ origin session/workspace), and every later
  * use — message reference, preview/download, model inline — checks
- * the authenticated user against the record. A miss and another
+ * owner + space membership against the record, and message/model
+ * use additionally checks workspace: a workspace-bound attachment
+ * only resolves in that workspace, while an unbound one (life /
+ * unbound-session upload, workspaceId null) resolves anywhere in
+ * the space and is stamped with the workspace on first bound claim.
+ * A miss and another
  * user's attachment are indistinguishable (404), and there is no
  * share record for attachments today, so conversation sharing does
  * not grant attachment access (share snapshots carry text only).
@@ -102,13 +107,16 @@ export class AttachmentService {
     if (ids.some((id) => !isAttachmentId(id))) {
       throw new NotFoundException('Attachment not found');
     }
-    const records = await this.prisma.attachment.findMany({
+    await this.requireMembership(input.spaceId, input.ownerUserId);
+    const found = await this.prisma.attachment.findMany({
       where: {
         id: { in: ids as string[] },
         ownerUserId: input.ownerUserId,
         spaceId: input.spaceId,
       },
     });
+    const records = found.filter((record) =>
+      workspaceMatches(record.workspaceId, input.workspaceId));
     const byId = new Map(records.map((record) => [record.id, record]));
     const ordered = (ids as string[]).map((id) => byId.get(id));
     if (ordered.some((record) => !record)) {
@@ -128,10 +136,19 @@ export class AttachmentService {
           ownerUserId: input.ownerUserId,
           sessionId: null,
         },
-        data: {
-          sessionId: input.sessionId,
-          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+        data: { sessionId: input.sessionId },
+      });
+    }
+    // First bound claim stamps the workspace, binding the attachment
+    // to it from then on (upload from a bound session stamps earlier).
+    if (input.workspaceId) {
+      await this.prisma.attachment.updateMany({
+        where: {
+          id: { in: ids as string[] },
+          ownerUserId: input.ownerUserId,
+          workspaceId: null,
         },
+        data: { workspaceId: input.workspaceId },
       });
     }
     return ordered.map((record) => toAttachmentRef(record!));
@@ -147,11 +164,7 @@ export class AttachmentService {
       where: { id, ownerUserId },
     });
     if (!record) throw new NotFoundException('Attachment not found');
-    const membership = await this.prisma.membership.findUnique({
-      where: { spaceId_userId: { spaceId: record.spaceId, userId: ownerUserId } },
-      select: { id: true },
-    });
-    if (!membership) throw new NotFoundException('Attachment not found');
+    await this.requireMembership(record.spaceId, ownerUserId);
     return record;
   }
 
@@ -164,12 +177,43 @@ export class AttachmentService {
     ids: readonly string[],
     ownerUserId: string,
     spaceId: string,
+    workspaceId?: string | null,
   ): Promise<Map<string, Attachment>> {
     const unique = [...new Set(ids.filter(isAttachmentId))];
     if (!unique.length || !ownerUserId || !this.prisma.attachment?.findMany) return new Map();
+    // Membership revoked after claim: bytes stop reaching the model,
+    // same as download. Fail closed if membership cannot be checked.
+    try {
+      await this.requireMembership(spaceId, ownerUserId);
+    } catch {
+      return new Map();
+    }
     const records = await this.prisma.attachment.findMany({
       where: { id: { in: unique }, ownerUserId, spaceId },
     });
-    return new Map(records.map((record) => [record.id, record]));
+    return new Map(records
+      .filter((record) => workspaceMatches(record.workspaceId, workspaceId))
+      .map((record) => [record.id, record]));
   }
+
+  private async requireMembership(spaceId: string, userId: string): Promise<void> {
+    const membership = await this.prisma.membership.findUnique({
+      where: { spaceId_userId: { spaceId, userId } },
+      select: { id: true },
+    });
+    if (!membership) throw new NotFoundException('Attachment not found');
+  }
+}
+
+/**
+ * Workspace binding check: unbound attachments (workspaceId null —
+ * life or unbound-session uploads) resolve in any context of the
+ * space; bound ones only in their own workspace.
+ */
+function workspaceMatches(
+  recordWorkspaceId: string | null,
+  contextWorkspaceId?: string | null,
+): boolean {
+  return (recordWorkspaceId ?? null) === null
+    || recordWorkspaceId === (contextWorkspaceId ?? null);
 }
