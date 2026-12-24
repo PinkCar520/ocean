@@ -49,7 +49,7 @@ import { homedir } from 'node:os';
 import { preferencePath, type ModelEffort } from '../llm/modelSelection.js';
 import { McpClientManager } from '../mcp/client.js';
 import { SessionStore, type StoredSession } from '../utils/session-store.js';
-import { formatTaskPlan } from '../utils/task-manager.js';
+import { formatTodoState } from '../tools/task-plan.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '@ocean/local-tools/utils/permission-policy.js';
 import { StatusBar, CLI_VERSION } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
@@ -818,7 +818,7 @@ export function InkApp(props: InkAppProps) {
 
       case 'tasks': {
         const session = await props.sessionStore.load(props.activeSession.session.id, props.workspace);
-        setCommandOutput(formatTaskPlan(session.plan));
+        setCommandOutput(formatTodoState(session.plan));
         setCommandType('tasks');
         break;
       }

@@ -42,7 +42,7 @@ import { discoverSkills } from './skills/loader.js';
 import { SkillAvailability } from './skills/availability.js';
 import { McpClientManager } from './mcp/client.js';
 import { SessionStore, type StoredSession } from './utils/session-store.js';
-import { formatTaskPlan } from './utils/task-manager.js';
+import { formatTodoState } from './tools/task-plan.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '@ocean/local-tools/utils/permission-policy.js';
 import { runInkApp } from './ui/App.js';
 import * as path from 'node:path';
@@ -1126,7 +1126,7 @@ async function handleCommand(
     case 'tasks': {
       const session = await sessions.store.load(sessions.activeSession.session.id, sessions.workspace);
       console.log(chalk.bold('\n▤ Current plan:'));
-      console.log(formatTaskPlan(session.plan));
+      console.log(formatTodoState(session.plan));
       break;
     }
     case 'add-dir':

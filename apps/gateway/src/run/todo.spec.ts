@@ -2,7 +2,7 @@ import { RunService } from './run.service';
 import { createPlanReview } from './plan-review';
 import { selectedRunSkillMetadata } from './selected-run-skills';
 import {
-  deriveTodoSnapshot, parseStoredTodo, todoFromAgpDeclaration, todoFromApprovedPlan,
+  deriveTodoSnapshot, parseStoredTodo, todoFromAgpDeclaration, todoFromAgpDeclarations, todoFromApprovedPlan,
 } from './todo';
 
 const AGP = {
@@ -74,6 +74,64 @@ describe('server todo derivation', () => {
     const stored = todoFromAgpDeclaration(AGP, 'sop', 1_000);
     const derived = deriveTodoSnapshot({ todo: stored }, [], 'queued')!;
     expect(derived.snapshot.steps.map(s => s.status)).toEqual(['pending', 'pending']);
+  });
+});
+
+describe('multi-skill AGP merge + evidence branches (dogfooding gaps)', () => {
+  it('namespaces ids/dependencies across skills and derives per-skill evidence', () => {
+    const stored = todoFromAgpDeclarations([
+      { declaration: AGP, skillSlug: 'alpha' },
+      { declaration: AGP, skillSlug: 'beta' },
+    ], 1_000)!;
+    expect(stored.origin).toEqual({ kind: 'agp', skillSlug: 'alpha+1' });
+    expect(stored.snapshot.steps.map(s => s.id)).toEqual(['alpha:fix', 'alpha:verify', 'beta:fix', 'beta:verify']);
+    expect(stored.snapshot.steps[1].dependsOn).toEqual(['alpha:fix']);
+    const derived = deriveTodoSnapshot({ todo: stored }, [
+      toolStep(1, 'file_edit', { path: 'src/a.ts' }, {}),
+    ], 'running')!;
+    // One evidence event completes at most one step.
+    expect(derived.snapshot.steps.filter(s => s.status === 'completed')).toHaveLength(1);
+  });
+  it('returns null for empty, oversized, or invalid merged declarations', () => {
+    expect(todoFromAgpDeclarations([], 0)).toBeNull();
+    const big = { protocol: 'AGP/1.0' as const, steps: Array.from({ length: 20 }, (_, i) => ({
+      id: `s${i}`, title: `步${i}`, dependsOn: [], doneWhen: { kind: 'manual' as const },
+    })) };
+    expect(todoFromAgpDeclarations([
+      { declaration: big, skillSlug: 'a' }, { declaration: big, skillSlug: 'b' },
+    ], 0)).toBeNull();
+    const cyclic = { protocol: 'AGP/1.0' as const, steps: [
+      { id: 'x', title: 'X', dependsOn: ['y'], doneWhen: { kind: 'manual' as const } },
+      { id: 'y', title: 'Y', dependsOn: ['x'], doneWhen: { kind: 'manual' as const } },
+    ] };
+    expect(todoFromAgpDeclarations([
+      { declaration: cyclic, skillSlug: 'a' }, { declaration: AGP, skillSlug: 'b' },
+    ], 0)).toBeNull();
+  });
+  it('evidence: ExitPlanMode/AskUserQuestion/approvals confirm, EnterPlanMode and pre-approval approvals do not', () => {
+    const stored = todoFromApprovedPlan('- 审批方案\n- 人工关闭', 'd', 0, 1_000)!;
+    const derived = deriveTodoSnapshot({ todo: stored }, [
+      toolStep(1, 'EnterPlanMode', {}, {}),
+      toolStep(2, 'AskUserQuestion', {}, { answer: 'yes' }),
+    ], 'running', [
+      { id: 'old', status: 'approved', decidedAt: new Date(500) },
+      { id: 'pending', status: 'pending', decidedAt: new Date(2_000) },
+    ])!;
+    // Plan approval itself completes the approval-kind step; the answered
+    // question completes the manual step waiting for confirmation.
+    expect(derived.snapshot.steps.map(s => s.status)).toEqual(['completed', 'completed']);
+  });
+  it('evidence: failed status and isError outputs are failure, file_path is artifact path', () => {
+    const stored = todoFromAgpDeclaration(AGP, 'sop', 1_000);
+    const failed = deriveTodoSnapshot({ todo: stored }, [
+      toolStep(1, 'file_edit', { file_path: 'src/a.ts' }, { isError: true }),
+    ], 'running')!;
+    expect(failed.snapshot.steps[0].status).toBe('failed');
+    const ok = deriveTodoSnapshot({ todo: stored }, [
+      toolStep(1, 'file_edit', { file_path: 'src/a.ts' }, {}),
+      toolStep(2, 'bash', { command: 'pnpm test' }, {}, 'failed'),
+    ], 'running')!;
+    expect(ok.snapshot.steps.map(s => s.status)).toEqual(['completed', 'failed']);
   });
 });
 

@@ -9,54 +9,69 @@ function assertPlan(result: TaskPlanToolResult): asserts result is Exclude<TaskP
   if ('error' in result) throw new Error(result.error);
 }
 
-describe('CLI native session task plan', () => {
+describe('CLI native session todo (one system, evidence gate)', () => {
   let tempRoot = '';
+  afterEach(async () => { if (tempRoot) await rm(tempRoot, { recursive: true, force: true }); });
 
-  afterEach(async () => {
-    if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
-  });
-
-  it('persists plan revisions and task state with the active session', async () => {
+  it('persists the contracts snapshot and derives completion from evidence', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-task-plan-'));
     const workspace = path.join(tempRoot, 'workspace');
     const store = new SessionStore(path.join(tempRoot, 'sessions'));
     const session = await store.create(workspace);
-    const tool = createTaskPlanTool({
-      workspace,
-      getSessionId: () => session.id,
-      storage: store,
-    });
-
-    const started = await tool.execute({ action: 'start', subjects: ['Inspect', 'Implement', 'Verify'] });
+    const tool = createTaskPlanTool({ workspace, getSessionId: () => session.id, storage: store });
+    const started = await tool.execute({ action: 'start', subjects: [
+      { subject: '修复代码', doneWhen: { kind: 'artifact' } },
+      { subject: '测试通过', doneWhen: { kind: 'test' } },
+      { subject: '确认关闭', doneWhen: { kind: 'manual' } },
+    ] });
     assertPlan(started);
     expect(started).toMatchObject({ mode: 'auto', revision: 1 });
-    expect(started.tasks).toHaveLength(3);
-    expect(started.tasks[0]).toMatchObject({ id: '1', status: 'todo' });
+    expect(started.tasks.map(t => t.id)).toEqual(['step-1', 'step-2', 'step-3']);
     expect(await tool.isPlanMode()).toBe(false);
-
-    const progressed = await tool.execute({ action: 'update', id: '1', status: 'done' });
-    assertPlan(progressed);
-    expect(progressed).toMatchObject({ revision: 2 });
-    expect(progressed.tasks[0]).toMatchObject({ id: '1', status: 'done' });
-    expect((await store.load(session.id, workspace)).plan).toMatchObject({
-      revision: 2,
-      mode: 'auto',
-      tasks: progressed.tasks,
-    });
-
+    const refused = await tool.execute({ action: 'update', id: 'step-1', status: 'done' });
+    expect(refused).toMatchObject({ error: expect.stringContaining('no matching execution evidence') });
+    await tool.observeToolResult('file_edit', { path: 'src/a.ts' }, { data: { ok: true } });
+    const confirmed = await tool.execute({ action: 'update', id: 'step-1', status: 'done' });
+    assertPlan(confirmed);
+    expect(confirmed.tasks[0]).toMatchObject({ id: 'step-1', status: 'done' });
+    await tool.observeToolResult('bash', { command: 'pnpm test' }, { data: { stdout: 'ok' } });
+    let listed = await tool.execute({ action: 'list' });
+    assertPlan(listed);
+    expect(listed.tasks[1].status).toBe('pending_confirmation');
+    await tool.observeToolResult('AskUserQuestion', {}, { data: { answer: 'yes' } });
+    listed = await tool.execute({ action: 'list' });
+    assertPlan(listed);
+    expect(listed.tasks[1].status).toBe('done');
+    const manual = await tool.execute({ action: 'update', id: 'step-3', status: 'done' });
+    expect(manual).toMatchObject({ error: expect.stringContaining('human confirmation'),
+      tasks: expect.arrayContaining([expect.objectContaining({ id: 'step-3', status: 'pending_confirmation' })]) });
+    const stored = (await store.load(session.id, workspace)).plan;
+    expect(stored?.todo?.source).toBe('model');
+    expect(stored?.todo?.steps).toHaveLength(3);
     const exited = await tool.execute({ action: 'exit' });
     assertPlan(exited);
-    expect(exited).toMatchObject({ mode: 'auto', revision: 3, tasks: [] });
-    expect(await tool.isPlanMode()).toBe(false);
+    expect(exited).toMatchObject({ mode: 'auto', tasks: [] });
+    expect((await store.load(session.id, workspace)).plan?.todo).toBeNull();
   });
 
-  it('isolates plans by session and requires valid action fields', async () => {
-    const active = { id: 'session-a' };
-    const tool = createTaskPlanTool({
-      workspace: tempRoot || os.tmpdir(),
-      getSessionId: () => active.id,
-    });
+  it('instantiates an SOP AGP declaration and never replaces an active list', async () => {
+    const tool = createTaskPlanTool({ workspace: os.tmpdir(), getSessionId: () => 'sop-session' });
+    const declaration = { protocol: 'AGP/1.0' as const, steps: [
+      { id: 'reproduce', title: '复现', dependsOn: [], doneWhen: { kind: 'manual' as const } },
+      { id: 'fix', title: '修复', dependsOn: ['reproduce'], doneWhen: { kind: 'artifact' as const } },
+    ] };
+    expect(await tool.declareAgp(declaration)).toBe(true);
+    expect(await tool.declareAgp(declaration)).toBe(false);
+    const listed = await tool.execute({ action: 'list' });
+    assertPlan(listed);
+    expect(listed.tasks.map(t => t.id)).toEqual(['reproduce', 'fix']);
+    expect(await tool.execute({ action: 'update', id: 'fix', status: 'doing' }))
+      .toMatchObject({ error: expect.stringContaining('blocked by') });
+  });
 
+  it('isolates lists by session and requires valid action fields', async () => {
+    const active = { id: 'session-a' };
+    const tool = createTaskPlanTool({ workspace: os.tmpdir(), getSessionId: () => active.id });
     await tool.execute({ action: 'start', subjects: ['A task'] });
     active.id = 'session-b';
     expect(await tool.execute({ action: 'list' })).toMatchObject({ mode: 'auto', tasks: [] });

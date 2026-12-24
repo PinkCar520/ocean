@@ -37,7 +37,7 @@ Ocean 快照：`6d8a895`。参考能力基线：`restored-src/src`（Claude Code
 | --- | --- | --- | --- | --- |
 | B01 | Context | [context-engine.ts](../../../packages/shared/core/src/context-engine.ts), [compaction.ts](../../../apps/cli/src/llm/compaction.ts), [run-runner.ts](../../../apps/gateway/src/worker/run-runner.ts) | 账本已有相邻证据 | 账本已有当轮压缩与 Token 项；补不同产品上下文预算和摘要边界。 |
 | B02 | Memory | [memory.ts](../../../apps/cli/src/tools/memory.ts), [project-context.ts](../../../apps/cli/src/utils/project-context.ts), [MemoryStore.swift](../../../products/olo/OLO/Core/Memory/MemoryStore.swift) | 有现有实现 | 已有项目备忘回归；区分检索、用户与项目隔离、自动记忆及 OLO 本地存储。 |
-| B03 | Planning | [task-plan.ts](../../../apps/cli/src/tools/task-plan.ts), [task-manager.ts](../../../apps/cli/src/utils/task-manager.ts) | 有现有实现 | 证明会话计划装配、跟踪、调整及 Gateway 是否走同一契约。 |
+| B03 | Planning | [task-plan.ts](../../../apps/cli/src/tools/task-plan.ts), [todo.ts](../../../packages/contracts/src/todo.ts) | 有现有实现 | 证明会话计划装配、跟踪、调整及 Gateway 是否走同一契约。 |
 | B04 | Tools | [index.ts](../../../apps/cli/src/tools/index.ts), [tool.registry.ts](../../../apps/gateway/src/tool/tool.registry.ts), [tool-runtime.ts](../../../packages/shared/core/src/tool-runtime.ts) | 账本已有相邻证据 | 账本幂等不等于工具全集；核对发现、批次、调度和各产品工具选择。 |
 | B05 | Permissions | [permission-policy.ts](../../../packages/shared/core/src/permission-policy.ts), [permission.service.ts](../../../apps/gateway/src/skill/permission.service.ts) | 账本已有相邻证据 | 账本独立处理权限决策与审批；验证产品级策略能收窄且不能授权越界。 |
 | B06 | Skills | [loader.ts](../../../apps/cli/src/skills/loader.ts), [selected-run-skills.ts](../../../apps/gateway/src/run/selected-run-skills.ts), [skill-sync.service.ts](../../../apps/gateway/src/skill-registry/skill-sync.service.ts) | 有现有实现 | 先复用导入及选中 Run 证据，补磁盘同步、激活、作用域和装配契约。 |

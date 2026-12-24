@@ -951,7 +951,18 @@ export async function toAgentToolSet(
               return {data,ui:createUIKit({version:2,uiType:'code_block',props:{command:input.command,output:data.stdout.trim(),status:'success',language:'bash'}})};
             }},input,{...execution,signal:options?.abortSignal});
           }
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, referenceDiscovery: name === 'glob' && options?.referenceDiscovery === true, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
+          const result = await executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, referenceDiscovery: name === 'glob' && options?.referenceDiscovery === true, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
+          // One todo system: tool execution is the evidence that derives
+          // step status (编号3). SOP: an activated skill's AGP declaration
+          // instantiates the list when none is active.
+          try {
+            if (name === 'activate_skill' && result && !result.error && result.agp) {
+              await taskPlan.declareAgp(result.agp);
+            } else {
+              await taskPlan.observeToolResult(name, executionInput, result);
+            }
+          } catch { /* todo derivation never blocks execution */ }
+          return result;
         },
       }];
     }),

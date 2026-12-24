@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyTodoEvent, measurementRecord, parseAgpStepDeclaration, reviseTodoSteps,
-  snapshotFromAgp, stepsFromPlanMarkdown, todoSnapshotSchema,
+  applyTodoEvent, claimTodoStep, measurementRecord, parseAgpStepDeclaration, reviseTodoSteps,
+  snapshotFromAgp, snapshotFromModelSteps, stepsFromPlanMarkdown, todoSnapshotSchema,
 } from './todo.js';
 
 const plan = '- 复现缺陷\n- 修复代码\n- 测试通过\n- 确认关闭';
@@ -89,5 +89,37 @@ describe('AGP step declaration', () => {
   });
   it('rejects non-AGP frontmatter', () => {
     expect(parseAgpStepDeclaration('---\nname: x\n---\nbody')).toBeNull();
+  });
+});
+
+describe('model declaration + evidence gate (编号3)', () => {
+  const declared = () => snapshotFromModelSteps([
+    { title: '修复代码', doneWhen: { kind: 'artifact' } },
+    { title: '确认关闭', doneWhen: { kind: 'manual' } },
+  ]);
+  it('refuses a self-checked completion without evidence', () => {
+    const snap = declared();
+    expect(snap.source).toBe('model');
+    const refused = claimTodoStep(snap, 'step-1', 'complete', 1);
+    expect(refused.accepted).toBe(false);
+    expect(refused.reason).toContain('no matching execution evidence');
+    expect(refused.snapshot).toBe(snap);
+  });
+  it('accepts completion only after evidence, manual surfaces for confirmation', () => {
+    let snap = applyTodoEvent(declared(), { type: 'tool_succeeded', eventId: 'e1', toolName: 'file_edit', path: 'src/a.ts', at: 1 });
+    expect(claimTodoStep(snap, 'step-1', 'complete', 2).accepted).toBe(true);
+    const manual = claimTodoStep(snap, 'step-2', 'complete', 3);
+    expect(manual.accepted).toBe(false);
+    expect(manual.snapshot.steps[1].status).toBe('pending_confirmation');
+    snap = applyTodoEvent(manual.snapshot, { type: 'user_confirmed', eventId: 'e2', stepId: 'step-2', at: 4 });
+    expect(snap.steps[1].status).toBe('completed');
+  });
+  it('gates start on dependencies and protects evidence-completed steps', () => {
+    const snap = declared();
+    expect(claimTodoStep(snap, 'step-2', 'start', 1).reason).toContain('blocked by');
+    expect(claimTodoStep(snap, 'missing', 'start', 1).accepted).toBe(false);
+    const done = applyTodoEvent(snap, { type: 'tool_succeeded', eventId: 'e1', toolName: 'file_edit', path: 'src/a.ts', at: 1 });
+    expect(claimTodoStep(done, 'step-1', 'reset', 2).accepted).toBe(false);
+    expect(claimTodoStep(done, 'step-1', 'fail', 2).accepted).toBe(false);
   });
 });
