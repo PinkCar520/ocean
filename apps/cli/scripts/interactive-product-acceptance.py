@@ -214,10 +214,10 @@ def run():
                             assert len(receipts) == 2 and 'reference-fixture.txt' in json.dumps(receipts[1]), 'absolute cwd Git discovery was not executed'
                             delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
                     else:
-                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-fixture', 'type': 'function', 'function': {'name': 'task_plan', 'arguments': json.dumps({'action': 'start', 'subjects': ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']})}}]}, 'tool_calls'
+                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-fixture', 'type': 'function', 'function': {'name': 'task_plan', 'arguments': json.dumps({'action': 'start', 'subjects': [{'subject': 'ACCEPTANCE_TASK_ALPHA', 'doneWhen': {'kind': 'tool', 'toolName': 'bash'}}, 'ACCEPTANCE_TASK_BETA']})}}]}, 'tool_calls'
                 elif any(marker in json.dumps(user) for marker in ('STATE_UPDATE_CASE', 'STATE_EXIT_PLAN_CASE', 'STATE_SKILL_CALL_CASE', 'STATE_MCP_CALL_CASE')):
                     marker, tool_name, arguments, expected, reply = next(row for row in [
-                        ('STATE_UPDATE_CASE', 'task_plan', {'action': 'update', 'id': '1', 'status': 'done'}, 'done', 'STATE_UPDATE_COMPLETE'),
+                        ('STATE_UPDATE_CASE', 'task_plan', {'action': 'update', 'id': 'step-1', 'status': 'done'}, 'done', 'STATE_UPDATE_COMPLETE'),
                         ('STATE_EXIT_PLAN_CASE', 'task_plan', {'action': 'exit'}, 'Task list cleared', 'STATE_EXIT_PLAN_COMPLETE'),
                         ('STATE_SKILL_CALL_CASE', 'activate_skill', {'skill_name': 'acceptance-fixture'}, 'Fixture guidance.', 'STATE_SKILL_CALL_COMPLETE'),
                         ('STATE_MCP_CALL_CASE', 'mcp__fixture__echo', {'text': 'ACCEPTANCE_ECHO_UNIQUE_73'}, 'ACCEPTANCE_ECHO_UNIQUE_73', 'STATE_MCP_CALL_COMPLETE'),
@@ -473,10 +473,12 @@ def run():
                 assert model_ids == ['pty-alternate'] * 3
                 sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                 plan = next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
-                assert [task['subject'] for task in plan['tasks']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
-                assert all(task['status'] == 'todo' for task in plan['tasks'])
+                assert [step['title'] for step in plan['todo']['steps']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
+                # Evidence gate: the Bash git-status tool result completed step-1;
+                # step-2 stays pending until its own evidence arrives.
+                assert [step['status'] for step in plan['todo']['steps']] == ['completed', 'pending']
                 query('/tasks')
-                wait(lambda s: 'Task list' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
+                wait(lambda s: 'Todo list' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
                 def real_turn(prompt, reply):
                     before = len(requests)
                     query(prompt)
@@ -490,13 +492,13 @@ def run():
                     sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                     return next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
                 real_turn('STATE_UPDATE_CASE', 'STATE_UPDATE_COMPLETE')
-                assert [task['status'] for task in read_plan()['tasks']] == ['done', 'todo']
+                assert [step['status'] for step in read_plan()['todo']['steps']] == ['completed', 'pending']
                 query('/tasks')
-                wait(lambda s: re.search(r'✓\s+1\.\s+ACCEPTANCE_TASK_ALPHA', s) and 'Type your query' in s, 'updated task displayed')
+                wait(lambda s: re.search(r'✓\s+step-1\.\s+ACCEPTANCE_TASK_ALPHA', s) and 'Type your query' in s, 'updated task displayed')
                 real_turn('STATE_EXIT_PLAN_CASE', 'STATE_EXIT_PLAN_COMPLETE')
-                assert read_plan()['mode'] == 'auto' and read_plan()['tasks'] == []
+                assert read_plan()['mode'] == 'auto' and read_plan()['todo'] is None
                 query('/tasks')
-                wait(lambda s: 'No task plan in this session.' in s and 'Type your query' in s, 'cleared plan displayed')
+                wait(lambda s: 'No todo list in this session.' in s and 'Type your query' in s, 'cleared plan displayed')
                 query('/skills')
                 wait(lambda s: re.search(r'✓\s+acceptance-fixture', s) and 'Esc to close' in s, 'real skill discovered and enabled')
                 send(b'\r')
@@ -564,7 +566,7 @@ def run():
                         assert os.waitstatus_to_exitcode(status) == 0
                         break
                 assert reaped, 'state suite did not exit'
-                print('PASS compiled CLI model routing, task plan lifecycle, skill activation and real MCP tool call', flush=True)
+                print('PASS compiled CLI model routing, todo lifecycle, skill activation and real MCP tool call', flush=True)
                 return
 
             if SLASH_ONLY:
@@ -577,7 +579,7 @@ def run():
                     wait(lambda s: pattern.search(re.sub(r'\s+', ' ', s)) and 'Type your query' in s, 'slash ' + value)
                     assert len(requests) == before, 'local command unexpectedly called the model: ' + value
                 check('/tools', re.compile(r'Available Tools \([1-9]\d*\):'))
-                check('/tasks', 'No task plan in this session.')
+                check('/tasks', 'No todo list in this session.')
                 query('/permissions')
                 wait(lambda s: 'Permissions:' in s and 'Allow' in s and 'Ask' in s and 'Deny' in s and 'Workspace' in s and 'Add a new rule' in s, 'permissions rule manager')
                 send(b'\x1b[C')
