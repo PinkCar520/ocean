@@ -3,7 +3,10 @@ import { RpcGateway } from './rpc.gateway';
 describe('RpcGateway authentication and response binding', () => {
   const orchestrator = { syncPlan: jest.fn(), updateTaskProgress: jest.fn() };
   const apiKeys = { findUserByApiKey: jest.fn() };
-  const workspaceHosts = { authenticate: jest.fn(), isActive: jest.fn() };
+  const workspaceHosts = {
+    authenticate: jest.fn(), isActive: jest.fn(),
+    markOnline: jest.fn(), markOffline: jest.fn(),
+  };
   const jwt = { verify: jest.fn() };
   const prisma = { user: { findFirst: jest.fn() }, session: { findFirst: jest.fn() } };
   const socket = (id: string, query: any, token?: string) => ({

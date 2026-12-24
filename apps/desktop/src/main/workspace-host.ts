@@ -1,12 +1,13 @@
 import { safeStorage, utilityProcess, type UtilityProcess } from 'electron'
 import { readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { workspaceHostIdentity } from './workspace-host-identity'
 import type { PriceTier } from '@ocean/core'
 
 type Platform = 'darwin' | 'win32' | 'linux'
-type HostInfo = { hostId: string; platform: Platform }
+type HostInfo = { hostId: string; platform: Platform; name: string }
 type Health = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable'
 
 /** Local chat runs on the Core runtime inside the workspace host process.
@@ -472,7 +473,7 @@ export class WorkspaceHost {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const info = { hostId, platform }
-      const { success, data } = await request('register', { ...info, name: 'Ocean Desktop' })
+      const { success, data } = await request('register', { ...info, name: hostname() })
       signal.throwIfAborted()
       if (!success || data?.hostId !== hostId || typeof data.credential !== 'string' || !credentialPattern.test(data.credential)) {
         throw new Error('Invalid Workspace Host registration')
@@ -493,7 +494,7 @@ export class WorkspaceHost {
         rmSync(temporary, { force: true })
       }
     }
-    this.info = { hostId, platform }
+    this.info = { hostId, platform, name: hostname() }
     this.launch(hostId, credential, signal)
   }
 

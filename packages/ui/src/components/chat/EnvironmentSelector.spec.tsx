@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
-import { EnvironmentSelector } from './EnvironmentSelector';
+import { EnvironmentMenuEntry, type EnvironmentOption } from './EnvironmentSelector';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -11,31 +11,49 @@ const makeT = (locale: unknown) => (key: string) => {
 };
 const t = makeT(zh);
 
-describe('EnvironmentSelector (#12)', () => {
-  it('offers cloud and local before the first message, with explanations', () => {
-    const html = renderToStaticMarkup(
-      <EnvironmentSelector environment="local" onChange={() => undefined} t={t} />);
+const render = (props: {
+  environment: 'cloud' | 'local';
+  options?: EnvironmentOption[];
+}) => renderToStaticMarkup(<EnvironmentMenuEntry {...props} t={t} />);
+
+describe('EnvironmentMenuEntry (#12)', () => {
+  it('is a menu entry showing the current environment, not a resident pill', () => {
+    const html = render({ environment: 'cloud' });
+    expect(html).toContain('运行环境');
     expect(html).toContain('云端');
-    expect(html).toContain('本地');
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('在本机运行');
-    expect(html).not.toContain('disabled=""');
+    expect(html).not.toContain('aria-pressed');
+    expect(html).not.toContain('<button');
   });
 
-  it('locks to the chosen environment after the first message', () => {
-    const html = renderToStaticMarkup(
-      <EnvironmentSelector environment="cloud" t={t} />);
-    expect(html).toContain('云端');
-    expect(html).not.toContain('>本地<');
-    expect(html).toContain('首条消息前选定');
+  it('shows the machine name for a local host option (Desktop list)', () => {
+    const html = render({
+      environment: 'local',
+      options: [
+        { environment: 'cloud' },
+        { environment: 'local', hostName: 'MacBook', online: true },
+      ],
+    });
+    expect(html).toContain('MacBook');
   });
 
-  it('keeps environment and folder copy separate in both locales', () => {
+  it('Web without a host defaults to cloud with no locked fake local', () => {
+    const html = render({
+      environment: 'cloud',
+      options: [{ environment: 'cloud' }],
+    });
+    expect(html).toContain('云端');
+    expect(html).not.toContain('本地');
+  });
+
+  it('keeps environment copy complete in both locales', () => {
     for (const locale of [zh, en] as any[]) {
       expect(locale.chat.local.environment.cloud_desc).toBeTruthy();
       expect(locale.chat.local.environment.local_desc).toBeTruthy();
-      expect(locale.chat.local.environment.locked).toBeTruthy();
-      expect(locale.chat.folder_label).toBeTruthy();
+      expect(locale.chat.local.environment.label).toBeTruthy();
+      expect(locale.chat.local.environment.host_offline).toBeTruthy();
+      expect(locale.chat.local.environment.host_desktop_only).toBeTruthy();
+      expect(locale.chat.local.environment.connect_desktop).toBeTruthy();
+      expect(locale.chat.local.environment.connect_desktop_desc).toBeTruthy();
     }
   });
 });

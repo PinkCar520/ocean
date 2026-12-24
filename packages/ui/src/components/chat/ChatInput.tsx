@@ -14,7 +14,7 @@ import { PopoverSurface } from '../ui/popover';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
-import { EnvironmentSelector } from './EnvironmentSelector';
+import { EnvironmentMenuSubmenu, type EnvironmentOption } from './EnvironmentSelector';
 import { beautifyModelName } from '../../lib/chat-utils';
 import { AUTO_MODEL_ID, isAutoModelId } from '../../lib/model-selection';
 import { useProjects } from '../../lib/useProjects';
@@ -105,8 +105,13 @@ interface ChatInputProps {
   /** Execution environment (#12): where the session runs. The folder
    *  beside it is the workspace; the two concepts stay separate. */
   environment?: 'cloud' | 'local';
-  /** Present only before the first message on Desktop. */
+  /** Present only before the first message. */
   onEnvironmentChange?: (env: 'cloud' | 'local') => void;
+  /** Selectable environments; Web/Desktop share the selector and
+   *  differ only in this list. */
+  environmentOptions?: EnvironmentOption[];
+  /** No local host: menu shows the connect-Desktop hint. */
+  environmentConnectHint?: boolean;
   /** Cloud folder slot (repository binding chip); local uses the
    *  folder picker instead, so the two never show at once. */
   cloudFolderControl?: React.ReactNode;
@@ -249,6 +254,8 @@ export const ChatInput = React.memo(({
   localEnvironment = false,
   environment = 'cloud',
   onEnvironmentChange,
+  environmentOptions,
+  environmentConnectHint,
   cloudFolderControl,
   environmentExtra,
   localSandbox,
@@ -890,6 +897,12 @@ export const ChatInput = React.memo(({
                     </div>
                     {isKnowledgeMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
+                  {onEnvironmentChange && (
+                    <EnvironmentMenuSubmenu environment={environment}
+                      options={environmentOptions}
+                      connectHint={environmentConnectHint}
+                      onChange={onEnvironmentChange} t={t} />
+                  )}
                   {memory && !localEnvironment && (
                     <MemoryMenuItem memory={memory} t={t} />
                   )}
@@ -993,20 +1006,11 @@ export const ChatInput = React.memo(({
         </div>
 
         {/* Context bar (#12): one resident row under the composer —
-            environment (where it runs) -> folder (workspace) ->
-            permission -> model. Environment is switchable only before
-            the first message; afterwards it is locked with the reason
-            in the tooltip. This is a selector, not a session label. */}
+            folder (workspace) -> permission -> model. Environment is
+            not resident here: it defaults to cloud and is chosen from
+            the new-session composer menu only when local / a specific
+            machine is needed, then locked after the first message. */}
         <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
-          <span className="hidden shrink-0 font-medium text-muted-foreground sm:inline">
-            {t('chat.local.environment.label')}
-          </span>
-          <EnvironmentSelector environment={environment}
-            onChange={onEnvironmentChange} t={t} />
-          <span className="text-muted-foreground/50">/</span>
-          <span className="hidden shrink-0 font-medium text-muted-foreground sm:inline">
-            {t('chat.folder_label')}
-          </span>
           {environment === 'local' ? (
             <>
               <button

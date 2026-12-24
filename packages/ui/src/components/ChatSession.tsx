@@ -8,6 +8,7 @@ import type { ReasoningEffort, WorkspaceSnapshot } from '@ocean/contracts';
 import { useChatSession } from '../lib/useChatSession';
 import { useChatInput } from '../lib/useChatInput';
 import { ChatInput } from './chat/ChatInput';
+import type { EnvironmentOption } from './chat/EnvironmentSelector';
 import { InquiryWizardCard } from './InquiryWizardCard';
 import { ChatMessageList } from './chat/ChatMessageList';
 import { ConversationThumbnails } from './chat/ConversationThumbnails';
@@ -101,7 +102,7 @@ export interface ChatSessionProps {
   workspacePaths?: string[];
   workspaceSnapshot?: WorkspaceSnapshot | null;
   workspaceSnapshots?: WorkspaceSnapshot[];
-  workspaceHost?: { hostId?: string; health: WorkspaceHostHealth };
+  workspaceHost?: { hostId?: string; health: WorkspaceHostHealth; name?: string };
   onWorkspacePathChange?: (
     path: string | undefined,
   ) => Promise<WorkspaceSnapshot | undefined> | WorkspaceSnapshot | undefined;
@@ -840,6 +841,61 @@ export function ChatSession({
   // the "+" menu before the first message instead. Local sessions
   // persist on disk, so incognito stays a cloud-only mode.
   const incognitoActive = incognito && !sessionId;
+  // Environment options (deviation 2): one shared menu entry, only the
+  // list differs. Desktop lists cloud + this machine (greyed when the
+  // local host is not running); Web lists cloud + the user's
+  // registered hosts by machine name (greyed when offline), or cloud
+  // alone with a connect-Desktop hint when no host is registered.
+  // Local execution itself still starts from Desktop — the host RPC
+  // surface has no local-chat method — so Web host options are listed
+  // with that reason instead of pretending to be selectable.
+  const [registeredHosts, setRegisteredHosts] = useState<
+    Array<{ hostId: string; name: string; online: boolean }> | null
+  >(null);
+  useEffect(() => {
+    if (localBridge || sessionId) return;
+    let active = true;
+    void host.transport.api.get<unknown>('/api/workspace-hosts')
+      .then((payload) => {
+        if (!active) return;
+        const data = (payload as { data?: unknown })?.data;
+        setRegisteredHosts(Array.isArray(data)
+          ? data.filter((entry): entry is { hostId: string; name: string; online: boolean } =>
+              Boolean(entry) && typeof entry === 'object'
+              && typeof (entry as { name?: unknown }).name === 'string')
+            .map((entry) => ({
+              hostId: String(entry.hostId ?? entry.name),
+              name: entry.name,
+              online: entry.online === true,
+            }))
+          : []);
+      })
+      .catch(() => { if (active) setRegisteredHosts([]); });
+    return () => { active = false; };
+  }, [localBridge, sessionId, host]);
+  const environmentOptions: EnvironmentOption[] = localBridge
+    ? [
+        { environment: 'cloud' },
+        {
+          environment: 'local',
+          hostName: workspaceHost?.name,
+          online: workspaceHost
+            ? !['signed-out', 'unavailable', 'unauthorized']
+              .includes(workspaceHost.health)
+            : undefined,
+        },
+      ]
+    : [
+        { environment: 'cloud' },
+        ...(registeredHosts ?? []).map((registered) => ({
+          environment: 'local' as const,
+          hostName: registered.name,
+          online: registered.online,
+          disabled: true,
+        })),
+      ];
+  const environmentConnectHint = !localBridge
+    && registeredHosts !== null && registeredHosts.length === 0;
   const ghostVisible = !sessionId && (!activeProject || incognitoActive)
     && !local.isLocal && !composerReadOnly;
   const isEmptyConversation = messages.length === 0 && !isLoadingHistory;
@@ -1362,9 +1418,16 @@ export function ChatSession({
           environment={sessionId
             ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
             : local.draftEnvironment}
-          onEnvironmentChange={localBridge && !sessionId
-            && !incognitoActive
-            ? local.setDraftEnvironment : undefined}
+          onEnvironmentChange={!sessionId && !incognitoActive
+            ? (localBridge
+              ? local.setDraftEnvironment
+              // Web draft: the selector opens (cloud + host list /
+              // connect hint); local options are disabled there, so
+              // only cloud can be picked and nothing changes.
+              : () => undefined)
+            : undefined}
+          environmentOptions={environmentOptions}
+          environmentConnectHint={environmentConnectHint}
           cloudFolderControl={(
             <WorkspaceBindingChip
               key={sessionId ?? 'new'}

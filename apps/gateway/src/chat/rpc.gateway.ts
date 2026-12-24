@@ -75,6 +75,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
             platform: host.platform,
             credentialHash: host.credentialHash,
           });
+          this.workspaceHosts.markOnline(host.hostId);
           client.emit('rpc_identity', { workId: host.workId, hostId: host.hostId });
           return;
         }
@@ -144,6 +145,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     for (const [hostId, host] of this.hosts.entries()) {
       if (host.socketId === client.id) {
         this.hosts.delete(hostId);
+        this.workspaceHosts.markOffline(hostId);
         console.log(`[RpcGateway] Workspace Host disconnected: ${hostId}`);
         break;
       }

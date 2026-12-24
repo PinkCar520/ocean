@@ -42,7 +42,7 @@ import type { LocalSessionBridge } from '@ocean/ui/lib/local-session';
 
 declare const __OCEAN_WEB_URL__: string
 
-type WorkspaceHostInfo = Pick<WorkspaceConfiguration, 'hostId' | 'platform'>;
+type WorkspaceHostInfo = Pick<WorkspaceConfiguration, 'hostId' | 'platform'> & { name?: string };
 
 type WorkspaceHostHealth = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable';
 
@@ -722,7 +722,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 spaceId={currentSpaceId}
                 workspacePaths={workspacePaths}
                 workspaceSnapshots={workspaceSnapshots}
-                workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth }}
+                workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth, name: workspaceHostInfo?.name }}
                 onWorkspacePathChange={handleWorkspacePathChange}
                 canSelectWorkspaceFolder
                 localBridge={(() => {
