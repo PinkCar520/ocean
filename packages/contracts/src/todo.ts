@@ -35,7 +35,7 @@ export type TodoStep = z.infer<typeof todoStepSchema>;
 
 export const todoSnapshotSchema = z.object({
   version: z.literal(1),
-  source: z.enum(['plan', 'agp', 'confirmation']),
+  source: z.enum(['plan', 'agp', 'confirmation', 'model']),
   revision: z.number().int().nonnegative(),
   steps: z.array(todoStepSchema).max(32),
   /** Tool calls observed since the last status change; drives stale label. */
@@ -158,7 +158,10 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
   }
 
   if (event.type === 'tool_failed') {
-    const current = steps.find(s => s.status === 'in_progress');
+    // A failure is evidence against the current runnable step even when no
+    // prior success started it; otherwise first-tool failures vanish.
+    const current = steps.find(s => s.status === 'in_progress')
+      ?? steps.find(s => s.status === 'pending' && depsCompleted(s, steps));
     if (current) { current.status = 'failed'; current.evidenceEventId = event.eventId; current.updatedAt = event.at; changed = true; }
     return { ...snap, steps, toolCallsSinceUpdate: changed ? 0 : snap.toolCallsSinceUpdate + 1 };
   }
@@ -205,8 +208,12 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
       : undefined;
     if (inconclusive) { inconclusive.status = 'pending_confirmation'; inconclusive.updatedAt = event.at; changed = true; }
   }
-  if (event.type === 'user_confirmed' && !event.stepId) {
-    const waiting = steps.find(s => s.status === 'pending_confirmation');
+  if (event.type === 'user_confirmed' && !event.stepId && !completedAny) {
+    // Confirmation sync: an answered question also completes a manual step
+    // that never surfaced (no tool activity reached it yet).
+    const waiting = steps.find(s => s.status === 'pending_confirmation')
+      ?? steps.find(s => (s.status === 'in_progress' || s.status === 'pending')
+        && s.doneWhen.kind === 'manual' && depsCompleted(s, steps));
     if (waiting) {
       waiting.status = 'completed'; waiting.evidenceEventId = event.eventId; waiting.updatedAt = event.at; changed = true;
     }
@@ -248,23 +255,99 @@ export function stepsFromPlanMarkdown(plan: string): TodoSnapshot | null {
     steps: titles.map((title, i) => ({
       id: `step-${i + 1}`, title,
       dependsOn: i === 0 ? [] : [`step-${i}`],
-      doneWhen: inferDoneWhen(title),
+      doneWhen: inferTodoDoneWhen(title),
       status: 'pending',
     })),
   });
 }
 
-function inferDoneWhen(title: string): TodoDoneWhen {
+/** Infer a mechanical completion condition from a step title. */
+export function inferTodoDoneWhen(title: string): TodoDoneWhen {
   if (/测试|test|验证|CI|typecheck|lint/i.test(title)) return { kind: 'test' };
   if (/确认|审批|批准|review/i.test(title)) return { kind: 'approval' };
   if (/修改|实现|修复|新增|删除|重构|编写|创建|更新|edit|fix|implement/i.test(title)) return { kind: 'artifact' };
   return { kind: 'manual' };
 }
 
+
+/** Model-declared steps (open tasks without an approved plan / SOP). */
+export function snapshotFromModelSteps(
+  declared: Array<{ title: string; doneWhen?: TodoDoneWhen; dependsOn?: string[] }>,
+): TodoSnapshot {
+  return todoSnapshotSchema.parse({
+    version: 1, source: 'model', revision: 0, toolCallsSinceUpdate: 0, closed: false,
+    steps: declared.map((step, i) => ({
+      id: `step-${i + 1}`, title: step.title,
+      dependsOn: step.dependsOn ?? (i === 0 ? [] : [`step-${i}`]),
+      doneWhen: step.doneWhen ?? inferTodoDoneWhen(step.title),
+      status: 'pending',
+    })),
+  });
+}
+
+export type TodoClaim = 'start' | 'complete' | 'fail' | 'reset';
+export interface TodoClaimResult {
+  snapshot: TodoSnapshot;
+  accepted: boolean;
+  /** Gate feedback for the model when a claim is refused. */
+  reason?: string;
+}
+
+/**
+ * Evidence gate for model claims (编号3, Anthropic TaskCompleted-hook
+ * equivalent): the model declares and may start/fail a step, but a
+ * completion claim only lands when execution evidence already completed
+ * the step. A manual step claim surfaces as pending_confirmation for a
+ * human; it never self-checks. Refusals carry feedback, state unchanged
+ * except the pending_confirmation surfacing.
+ */
+export function claimTodoStep(
+  snap: TodoSnapshot, stepId: string, claim: TodoClaim, at: number,
+): TodoClaimResult {
+  const step = snap.steps.find(s => s.id === stepId);
+  if (!step) return { snapshot: snap, accepted: false, reason: `Step ${stepId} was not found.` };
+  if (snap.closed) return { snapshot: snap, accepted: false, reason: 'Todo list is closed.' };
+  const patch = (status: TodoStepStatus): TodoSnapshot => ({
+    ...snap, revision: snap.revision + 1, toolCallsSinceUpdate: 0,
+    steps: snap.steps.map(s => s.id === stepId ? { ...s, status, updatedAt: at } : s),
+  });
+  switch (claim) {
+    case 'start': {
+      if (TERMINAL.has(step.status)) return { snapshot: snap, accepted: false, reason: `Step ${stepId} is already ${step.status}.` };
+      if (!depsCompleted(step, snap.steps)) {
+        const open = step.dependsOn.filter(dep => snap.steps.find(s => s.id === dep)?.status !== 'completed');
+        return { snapshot: snap, accepted: false, reason: `Step ${stepId} is blocked by unfinished steps: ${open.join(', ')}.` };
+      }
+      return { snapshot: patch('in_progress'), accepted: true };
+    }
+    case 'fail':
+      if (TERMINAL.has(step.status)) return { snapshot: snap, accepted: false, reason: `Step ${stepId} is already ${step.status}.` };
+      return { snapshot: patch('failed'), accepted: true };
+    case 'reset':
+      if (step.status === 'completed') return { snapshot: snap, accepted: false, reason: `Step ${stepId} completed on evidence and cannot be reset.` };
+      return { snapshot: patch('pending'), accepted: true };
+    case 'complete': {
+      if (step.status === 'completed') return { snapshot: snap, accepted: true };
+      if (TERMINAL.has(step.status)) return { snapshot: snap, accepted: false, reason: `Step ${stepId} is already ${step.status}.` };
+      if (step.doneWhen.kind === 'manual' || step.status === 'pending_confirmation') {
+        return {
+          snapshot: step.status === 'pending_confirmation' ? snap : patch('pending_confirmation'),
+          accepted: false,
+          reason: `Step ${stepId} needs human confirmation; it cannot be self-checked. Ask the user to confirm.`,
+        };
+      }
+      return {
+        snapshot: snap, accepted: false,
+        reason: `Step ${stepId} has no matching execution evidence yet (doneWhen: ${step.doneWhen.kind}). Run the verifying tool/test first; completion is derived from evidence, not self-report.`,
+      };
+    }
+  }
+}
+
 /** Measurement record for the 90% consistency audit (dogfooding sampling). */
 export const todoMeasurementRecordSchema = z.object({
   at: z.number().int().nonnegative(),
-  source: z.enum(['plan', 'agp', 'confirmation']),
+  source: z.enum(['plan', 'agp', 'confirmation', 'model']),
   revision: z.number().int().nonnegative(),
   total: z.number().int().nonnegative().max(32),
   completed: z.number().int().nonnegative().max(32),

@@ -245,7 +245,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     { name: 'activate_skill', args: { skill_name: 'cart-review' }, receipt: /CART_SKILL_GUIDANCE/ },
     { name: 'task_plan', args: { action: 'start', subjects: ['Inspect price calculation', 'Verify cart integration'] }, receipt: /Inspect price calculation/ },
     { name: 'Read', args: { file_path: 'backend/price.cjs' }, receipt: /price \+ count/ },
-    { name: 'task_plan', args: { action: 'update', id: '1', status: 'done' }, receipt: /done/ },
+    { name: 'task_plan', args: { action: 'update', id: 'step-1', status: 'done' }, receipt: /human confirmation|pending_confirmation/ },
     { name: 'task_plan', args: { action: 'exit' }, receipt: /Task list cleared/ },
     { name: 'delegate_task', args: { agent: 'cart-reviewer', task: childPrompt }, receipt: /CHILD_QUANTITY_REVIEW_COMPLETE/ },
     { name: 'Edit', args: { path: 'backend/price.cjs', old_string: 'price + count', new_string: 'price * count' }, receipt: /price \* count|checkpointId/ },

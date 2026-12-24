@@ -18,7 +18,6 @@ import { security } from '@ocean/local-tools/utils/security.js';
 import { FileEditTool } from '@ocean/local-tools/tools/local/file-edit.js';
 import { PlanTool } from './tools/local/plan.js';
 import { createPowerShellTool, checkPowerShellSubcommandPolicy } from '@ocean/local-tools/tools/powershell.js';
-import { TaskManager } from './utils/task-manager.js';
 import { createNotebookRpc } from './tools/notebook-rpc.js';
 
 
@@ -63,15 +62,6 @@ export async function runDaemon(options: DaemonOptions) {
   // Track the current session ID for background sync
   let currentSessionId: string | null = null;
 
-  // TaskManager Observer: Sync events to Gateway
-  TaskManager.subscribe((event) => {
-    if (currentSessionId) {
-      socket.emit(event.type, {
-        ...event.data,
-        sessionId: currentSessionId
-      });
-    }
-  });
 
   socket.on('connect', () => {
     console.log(chalk.gray('[Ocean Daemon] Connected; authenticating...'));

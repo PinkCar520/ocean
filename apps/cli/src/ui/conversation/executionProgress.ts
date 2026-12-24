@@ -23,9 +23,14 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 
 export function currentExecutionTask(value: unknown): string | undefined {
   const plan = record(value);
-  if (plan.error || !Array.isArray(plan.tasks)) return undefined;
-  const task = plan.tasks.map(record).find(item => item.status === 'doing');
-  const title = task?.activeForm || task?.subject;
+  if (plan.error) return undefined;
+  // Tool receipt: tasks[] view. Stored session state: todo.steps[].
+  const items = Array.isArray(plan.tasks) ? plan.tasks.map(record)
+    : Array.isArray(record(plan.todo).steps) ? (record(plan.todo).steps as unknown[]).map(record)
+    : undefined;
+  if (!items) return undefined;
+  const task = items.find(item => item.status === 'doing' || item.status === 'in_progress');
+  const title = task?.activeForm || task?.subject || task?.title;
   return typeof title === 'string' ? sanitizeTerminalText(title).replace(/[\r\n\t\u202a-\u202e\u2066-\u2069]/g, ' ').trim() || undefined : undefined;
 }
 

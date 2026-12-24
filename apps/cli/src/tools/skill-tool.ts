@@ -3,6 +3,7 @@ import { renderSkillInstructions, ensurePluginDataDirectory } from '../skills/pl
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { activateBundledSkill, type BundledSkillSession } from '../skills/bundledSkills.js';
+import { agpDeclarationFromManifest, parseAgpStepDeclaration } from '@ocean/contracts';
 
 /** Expose loaded, versioned workspace skills through an explicit model tool. */
 export function createSkillActivationTool(skills: LoadedSkill[], session?: () => BundledSkillSession) {
@@ -32,8 +33,12 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
       }
       await ensurePluginDataDirectory(skill);
       const resourceDirectory = identity ? await activateBundledSkill(skill, identity) : undefined;
+      // SOP真跑: freeze the AGP step declaration into the receipt so the
+      // tool host instantiates the one todo list from it (编号3).
+      const agp = agpDeclarationFromManifest(skill.manifest) ?? parseAgpStepDeclaration(body);
       return {
         skill: skill.manifest.name,
+        ...(agp ? { agp } : {}),
         instructions,
         sourcePath: skill.sourcePath,
         ...(resourceDirectory ? { resourceDirectory } : {}),

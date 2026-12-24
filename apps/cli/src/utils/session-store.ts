@@ -11,7 +11,14 @@ import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } fr
 import { isValidCompaction, isValidSessionMemory, type CompactBoundary } from './compactBoundary.js';
 import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
-import type { TaskPlanSnapshot } from './task-manager.js';
+import { todoSnapshotSchema, type TodoSnapshot } from '@ocean/contracts';
+
+/** One todo system: contracts snapshot + legacy planning restriction. */
+export interface SessionTodoState {
+  revision: number;
+  mode: 'auto' | 'plan';
+  todo: TodoSnapshot | null;
+}
 import { maybePersistLargeToolResult, toolResultResourceForPath, projectSettledToolBatches } from './permissions/toolResultStorage.js';
 import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
 import { PlanFile } from './permissions/planFile.js';
@@ -103,7 +110,7 @@ export interface StoredSession {
   transcript?: TranscriptPointer;
   coreTurn?: { runId: string; restrictedPlanning?: boolean; ownerPid?: number; promptIndex?: number; promptCount?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
-  plan?: TaskPlanSnapshot;
+  plan?: SessionTodoState;
   /** Private document generation; /clear rotates identity without deleting history files. */
   planGeneration?: string;
   compaction?: Compaction;
@@ -773,7 +780,7 @@ export class SessionStore {
     return session;
   }
 
-  async savePlan(id: string, workspace: string, plan: TaskPlanSnapshot): Promise<StoredSession> {
+  async savePlan(id: string, workspace: string, plan: SessionTodoState): Promise<StoredSession> {
     const session = await this.load(id, workspace);
     const serializedPlan = JSON.stringify(plan);
     if (Buffer.byteLength(serializedPlan, 'utf-8') > 256 * 1024) {
@@ -839,7 +846,7 @@ export class SessionStore {
       || (session.sync.lastSyncedAt !== undefined && typeof session.sync.lastSyncedAt !== 'string'))) {
       throw new Error('Invalid session sync state.');
     }
-    if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
+    if (session.plan !== undefined && !isSessionTodoState(session.plan)) {
       throw new Error('Invalid session task plan.');
     }
     if (session.usage !== undefined && (!isTokenUsageSnapshot(session.usage) || session.usage.messageCount > session.messages.length)) {
@@ -938,15 +945,12 @@ function isTokenUsageSnapshot(value: unknown): value is TokenUsageSnapshot {
     && Number.isSafeInteger(snapshot.messageCount) && snapshot.messageCount >= 0;
 }
 
-function isTaskPlanSnapshot(value: unknown): value is TaskPlanSnapshot {
-  if (!value || typeof value !== 'object') return false;
-  const plan = value as TaskPlanSnapshot;
+function isSessionTodoState(value: unknown): value is SessionTodoState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const plan = value as SessionTodoState;
   return Number.isSafeInteger(plan.revision) && plan.revision >= 0
     && (plan.mode === 'auto' || plan.mode === 'plan')
-    && Array.isArray(plan.tasks) && plan.tasks.length <= 100
-    && plan.tasks.every((task) => task && typeof task.id === 'string'
-      && typeof task.subject === 'string' && task.subject.length <= 500
-      && ['todo', 'doing', 'done', 'failed'].includes(task.status));
+    && (plan.todo === null || todoSnapshotSchema.safeParse(plan.todo).success);
 }
 
 function firstUserText(messages: ModelMessage[]): string {
