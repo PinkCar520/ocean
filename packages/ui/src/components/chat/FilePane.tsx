@@ -18,6 +18,9 @@ export interface FilePaneProps {
   loader?: FilePaneLoader;
   /** Manual tier confirms before save; read-only surfaces ignore it. */
   permissionMode?: 'manual' | 'auto' | 'bypass';
+  /** Entry 7: read-only surface entry asking the agent to modify the
+   *  open file (cloud bound workspace; result is a diff proposal). */
+  onAskModify?: (path: string) => void;
   t: Translate;
 }
 
@@ -26,7 +29,7 @@ export interface FilePaneProps {
  * place (main process confines paths to the workspace and checks the
  * mtime); the cloud bound workspace reuses the same pane read-only.
  */
-export function FilePane({ loader, permissionMode = 'auto', t }: FilePaneProps) {
+export function FilePane({ loader, permissionMode = 'auto', onAskModify, t }: FilePaneProps) {
   const [dirs, setDirs] = useState<Record<string, LocalWorkspaceEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['']));
   const [open, setOpen] = useState<LocalWorkspaceFileContent | null>(null);
@@ -138,7 +141,19 @@ export function FilePane({ loader, permissionMode = 'auto', t }: FilePaneProps) 
             {saved && !dirty && (
               <span className="text-muted-foreground">{t('chat.local.panes.file_saved')}</span>
             )}
+            {!loader.write && onAskModify && !open.binary && (
+              <button type="button"
+                onClick={() => onAskModify(open.path)}
+                className="rounded-md border px-2 py-0.5 hover:bg-muted">
+                {t('chat.cloud.ask_modify')}
+              </button>
+            )}
           </div>
+          {!loader.write && onAskModify && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t('chat.cloud.readonly_note')}
+            </p>
+          )}
           {open.binary ? (
             <div className="mt-1 text-xs text-muted-foreground">
               {t('chat.local.panes.file_binary', { size: open.sizeBytes })}

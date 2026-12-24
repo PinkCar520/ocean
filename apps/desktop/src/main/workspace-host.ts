@@ -79,6 +79,13 @@ export type LocalChatEvent =
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: PriceTier }
   | { type: 'error'; message: string }
 
+export interface LocalAttachment {
+  name: string
+  mediaType: string
+  dataBase64?: string
+  referencePath?: string
+}
+
 export interface LocalChatRequest {
   requestId: string
   prompt: string
@@ -88,6 +95,8 @@ export interface LocalChatRequest {
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
   worktree?: boolean
+  attachments?: LocalAttachment[]
+  additionalDirectories?: string[]
 }
 
 export interface LocalRuntimeStatus {
@@ -177,6 +186,10 @@ export class WorkspaceHost {
   }>()
   private pendingRewind = new Map<string, {
     resolve: (result: never) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingTrust = new Map<string, {
+    resolve: (result: { trusted: boolean; path: string }) => void
     reject: (error: Error) => void
   }>()
 
@@ -311,6 +324,23 @@ export class WorkspaceHost {
     })
   }
 
+  /** Folder trust check/record for mid-session folder changes. */
+  localWorkspaceTrust(
+    workspacePath: string, confirm?: boolean
+  ): Promise<{ trusted: boolean; path: string }> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before checking folder trust.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise((resolve, reject) => {
+      this.pendingTrust.set(requestId, { resolve, reject })
+      child.postMessage({
+        type: 'local-workspace-trust', requestId, workspacePath,
+        ...(confirm ? { confirm: true } : {})
+      })
+    })
+  }
+
   /** Stored local turns for reopening a session; local-only. */
   localHistory(
     sessionId: string, workspace?: string
@@ -360,6 +390,10 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingRewind]) {
       this.pendingRewind.delete(requestId)
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingTrust]) {
+      this.pendingTrust.delete(requestId)
       pending.reject(new Error(message))
     }
   }
@@ -538,6 +572,13 @@ export class WorkspaceHost {
             this.pendingRewind.delete(local.requestId)
             if (local.result !== undefined) pending.resolve(local.result as never)
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Rewind failed.'))
+          }
+        } else if (local.type === 'local-workspace-trust-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingTrust.get(local.requestId)
+          if (pending) {
+            this.pendingTrust.delete(local.requestId)
+            if (local.result) pending.resolve(local.result as { trusted: boolean; path: string })
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Workspace trust check failed.'))
           }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)

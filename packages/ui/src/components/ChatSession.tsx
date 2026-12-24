@@ -95,6 +95,8 @@ export interface ChatSessionProps {
   onOpenProject?: (id: string) => void;
   /** 当前会话所属 Space（已有会话归属不变；新会话默认 work） */
   spaceId?: string;
+  /** Entry 7: kind chosen in the new-session menu for the draft. */
+  pendingSpaceKind?: 'work' | 'life';
   /** 当前 Session 绑定的本机目录（仅 Desktop Work 使用） */
   workspacePath?: string | null;
   workspacePaths?: string[];
@@ -142,6 +144,7 @@ export function ChatSession({
   onMainTabChange,
   onOpenProject,
   spaceId,
+  pendingSpaceKind = 'work',
   workspacePath,
   workspacePaths = [],
   workspaceSnapshot,
@@ -278,8 +281,18 @@ export function ChatSession({
         (snapshot) => snapshot.workspaceId === boundWorkspaceId,
       )?.roots.find((root) => root.role === 'primary')?.path
     : undefined;
-  const localWorkspacePath = selectedWorkspacePath ?? boundWorkspacePath
+  // Entry 7: switching the primary folder mid-session overrides the
+  // bound path for this session immediately (binding row updated
+  // server-side too); the next local turn reloads instructions,
+  // rules, permissions, skills and MCP from the new root.
+  const [workspaceOverride, setWorkspaceOverride] = useState<{
+    sessionId: string; path: string;
+  } | null>(null);
+  const localWorkspacePath = (workspaceOverride?.sessionId === sessionId
+    ? workspaceOverride.path : undefined)
+    ?? selectedWorkspacePath ?? boundWorkspacePath
     ?? workspacePaths[0];
+  const lifeDraft = !sessionId && pendingSpaceKind === 'life';
   const local = useLocalSession({
     bridge: localBridge,
     sessionId,
@@ -292,21 +305,35 @@ export function ChatSession({
   });
   // Draft creation stamps the current permission mode and (Desktop
   // only) the chosen environment onto the new session row (#2/#3).
+  // A life draft never binds a local workspace (server Work-only
+  // rule) and runs cloud; switching kind means a new draft.
+  useEffect(() => {
+    if (lifeDraft && local.draftEnvironment === 'local') {
+      local.setDraftEnvironment('cloud');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lifeDraft, local.draftEnvironment]);
   const createSessionForWorkspace = useCallback(
     (path?: string) =>
       createSession(
-        path,
-        path === selectedWorkspacePath ? selectedWorkspaceSnapshot : undefined,
+        lifeDraft ? undefined : path,
+        !lifeDraft && path === selectedWorkspacePath
+          ? selectedWorkspaceSnapshot : undefined,
         {
           permissionMode,
+          spaceKind: pendingSpaceKind,
           ...(localBridge
-            ? { executionEnvironment: local.draftEnvironment }
+            ? {
+                executionEnvironment: lifeDraft
+                  ? 'cloud' as const : local.draftEnvironment,
+              }
             : {}),
           ...(draftMemoryOff ? { memoryEnabled: false } : {}),
         },
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot,
-      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff],
+      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff,
+      lifeDraft, pendingSpaceKind],
   );
   const messages = local.isLocal ? local.messages : cloudMessages;
 
@@ -438,14 +465,174 @@ export function ChatSession({
     return value;
   }, []);
   const {
-    localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments, addFiles, removeFile,
+    localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments,
+    addFiles: addFilesRaw, addReference, removeReference, clearAttachments,
+    removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
     sendMessage, createSession: createSessionForWorkspace, onSessionCreated: (id: string) => { bindDraftMode(id); local.bindEnvironment(id); }, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext,
     incognito: incognito && !sessionId && !local.isLocal,
+    localAttachments: local.isLocal,
   });
+  // Entry 7 attachment caps, same as the cloud policy: 10 files,
+  // 25MiB each, 50MiB per message. Enforced before bytes are read.
+  const addFiles = useCallback((files: File[]) => {
+    if (local.isLocal) {
+      const total = attachments.reduce(
+        (sum, attachment) => sum + (attachment.sizeBytes ?? 0), 0)
+        + files.reduce((sum, file) => sum + file.size, 0);
+      if (attachments.length + files.length > 10
+          || files.some((file) => file.size > 25 * 1024 * 1024)
+          || total > 50 * 1024 * 1024) {
+        globalToast(t('chat.local.attachments_too_large'));
+        return;
+      }
+    }
+    addFilesRaw(files);
+  }, [addFilesRaw, attachments, local.isLocal, t]);
+
+  // Entry 7 @ file mentions: list workspace files (primary root 0,
+  // additional roots 1..n) through the bridge, depth/size capped.
+  const [localFileMentions, setLocalFileMentions] = useState<
+    Array<{ id: string; label: string; desc?: string }>>([]);
+  const mentionRootsKey = local.isLocal
+    ? [localWorkspacePath ?? '', ...local.additionalDirectories].join('\n')
+    : '';
+  useEffect(() => {
+    if (!local.isLocal || !localBridge?.listLocalFiles
+        || !localWorkspacePath) {
+      setLocalFileMentions([]);
+      return;
+    }
+    let live = true;
+    const roots = [localWorkspacePath, ...local.additionalDirectories];
+    const walk = async (
+      root: string, rootIndex: number, dir: string, depth: number,
+      out: Array<{ id: string; label: string; desc?: string }>,
+    ): Promise<void> => {
+      if (out.length >= 500 || depth > 3) return;
+      const listing = await localBridge.listLocalFiles!(root, dir)
+        .catch(() => null);
+      if (!listing) return;
+      for (const entry of listing.entries) {
+        if (out.length >= 500) return;
+        const rel = dir ? `${dir}/${entry.name}` : entry.name;
+        if (entry.kind === 'directory') {
+          if (!entry.name.startsWith('.')
+              && entry.name !== 'node_modules') {
+            await walk(root, rootIndex, rel, depth + 1, out);
+          }
+        } else {
+          out.push({
+            id: `${rootIndex}:${rel}`,
+            label: entry.name,
+            desc: rootIndex === 0 ? rel : `${roots[rootIndex]} · ${rel}`,
+          });
+        }
+      }
+    };
+    void (async () => {
+      const out: Array<{ id: string; label: string; desc?: string }> = [];
+      for (const [index, root] of roots.entries()) {
+        await walk(root, index, '', 0, out);
+      }
+      if (live) setLocalFileMentions(out);
+    })();
+    return () => { live = false; };
+    // mentionRootsKey captures root changes; bridge identity is unstable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mentionRootsKey]);
+  const handleMentionFilesChange = useCallback((
+    referencePaths: string[],
+  ) => {
+    const wanted = new Set(referencePaths);
+    for (const attachment of attachments) {
+      if (attachment.referencePath
+          && !wanted.has(attachment.referencePath)) {
+        removeReference(attachment.referencePath);
+      }
+    }
+    for (const referencePath of referencePaths) {
+      if (!attachments.some(
+        (attachment) => attachment.referencePath === referencePath)) {
+        const mention = localFileMentions.find(
+          (entry) => entry.id === referencePath);
+        addReference(
+          referencePath,
+          mention?.label ?? referencePath.split('/').pop() ?? referencePath,
+          'application/octet-stream');
+      }
+    }
+  }, [addReference, attachments, localFileMentions, removeReference]);
+
+  // Entry 7 folder changes: picker -> trust check -> confirm dialog
+  // (untrusted folders always confirm; switching the primary always
+  // confirms because rules reload and rewind scope resets).
+  const [folderChange, setFolderChange] = useState<{
+    kind: 'add' | 'switch'; path: string; trusted: boolean;
+  } | null>(null);
+  const [folderChangeBusy, setFolderChangeBusy] = useState(false);
+  const beginFolderChange = useCallback(async (kind: 'add' | 'switch') => {
+    if (!sessionId || !localBridge?.pickLocalFolder) return;
+    const path = await localBridge.pickLocalFolder().catch(() => null);
+    if (!path) return;
+    if (kind === 'add'
+        && (path === localWorkspacePath
+          || local.additionalDirectories.includes(path))) {
+      globalToast(t('chat.local.folder_already_added'));
+      return;
+    }
+    if (kind === 'switch' && path === localWorkspacePath) return;
+    let trusted = false;
+    try {
+      trusted = (await localBridge.checkLocalWorkspaceTrust?.(path))
+        ?.trusted ?? false;
+    } catch {
+      globalToast(t('chat.local.folder_unavailable'));
+      return;
+    }
+    if (kind === 'add' && trusted) {
+      local.setAdditionalDirectories(
+        [...local.additionalDirectories, path]);
+      globalToast(t('chat.local.folder_added', { path }));
+      return;
+    }
+    setFolderChange({ kind, path, trusted });
+  }, [local, localBridge, localWorkspacePath, sessionId, t]);
+  const confirmFolderChange = useCallback(async () => {
+    if (!folderChange || !sessionId || folderChangeBusy) return;
+    setFolderChangeBusy(true);
+    try {
+      if (!folderChange.trusted) {
+        await localBridge?.checkLocalWorkspaceTrust?.(folderChange.path, true);
+      }
+      if (folderChange.kind === 'add') {
+        local.setAdditionalDirectories(
+          [...local.additionalDirectories, folderChange.path]);
+        globalToast(t('chat.local.folder_added', { path: folderChange.path }));
+      } else {
+        // Ensure the workspace record exists, then rebind the session
+        // row; the override makes the next turn run in the new root
+        // even before the sidebar snapshot refreshes.
+        const snapshot = await onWorkspacePathChange?.(folderChange.path);
+        if (snapshot?.workspaceId) {
+          await host.transport.api.put(
+            `/api/sessions/${encodeURIComponent(sessionId)}/workspace-binding`,
+            { environment: 'local', workspaceId: snapshot.workspaceId });
+        }
+        setWorkspaceOverride({ sessionId, path: folderChange.path });
+        globalToast(t('chat.local.folder_switched', { path: folderChange.path }));
+      }
+      setFolderChange(null);
+    } catch {
+      globalToast(t('chat.local.folder_unavailable'));
+    } finally {
+      setFolderChangeBusy(false);
+    }
+  }, [folderChange, folderChangeBusy, host, local, localBridge,
+    onWorkspacePathChange, sessionId, t]);
 
   // Composer routing by session environment: local sessions run on the
   // Desktop runtime, cloud sessions on the Gateway. A brand-new local
@@ -454,12 +641,11 @@ export function ChatSession({
   const handleSubmit = useCallback(async (e?: any) => {
     if (local.isLocal && sessionId) {
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (attachments.length > 0) {
-        globalToast(t('chat.local.attachments_unsupported'));
-        return;
-      }
-      const text = localInput;
-      if (!text.trim() || local.running) return;
+      if (attachments.some((attachment) => attachment.isUploading)) return;
+      const text = localInput.trim()
+        ? localInput : t('chat.local.attachments_only_prompt');
+      if ((!localInput.trim() && attachments.length === 0)
+          || local.running) return;
       if (selectedSkill || isSearchMode || isKnowledgeMode) {
         // Never silently drop a selected skill (#4): local runs cannot
         // execute it, so keep the chip and explain instead of sending.
@@ -467,13 +653,23 @@ export function ChatSession({
         return;
       }
       setLocalInput('');
+      const pendingAttachments = attachments.map((attachment) => ({
+        name: attachment.name,
+        mediaType: attachment.contentType,
+        dataBase64: attachment.localDataBase64,
+        referencePath: attachment.referencePath,
+        previewUrl: attachment.url,
+      }));
+      clearAttachments();
       userScrolledUpRef.current = false;
       const pendingContext = consumePendingUiContext();
-      await local.send(pendingContext ? `${text}\n\n${pendingContext}` : text);
+      await local.send(
+        pendingContext ? `${text}\n\n${pendingContext}` : text,
+        pendingAttachments.length ? pendingAttachments : undefined);
       return;
     }
     await onFormSubmit(e);
-  }, [attachments.length, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, sessionId,
+  }, [attachments, clearAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, sessionId,
     setLocalInput, t, consumePendingUiContext]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
@@ -629,17 +825,17 @@ export function ChatSession({
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    if (!local.isLocal && !composerReadOnly) setIsDragging(true);
-  }, [composerReadOnly, local.isLocal]);
+    if (!composerReadOnly) setIsDragging(true);
+  }, [composerReadOnly]);
   const handleDragLeave = useCallback(() => { setIsDragging(false); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (local.isLocal || composerReadOnly) return;
+    if (composerReadOnly) return;
     if (e.dataTransfer.files) {
       addFiles(Array.from(e.dataTransfer.files));
     }
-  }, [addFiles, composerReadOnly, local.isLocal]);
+  }, [addFiles, composerReadOnly]);
 
   const lastMessage = messages[messages.length - 1];
   const lastToolInvocations = lastMessage?.parts?.filter((part: any) =>
@@ -1039,6 +1235,32 @@ export function ChatSession({
               ? setTodoConfirmed(prev => [...new Set([...prev, stepId])])
               : void serverTodo.confirmStep(stepId)} />
         )}
+        {local.isLocal && local.additionalDirectories.length > 0 && (
+          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1.5 px-4 pb-2">
+            <span className="text-xs text-muted-foreground">
+              {t('chat.local.additional_folders')}
+            </span>
+            {local.additionalDirectories.map((directory) => (
+              <span key={directory}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground">
+                <span className="truncate" title={directory}>{directory}</span>
+                <button type="button"
+                  aria-label={t('chat.local.remove_folder', { path: directory })}
+                  className="shrink-0 hover:text-foreground"
+                  onClick={() => local.setAdditionalDirectories(
+                    local.additionalDirectories.filter(
+                      (entry) => entry !== directory))}>
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {local.isLocal && attachments.length > 0 && (
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
+            {t('chat.local.attachments_notice')}
+          </p>
+        )}
         <ChatInput
           client={host.transport.api}
           composerDisabled={composerReadOnly}
@@ -1102,10 +1324,19 @@ export function ChatSession({
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
+          localFileMentions={local.isLocal ? localFileMentions : undefined}
+          onMentionFilesChange={local.isLocal
+            ? handleMentionFilesChange : undefined}
+          onAddFolder={local.isLocal && sessionId
+            && localBridge?.pickLocalFolder
+            ? () => void beginFolderChange('add') : undefined}
+          onSwitchFolder={local.isLocal && sessionId
+            && localBridge?.pickLocalFolder
+            ? () => void beginFolderChange('switch') : undefined}
           environment={sessionId
             ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
             : local.draftEnvironment}
-          onEnvironmentChange={localBridge && !sessionId
+          onEnvironmentChange={localBridge && !sessionId && !lifeDraft
             ? local.setDraftEnvironment : undefined}
           cloudFolderControl={(
             <WorkspaceBindingChip
@@ -1120,6 +1351,11 @@ export function ChatSession({
           )}
           environmentExtra={(
             <>
+              {lifeDraft && (
+                <span data-life-draft className="ml-1 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {t('sidebar.new_life_chat')}
+                </span>
+              )}
               {!local.isLocal && !composerReadOnly && (
                 <>
                   <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -1153,6 +1389,46 @@ export function ChatSession({
         />
         </div>
       </div>
+
+      {folderChange && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-4"
+          role="dialog" aria-modal="true"
+          aria-label={t(folderChange.kind === 'add'
+            ? 'chat.local.add_folder' : 'chat.local.switch_folder')}>
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-5 shadow-xl">
+            <h2 className="text-base font-semibold">
+              {t(folderChange.kind === 'add'
+                ? 'chat.local.add_folder' : 'chat.local.switch_folder')}
+            </h2>
+            <p className="mt-2 break-all text-sm text-muted-foreground">
+              {folderChange.path}
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t(folderChange.kind === 'add'
+                ? 'chat.local.add_folder_desc'
+                : 'chat.local.switch_folder_desc')}
+            </p>
+            {!folderChange.trusted && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                {t('chat.local.folder_trust_desc')}
+              </p>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" disabled={folderChangeBusy}
+                className="rounded-full border border-border px-4 py-1.5 text-sm"
+                onClick={() => setFolderChange(null)}>
+                {t('common.cancel')}
+              </button>
+              <button type="button" disabled={folderChangeBusy}
+                className="rounded-full bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+                onClick={() => void confirmFolderChange()}>
+                {t(folderChange.trusted
+                  ? 'common.confirm' : 'chat.local.folder_trust_confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <RewindDialog
         open={rewindTarget !== null}
@@ -1327,7 +1603,11 @@ export function ChatSession({
               && bindingInit.binding.environment === 'cloud'
               && !('stale' in bindingInit.binding) && (
               <CloudFilePane sessionId={sessionId}
-                apiGet={host.transport.api.get} t={t} />
+                apiGet={host.transport.api.get} t={t}
+                onAskModify={(path) => {
+                  setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
+                  textAreaRef.current?.focus();
+                }} />
             )}
           </div>
         )}

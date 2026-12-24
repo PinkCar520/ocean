@@ -4,14 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   answerApproval, applyLocalEvent, initialLocalRunState, insertForkMarker,
   localAuditEvent, localAuditStorage, LocalAuditReporter,
-  loadSessionEnvironments, localRunAssistantMessage, localTurnIndexOf,
+  loadSessionAdditionalDirs, loadSessionEnvironments,
+  localRunAssistantMessage, localTurnIndexOf,
+  recordSessionAdditionalDirs,
   localTurnsToMessages, localUserMessage,
   recordSessionEnvironment, resolveSessionEnvironment,
   deriveLocalTitle, recordLocalTitle, LOCAL_AUDIT_PATH,
   type LocalChatEvent, type LocalFlowMessage, type LocalRewindList,
   type LocalRewindPreview, type LocalRewindTarget, type LocalRunState,
   type LocalInquiryResponse, type LocalSessionBridge, type LocalTurn,
-  type LocalWorktreeEntry, type LocalSandboxStatus,
+  type LocalAttachmentInput, type LocalWorktreeEntry,
+  type LocalSandboxStatus,
   type SessionEnvironment,
 } from './local-session';
 
@@ -55,6 +58,19 @@ export function useLocalSession({
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [rewindList, setRewindList] = useState<LocalRewindList | null>(null);
   const [hostSandbox, setHostSandbox] = useState<LocalSandboxStatus | undefined>(undefined);
+  // Entry 7: folders added mid-session, per session (renderer record).
+  const [additionalDirsBySession, setAdditionalDirsBySession] =
+    useState(loadSessionAdditionalDirs);
+  const additionalDirectories = sessionId
+    ? additionalDirsBySession[sessionId] ?? [] : [];
+  const setAdditionalDirectories = useCallback((directories: string[]) => {
+    if (!sessionId) return;
+    recordSessionAdditionalDirs(sessionId, directories);
+    setAdditionalDirsBySession((previous) => Object.fromEntries([
+      ...Object.entries(previous).filter(([id]) => id !== sessionId),
+      [sessionId, directories],
+    ]));
+  }, [sessionId]);
   const requestRef = useRef<string | null>(null);
   // Tools the user allowed for this session (approval card scope).
   const runMessageIdRef = useRef<string | null>(null);
@@ -182,11 +198,20 @@ export function useLocalSession({
     setEnvironments((previous) => ({ ...previous, [id]: draftEnvironment }));
   }, [bridge, draftEnvironment]);
 
-  const send = useCallback(async (text: string): Promise<boolean> => {
+  const send = useCallback(async (
+    text: string,
+    attachments?: Array<LocalAttachmentInput & { previewUrl?: string }>,
+  ): Promise<boolean> => {
     const prompt = text.trim();
     if (!bridge || !sessionId || !prompt || running) return false;
     const requestId = `local-${crypto.randomUUID()}`;
-    const userMessage = localUserMessage(`local-user-${requestId}`, prompt);
+    const userMessage = localUserMessage(
+      `local-user-${requestId}`, prompt,
+      attachments?.map((attachment) => ({
+        name: attachment.name,
+        contentType: attachment.mediaType,
+        url: attachment.previewUrl,
+      })));
     runMessageIdRef.current = `local-assistant-${requestId}`;
     requestRef.current = requestId;
     setTurnMessages((previous) => [...previous, userMessage]);
@@ -207,6 +232,11 @@ export function useLocalSession({
         workspace: workspacePath,
         permissionMode,
         worktree: worktree && workspacePath ? true : undefined,
+        attachments: attachments?.length
+          ? attachments.map(({ previewUrl: _preview, ...rest }) => rest)
+          : undefined,
+        additionalDirectories: additionalDirectories.length
+          ? additionalDirectories : undefined,
       });
       return true;
     } catch (error) {
@@ -216,7 +246,8 @@ export function useLocalSession({
         : previous);
       return true;
     }
-  }, [bridge, permissionMode, running, sessionId, workspacePath, worktree]);
+  }, [additionalDirectories, bridge, permissionMode, running, sessionId,
+    workspacePath, worktree]);
 
   // When a run settles, freeze its assistant message into the flow so
   // the next turn starts from a clean run state.
@@ -363,6 +394,8 @@ export function useLocalSession({
     answerApproval: answer,
     worktree,
     setWorktree,
+    additionalDirectories,
+    setAdditionalDirectories,
     worktrees,
     worktreeError,
     removeWorktree,

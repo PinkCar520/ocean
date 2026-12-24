@@ -61,10 +61,13 @@ export class SessionController {
         body.executionEnvironment !== 'local' &&
         body.executionEnvironment !== 'cloud') ||
       (body.memoryEnabled !== undefined &&
-        typeof body.memoryEnabled !== 'boolean')
+        typeof body.memoryEnabled !== 'boolean') ||
+      (body.spaceKind !== undefined &&
+        body.spaceKind !== 'work' &&
+        body.spaceKind !== 'life')
     ) {
       throw new BadRequestException(
-        'Invalid permissionMode, executionEnvironment or memoryEnabled',
+        'Invalid permissionMode, executionEnvironment, memoryEnabled or spaceKind',
       );
     }
     const session = await this.sessionService.createSession(
@@ -79,6 +82,7 @@ export class SessionController {
         permissionMode: body.permissionMode,
         executionEnvironment: body.executionEnvironment,
         memoryEnabled: body.memoryEnabled,
+        spaceKind: body.spaceKind,
       },
     );
     return { success: true, data: session };

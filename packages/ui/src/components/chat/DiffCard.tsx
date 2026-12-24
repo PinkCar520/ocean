@@ -151,6 +151,11 @@ export function DiffCardView({ card, t, expandedPaths, visibleLinesByPath,
           <span className="text-status-danger">−{card.totalDeletions}</span>
         </span>
       </div>
+      {card.proposal && (
+        <p className="border-t border-border/60 px-3 py-2 text-[11px] text-muted-foreground">
+          {t('chat.cloud.proposal_note')}
+        </p>
+      )}
       {isDiffCardTruncated(card) && (
         <p className="flex items-center gap-1.5 border-t border-border/60 px-3 py-2 text-[11px] text-status-warning">
           <AlertTriangle className="size-3.5 shrink-0" />

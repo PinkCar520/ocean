@@ -260,15 +260,18 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
 /** Execute without opening a persistent Session, journal or Runtime file. */
 export async function runOceanCoreEphemeral(
   options: Omit<CoreLocalOptions, 'sessionStore' | 'runId' | 'resume' | 'runtimeDirectory'> & {
-    prompt: string;
+    /** Plain text, or user content parts (entry 7 local attachments). */
+    prompt: UserPrompt;
     /** Prior conversation turns seeded into the ephemeral transcript before
      * the prompt; the caller owns persistence across turns. */
     history?: readonly ModelMessage[];
   },
 ) {
   const { prompt, history = [], ...execution } = options;
-  if (!prompt.trim()) throw new Error('An ephemeral turn requires a prompt.');
-  return executeCoreLocal({ ...execution, runId: randomUUID(), planning: planningIntent(prompt) !== 'execute' ? 'only' : execution.planning,
+  if (!hasPrompt(prompt)) throw new Error('An ephemeral turn requires a prompt.');
+  const promptText = typeof prompt === 'string' ? prompt
+    : prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+  return executeCoreLocal({ ...execution, runId: randomUUID(), planning: planningIntent(promptText) !== 'execute' ? 'only' : execution.planning,
     initialMessages: [...history, { role: 'user', content: prompt }],
     // Only the current prompt may carry manual-command authority; seeded
     // history is model context, never a skill or shell invocation.

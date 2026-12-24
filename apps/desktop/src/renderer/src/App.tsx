@@ -211,6 +211,10 @@ function getWorkspaceHostBridge() {
       listLocalFiles?: LocalSessionBridge['listLocalFiles'];
       readLocalFile?: LocalSessionBridge['readLocalFile'];
       writeLocalFile?: LocalSessionBridge['writeLocalFile'];
+      checkLocalWorkspaceTrust?: LocalSessionBridge['checkLocalWorkspaceTrust'];
+      openFolderPicker?: () => Promise<{
+        success: boolean; path?: string; canceled?: boolean;
+      }>;
     };
   }).api;
 }
@@ -512,6 +516,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     isLoadingMessages,
     createSession,
     handleNewChat,
+    pendingSpaceKind,
     loadConversation,
     handleRenameChat,
     updateConversationMetadata,
@@ -573,8 +578,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     setActiveTab('chat');
   };
 
-  const handleNewChatAndActivate = () => {
-    handleNewChat();
+  const handleNewChatAndActivate = (kind?: 'work' | 'life') => {
+    handleNewChat(kind);
     setActiveTab('chat');
   };
 
@@ -716,6 +721,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 token={token}
                 user={user}
                 spaceId={currentSpaceId}
+                pendingSpaceKind={pendingSpaceKind}
                 workspacePaths={workspacePaths}
                 workspaceSnapshots={workspaceSnapshots}
                 workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth }}
@@ -745,6 +751,16 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         listLocalFiles: bridge.listLocalFiles,
                         readLocalFile: bridge.readLocalFile,
                         writeLocalFile: bridge.writeLocalFile,
+                        checkLocalWorkspaceTrust:
+                          bridge.checkLocalWorkspaceTrust,
+                        pickLocalFolder: bridge.openFolderPicker
+                          ? async () => {
+                              const result =
+                                await bridge.openFolderPicker!();
+                              return result.success && result.path
+                                ? result.path : null;
+                            }
+                          : undefined,
                       }
                     : undefined;
                 })()}

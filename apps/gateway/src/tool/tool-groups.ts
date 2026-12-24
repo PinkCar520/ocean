@@ -95,12 +95,14 @@ export const DEVICE_GROUP_TOOL_NAMES = [
   'local_lsp',
 ] as const;
 
-/** cloud 只读代码工具（名字登记在 contracts CODE_TOOL_NAMES）。 */
+/** cloud 代码工具（名字登记在 contracts CODE_TOOL_NAMES）。
+ * code.edit 只生成待审 diff 提案，不直写共享仓库。 */
 export const CODE_GROUP_TOOL_NAMES = [
   'code.read',
   'code.grep',
   'code.glob',
   'code.diff',
+  'code.edit',
 ] as const;
 
 export const WORK_TOOL_NAMES: readonly string[] = [
@@ -143,6 +145,7 @@ export const DECLARED_TOOL_NAMES: ReadonlySet<string> = new Set([
  * 名字必须真实在 cloud 组内（防豁免清单腐烂）。
  */
 export const CODE_CLOUD_READ_EXEMPTIONS: Readonly<Record<string, string>> = {
+  'code.edit': '审批门控，只落待审 diff 提案记录，不直写共享仓库',
   'counter.increment': '演示用命名计数器，不作用于仓库或外部系统',
   'notify.send': '审批门控的通知发送，不作用于仓库',
   'artifact.save': '写 run 产物存储（引用落库），不作用于仓库',

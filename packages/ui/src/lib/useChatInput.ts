@@ -16,6 +16,13 @@ export interface PendingAttachment {
   contentType: string;
   url?: string;
   isUploading: boolean;
+  /** Entry 7 local mode: bytes stay on this machine and ride the
+   *  local model request; never uploaded to the Gateway. */
+  localDataBase64?: string;
+  /** Entry 7 @ reference: "<rootIndex>:<relative path>" the host
+   *  reads confined to the session roots at send time. */
+  referencePath?: string;
+  sizeBytes?: number;
 }
 
 interface UseChatInputProps {
@@ -42,6 +49,8 @@ interface UseChatInputProps {
   consumePendingUiContext?: () => string | null;
   /** Incognito draft (A5): send without creating a session row. */
   incognito?: boolean;
+  /** Entry 7: local environment keeps attachment bytes on-device. */
+  localAttachments?: boolean;
 }
 
 export function useChatInput({
@@ -58,7 +67,8 @@ export function useChatInput({
   sessionIdRef,
   setIsLocalThinking,
   userScrolledUpRef,
-  isLoading, client = api, consumePendingUiContext, incognito
+  isLoading, client = api, consumePendingUiContext, incognito,
+  localAttachments
 }: UseChatInputProps) {
   const [localInput, setLocalInput] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<{ name: string; provider: string; desc?: string; icon?: any } | null>(null);
@@ -170,13 +180,35 @@ export function useChatInput({
       file: f,
       name: f.name,
       contentType: f.type || 'application/octet-stream',
-      isUploading: true
+      isUploading: true,
+      sizeBytes: f.size,
     }));
-    
+
     setAttachments(prev => [...prev, ...newAtts]);
 
     newAtts.forEach(async (att) => {
       try {
+        if (localAttachments) {
+          // Entry 7: read bytes locally; no Gateway upload. Image
+          // preview uses a data URL capped to inline-sized files.
+          const buffer = await att.file.arrayBuffer();
+          const bytes = new Uint8Array(buffer);
+          let binary = '';
+          for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+            binary += String.fromCharCode(
+              ...bytes.subarray(offset, offset + 0x8000));
+          }
+          const dataBase64 = btoa(binary);
+          setAttachments(prev => prev.map(p =>
+            p.id === att.id ? {
+              ...p, isUploading: false, localDataBase64: dataBase64,
+              url: p.contentType.startsWith('image/')
+                && att.file.size <= 10 * 1024 * 1024
+                ? `data:${p.contentType};base64,${dataBase64}` : undefined,
+            } : p
+          ));
+          return;
+        }
         const result = await uploadFile(att.file);
         setAttachments(prev => prev.map(p =>
           p.id === att.id ? { ...p, isUploading: false, attachmentId: result.id, contentType: result.contentType, url: result.url } : p
@@ -186,7 +218,26 @@ export function useChatInput({
         setAttachments(prev => prev.filter(p => p.id !== att.id));
       }
     });
-  }, [uploadFile]);
+  }, [localAttachments, uploadFile]);
+
+  /** Entry 7: @ workspace-file reference (host reads at send time). */
+  const addReference = useCallback((
+    referencePath: string, name: string, contentType: string,
+  ) => {
+    setAttachments(prev => prev.some(a => a.referencePath === referencePath)
+      ? prev
+      : [...prev, {
+          id: `ref-${referencePath}`,
+          name, contentType, referencePath, isUploading: false,
+        }]);
+  }, []);
+
+  const removeReference = useCallback((referencePath: string) => {
+    setAttachments(prev =>
+      prev.filter(a => a.referencePath !== referencePath));
+  }, []);
+
+  const clearAttachments = useCallback(() => setAttachments([]), []);
 
   const removeFile = useCallback((id: string) => {
     setAttachments(prev => prev.filter(a => a.id !== id));
@@ -305,6 +356,9 @@ export function useChatInput({
     setSelectedSkill,
     attachments,
     addFiles,
+    addReference,
+    removeReference,
+    clearAttachments,
     removeFile,
     textAreaRef,
     onFormSubmit,

@@ -121,6 +121,15 @@ interface ChatInputProps {
     available: boolean;
     reason?: string;
   };
+  /** Entry 7: @ workspace-file options in local sessions. id is the
+   *  host reference "<rootIndex>:<relative path>". */
+  localFileMentions?: Array<{ id: string; label: string; desc?: string }>;
+  /** Entry 7: file mentions currently in the editor (sync chips). */
+  onMentionFilesChange?: (referencePaths: string[]) => void;
+  /** Entry 7: add an additional folder mid-session (local only). */
+  onAddFolder?: () => void;
+  /** Entry 7: switch the primary folder mid-session (local only). */
+  onSwitchFolder?: () => void;
 }
 
 /**
@@ -204,6 +213,10 @@ export const ChatInput = React.memo(({
   cloudFolderControl,
   environmentExtra,
   localSandbox,
+  localFileMentions,
+  onMentionFilesChange,
+  onAddFolder,
+  onSwitchFolder,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
   const activeDisplayName = isAutoModelId(selectedModelId)
@@ -373,6 +386,7 @@ export const ChatInput = React.memo(({
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
     setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit, localEnvironment,
+    localFileMentions, onMentionFilesChange,
   };
   const live = React.useRef(liveOptions);
   React.useLayoutEffect(() => {
@@ -391,9 +405,15 @@ export const ChatInput = React.memo(({
           class: 'mention',
         },
         suggestion: getMentionSuggestion((query) => {
-          // Local sessions have no search/knowledge backends (#4):
-          // mentions must not fake-enable those modes.
-          if (live.current.localEnvironment) return [];
+          if (live.current.localEnvironment) {
+            // Entry 7: local @ references workspace files; the host
+            // reads them confined at send time. Search/knowledge
+            // mentions stay unavailable locally (#4).
+            return (live.current.localFileMentions ?? [])
+              .filter(o => o.label.toLowerCase().includes(query.toLowerCase()))
+              .slice(0, 30)
+              .map(o => ({ ...o, icon: FileText, type: 'file' }));
+          }
           return MENTION_OPTIONS.filter(o => o.label.toLowerCase().includes(query.toLowerCase()));
         }),
       }),
@@ -423,12 +443,16 @@ export const ChatInput = React.memo(({
       
       let hasSearch = false;
       let hasKnowledge = false;
+      const fileMentions: string[] = [];
       editor.state.doc.descendants((node) => {
         if (node.type.name === 'mention') {
           if (node.attrs.id === 'search') hasSearch = true;
           if (node.attrs.id === 'lexis' || node.attrs.id === 'internal') hasKnowledge = true;
+          if (typeof node.attrs.id === 'string'
+              && /^\d+:/.test(node.attrs.id)) fileMentions.push(node.attrs.id);
         }
       });
+      current.onMentionFilesChange?.(fileMentions);
       current.setIsSearchMode(!current.localEnvironment && hasSearch);
       current.setIsKnowledgeMode(!current.localEnvironment && hasKnowledge);
       // Clearing the text does not implicitly clear a selected Skill.
@@ -706,7 +730,7 @@ export const ChatInput = React.memo(({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" side="top" className="w-56 p-1 mb-2">
-                  <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => {
+                  <DropdownMenuItem disabled={composerDisabled} onClick={() => {
                     const input = document.createElement('input');
                     input.type = 'file';
                     input.multiple = true;
@@ -718,9 +742,20 @@ export const ChatInput = React.memo(({
                     <div className="flex items-center gap-3">
                       <Paperclip className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium text-foreground">{t('chat.menu_add_files')}</span>
-                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                   </DropdownMenuItem>
+                  {localEnvironment && onAddFolder && (
+                    <DropdownMenuItem disabled={composerDisabled} onClick={onAddFolder} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
+                      <FolderPlus className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span className="text-sm font-medium text-foreground">{t('chat.local.add_folder')}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {localEnvironment && onSwitchFolder && (
+                    <DropdownMenuItem disabled={composerDisabled} onClick={onSwitchFolder} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
+                      <Folder className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span className="text-sm font-medium text-foreground">{t('chat.local.switch_folder')}</span>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <FolderPlus className="w-4 h-4 text-muted-foreground shrink-0" />

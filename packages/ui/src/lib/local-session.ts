@@ -168,6 +168,15 @@ export interface LocalWorkspaceFileContent {
   truncated: boolean;
 }
 
+/** Entry 7 local attachment: inline bytes (+ / drag-drop, never
+ * uploaded) or a workspace-relative @ reference the host reads. */
+export interface LocalAttachmentInput {
+  name: string;
+  mediaType: string;
+  dataBase64?: string;
+  referencePath?: string;
+}
+
 export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
@@ -178,7 +187,15 @@ export interface LocalSessionBridge {
     permissionMode?: 'manual' | 'auto' | 'bypass';
     /** Isolate in a managed git worktree; default off. */
     worktree?: boolean;
+    attachments?: LocalAttachmentInput[];
+    additionalDirectories?: string[];
   }) => Promise<void>;
+  /** Folder trust for mid-session folder changes (entry 7). */
+  checkLocalWorkspaceTrust?: (
+    workspacePath: string, confirm?: boolean,
+  ) => Promise<{ trusted: boolean; path: string }>;
+  /** Native folder picker (entry 7 add/switch folder). */
+  pickLocalFolder?: () => Promise<string | null>;
   cancelLocalChat: (requestId: string) => Promise<void>;
   respondLocalApproval: (
     requestId: string, approvalId: string, approved: boolean,
@@ -670,6 +687,9 @@ export interface LocalFlowMessage {
   parts: Array<Record<string, unknown>>;
   /** Fork divider after a rewind truncation (#5), not a real turn. */
   forkMarker?: { turnIndex: number };
+  experimental_attachments?: Array<{
+    name: string; contentType: string; url?: string;
+  }>;
 }
 
 export function localTurnsToMessages(
@@ -683,8 +703,76 @@ export function localTurnsToMessages(
   }));
 }
 
-export function localUserMessage(id: string, text: string): LocalFlowMessage {
-  return { id, role: 'user', content: text, parts: [{ type: 'text', text }] };
+export function localUserMessage(
+  id: string,
+  text: string,
+  attachments?: Array<{ name: string; contentType: string; url?: string }>,
+): LocalFlowMessage {
+  return {
+    id, role: 'user', content: text,
+    parts: [{ type: 'text', text }],
+    ...(attachments?.length
+      ? { experimental_attachments: attachments } : {}),
+  };
+}
+
+/**
+ * Entry 7: additional directories added mid-session, per session.
+ * Renderer record only (like the environment choice): the paths are
+ * sent with each local turn and the host validates them; nothing
+ * syncs to the Gateway.
+ */
+export const SESSION_ADDITIONAL_DIRS_KEY = 'ocean_session_additional_dirs.v1';
+
+export function parseSessionAdditionalDirs(
+  raw: string | null,
+): Record<string, string[]> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const entries = Object.entries(parsed).flatMap(([id, dirs]) => {
+      if (id === '__proto__' || id === 'constructor' || id === 'prototype'
+          || !Array.isArray(dirs)) return [];
+      const clean = [...new Set(dirs.filter(
+        (dir): dir is string => typeof dir === 'string' && dir.length > 0,
+      ))].slice(0, 16);
+      return clean.length ? [[id, clean] as [string, string[]]] : [];
+    });
+    return Object.fromEntries(entries);
+  } catch {
+    return {};
+  }
+}
+
+export function loadSessionAdditionalDirs(): Record<string, string[]> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    return parseSessionAdditionalDirs(
+      localStorage.getItem(SESSION_ADDITIONAL_DIRS_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function recordSessionAdditionalDirs(
+  sessionId: string, directories: readonly string[],
+): void {
+  if (sessionId === '__proto__' || sessionId === 'constructor'
+      || sessionId === 'prototype') return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const all = loadSessionAdditionalDirs();
+    const entries = Object.entries(all)
+      .filter(([id]) => id !== sessionId);
+    if (directories.length) {
+      entries.push([sessionId, [...directories].slice(0, 16)]);
+    }
+    localStorage.setItem(
+      SESSION_ADDITIONAL_DIRS_KEY,
+      JSON.stringify(Object.fromEntries(entries)));
+  } catch { /* storage unavailable; dirs stay session-scoped */ }
 }
 
 /**

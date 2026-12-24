@@ -68,6 +68,13 @@ export type LocalChatEvent =
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string }
 
+export interface LocalAttachment {
+  name: string
+  mediaType: string
+  dataBase64?: string
+  referencePath?: string
+}
+
 export interface LocalChatRequest {
   requestId: string
   prompt: string
@@ -77,6 +84,8 @@ export interface LocalChatRequest {
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
   worktree?: boolean
+  attachments?: LocalAttachment[]
+  additionalDirectories?: string[]
 }
 
 export interface LocalRuntimeStatus {
@@ -178,6 +187,12 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
   getLocalRuntimeStatus: (): Promise<LocalRuntimeStatus> =>
     ipcRenderer.invoke('workspace-host-local-status'),
+  checkLocalWorkspaceTrust: (
+    workspacePath: string, confirm?: boolean
+  ): Promise<{ trusted: boolean; path: string }> =>
+    ipcRenderer.invoke('workspace-host-local-workspace-trust', {
+      workspacePath, confirm
+    }),
   // Answer an approval-request event; no answer within the host budget
   // denies the tool call.
   respondLocalApproval: (

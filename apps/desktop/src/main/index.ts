@@ -84,6 +84,26 @@ function createWindow(): void {
         (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto' && chat.permissionMode !== 'bypass') ||
         (chat.worktree !== undefined && typeof chat.worktree !== 'boolean') ||
         (chat.worktree === true && chat.workspace === undefined) ||
+        (chat.attachments !== undefined && (!Array.isArray(chat.attachments) ||
+          chat.attachments.length > 10 ||
+          chat.attachments.some((attachment) => !attachment ||
+            typeof attachment.name !== 'string' || !attachment.name ||
+            attachment.name.length > 512 ||
+            typeof attachment.mediaType !== 'string' ||
+            attachment.mediaType.length > 128 ||
+            (typeof attachment.dataBase64 === 'string') ===
+              (typeof attachment.referencePath === 'string') ||
+            (typeof attachment.dataBase64 === 'string' &&
+              attachment.dataBase64.length > 36 * 1024 * 1024) ||
+            (typeof attachment.referencePath === 'string' &&
+              (!attachment.referencePath ||
+                attachment.referencePath.length > 4096))))) ||
+        (chat.additionalDirectories !== undefined &&
+          (!Array.isArray(chat.additionalDirectories) ||
+            chat.additionalDirectories.length > 16 ||
+            chat.additionalDirectories.some((directory) =>
+              typeof directory !== 'string' || !directory ||
+              directory.length > 4096 || !isAbsolute(directory)))) ||
         (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||
           chat.history.some((message) => !message ||
             (message.role !== 'user' && message.role !== 'assistant') ||
@@ -99,7 +119,9 @@ function createWindow(): void {
         sessionId: chat.sessionId,
         workspace: chat.workspace,
         permissionMode: chat.permissionMode,
-        worktree: chat.worktree
+        worktree: chat.worktree,
+        attachments: chat.attachments,
+        additionalDirectories: chat.additionalDirectories
       },
       (chatEvent) => {
         if (!mainWindow.isDestroyed()) {
@@ -123,6 +145,16 @@ function createWindow(): void {
       throw new Error('Invalid local history request.')
     }
     return workspaceHost.localHistory(query.sessionId, query.workspace)
+  })
+  ipcMain.handle('workspace-host-local-workspace-trust', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted workspace trust request.')
+    const query = request as { workspacePath?: unknown; confirm?: unknown } | null
+    if (!query || typeof query.workspacePath !== 'string' || !query.workspacePath ||
+        query.workspacePath.length > 4096 || !isAbsolute(query.workspacePath) ||
+        (query.confirm !== undefined && typeof query.confirm !== 'boolean')) {
+      throw new Error('Invalid workspace trust request.')
+    }
+    return workspaceHost.localWorkspaceTrust(query.workspacePath, query.confirm === true)
   })
   ipcMain.handle('workspace-host-local-status', (event) => {
     if (!trusted(event)) throw new Error('Untrusted local runtime status request.')
@@ -325,6 +357,7 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-chat')
     ipcMain.removeHandler('workspace-host-local-chat-cancel')
     ipcMain.removeHandler('workspace-host-local-status')
+    ipcMain.removeHandler('workspace-host-local-workspace-trust')
     ipcMain.removeHandler('workspace-host-local-approval-response')
     ipcMain.removeHandler('workspace-host-local-branch')
     ipcMain.removeHandler('workspace-host-local-worktrees')

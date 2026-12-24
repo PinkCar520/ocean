@@ -203,6 +203,7 @@ function AppInternal({
     isLoadingMessages,
     createSession,
     handleNewChat,
+    pendingSpaceKind,
     loadConversation,
     handleRenameChat,
     updateConversationMetadata,
@@ -254,8 +255,8 @@ function AppInternal({
     loadConversation(id);
   };
 
-  const handleNewChatAndActivate = () => {
-    handleNewChat();
+  const handleNewChatAndActivate = (kind?: 'work' | 'life') => {
+    handleNewChat(kind);
   };
 
   if (!token) {
@@ -326,6 +327,7 @@ function AppInternal({
                 token={token}
                 user={user}
                 spaceId={currentSpaceId}
+                pendingSpaceKind={pendingSpaceKind}
                 createSession={createSession}
                 onStreamFinished={onStreamFinished}
                 onRenameConversation={(id, title) => handleRenameChat(id, title, true)}

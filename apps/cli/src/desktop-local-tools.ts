@@ -144,6 +144,8 @@ export interface DesktopLocalToolsInput {
   skills?: LoadedSkill[];
   /** Connected MCP manager; its mcp__* tools join the surface. */
   mcpManager?: McpClientManager;
+  /** Entry 7: session additional directories (mid-session folders). */
+  additionalDirectories?: readonly string[];
 }
 
 /** The one ToolContext desktop local hosts share (tools, MCP child host). */
@@ -154,6 +156,7 @@ export function desktopToolContext(input: DesktopLocalToolsInput): ToolContext {
     userId,
     sessionId,
     signal,
+    commandAdditionalDirectories: input.additionalDirectories,
     getPermissionMode: () => policy.getSelectedMode(),
     getAutoPolicies: () => policy.getAutoPolicies(),
     getSandboxPolicy: cwd => policy.getSandboxPolicy(cwd),

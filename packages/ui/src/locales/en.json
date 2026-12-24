@@ -438,7 +438,6 @@
         "local_desc": "Runs on this computer; the folder is a local directory and history stays off-cloud",
         "locked": "Environment is chosen before the first message and locked after; start a new session to change it"
       },
-      "attachments_unsupported": "Attachments are not supported in local sessions yet",
       "unavailable": "Not available in local sessions",
       "approval_once": "Allow once",
       "approval_session": "Allow for this session",
@@ -448,7 +447,22 @@
       "approval_rule_persistent": "Persistent rule (local settings)",
       "approval_feedback": "Reason for denying (optional, sent to the model)",
       "approval_expired": "Auto-denied (timed out)",
-      "approval_countdown": "Auto-denies in {{seconds}}s"
+      "approval_countdown": "Auto-denies in {{seconds}}s",
+      "attachments_too_large": "Attachments exceed the limit (max 10 files, 25MiB each, 50MiB total)",
+      "attachments_only_prompt": "Please look at the attachment",
+      "attachments_notice": "Local attachments are not uploaded to the Ocean server, but their contents are sent to the model provider with this request.",
+      "add_folder": "Add folder",
+      "switch_folder": "Switch primary folder",
+      "add_folder_desc": "This folder joins the session; Ocean can read and write there under the same permission chain. You can remove it anytime. Takes effect from the next message.",
+      "switch_folder_desc": "The conversation is kept; project instructions, rules and permissions reload from the new folder from the next message. Rewind scope resets to the new folder; old checkpoints no longer apply.",
+      "folder_trust_desc": "This folder is not trusted yet. Confirming records trust so Ocean can run tools there.",
+      "folder_trust_confirm": "Trust and continue",
+      "folder_already_added": "That folder is already in this session",
+      "folder_unavailable": "Folder unavailable or operation failed",
+      "folder_added": "Added folder: {{path}}",
+      "folder_switched": "Switched primary folder: {{path}}",
+      "additional_folders": "Additional folders:",
+      "remove_folder": "Remove folder {{path}}"
     },
     "cli_sync_readonly": "This session is synced from the CLI and is read-only here; fork it to continue here — the copy is independent of the CLI original.",
     "cli_sync_readonly_placeholder": "Synced CLI sessions are read-only here",
@@ -476,9 +490,15 @@
     "incognito": "Incognito",
     "incognito_desc": "Incognito chat: no history saved, no memory read or written",
     "incognito_active": "Incognito chat: this conversation is not saved to history and memory is neither read nor written.",
-      "memory_saved_notice": "Saved a memory. View or delete it in Settings - Memory.",
+    "memory_saved_notice": "Saved a memory. View or delete it in Settings - Memory.",
     "memory_forgotten_notice_one": "Deleted {{count}} memory.",
-    "memory_forgotten_notice_other": "Deleted {{count}} memories."
+    "memory_forgotten_notice_other": "Deleted {{count}} memories.",
+    "cloud": {
+      "ask_modify": "Ask Ocean to modify this file",
+      "readonly_note": "Cloud files are read-only. Asking Ocean to modify creates a reviewable diff proposal; the repository is not changed directly.",
+      "ask_modify_prompt": "Please modify `{{path}}` in the bound repository: read it with code.read first, then propose the change with code.edit. My request: ",
+      "proposal_note": "Reviewable proposal — not yet applied to the repository. Applying it requires a separate branch/PR submission."
+    }
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -581,7 +601,10 @@
     "delete_chat_desc": "This will permanently delete the conversation \"{{title}}\" and its message history. This action cannot be undone.",
     "admin": "Admin",
     "cli_synced": "CLI · Synced",
-    "cli_synced_hint": "Synced from the CLI: message text and tool activity are uploaded to the Gateway. Turn sync off in the CLI to remove it from this list and delete the synced copy."
+    "cli_synced_hint": "Synced from the CLI: message text and tool activity are uploaded to the Gateway. Turn sync off in the CLI to remove it from this list and delete the synced copy.",
+    "new_chat_kind": "Choose new session type",
+    "new_work_chat": "New work session",
+    "new_life_chat": "New life session"
   },
   "projects": {
     "title": "Projects",

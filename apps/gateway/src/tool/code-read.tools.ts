@@ -92,6 +92,13 @@ const globSchema = z
 const diffSchema = z
   .object({ baseRef: branchInput, headRef: branchInput })
   .strict();
+const editSchema = z
+  .object({
+    path: repoPathInput,
+    oldText: z.string().min(1).max(100_000),
+    newText: z.string().max(100_000),
+  })
+  .strict();
 
 /** 工具所需的最小 DB 面（PrismaClient 结构满足；测试可注入假实现）。 */
 export interface CodeReadDb {
@@ -640,8 +647,100 @@ function createCodeReadCore(
     };
   }
 
+  /**
+   * 编号 7 code.edit：云端绑定仓库的修改入口。共享仓库只读 git 面
+   * 没有安全的工作树写面（并发/身份/PR 流程都是新执行面），所以
+   * 这里只校验绑定分支原文、生成待审 diff 提案并落 CodeDiff 记录，
+   * 卡片明示提案未应用；真正应用走后续明确的分支/PR 提交动作。
+   * effect 为写类（落记录），走既有审批/分类器链。
+   */
+  const editTool: Tool = {
+    name: 'code.edit',
+    description:
+      'Propose an exact-text edit to a file in the cloud repository bound to this session. This does NOT modify the repository: it validates oldText against the bound branch, persists a reviewable diff proposal, and returns diff card data marked as a proposal. Applying the change requires a later explicit branch/PR submission. oldText must occur exactly once.',
+    effect: 'non-idempotent-write',
+    inputSchema: editSchema,
+    async execute(input, ctx) {
+      const parsed = editSchema.safeParse(input);
+      if (!parsed.success) {
+        return toolError('INVALID_INPUT', parsed.error.issues[0].message);
+      }
+      const { path: filePath, oldText, newText } = parsed.data;
+      if (!isSafeRepoPath(filePath)) {
+        return toolError(
+          'INVALID_PATH',
+          `Path must stay within the repository: ${filePath}`,
+        );
+      }
+      if (oldText === newText) {
+        return toolError('NO_CHANGE', 'oldText and newText are identical.');
+      }
+      const repo = await resolveBoundRepository(ctx);
+      if ('error' in repo) return repo;
+      const missing = await verifyBranch(repo, repo.branch, ctx?.signal);
+      if (missing) return missing;
+      const result = await runGit(
+        repo, 'show', [`${repo.branch}:${filePath}`], ctx?.signal);
+      if (result.code !== 0) {
+        return toolError(
+          'PATH_NOT_FOUND',
+          `Path not found at ${repo.branch}: ${filePath}`,
+        );
+      }
+      const bytes = result.stdout;
+      if (bytes.subarray(0, 8192).includes(0)) {
+        return toolError('BINARY_FILE', `Cannot propose a text edit for a binary file: ${filePath}`);
+      }
+      if (bytes.length > CODE_READ_MAX_BYTES) {
+        return toolError(
+          'FILE_TOO_LARGE',
+          `File exceeds the ${CODE_READ_MAX_BYTES}-byte proposal limit: ${filePath}`,
+        );
+      }
+      const content = new TextDecoder().decode(bytes);
+      const occurrences = content.split(oldText).length - 1;
+      if (occurrences === 0) {
+        return toolError(
+          'OLD_TEXT_NOT_FOUND',
+          `oldText not found in ${filePath} at ${repo.branch}; re-read the file and retry with exact text.`,
+        );
+      }
+      if (occurrences > 1) {
+        return toolError(
+          'OLD_TEXT_NOT_UNIQUE',
+          `oldText occurs ${occurrences} times in ${filePath}; include more surrounding context.`,
+        );
+      }
+      const updated = content.replace(oldText, newText);
+      const file = buildProposalFile(filePath, content, updated);
+      const record = await db.codeDiff.create({
+        data: {
+          repositoryId: repo.id,
+          baseRef: repo.branch,
+          headRef: repo.branch,
+          filesChanged: 1,
+          additions: file.additions,
+          deletions: file.deletions,
+        },
+        select: { id: true },
+      });
+      return diffCardSchema.parse({
+        diffId: record.id,
+        repositoryLabel: repo.name,
+        branch: repo.branch,
+        baseRef: repo.branch,
+        headRef: repo.branch,
+        files: [file],
+        totalAdditions: file.additions,
+        totalDeletions: file.deletions,
+        truncated: file.truncated,
+        proposal: true,
+      });
+    },
+  };
+
   return {
-    tools: [readTool, grepTool, globTool, diffTool],
+    tools: [readTool, grepTool, globTool, diffTool, editTool],
     listBoundFiles,
     readBoundFile,
   };
@@ -852,6 +951,59 @@ function parsePatchHunks(patch: string): Map<string, DiffHunk[]> {
     if (path) byPath.set(path, hunks);
   }
   return byPath;
+}
+
+/** 单文件精确替换 → diff 卡文件行（3 行上下文，超限只给统计）。 */
+export function buildProposalFile(
+  path: string, before: string, after: string,
+): DiffFile {
+  const oldLines = before.split('\n');
+  const newLines = after.split('\n');
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length
+      && oldLines[start] === newLines[start]) start += 1;
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (oldEnd > start && newEnd > start
+      && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+  const deletions = oldEnd - start;
+  const additions = newEnd - start;
+  const truncated = deletions + additions > CODE_DIFF_MAX_FILE_LINES;
+  const file: DiffFile = {
+    path,
+    status: 'modified',
+    additions,
+    deletions,
+    hunks: [],
+    truncated,
+  };
+  if (truncated) return file;
+  const contextBefore = Math.min(3, start);
+  const contextAfter = Math.min(3, oldLines.length - oldEnd);
+  const lines: DiffLine[] = [];
+  for (let i = start - contextBefore; i < start; i += 1) {
+    lines.push({ lineNumber: i + 1, type: 'context', content: oldLines[i] });
+  }
+  for (let i = start; i < oldEnd; i += 1) {
+    lines.push({ lineNumber: i + 1, type: 'deletion', content: oldLines[i] });
+  }
+  for (let i = start; i < newEnd; i += 1) {
+    lines.push({ lineNumber: i + 1, type: 'addition', content: newLines[i] });
+  }
+  for (let i = 0; i < contextAfter; i += 1) {
+    lines.push({
+      lineNumber: newEnd + i + 1, type: 'context',
+      content: newLines[newEnd + i],
+    });
+  }
+  file.hunks = [{
+    header: `@@ -${start - contextBefore + 1},${contextBefore + deletions + contextAfter} +${start - contextBefore + 1},${contextBefore + additions + contextAfter} @@`,
+    lines,
+  }];
+  return file;
 }
 
 export function buildDiffCard(input: {
