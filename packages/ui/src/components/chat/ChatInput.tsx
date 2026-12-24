@@ -998,15 +998,9 @@ export const ChatInput = React.memo(({
             the first message; afterwards it is locked with the reason
             in the tooltip. This is a selector, not a session label. */}
         <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
-          <span className="hidden shrink-0 font-medium text-muted-foreground sm:inline">
-            {t('chat.local.environment.label')}
-          </span>
           <EnvironmentSelector environment={environment}
             onChange={onEnvironmentChange} t={t} />
           <span className="text-muted-foreground/50">/</span>
-          <span className="hidden shrink-0 font-medium text-muted-foreground sm:inline">
-            {t('chat.folder_label')}
-          </span>
           {environment === 'local' ? (
             <>
               <button

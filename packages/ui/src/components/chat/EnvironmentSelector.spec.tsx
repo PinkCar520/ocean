@@ -12,12 +12,16 @@ const makeT = (locale: unknown) => (key: string) => {
 const t = makeT(zh);
 
 describe('EnvironmentSelector (#12)', () => {
-  it('offers cloud and local before the first message, with explanations', () => {
+  it('is a single selector before the first message, opening a cloud/local menu', () => {
     const html = renderToStaticMarkup(
       <EnvironmentSelector environment="local" onChange={() => undefined} t={t} />);
-    expect(html).toContain('云端');
+    // One trigger showing the current environment; the other option
+    // lives in the (closed) menu, not as a second pill beside it.
+    expect(html.match(/<button/g)).toHaveLength(1);
     expect(html).toContain('本地');
-    expect(html).toContain('aria-pressed="true"');
+    expect(html).not.toContain('>云端<');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-label="运行环境: 本地"');
     expect(html).toContain('在本机运行');
     expect(html).not.toContain('disabled=""');
   });
@@ -35,7 +39,7 @@ describe('EnvironmentSelector (#12)', () => {
       expect(locale.chat.local.environment.cloud_desc).toBeTruthy();
       expect(locale.chat.local.environment.local_desc).toBeTruthy();
       expect(locale.chat.local.environment.locked).toBeTruthy();
-      expect(locale.chat.folder_label).toBeTruthy();
+      expect(locale.chat.local.environment.label).toBeTruthy();
     }
   });
 });
