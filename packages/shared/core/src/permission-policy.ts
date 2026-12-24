@@ -65,6 +65,13 @@ export interface PermissionSettings {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
   maxMcpOutputTokens?: number;
+  /** File checkpointing for local rewind (issue 4, Anthropic settings
+   * names). User/managed layers only: workspace layers are stripped so
+   * a cloned repo cannot disable the user's restore points or shorten
+   * snapshot retention. */
+  fileCheckpointingEnabled?: boolean;
+  /** Days local checkpoint snapshots are kept before the sweep. */
+  cleanupPeriodDays?: number;
   sandbox?: {
     enabled?: boolean;
     /** Require the OS sandbox for shell commands (issue 6, Anthropic
@@ -159,7 +166,12 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && validMcp
     && (settings.version === undefined || (typeof settings.version === 'string' && settings.version.length <= 128))
     && (settings.maxMcpOutputTokens === undefined || (Number.isInteger(settings.maxMcpOutputTokens)
-      && settings.maxMcpOutputTokens >= 1_000 && settings.maxMcpOutputTokens <= 100_000));
+      && settings.maxMcpOutputTokens >= 1_000 && settings.maxMcpOutputTokens <= 100_000))
+    && (settings.fileCheckpointingEnabled === undefined
+      || typeof settings.fileCheckpointingEnabled === 'boolean')
+    && (settings.cleanupPeriodDays === undefined
+      || (Number.isInteger(settings.cleanupPeriodDays)
+        && settings.cleanupPeriodDays >= 0 && settings.cleanupPeriodDays <= 3_650));
 }
 
 /** Resolve a settings file's permission mode while retaining its rule lists. */
@@ -179,7 +191,9 @@ export function parsePermissionSettings(value: unknown): PermissionSettings | nu
  * from those layers is ignored; only user/managed/session/command
  * sources may grant them. Downgrading (manual, acceptEdits, dontAsk) stays. */
 export function stripWorkspaceEscalation(settings: PermissionSettings): PermissionSettings {
-  const { mode, permissions, classifier: _classifier, sandbox, ...rest } = settings;
+  const { mode, permissions, classifier: _classifier, sandbox,
+    fileCheckpointingEnabled: _checkpointing, cleanupPeriodDays: _cleanup,
+    ...rest } = settings;
   const { defaultMode, ...nestedRest } = permissions ?? {};
   // A workspace layer must not authorize host credentials into the
   // sandbox environment; env passthrough is user/managed only.

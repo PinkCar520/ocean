@@ -49,6 +49,21 @@ describe('local session state', () => {
     expect(state.approvals).toEqual([]);
   });
 
+  it('folds rewind capture warnings into run state', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, {
+      type: 'rewind-warning', turnIndex: 2, status: 'failed',
+      message: 'Checkpoint record could not be written: EACCES',
+    });
+    expect(state.rewindWarnings).toEqual([{
+      turnIndex: 2, status: 'failed',
+      message: 'Checkpoint record could not be written: EACCES',
+    }]);
+    // A new run starts clean.
+    state = applyLocalEvent(state, started);
+    expect(state.rewindWarnings).toEqual([]);
+  });
+
   it('folds worktree info and audits only the isolation flag', () => {
     const withWorktree: LocalChatEvent = {
       ...started,

@@ -64,6 +64,7 @@ export type LocalChatEvent =
         stage?: 1 | 2;
       };
     }
+  | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string }
 
@@ -94,6 +95,10 @@ export interface LocalRewindTurn {
   workspace: string
   checkpointIds: string[]
   files: string[]
+  captureStatus: 'captured' | 'partial' | 'failed'
+  captureError?: string
+  shellUsed?: boolean
+  expired?: boolean
 }
 
 export interface LocalRewindList {
@@ -103,15 +108,25 @@ export interface LocalRewindList {
     maxFileBytes: number
     maxFilesPerChange: number
     maxCheckpointBytes: number
-    maxTurnsRetained: number
+    maxCheckpointsRetained: number
+    retentionDays: number
   }
+  scopeNote: string
 }
 
 export interface LocalRewindPreview {
   restore: string[]
   remove: string[]
   conflicts: string[]
+  conflictReasons: Record<string, string>
+  skipped: string[]
+  failed: Array<{ file: string; reason: string }>
   checkpointIds: string[]
+  counts: { restored: number; skipped: number; failed: number }
+  warnings: string[]
+  scopeNote: string
+  mode?: 'both' | 'code' | 'conversation'
+  conversationTruncated?: boolean
   retainedTurns?: number
 }
 
@@ -186,12 +201,12 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-rewind-list', { sessionId, workspace }),
   previewLocalRewind: (
     sessionId: string, workspace: string,
-    target: { turnIndex: number } | { checkpointId: string }
+    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
   ): Promise<LocalRewindPreview> =>
     ipcRenderer.invoke('workspace-host-local-rewind-preview', { sessionId, workspace, ...target }),
   applyLocalRewind: (
     sessionId: string, workspace: string,
-    target: { turnIndex: number } | { checkpointId: string }
+    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
   ): Promise<LocalRewindPreview> =>
     ipcRenderer.invoke('workspace-host-local-rewind-apply', { sessionId, workspace, ...target }),
   getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>

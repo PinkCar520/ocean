@@ -50,10 +50,12 @@ import {
   type DesktopSandboxStatus,
 } from './desktop-local-tools.js';
 import {
-  DesktopLocalRewind,
+  LocalRewind,
   type RewindList,
+  type RewindMode,
   type RewindPreview,
-} from './desktop-local-rewind.js';
+  type RewindResult,
+} from './local-rewind.js';
 import {
   ensureDesktopWorktree,
   listDesktopWorktrees,
@@ -63,7 +65,7 @@ import {
 } from './desktop-worktree.js';
 
 export type { DesktopWorktreeEntry, DesktopWorktreeInfo };
-export type { RewindList, RewindPreview } from './desktop-local-rewind.js';
+export type { RewindList, RewindMode, RewindPreview, RewindResult } from './local-rewind.js';
 
 export type { DesktopLocalBranchResult, DesktopSandboxStatus };
 export { DESKTOP_LOCAL_TOOL_NAMES, queryDesktopLocalBranch };
@@ -158,6 +160,14 @@ export type DesktopLocalChatEvent =
       /** Verdict metadata only; never the user request or tool input. */
       record: ClassifierAuditRecord;
     }
+  | {
+      /** Non-blocking: checkpoint capture failed/partial for this turn;
+       * the turn is marked No code restore (or partial) in the menu. */
+      type: 'rewind-warning';
+      turnIndex: number;
+      status: 'partial' | 'failed';
+      message: string;
+    }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
   | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
   | { type: 'error'; message: string };
@@ -187,7 +197,7 @@ export interface DesktopLocalChatInput {
 }
 
 export type DesktopLocalRewindTarget =
-  | { turnIndex: number }
+  | { turnIndex: number; mode?: RewindMode }
   | { checkpointId: string };
 
 export interface DesktopLocalRuntimeStatus {
@@ -213,10 +223,11 @@ export interface DesktopLocalRuntime {
   previewRewind(
     sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
   ): Promise<RewindPreview>;
-  /** Turn target also truncates stored history at the fork point. */
+  /** Turn target: mode both (default) truncates stored history at the
+   * fork point, code restores files only, conversation truncates only. */
   applyRewind(
     sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
-  ): Promise<RewindPreview & { retainedTurns?: number }>;
+  ): Promise<RewindResult & { retainedTurns?: number }>;
   runChat(
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
@@ -422,10 +433,24 @@ export async function createDesktopLocalRuntime(
   const defaultWorkspace = deps.workspace ?? process.cwd();
   // Turn checkpoint rewind (#5): manifest under ~/.ocean/rewind, file
   // snapshots are the write tools' own ~/.ocean/checkpoints journals.
-  let rewindPromise: Promise<DesktopLocalRewind> | undefined;
-  const rewind = (): Promise<DesktopLocalRewind> =>
+  let rewindPromise: Promise<LocalRewind> | undefined;
+  const rewind = (): Promise<LocalRewind> =>
     rewindPromise ??= resolveUserId().then(
-      userId => new DesktopLocalRewind(deps.home ?? homedir(), userId));
+      userId => new LocalRewind(deps.home ?? homedir(), userId));
+
+  /** Re-apply fileCheckpointingEnabled/cleanupPeriodDays per workspace. */
+  const configureRewind = async (workspace: string): Promise<LocalRewind> => {
+    const store = await rewind();
+    try {
+      const settings = new PermissionPolicy(workspace, deps.home)
+        .getRewindSettings();
+      store.configure({
+        enabled: settings.enabled,
+        retentionDays: settings.retentionDays,
+      });
+    } catch { /* invalid settings deny tools elsewhere; keep defaults */ }
+    return store;
+  };
 
   const classifierStatus = (): DesktopLocalClassifierStatus => ({
     wired: true,
@@ -478,27 +503,24 @@ export async function createDesktopLocalRuntime(
       return turns ?? [];
     },
     async listRewind(sessionId, workspace) {
-      return (await rewind()).list(sessionId, workspace);
+      return (await configureRewind(workspace)).list(sessionId, workspace);
     },
     async previewRewind(sessionId, workspace, target) {
-      const store = await rewind();
+      const store = await configureRewind(workspace);
       return 'turnIndex' in target
         ? store.previewTurn(sessionId, workspace, target.turnIndex)
         : store.previewCheckpoint(sessionId, workspace, target.checkpointId);
     },
     async applyRewind(sessionId, workspace, target) {
-      const store = await rewind();
+      const store = await configureRewind(workspace);
       if (!('turnIndex' in target)) {
         return store.applyCheckpoint(sessionId, workspace, target.checkpointId);
       }
       // Fork semantics: files roll back to before the target turn and
       // stored history truncates at that turn, leaving a fork marker.
-      // Preview first so a conflict touches neither files nor history.
-      const preview = await store.previewTurn(sessionId, workspace, target.turnIndex);
-      if (preview.conflicts.length > 0) {
-        throw new Error(
-          `Rewind conflict: ${preview.conflicts.join(', ')} changed outside the checkpoint journal.`);
-      }
+      // applyTurn previews first, so a conflict touches neither files
+      // nor history; history truncation happens only after it returns.
+      const mode = target.mode ?? 'both';
       const turns = await loadLocalHistory(sessionStore, sessionId, workspace) ?? [];
       let userTurns = 0;
       let retained = turns.length;
@@ -508,11 +530,15 @@ export async function createDesktopLocalRuntime(
         userTurns++;
       }
       const result = await store.applyTurn({
-        sessionId, workspace, turnIndex: target.turnIndex, retainedTurns: retained,
+        sessionId, workspace, turnIndex: target.turnIndex,
+        retainedTurns: retained, mode,
       });
-      await truncateLocalHistory(
-        sessionStore, sessionId, workspace, turns.slice(0, retained));
-      return { ...result, retainedTurns: retained };
+      if (result.conversationTruncated) {
+        await truncateLocalHistory(
+          sessionStore, sessionId, workspace, turns.slice(0, retained));
+        return { ...result, retainedTurns: retained };
+      }
+      return result;
     },
     async runChat(input, onEvent, signal) {
       const emit = (event: DesktopLocalChatEvent) => {
@@ -778,19 +804,32 @@ export async function createDesktopLocalRuntime(
           role: message.role,
           content: message.content,
         }));
-        // Open this turn's checkpoint record before the run (#5); the
-        // write tools snapshot each file's pre-turn content as they
+        // Open this turn's checkpoint record before the run (issue 4);
+        // the write tools snapshot each file's pre-turn content as they
         // first touch it, and recordCheckpoint links those journals.
+        // Capture failure is never silent: it emits a non-blocking
+        // rewind-warning and the turn is marked No code restore.
         const turnIndex = priorTurns.filter(turn => turn.role === 'user').length;
         const checkpointRecords: Promise<unknown>[] = [];
+        const warnCapture = (outcome: { status: string; error?: string }) => {
+          if (outcome.status === 'captured') return;
+          emit({
+            type: 'rewind-warning',
+            turnIndex,
+            status: outcome.status === 'partial' ? 'partial' : 'failed',
+            message: outcome.error
+              ?? 'Checkpoint capture failed; this turn has no code restore.',
+          });
+        };
         if (input.workspace !== undefined) {
-          await (await rewind()).beginTurn({
+          const store = await configureRewind(sessionWorkspace);
+          warnCapture(await store.beginTurn({
             sessionId,
             workspace: sessionWorkspace,
             effectiveWorkspace: workspace,
             turnIndex,
             prompt: input.prompt,
-          }).catch(() => undefined);
+          }));
         }
         let result;
         try {
@@ -830,6 +869,15 @@ export async function createDesktopLocalRuntime(
               toolPaths.set(toolCallId, path.isAbsolute(rawPath)
                 ? path.relative(workspace, rawPath) : rawPath);
             }
+            if ((name === 'bash' || name === 'powershell')
+              && input.workspace !== undefined) {
+              // Shell changes are outside the journal (strict scope);
+              // mark the turn so the rewind menu states it plainly.
+              checkpointRecords.push(rewind().then(store =>
+                store.markShellUsed({
+                  sessionId, workspace: sessionWorkspace, turnIndex,
+                })));
+            }
             emit({ type: 'tool', name, phase: 'call', toolCallId });
           },
           onToolResult: (name, toolResult, toolCallId) => {
@@ -841,13 +889,20 @@ export async function createDesktopLocalRuntime(
             const checkpointId = typeof rawCheckpointId === 'string'
               && /^[a-f0-9-]{36}$/.test(rawCheckpointId) ? rawCheckpointId : undefined;
             if (checkpointId && input.workspace !== undefined) {
-              checkpointRecords.push(rewind().then(store => store.recordCheckpoint({
-                sessionId,
-                workspace: sessionWorkspace,
-                turnIndex,
-                checkpointId,
-                filePath: toolCallId ? toolPaths.get(toolCallId) : undefined,
-              })).catch(() => undefined));
+              checkpointRecords.push(rewind()
+                .then(store => store.recordCheckpoint({
+                  sessionId,
+                  workspace: sessionWorkspace,
+                  turnIndex,
+                  checkpointId,
+                  filePath: toolCallId ? toolPaths.get(toolCallId) : undefined,
+                }))
+                .then(warnCapture)
+                .catch(error => warnCapture({
+                  status: 'failed',
+                  error: 'Checkpoint could not be recorded: '
+                    + (error instanceof Error ? error.message : String(error)),
+                })));
             }
             emit({
               type: 'tool',
@@ -926,7 +981,7 @@ export type DesktopLocalHostMessage =
   | {
       type: 'local-rewind-preview' | 'local-rewind-apply';
       requestId: string; sessionId: string; workspace: string;
-      turnIndex?: number; checkpointId?: string;
+      turnIndex?: number; checkpointId?: string; mode?: RewindMode;
     };
 
 const MAX_PROMPT_CHARS = 200_000;
@@ -1097,10 +1152,12 @@ export function createDesktopLocalHostHandler(deps: {
     if (message.type === 'local-rewind-list'
         || message.type === 'local-rewind-preview'
         || message.type === 'local-rewind-apply') {
-      const { sessionId, workspace, turnIndex, checkpointId } = data as {
+      const { sessionId, workspace, turnIndex, checkpointId, mode } = data as {
         sessionId?: unknown; workspace?: unknown;
-        turnIndex?: unknown; checkpointId?: unknown;
+        turnIndex?: unknown; checkpointId?: unknown; mode?: unknown;
       };
+      const modeValid = mode === undefined
+        || mode === 'both' || mode === 'code' || mode === 'conversation';
       const targetValid = message.type === 'local-rewind-list'
         || (Number.isInteger(turnIndex) && (turnIndex as number) >= 0
           && (turnIndex as number) <= 100_000 && checkpointId === undefined)
@@ -1109,7 +1166,7 @@ export function createDesktopLocalHostHandler(deps: {
       if (!validRequestId(sessionId)
           || typeof workspace !== 'string' || !workspace
           || workspace.length > MAX_WORKSPACE_CHARS
-          || !path.isAbsolute(workspace) || !targetValid) {
+          || !path.isAbsolute(workspace) || !targetValid || !modeValid) {
         deps.post({
           type: 'local-rewind-result', requestId,
           error: 'Invalid rewind request.',
@@ -1119,7 +1176,7 @@ export function createDesktopLocalHostHandler(deps: {
       try {
         const local = await runtime();
         const target: DesktopLocalRewindTarget = turnIndex !== undefined
-          ? { turnIndex: turnIndex as number }
+          ? { turnIndex: turnIndex as number, mode: mode as RewindMode | undefined }
           : { checkpointId: checkpointId as string };
         const result = message.type === 'local-rewind-list'
           ? await local.listRewind(sessionId, workspace)

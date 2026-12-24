@@ -108,6 +108,7 @@ type LocalChatEvent =
         stage?: 1 | 2;
       };
     }
+  | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
@@ -124,19 +125,31 @@ interface LocalRewindList {
   turns: Array<{
     turnIndex: number; promptPreview: string; createdAt: string;
     workspace: string; checkpointIds: string[]; files: string[];
+    captureStatus: 'captured' | 'partial' | 'failed';
+    captureError?: string; shellUsed?: boolean; expired?: boolean;
   }>;
   fork?: { turnIndex: number; retainedTurns: number; at: string };
   limits: {
     maxFileBytes: number; maxFilesPerChange: number;
-    maxCheckpointBytes: number; maxTurnsRetained: number;
+    maxCheckpointBytes: number; maxCheckpointsRetained: number;
+    retentionDays: number;
   };
+  scopeNote: string;
 }
 
 interface LocalRewindPreview {
   restore: string[];
   remove: string[];
   conflicts: string[];
+  conflictReasons: Record<string, string>;
+  skipped: string[];
+  failed: Array<{ file: string; reason: string }>;
   checkpointIds: string[];
+  counts: { restored: number; skipped: number; failed: number };
+  warnings: string[];
+  scopeNote: string;
+  mode?: 'both' | 'code' | 'conversation';
+  conversationTruncated?: boolean;
   retainedTurns?: number;
 }
 
@@ -181,11 +194,11 @@ function getWorkspaceHostBridge() {
       ) => Promise<LocalRewindList>;
       previewLocalRewind?: (
         sessionId: string, workspace: string,
-        target: { turnIndex: number } | { checkpointId: string }
+        target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
       ) => Promise<LocalRewindPreview>;
       applyLocalRewind?: (
         sessionId: string, workspace: string,
-        target: { turnIndex: number } | { checkpointId: string }
+        target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
       ) => Promise<LocalRewindPreview>;
       onLocalChatEvent?: (
         listener: (payload: { requestId: string; event: LocalChatEvent }) => void

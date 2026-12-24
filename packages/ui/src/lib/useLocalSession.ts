@@ -320,7 +320,7 @@ export function useLocalSession({
       throw new Error('Rewind is unavailable for this session.');
     }
     const result = await bridge.applyLocalRewind(sessionId, workspacePath, target);
-    if ('turnIndex' in target) {
+    if ('turnIndex' in target && result.conversationTruncated !== false) {
       const turns = bridge.loadLocalHistory
         ? await bridge.loadLocalHistory(sessionId, workspacePath).catch(() => [])
         : [];

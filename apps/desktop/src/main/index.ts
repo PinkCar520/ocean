@@ -183,7 +183,7 @@ function createWindow(): void {
   const rewindRequest = (request: unknown, needsTarget: boolean) => {
     const query = request as {
       sessionId?: unknown; workspace?: unknown
-      turnIndex?: unknown; checkpointId?: unknown
+      turnIndex?: unknown; checkpointId?: unknown; mode?: unknown
     } | null
     if (!query || typeof query.sessionId !== 'string' || !query.sessionId ||
         query.sessionId.length > 128 ||
@@ -195,12 +195,15 @@ function createWindow(): void {
       query.checkpointId === undefined
     const checkpointValid = typeof query.checkpointId === 'string' &&
       /^[a-f0-9-]{36}$/.test(query.checkpointId) && query.turnIndex === undefined
-    if (!turnValid && !checkpointValid) return null
+    const modeValid = query.mode === undefined || query.mode === 'both' ||
+      query.mode === 'code' || query.mode === 'conversation'
+    if ((!turnValid && !checkpointValid) || !modeValid) return null
     return {
       sessionId: query.sessionId,
       workspace: query.workspace,
       target: turnValid
-        ? { turnIndex: query.turnIndex as number }
+        ? { turnIndex: query.turnIndex as number,
+            mode: query.mode as 'both' | 'code' | 'conversation' | undefined }
         : { checkpointId: query.checkpointId as string }
     }
   }

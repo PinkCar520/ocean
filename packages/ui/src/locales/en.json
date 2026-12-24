@@ -337,14 +337,25 @@
       "conflicts": "Conflicting files (changed outside the snapshot)",
       "conflict_hint": "These files changed outside the snapshot. Rewind is blocked rather than overwriting those edits; resolve them first or rewind to an earlier turn.",
       "nothing": "No files need restoring or deleting.",
-      "outside_kept": "New files outside the snapshots (for example created by shell commands or by hand) are not deleted; changes made by shell or external tools are not captured and cannot be rewound.",
-      "limits": "Snapshot limits: {{fileMb}} MB per file, {{files}} files per change, checkpoints kept for the newest {{turns}} turns.",
+      "outside_kept": "Only main-session file-tool edits are tracked; shell or external changes are not captured and cannot be rewound (use git for those), and new files outside the snapshots are not deleted.",
+      "limits": "Snapshot limits: {{fileMb}} MB per file, {{files}} files per change; newest {{checkpoints}} checkpoints kept for {{days}} days, then code restore fails explicitly.",
       "confirm": "Confirm rewind",
       "applying": "Rewinding…",
       "done": "Rewound; files restored to the checkpoint state.",
       "failed": "Rewind failed: {{message}}",
       "fork_marker": "Rewound to before turn {{turn}} · fork point (later messages truncated)",
-      "cloud_unavailable": "Cloud sessions have no local file surface, so checkpoint rewind is unavailable; it works in local sessions."
+      "cloud_unavailable": "Cloud sessions have no local file surface, so checkpoint rewind is unavailable; it works in local sessions.",
+      "skipped": "Skipped (already at restore target)",
+      "failed_files": "Cannot restore (No code restore)",
+      "counts": "Restored {{restored}} · skipped {{skipped}} · failed {{failed}}",
+      "mode_both": "Restore code and conversation",
+      "mode_code": "Restore code only",
+      "mode_conversation": "Restore conversation only",
+      "capture_warning": "Checkpoint capture failed: turn {{turn}} is {{status}}; its code may not be restorable. {{message}}",
+      "capture_partial": "partially recorded",
+      "capture_failed": "not recorded",
+      "done_counts": "Rewound: restored {{restored}} · skipped {{skipped}} · failed {{failed}}",
+      "done_nothing": "No files were restored (skipped {{skipped}} · failed {{failed}})."
     },
     "diff_card": {
       "title": "Changes",
@@ -466,8 +477,8 @@
     "incognito_desc": "Incognito chat: no history saved, no memory read or written",
     "incognito_active": "Incognito chat: this conversation is not saved to history and memory is neither read nor written.",
       "memory_saved_notice": "Saved a memory. View or delete it in Settings - Memory.",
-      "memory_forgotten_notice_one": "Deleted {{count}} memory.",
-      "memory_forgotten_notice_other": "Deleted {{count}} memories."
+    "memory_forgotten_notice_one": "Deleted {{count}} memory.",
+    "memory_forgotten_notice_other": "Deleted {{count}} memories."
   },
   "dashboard": {
     "title": "Engineering Insights",

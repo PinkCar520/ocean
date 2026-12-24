@@ -49,7 +49,7 @@ import { TodoBar } from './chat/TodoBar';
 import { projectTodo } from '../lib/todo-projection';
 import { localMeasurementRecord, reportTodoMeasurement, useServerTodo } from '../lib/useServerTodo';
 import type {
-  LocalRewindPreview, LocalRewindTarget, LocalSessionBridge,
+  LocalRewindMode, LocalRewindPreview, LocalRewindTarget, LocalSessionBridge,
 } from '../lib/local-session';
 import { RewindDialog } from './chat/RewindDialog';
 import { useLocalSession } from '../lib/useLocalSession';
@@ -317,9 +317,11 @@ export function ChatSession({
   const [rewindPreview, setRewindPreview] = useState<LocalRewindPreview | null>(null);
   const [rewindBusy, setRewindBusy] = useState(false);
   const [rewindError, setRewindError] = useState<string | null>(null);
+  const [rewindMode, setRewindMode] = useState<LocalRewindMode>('both');
   const rewindAvailable = local.isLocal && Boolean(localWorkspacePath)
     && !local.running;
   const openRewind = useCallback((target: LocalRewindTarget) => {
+    setRewindMode('both');
     setRewindTarget(target);
     setRewindPreview(null);
     setRewindError(null);
@@ -335,17 +337,24 @@ export function ChatSession({
     setRewindBusy(true);
     setRewindError(null);
     try {
-      await local.applyRewind(rewindTarget);
+      const target = 'turnIndex' in rewindTarget
+        ? { ...rewindTarget, mode: rewindMode }
+        : rewindTarget;
+      const result = await local.applyRewind(target);
       setRewindTarget(null);
       setRewindPreview(null);
-      globalToast(t('chat.rewind.done'));
+      // Honest counts: zero restored is never reported as success.
+      globalToast(result.counts.restored > 0
+        || result.conversationTruncated
+        ? t('chat.rewind.done_counts', { ...result.counts })
+        : t('chat.rewind.done_nothing', { ...result.counts }));
     } catch (error) {
       setRewindError(error instanceof Error ? error.message : String(error));
     } finally {
       setRewindBusy(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [local.applyRewind, rewindBusy, rewindTarget, t]);
+  }, [local.applyRewind, rewindBusy, rewindMode, rewindTarget, t]);
   // CLI-synced sessions are a read-only mirror (#1): gate in UI instead
   // of letting the Gateway 400 surface as an English error.
   const cliSyncReadOnly = Boolean(sessionId && conversation?.cliSync?.enabled);
@@ -827,6 +836,22 @@ export function ChatSession({
               </div>
             )}
 
+            {local.isLocal && local.runState.rewindWarnings.map((warning, index) => (
+              <div
+                key={`${warning.turnIndex}-${index}`}
+                className="rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm text-status-warning"
+                role="status"
+              >
+                {t('chat.rewind.capture_warning', {
+                  turn: warning.turnIndex + 1,
+                  status: t(warning.status === 'partial'
+                    ? 'chat.rewind.capture_partial'
+                    : 'chat.rewind.capture_failed'),
+                  message: warning.message,
+                })}
+              </div>
+            ))}
+
             {local.isLocal && local.runState.approvals.map((ask) => {
               const inquirySteps = localInquirySteps(ask.toolName, ask.input);
               return inquirySteps ? (
@@ -1143,6 +1168,8 @@ export function ChatSession({
         limits={local.rewindList?.limits}
         turnIndex={rewindTarget && 'turnIndex' in rewindTarget
           ? rewindTarget.turnIndex : undefined}
+        mode={rewindMode}
+        onModeChange={setRewindMode}
         busy={rewindBusy}
         error={rewindError
           ? t('chat.rewind.failed', { message: rewindError }) : null}
