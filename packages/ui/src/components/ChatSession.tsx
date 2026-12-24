@@ -95,8 +95,6 @@ export interface ChatSessionProps {
   onOpenProject?: (id: string) => void;
   /** 当前会话所属 Space（已有会话归属不变；新会话默认 work） */
   spaceId?: string;
-  /** Entry 7: kind chosen in the new-session menu for the draft. */
-  pendingSpaceKind?: 'work' | 'life';
   /** 当前 Session 绑定的本机目录（仅 Desktop Work 使用） */
   workspacePath?: string | null;
   workspacePaths?: string[];
@@ -144,7 +142,6 @@ export function ChatSession({
   onMainTabChange,
   onOpenProject,
   spaceId,
-  pendingSpaceKind = 'work',
   workspacePath,
   workspacePaths = [],
   workspaceSnapshot,
@@ -292,7 +289,6 @@ export function ChatSession({
     ? workspaceOverride.path : undefined)
     ?? selectedWorkspacePath ?? boundWorkspacePath
     ?? workspacePaths[0];
-  const lifeDraft = !sessionId && pendingSpaceKind === 'life';
   const local = useLocalSession({
     bridge: localBridge,
     sessionId,
@@ -305,35 +301,21 @@ export function ChatSession({
   });
   // Draft creation stamps the current permission mode and (Desktop
   // only) the chosen environment onto the new session row (#2/#3).
-  // A life draft never binds a local workspace (server Work-only
-  // rule) and runs cloud; switching kind means a new draft.
-  useEffect(() => {
-    if (lifeDraft && local.draftEnvironment === 'local') {
-      local.setDraftEnvironment('cloud');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lifeDraft, local.draftEnvironment]);
   const createSessionForWorkspace = useCallback(
     (path?: string) =>
       createSession(
-        lifeDraft ? undefined : path,
-        !lifeDraft && path === selectedWorkspacePath
-          ? selectedWorkspaceSnapshot : undefined,
+        path,
+        path === selectedWorkspacePath ? selectedWorkspaceSnapshot : undefined,
         {
           permissionMode,
-          spaceKind: pendingSpaceKind,
           ...(localBridge
-            ? {
-                executionEnvironment: lifeDraft
-                  ? 'cloud' as const : local.draftEnvironment,
-              }
+            ? { executionEnvironment: local.draftEnvironment }
             : {}),
           ...(draftMemoryOff ? { memoryEnabled: false } : {}),
         },
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot,
-      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff,
-      lifeDraft, pendingSpaceKind],
+      permissionMode, localBridge, local.draftEnvironment, draftMemoryOff],
   );
   const messages = local.isLocal ? local.messages : cloudMessages;
 
@@ -1336,7 +1318,7 @@ export function ChatSession({
           environment={sessionId
             ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
             : local.draftEnvironment}
-          onEnvironmentChange={localBridge && !sessionId && !lifeDraft
+          onEnvironmentChange={localBridge && !sessionId
             ? local.setDraftEnvironment : undefined}
           cloudFolderControl={(
             <WorkspaceBindingChip
@@ -1351,11 +1333,6 @@ export function ChatSession({
           )}
           environmentExtra={(
             <>
-              {lifeDraft && (
-                <span data-life-draft className="ml-1 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                  {t('sidebar.new_life_chat')}
-                </span>
-              )}
               {!local.isLocal && !composerReadOnly && (
                 <>
                   <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground"

@@ -516,7 +516,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     isLoadingMessages,
     createSession,
     handleNewChat,
-    pendingSpaceKind,
     loadConversation,
     handleRenameChat,
     updateConversationMetadata,
@@ -578,8 +577,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     setActiveTab('chat');
   };
 
-  const handleNewChatAndActivate = (kind?: 'work' | 'life') => {
-    handleNewChat(kind);
+  const handleNewChatAndActivate = () => {
+    handleNewChat();
     setActiveTab('chat');
   };
 
@@ -721,7 +720,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 token={token}
                 user={user}
                 spaceId={currentSpaceId}
-                pendingSpaceKind={pendingSpaceKind}
                 workspacePaths={workspacePaths}
                 workspaceSnapshots={workspaceSnapshots}
                 workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth }}

@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { api } from './api-client';
-import { NEW_SESSION_SPACE_ID, type ConversationSpaceKind } from './space-filter';
+import { NEW_SESSION_SPACE_ID } from './space-filter';
 
 export interface ConversationSummary {
   id: string;
@@ -38,9 +38,6 @@ export interface CreateSessionStamps {
   permissionMode?: 'manual' | 'auto' | 'bypass';
   executionEnvironment?: 'local' | 'cloud';
   memoryEnabled?: boolean;
-  /** Entry 7 new-session menu kind; the server resolves 'life' to
-   * the caller's own Life Space. Default 'work'. */
-  spaceKind?: ConversationSpaceKind;
 }
 
 interface UseConversationsArgs {
@@ -87,11 +84,6 @@ export function useConversations({
   const [conversations, setConversations] = useState<ConversationSummary[]>(initialConversations);
   const [currentMessages, setCurrentMessages] = useState<any[]>(initialMessages);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
-  // Entry 7: kind chosen in the new-session menu, carried to the
-  // first-message session creation. Default work; unified list and
-  // space isolation are unchanged.
-  const [pendingSpaceKind, setPendingSpaceKind] =
-    useState<ConversationSpaceKind>('work');
   const onAuthExpiredRef = useRef(onAuthExpired);
   const onUserProfileRef = useRef(onUserProfile);
 
@@ -211,12 +203,11 @@ export function useConversations({
     workspaceSnapshot?: WorkspaceSnapshot,
     stamps?: CreateSessionStamps,
   ): Promise<string | null> => {
-    const spaceKind = stamps?.spaceKind ?? pendingSpaceKind;
     try {
       const title = t('sidebar.new_chat');
       const data = sessionActions
-        ? await sessionActions.create(title, NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot, { ...stamps, spaceKind })
-        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId: NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot, ...stamps, spaceKind });
+        ? await sessionActions.create(title, NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot, stamps)
+        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId: NEW_SESSION_SPACE_ID, workspacePath, workspaceSnapshot, ...stamps });
       if (data.success && data.data?.id) {
         const newId = data.data.id;
         justCreatedSessionIdRef.current = newId; // 标记刚创建的会话
@@ -227,9 +218,7 @@ export function useConversations({
           title: t('sidebar.new_chat'),
           channel: 'web',
           status: 'active',
-          // Optimistic marker only; the server row carries the real
-          // life-<userId> spaceId and refresh replaces this entry.
-          spaceId: spaceKind === 'life' ? 'life-pending' : NEW_SESSION_SPACE_ID,
+          spaceId: NEW_SESSION_SPACE_ID,
           workspacePath: workspacePath ?? null,
           workspaceSnapshot: workspaceSnapshot ?? null,
           permissionMode: stamps?.permissionMode ?? null,
@@ -245,13 +234,12 @@ export function useConversations({
       console.error('[useConversations] Failed to create session:', err);
     }
     return null;
-  }, [t, sessionActions, client, pendingSpaceKind]);
+  }, [t, sessionActions, client]);
 
   /**
    * 导航到新对话（空白）
    */
-  const handleNewChat = useCallback((kind: ConversationSpaceKind = 'work') => {
-    setPendingSpaceKind(kind);
+  const handleNewChat = useCallback(() => {
     navigate(homePath);
     setCurrentMessages([]);
   }, [homePath, navigate]);
@@ -344,7 +332,6 @@ export function useConversations({
     isLoadingMessages,
     createSession,
     handleNewChat,
-    pendingSpaceKind,
     loadConversation,
     handleRenameChat,
     updateConversationMetadata,

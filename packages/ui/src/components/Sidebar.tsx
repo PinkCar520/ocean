@@ -64,7 +64,7 @@ interface SidebarProps {
   onOpenSettings: () => void;
   onAccountMenuEnter?: () => void;
   onAccountMenuLeave?: () => void;
-  onNewChat: (kind?: 'work' | 'life') => void;
+  onNewChat: () => void;
   conversations?: ConversationSummary[];
   currentChatId?: string | null;
   onLoadConversation?: (id: string) => void;
@@ -721,39 +721,14 @@ export function Sidebar({
 
           {/* 2. Global Actions (New Chat & Search) */}
           <div className="space-y-1 mt-3 px-3">
-            {/* Entry 7: one unified list, no work/life tabs. The main
-                button keeps the default (work) new chat; the chevron
-                menu chooses work or life explicitly. */}
-            <div className="flex items-center">
-              <button
-                onClick={() => onNewChat('work')}
-                className="flex-1 flex items-center justify-start font-medium text-[13px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground transition-all px-2.5 py-1.5 gap-3 rounded-[8px] focus:outline-none"
-                title={t('sidebar.new_chat')}
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('sidebar.new_chat')}</span>
-              </button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('sidebar.new_chat_kind')}
-                    title={t('sidebar.new_chat_kind')}
-                    className="p-1.5 rounded-[8px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground transition-all focus:outline-none"
-                  >
-                    <ChevronDown className="w-4 h-4" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-44">
-                  <DropdownMenuItem onClick={() => onNewChat('work')} className="gap-3 py-1.5 cursor-pointer">
-                    <span>{t('sidebar.new_work_chat')}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onNewChat('life')} className="gap-3 py-1.5 cursor-pointer">
-                    <span>{t('sidebar.new_life_chat')}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+            <button
+              onClick={onNewChat}
+              className="w-full flex items-center justify-start font-medium text-[13px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground transition-all px-2.5 py-1.5 gap-3 rounded-[8px] focus:outline-none"
+              title={t('sidebar.new_chat')}
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t('sidebar.new_chat')}</span>
+            </button>
 
             <button
               onClick={() => setIsSearchModalOpen(true)}

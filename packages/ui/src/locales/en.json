@@ -601,10 +601,7 @@
     "delete_chat_desc": "This will permanently delete the conversation \"{{title}}\" and its message history. This action cannot be undone.",
     "admin": "Admin",
     "cli_synced": "CLI · Synced",
-    "cli_synced_hint": "Synced from the CLI: message text and tool activity are uploaded to the Gateway. Turn sync off in the CLI to remove it from this list and delete the synced copy.",
-    "new_chat_kind": "Choose new session type",
-    "new_work_chat": "New work session",
-    "new_life_chat": "New life session"
+    "cli_synced_hint": "Synced from the CLI: message text and tool activity are uploaded to the Gateway. Turn sync off in the CLI to remove it from this list and delete the synced copy."
   },
   "projects": {
     "title": "Projects",
