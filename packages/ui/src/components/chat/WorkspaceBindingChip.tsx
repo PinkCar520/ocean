@@ -69,14 +69,20 @@ export function WorkspaceBindingChipView({ display, t, disabled, title, onClick 
   );
 }
 
-/** Pure selector: Cloud repositories and Local workspaces, grouped. */
-export function BindingPickerView({ repositories, workspaces, loading, error, t, onPick }: {
+/**
+ * Pure selector: Cloud repositories and Local workspaces, grouped.
+ * Draft mode (cloudOnly) is a repository picker only — picking is
+ * optional, and onPickNone is the explicit send-unbound choice.
+ */
+export function BindingPickerView({ repositories, workspaces, loading, error, t, onPick, cloudOnly, onPickNone }: {
   repositories: RepositoryChoice[];
   workspaces: WorkspaceChoice[];
   loading: boolean;
   error: boolean;
   t: Translate;
   onPick: (target: BindingTarget) => void;
+  cloudOnly?: boolean;
+  onPickNone?: () => void;
 }) {
   return (
     <div className="w-72 space-y-3">
@@ -93,6 +99,11 @@ export function BindingPickerView({ repositories, workspaces, loading, error, t,
             <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Cloud className="size-3.5" />{t('chat.binding.environment.cloud')}
             </p>
+            {onPickNone && (
+              <button type="button" className={menuItemClass} onClick={onPickNone}>
+                <span className="min-w-0 flex-1 truncate">{t('chat.binding.no_repository')}</span>
+              </button>
+            )}
             {repositories.length === 0 && (
               <p className="px-2 text-xs text-muted-foreground">{t('chat.binding.no_repositories')}</p>
             )}
@@ -111,6 +122,7 @@ export function BindingPickerView({ repositories, workspaces, loading, error, t,
               </button>
             ))}
           </div>
+          {!cloudOnly && (
           <div className="space-y-1">
             <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Laptop className="size-3.5" />{t('chat.binding.environment.local')}
@@ -127,7 +139,10 @@ export function BindingPickerView({ repositories, workspaces, loading, error, t,
               </button>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground">{t('chat.binding.next_message_hint')}</p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {t(cloudOnly ? 'chat.binding.draft_hint' : 'chat.binding.next_message_hint')}
+          </p>
         </>
       )}
     </div>
@@ -168,6 +183,13 @@ export function BindingMenuView({ display, t, onRebind, onChangeBranch, onUnbind
   );
 }
 
+/** Repository picked on a cloud draft, before any session exists. */
+export interface DraftRepositorySelection {
+  repositoryId: string;
+  label?: string;
+  branch?: string;
+}
+
 export interface WorkspaceBindingChipProps {
   sessionId: string | null;
   client: typeof api;
@@ -177,16 +199,32 @@ export interface WorkspaceBindingChipProps {
   initialBindingLoaded?: boolean;
   /** Branch-missing tool results seen in the stream so far. */
   branchNotFoundCount?: number;
+  /**
+   * Cloud draft (no session yet): the chip is a repository selector.
+   * The pick is remembered by the parent and bound atomically when
+   * sending creates the session; null sends unbound. Absent handler
+   * (e.g. incognito) keeps the chip disabled on a draft.
+   */
+  draftSelection?: DraftRepositorySelection | null;
+  onDraftSelect?: (selection: DraftRepositorySelection | null) => void;
 }
 
 export function WorkspaceBindingChip({
   sessionId, client, t, initialBinding = null, initialBindingLoaded = true,
-  branchNotFoundCount = 0,
+  branchNotFoundCount = 0, draftSelection = null, onDraftSelect,
 }: WorkspaceBindingChipProps) {
+  const draftMode = !sessionId && Boolean(onDraftSelect);
   const [state, dispatch] = useReducer(
     bindingChipReducer,
     initialBinding,
-    (binding) => bindingStateFromServer(binding),
+    (binding) => draftSelection
+      ? bindingStateFromServer({
+          environment: 'cloud',
+          repositoryId: draftSelection.repositoryId,
+          branch: draftSelection.branch ?? '',
+          label: draftSelection.label,
+        })
+      : bindingStateFromServer(binding),
   );
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>('menu');
@@ -205,10 +243,11 @@ export function WorkspaceBindingChip({
   // Refresh recovery: apply the session read once it lands.
   const appliedInitRef = useRef(false);
   useEffect(() => {
-    if (!initialBindingLoaded || appliedInitRef.current) return;
+    // A draft has no server binding to recover; its pick is local.
+    if (draftMode || !initialBindingLoaded || appliedInitRef.current) return;
     appliedInitRef.current = true;
     dispatch({ type: 'server-binding', binding: initialBinding });
-  }, [initialBindingLoaded, initialBinding]);
+  }, [draftMode, initialBindingLoaded, initialBinding]);
 
   // A tool reporting a missing branch turns a bound chip into a warning.
   const seenBranchFailuresRef = useRef(0);
@@ -221,9 +260,12 @@ export function WorkspaceBindingChip({
 
   const loadChoices = useCallback(async () => {
     setChoices((previous) => ({ ...previous, loading: true, error: false }));
+    // Draft picker is cloud repositories only; skip the workspace list.
     const [repositories, workspaces] = await Promise.allSettled([
       client.get<unknown>(REPOSITORIES_PATH),
-      client.get<unknown>(WORKSPACES_PATH),
+      draftMode
+        ? Promise.resolve<unknown>(null)
+        : client.get<unknown>(WORKSPACES_PATH),
     ]);
     setChoices({
       repositories: repositories.status === 'fulfilled'
@@ -231,10 +273,12 @@ export function WorkspaceBindingChip({
       workspaces: workspaces.status === 'fulfilled'
         ? parseWorkspaceChoices(workspaces.value) : [],
       loading: false,
-      error: repositories.status === 'rejected' && workspaces.status === 'rejected',
+      error: draftMode
+        ? repositories.status === 'rejected'
+        : repositories.status === 'rejected' && workspaces.status === 'rejected',
       loaded: true,
     });
-  }, [client]);
+  }, [client, draftMode]);
 
   useEffect(() => {
     if (open && panel === 'picker' && !choices.loaded && !choices.loading) {
@@ -245,7 +289,7 @@ export function WorkspaceBindingChip({
   // The binding payload carries ids, not names; resolve the label once.
   const labelLookupRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!binding || display.label) return;
+    if (draftMode || !binding || display.label) return;
     const targetId = binding.repositoryId ?? binding.workspaceId;
     if (!targetId || labelLookupRef.current === targetId) return;
     labelLookupRef.current = targetId;
@@ -256,13 +300,35 @@ export function WorkspaceBindingChip({
         : parseWorkspaceChoices(payload).find((choice) => choice.id === targetId);
       if (found) dispatch({ type: 'label-resolved', label: found.name });
     }).catch(() => undefined);
-  }, [binding, display.label, client]);
+  }, [draftMode, binding, display.label, client]);
 
   const reportError = useCallback((error: unknown) => {
     globalToast(t(bindingErrorMessageKey(bindingErrorCode(error))), 'error');
   }, [t]);
 
   const bind = useCallback(async (target: BindingTarget) => {
+    if (draftMode) {
+      // No session row yet: remember the pick; sending creates the
+      // session and binds in the same write. Nothing to PUT.
+      if (target.environment !== 'cloud' || !target.repositoryId) return;
+      setOpen(false);
+      dispatch({
+        type: 'bind-succeeded',
+        binding: {
+          environment: 'cloud',
+          repositoryId: target.repositoryId,
+          branch: target.branch ?? '',
+          label: target.label,
+        },
+        label: target.label,
+      });
+      onDraftSelect?.({
+        repositoryId: target.repositoryId,
+        label: target.label,
+        ...(target.branch ? { branch: target.branch } : {}),
+      });
+      return;
+    }
     if (!sessionId) return;
     setOpen(false);
     dispatch({ type: 'bind-requested', target });
@@ -275,9 +341,15 @@ export function WorkspaceBindingChip({
       dispatch({ type: 'request-failed' });
       reportError(error);
     }
-  }, [sessionId, client, reportError]);
+  }, [draftMode, onDraftSelect, sessionId, client, reportError]);
 
   const unbind = useCallback(async () => {
+    if (draftMode) {
+      setOpen(false);
+      dispatch({ type: 'unbind-succeeded' });
+      onDraftSelect?.(null);
+      return;
+    }
     if (!sessionId) return;
     setOpen(false);
     dispatch({ type: 'unbind-requested' });
@@ -289,7 +361,7 @@ export function WorkspaceBindingChip({
       dispatch({ type: 'request-failed' });
       reportError(error);
     }
-  }, [sessionId, client, reportError]);
+  }, [draftMode, onDraftSelect, sessionId, client, reportError]);
 
   const changeBranch = useCallback(() => {
     if (!binding || !branchDraft.trim()) return;
@@ -302,7 +374,7 @@ export function WorkspaceBindingChip({
     });
   }, [binding, branchDraft, bind, display.label]);
 
-  const needsSession = !sessionId;
+  const needsSession = !sessionId && !draftMode;
   const waitingInit = Boolean(sessionId) && !initialBindingLoaded;
 
   return (
@@ -329,6 +401,8 @@ export function WorkspaceBindingChip({
             error={choices.error}
             t={t}
             onPick={(target) => void bind(target)}
+            cloudOnly={draftMode}
+            onPickNone={draftMode ? () => void unbind() : undefined}
           />
         )}
         {panel === 'menu' && (
