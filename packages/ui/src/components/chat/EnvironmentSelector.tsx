@@ -32,7 +32,7 @@ export interface EnvironmentOption {
   /** Local host reachability; offline options are greyed out. */
   online?: boolean;
   /** Listed but not selectable here (offline, or local execution
-   * only starts from Desktop); desc explains why. */
+   * only starts from Desktop); shown greyed out. */
   disabled?: boolean;
 }
 
@@ -40,16 +40,6 @@ const DEFAULT_OPTIONS: EnvironmentOption[] = [
   { environment: 'cloud' },
   { environment: 'local' },
 ];
-
-function optionDesc(option: EnvironmentOption, t: (key: string) => string) {
-  if (option.environment === 'local' && option.online === false) {
-    return t('chat.local.environment.host_offline');
-  }
-  if (option.environment === 'local' && option.disabled) {
-    return t('chat.local.environment.host_desktop_only');
-  }
-  return t(`chat.local.environment.${option.environment}_desc`);
-}
 
 /** Shared option rows for the Desktop selector and the Web submenu. */
 function EnvironmentOptionItems({ environment, options, onChange, t }: {
@@ -73,21 +63,16 @@ function EnvironmentOptionItems({ environment, options, onChange, t }: {
           <DropdownMenuItem key={`${option.environment}-${option.hostName ?? index}`}
             disabled={disabled}
             className={cn(
-              'min-h-0 items-start gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted',
+              'min-h-0 items-center gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted',
               disabled && 'opacity-50',
             )}
             onSelect={() => onChange(option.environment)}>
-            <OptionIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1">
-              <span className={cn('block truncate', active && 'font-medium')}>
-                {option.hostName
-                  ?? t(`chat.local.environment.${option.environment}`)}
-              </span>
-              <span className="block text-[11px] leading-snug text-muted-foreground">
-                {optionDesc(option, t)}
-              </span>
+            <OptionIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className={cn('min-w-0 flex-1 truncate', active && 'font-medium')}>
+              {option.hostName
+                ?? t(`chat.local.environment.${option.environment}`)}
             </span>
-            {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />}
+            {active && <Check className="h-4 w-4 shrink-0 text-primary" />}
           </DropdownMenuItem>
         );
       })}

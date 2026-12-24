@@ -51,8 +51,10 @@ describe('EnvironmentMenuEntry (#12)', () => {
       expect(locale.chat.local.environment.local_desc).toBeTruthy();
       expect(locale.chat.local.environment.label).toBeTruthy();
       expect(locale.chat.local.environment.locked).toBeTruthy();
-      expect(locale.chat.local.environment.host_offline).toBeTruthy();
-      expect(locale.chat.local.environment.host_desktop_only).toBeTruthy();
+      // Option rows show the name only; the offline / Desktop-only
+      // subtitles were removed with their copy.
+      expect(locale.chat.local.environment.host_offline).toBeUndefined();
+      expect(locale.chat.local.environment.host_desktop_only).toBeUndefined();
       expect(locale.chat.local.environment.connect_desktop).toBeTruthy();
       expect(locale.chat.local.environment.connect_desktop_desc).toBeTruthy();
     }
