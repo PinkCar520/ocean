@@ -1,7 +1,7 @@
 import React from 'react';
-import { Check } from 'lucide-react';
+import { Check, Lock } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { ModelSelectionMenuItems } from './ChatInput';
+import { MemoryMenuItem, ModelSelectionMenuItems } from './ChatInput';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -68,5 +68,50 @@ describe('ChatInput model menu (A2 auto)', () => {
     const concreteItem = findByModelId(tree, 'gpt-6-luna');
     concreteItem.props.onSelect({ preventDefault: () => undefined });
     expect(setSelectedModelId).toHaveBeenCalledWith('gpt-6-luna');
+  });
+});
+
+describe('ChatInput memory menu item (incognito UI)', () => {
+  const hasIcon = (node: unknown, icon: unknown): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    const element = node as React.ReactElement<any>;
+    if (element.type === icon) return true;
+    return React.Children.toArray(element.props?.children)
+      .some(child => hasIcon(child, icon));
+  };
+
+  it('shows a check when memory is on and toggles before the first message', () => {
+    const onChange = vi.fn();
+    const item = MemoryMenuItem({
+      memory: { enabled: true, locked: false, onChange }, t,
+    }) as React.ReactElement<any>;
+    expect(item.props['data-memory-toggle']).toBe(true);
+    expect(item.props.disabled).toBe(false);
+    expect(hasIcon(item, Check)).toBe(true);
+    expect(hasIcon(item, Lock)).toBe(false);
+    item.props.onClick();
+    expect(onChange).toHaveBeenCalledWith(false);
+  });
+
+  it('is locked and unchecked when memory is off after the first message', () => {
+    const onChange = vi.fn();
+    const item = MemoryMenuItem({
+      memory: { enabled: false, locked: true, onChange }, t,
+    }) as React.ReactElement<any>;
+    expect(item.props.disabled).toBe(true);
+    expect(hasIcon(item, Check)).toBe(false);
+    expect(hasIcon(item, Lock)).toBe(true);
+    item.props.onClick();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('carries ghost/memory copy in both locales', () => {
+    for (const locale of [zh, en] as any[]) {
+      expect(locale.chat.memory_off).toBeTruthy();
+      expect(locale.chat.memory_locked).toBeTruthy();
+      expect(locale.chat.incognito_enter).toBeTruthy();
+      expect(locale.chat.incognito_exit).toBeTruthy();
+      expect(locale.chat.memory_save_failed).toBeUndefined();
+    }
   });
 });

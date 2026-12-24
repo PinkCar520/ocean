@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HeaderIconButton } from './HeaderIconButton';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE } from '../ui/overlay-styles';
-import { Check, ChevronDown, FolderMinus, FolderPlus, Link, Pencil, Share2, Pin, PinOff, Trash2, X } from 'lucide-react';
+import { Brain, Check, ChevronDown, FolderMinus, FolderPlus, Link, Pencil, Share2, Pin, PinOff, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api-client';
 import { ConversationInvites, type ShareOwner } from './ConversationInvites';
@@ -24,9 +24,12 @@ interface Props {
   rename?: (id: string, title: string) => Promise<void>;
   remove?: (id: string) => Promise<void>;
   update?: (id: string, metadata: Metadata) => Promise<void>;
+  /** Memory off for this chat: slashed memory icon beside the title
+   *  (Anthropic shape); memory on shows no icon. */
+  memoryOff?: boolean;
 }
 
-export function ConversationHeader({ sessionId, conversation, shareLeafId, shareOwner, link, rename, remove, update }: Props) {
+export function ConversationHeader({ sessionId, conversation, shareLeafId, shareOwner, link, rename, remove, update, memoryOff }: Props) {
   const { t } = useTranslation();
   const title = conversation?.title || t('sidebar.new_chat', 'New Chat');
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -199,6 +202,18 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
               }
             }}
           />
+        )}
+        {memoryOff && (
+          <span
+            data-memory-off-icon
+            role="img"
+            aria-label={t('chat.memory_off')}
+            title={t('chat.memory_off')}
+            className="titlebar-no-drag pointer-events-auto relative inline-flex shrink-0 items-center justify-center text-muted-foreground"
+          >
+            <Brain size={16} aria-hidden="true" />
+            <span aria-hidden="true" className="absolute left-1/2 top-1/2 h-px w-5 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-current" />
+          </span>
         )}
         <DropdownMenu open={menuOpen} onOpenChange={open => {
           setMenuOpen(open);

@@ -27,7 +27,7 @@ import { EmptyState } from './chat/EmptyState';
 import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
 import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
 
-import { Plus, X as CloseIcon } from 'lucide-react';
+import { Ghost, Plus, X as CloseIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { cn } from '../lib/utils';
@@ -61,6 +61,7 @@ import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
 import { useMessageSpeech } from '../lib/useMessageSpeech';
 import { globalToast } from './GlobalToast';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import {
   Tooltip,
   TooltipTrigger,
@@ -155,6 +156,7 @@ export function ChatSession({
   initialPermissionMode = 'auto',
 }: ChatSessionProps) {
   const reducedMotion = useReducedMotion();
+  const { activeProject } = useWorkspace();
 
   // Custom Hook: globally fetches & caches dynamic skill names
   const { getLocalizedName } = useSkillCatalog(host.transport.api);
@@ -222,29 +224,15 @@ export function ChatSession({
       selectMode({ scope: JSON.stringify([user?.id, spaceId, id]), mode: selection.mode });
     }
   }, [sessionId, modeScope, selection, user?.id, spaceId]);
-  // Memory controls (A5): incognito is a draft-only mode (no session
-  // row is ever created); the per-session switch stamps onto the new
-  // session row or PATCHes the existing one.
+  // Memory controls (Anthropic shape): incognito is entered from the
+  // ghost icon on a new chat (no session row is ever created, and the
+  // conversation cannot be converted to a normal one — exiting
+  // discards it). The per-chat memory switch lives in the composer
+  // "+" menu, changeable only before the first message: it stamps
+  // onto the new session row and is locked from then on.
   const [incognito, setIncognito] = useState(false);
   const [draftMemoryOff, setDraftMemoryOff] = useState(false);
-  const [sessionMemoryOverride, setSessionMemoryOverride] = useState<{ scope: string; enabled: boolean }>();
-  const sessionMemoryEnabled = sessionMemoryOverride?.scope === modeScope
-    ? sessionMemoryOverride.enabled
-    : conversation?.memoryEnabled !== false;
-  const toggleSessionMemory = useCallback((enabled: boolean) => {
-    if (!sessionId) {
-      setDraftMemoryOff(!enabled);
-      return;
-    }
-    setSessionMemoryOverride({ scope: modeScope, enabled });
-    void host.transport.api.patch(
-      `/api/sessions/${encodeURIComponent(sessionId)}`,
-      { memoryEnabled: enabled },
-    ).catch(() => {
-      setSessionMemoryOverride(undefined);
-      globalToast(t('chat.memory_save_failed'));
-    });
-  }, [sessionId, modeScope, host, t]);
+  const sessionMemoryEnabled = conversation?.memoryEnabled !== false;
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   // Auto may route to a DeepSeek model off-peak, so the effort menu
@@ -257,12 +245,25 @@ export function ChatSession({
   const {
     messages: cloudMessages, fullTree, sendMessage, status, error,
     isLoading: cloudIsLoading, isStopped, handleStop: handleCloudStop,
-    sessionIdRef, data, switchBranch, currentLeafId
+    sessionIdRef, data, switchBranch, currentLeafId, setMessages: setCloudMessages
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId,
     incognito: incognito && !sessionId,
   });
+
+  useEffect(() => {
+    if (!sessionId) return;
+    // The draft stamp is on the session row now; the next new chat
+    // starts from the default again.
+    setDraftMemoryOff(false);
+    if (incognito) {
+      // Navigating to a saved chat closes the incognito one for good:
+      // drop its messages so they cannot resurface in a later draft.
+      setIncognito(false);
+      setCloudMessages([]);
+    }
+  }, [sessionId, incognito, setCloudMessages]);
 
   // Local environment (Desktop only): the local conversation is this
   // conversation — same message flow, composer routes by environment.
@@ -834,6 +835,13 @@ export function ChatSession({
 
   const rightSidebarPreview = useSidebarPreview(!isRightSidebarOpen && !previewAttachment && !activeCapsule);
   const showHeader = Boolean(sessionId || messages.length > 0 || status === 'submitted');
+  // Ghost entry (Anthropic shape): new chats outside a project only;
+  // inside a project there is no ghost and memory is turned off from
+  // the "+" menu before the first message instead. Local sessions
+  // persist on disk, so incognito stays a cloud-only mode.
+  const incognitoActive = incognito && !sessionId;
+  const ghostVisible = !sessionId && (!activeProject || incognitoActive)
+    && !local.isLocal && !composerReadOnly;
   const isEmptyConversation = messages.length === 0 && !isLoadingHistory;
   const lastVisibleMessageId = messages.at(-1)?.id;
   const visibleMessages = useMemo(() => {
@@ -850,7 +858,8 @@ export function ChatSession({
       {showHeader && (
         <header className={cn(
           UI_LAYER.navigation,
-          'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border bg-background pl-4 pr-12',
+          'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border bg-background pl-4',
+          ghostVisible ? 'pr-24' : 'pr-12',
           reserveLeftSidebarToggle && 'md:pl-14',
           reserveDesktopWindowControls && 'md:pl-32',
         )}>
@@ -862,10 +871,45 @@ export function ChatSession({
             shareOwner={user}
             link={getConversationLink}
             rename={onRenameConversation}
+            memoryOff={Boolean(sessionId) && !sessionMemoryEnabled}
             remove={onDeleteConversation}
             update={onUpdateConversation}
           />
         </header>
+      )}
+      {ghostVisible && !previewAttachment && !activeCapsule && (
+        <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+          <Tooltip disableHoverableContent>
+            <TooltipTrigger asChild>
+              <HeaderIconButton
+                data-incognito-ghost
+                aria-pressed={incognitoActive}
+                aria-label={t(incognitoActive ? 'chat.incognito_exit' : 'chat.incognito_enter')}
+                disabled={isLoading}
+                onClick={() => {
+                  if (!incognitoActive) {
+                    setIncognito(true);
+                    return;
+                  }
+                  // Exiting never converts the conversation: it is
+                  // discarded and cannot be reopened.
+                  setIncognito(false);
+                  setCloudMessages([]);
+                  setDraftMemoryOff(false);
+                }}
+                style={{ WebkitAppRegion: 'no-drag' } as any}
+                className={incognitoActive
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground'}
+              >
+                <Ghost size={16} />
+              </HeaderIconButton>
+            </TooltipTrigger>
+            <TooltipContent variant="inverse" side="bottom">
+              {t(incognitoActive ? 'chat.incognito_exit' : 'chat.incognito_desc')}
+            </TooltipContent>
+          </Tooltip>
+        </div>
       )}
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
       {(!previewAttachment && !activeCapsule) && (
@@ -1319,6 +1363,7 @@ export function ChatSession({
             ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
             : local.draftEnvironment}
           onEnvironmentChange={localBridge && !sessionId
+            && !incognitoActive
             ? local.setDraftEnvironment : undefined}
           cloudFolderControl={(
             <WorkspaceBindingChip
@@ -1331,28 +1376,18 @@ export function ChatSession({
               branchNotFoundCount={countBranchNotFound(data)}
             />
           )}
+          memory={!local.isLocal && !composerReadOnly ? {
+            enabled: incognitoActive
+              ? false
+              : sessionId ? sessionMemoryEnabled : !draftMemoryOff,
+            locked: Boolean(sessionId) || incognitoActive
+              || messages.length > 0,
+            onChange: (enabled: boolean) => {
+              if (!sessionId && !incognito) setDraftMemoryOff(!enabled);
+            },
+          } : undefined}
           environmentExtra={(
             <>
-              {!local.isLocal && !composerReadOnly && (
-                <>
-                  <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground"
-                    title={t('chat.memory_toggle_desc')}>
-                    <input type="checkbox"
-                      checked={sessionId ? sessionMemoryEnabled : !draftMemoryOff}
-                      disabled={incognito && !sessionId}
-                      onChange={(event) => toggleSessionMemory(event.target.checked)} />
-                    {t('chat.memory_toggle')}
-                  </label>
-                  {!sessionId && (
-                    <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground"
-                      title={t('chat.incognito_desc')}>
-                      <input type="checkbox" checked={incognito}
-                        onChange={(event) => setIncognito(event.target.checked)} />
-                      {t('chat.incognito')}
-                    </label>
-                  )}
-                </>
-              )}
               {localBridge && !sessionId
                 && local.draftEnvironment === 'local' && localWorkspacePath && (
                 <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground">
