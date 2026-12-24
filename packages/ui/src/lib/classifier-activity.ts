@@ -20,6 +20,7 @@ export interface ClassifierEvent {
   paused: boolean;
   consecutiveBlocks: number;
   totalBlocks: number;
+  consecutiveNoVerdict: number;
 }
 
 const OUTCOMES = new Set<string>([
@@ -52,6 +53,7 @@ export function parseClassifierEvents(payload: unknown): ClassifierEvent[] {
       paused: input.paused === true,
       consecutiveBlocks: typeof input.consecutiveBlocks === 'number' ? input.consecutiveBlocks : 0,
       totalBlocks: typeof input.totalBlocks === 'number' ? input.totalBlocks : 0,
+      consecutiveNoVerdict: typeof input.consecutiveNoVerdict === 'number' ? input.consecutiveNoVerdict : 0,
     });
   }
   return events;

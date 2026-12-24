@@ -60,6 +60,7 @@ export type LocalChatEvent =
         paused: boolean;
         consecutiveBlocks: number;
         totalBlocks: number;
+        consecutiveNoVerdict?: number;
         stage?: 1 | 2;
       };
     }

@@ -98,6 +98,8 @@
     },
     "planning_marker": "Planning — read-only exploration; execution starts after you approve the plan",
     "bypass_warning": "All approvals skipped — Allow everything mode runs operations without asking.",
+    "windows_no_sandbox": "Windows local shell has no OS sandbox — commands run directly on this machine (the permission chain still applies). Run Ocean inside WSL2 for a sandboxed shell, or set sandbox.failIfUnavailable to refuse unsandboxed shell. The sandbox is not a security boundary: file tools, hooks and MCP run outside it.",
+    "windows_sandbox_required": "Sandbox required but Windows has no OS sandbox — local shell will be refused (never downgraded to unsandboxed). Run Ocean inside WSL2 for a sandboxed shell.",
     "permission_next_turn": "Permission mode applies from your next message",
     "menu_add_files": "Add files or photos",
     "menu_add_project": "Add to project",

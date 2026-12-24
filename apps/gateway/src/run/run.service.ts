@@ -1542,6 +1542,19 @@ export class RunService {
       committed = { state: decision, start: current.createdAt, end: now };
     });
     if (committed && scope === 'persistent') this.permissions.invalidateCache(userId);
+    // Issue 6: approving the action the paused Auto classifier popped
+    // resumes Auto for the session. The breaker row is keyed by the
+    // Run's session id (the Worker's sessionKey), falling back to the
+    // approval's session id, then the run id. Resume is a no-op when
+    // not paused and never fails the approval (store logs + stays
+    // paused on error).
+    if (committed?.state === 'approved'
+      && approval.policyRuleId === 'auto:classifier-paused') {
+      const sessionKey = typeof metadata?.sessionId === 'string' && metadata.sessionId
+        ? metadata.sessionId
+        : approval.sessionId ?? runId;
+      await this.permissions.resumeClassifierBreaker(userId, sessionKey);
+    }
     if (committed) {
       recordApprovalLifecycle('gateway', { runId }, committed.state, approvalId, committed.start, committed.end);
       recordApprovalCancellation('gateway', { runId }, committed.cancelledCount ?? 0);

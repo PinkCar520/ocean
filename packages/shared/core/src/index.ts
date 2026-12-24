@@ -45,6 +45,9 @@ export {
   CLASSIFIER_DEFAULT_TIMEOUT_MS,
   CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT,
   CLASSIFIER_TOTAL_BLOCK_LIMIT,
+  CLASSIFIER_NO_VERDICT_LIMIT,
+  CLASSIFIER_BREAKER_IDLE_TTL_MS,
+  classifierBreakerPaused,
 } from './auto-classifier.js';
 export type {
   ClassifierInput,
@@ -54,6 +57,8 @@ export type {
   ClassifierStage,
   ClassifierPrompt,
   ResolveAutoDecisionOptions,
+  ClassifierBreakerState,
+  ClassifierBreakerStore,
 } from './auto-classifier.js';
 export { SessionPermissionGrants, canonicalPermissionInput } from './session-permission-grants.js';
 export { sensitiveMemoryReason } from './sensitive-memory.js';

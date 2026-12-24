@@ -10,7 +10,7 @@ const t = (key: string) => key.split('.').reduce<unknown>(
 const event = (over: Partial<ClassifierEvent>): ClassifierEvent => ({
   id: 'a1', at: '2026-12-17T13:00:00Z', toolName: 'bash', outcome: 'block',
   shadow: false, reason: 'remote code execution', paused: false,
-  consecutiveBlocks: 1, totalBlocks: 1, ...over,
+  consecutiveBlocks: 1, totalBlocks: 1, consecutiveNoVerdict: 0, ...over,
 });
 
 describe('ClassifierActivityView', () => {

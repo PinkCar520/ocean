@@ -92,7 +92,7 @@ export function resolveDesktopSandboxStatus(input: {
       platform: platform.platform,
       available: false,
       reason: platform.platform === 'windows'
-        ? 'Windows shell commands run without an OS sandbox; the permission chain still applies.'
+        ? 'Windows shell commands run without an OS sandbox; the permission chain still applies. Run Ocean inside WSL2 for a sandboxed shell, or set sandbox.failIfUnavailable to refuse unsandboxed shell.'
         : 'Sandbox is disabled in settings; shell commands run without an OS sandbox.',
     };
   }
@@ -102,7 +102,7 @@ export function resolveDesktopSandboxStatus(input: {
       enabled,
       platform: platform.platform,
       available: false,
-      reason: `Sandbox is enabled but unavailable: ${unavailable}. Shell execution fails closed.`,
+      reason: `Sandbox is required but unavailable: ${unavailable}. Shell execution fails closed (refused, not downgraded).${platform.platform === 'windows' || platform.platform === 'wsl' ? ' Run Ocean inside WSL2 for a sandboxed shell.' : ''}`,
     };
   }
   return { enabled, platform: platform.platform, available: true };

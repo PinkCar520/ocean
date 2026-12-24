@@ -11,7 +11,7 @@ import {
   type LocalChatEvent, type LocalFlowMessage, type LocalRewindList,
   type LocalRewindPreview, type LocalRewindTarget, type LocalRunState,
   type LocalInquiryResponse, type LocalSessionBridge, type LocalTurn,
-  type LocalWorktreeEntry,
+  type LocalWorktreeEntry, type LocalSandboxStatus,
   type SessionEnvironment,
 } from './local-session';
 
@@ -54,6 +54,7 @@ export function useLocalSession({
   const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [rewindList, setRewindList] = useState<LocalRewindList | null>(null);
+  const [hostSandbox, setHostSandbox] = useState<LocalSandboxStatus | undefined>(undefined);
   const requestRef = useRef<string | null>(null);
   // Tools the user allowed for this session (approval card scope).
   const runMessageIdRef = useRef<string | null>(null);
@@ -276,6 +277,19 @@ export function useLocalSession({
     if (isLocal) void refreshWorktrees();
   }, [isLocal, refreshWorktrees, runState.status]);
 
+  // Sandbox status before the first turn (issue 6): the started event
+  // only arrives once a run begins, but the Windows no-sandbox bar
+  // must be resident before the user sends anything. The run's own
+  // status (bound workspace policy) wins once it exists.
+  useEffect(() => {
+    if (!isLocal || !bridge?.getLocalRuntimeStatus) return;
+    let live = true;
+    void bridge.getLocalRuntimeStatus()
+      .then((status) => { if (live && status?.sandbox) setHostSandbox(status.sandbox); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [bridge, isLocal]);
+
   const removeWorktree = useCallback(async (name: string) => {
     if (!bridge?.removeLocalWorktree || !workspacePath) return;
     try {
@@ -342,6 +356,7 @@ export function useLocalSession({
     bindEnvironment,
     messages,
     runState,
+    sandboxStatus: runState.sandbox ?? hostSandbox,
     running,
     send,
     cancel,

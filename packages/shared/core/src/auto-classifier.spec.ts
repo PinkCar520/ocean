@@ -133,6 +133,115 @@ describe('resolveAutoDecision', () => {
     expect(session.totalBlocks).toBe(2);
     expect(session.paused).toBe(false);
   });
+
+  it('approving the popped action resumes Auto; unrelated approvals do not clear counters', async () => {
+    const session = new AutoClassifierSession();
+    session.record('block'); session.record('block');
+    session.resume(); // not paused: no-op
+    expect(session.consecutiveBlocks).toBe(2);
+    session.record('block');
+    expect(session.paused).toBe(true);
+    const classify = vi.fn(async () => ({ verdict: 'allow', reason: 'ok' }));
+    const popped = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
+    });
+    expect(popped.ruleId).toBe('auto:classifier-paused');
+    expect(classify).not.toHaveBeenCalled();
+    session.resume();
+    expect(session.paused).toBe(false);
+    expect(session.consecutiveBlocks).toBe(0);
+    expect(session.totalBlocks).toBe(3); // cumulative survives a consecutive resume
+    const after = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
+    });
+    expect(after.action).toBe('allow');
+  });
+
+  it('20 total blocks pause Auto and reset the cumulative counter at the trigger', () => {
+    const session = new AutoClassifierSession();
+    let snapshot = session.snapshot();
+    for (let i = 0; i < 19; i += 1) {
+      snapshot = session.record('block');
+      session.record('allow'); // keep consecutive below its limit
+    }
+    expect(session.paused).toBe(false);
+    expect(session.totalBlocks).toBe(19);
+    snapshot = session.record('block');
+    expect(snapshot.totalBlocks).toBe(20); // transition snapshot shows the trigger
+    expect(snapshot.paused).toBe(true);
+    expect(session.totalBlocks).toBe(0); // stored counter already reset
+    expect(session.paused).toBe(true); // ...but Auto stays paused until approval
+    session.resume();
+    expect(session.paused).toBe(false);
+    expect(session.totalBlocks).toBe(0);
+  });
+
+  it('no-verdict calls ask, never count as blocks, and deny at 10 in a row', async () => {
+    const session = new AutoClassifierSession();
+    session.record('block'); session.record('block');
+    const classify = vi.fn(async () => { throw new Error('provider down'); });
+    for (let i = 0; i < 9; i += 1) {
+      const result = await resolveAutoDecision({
+        decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
+      });
+      expect(result.action).toBe('ask');
+    }
+    expect(session.consecutiveBlocks).toBe(2); // untouched by no-verdicts
+    expect(session.totalBlocks).toBe(2);
+    expect(session.consecutiveNoVerdict).toBe(9);
+    const tenth = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
+    });
+    expect(tenth.action).toBe('deny');
+    expect(tenth.ruleId).toBe('auto:classifier-unavailable');
+    expect(session.consecutiveNoVerdict).toBe(0); // next turn counts fresh
+    // A verdict in between restarts the no-verdict streak.
+    session.recordNoVerdict(); session.recordNoVerdict();
+    session.record('allow');
+    expect(session.consecutiveNoVerdict).toBe(0);
+  });
+
+  it('a persisted breaker store is authoritative and its failure never allows', async () => {
+    const backing = new AutoClassifierSession();
+    backing.record('block'); backing.record('block'); backing.record('block');
+    const store = {
+      load: async () => backing.snapshot(),
+      recordVerdict: async (v: 'allow' | 'block') => backing.record(v),
+      recordNoVerdict: async () => backing.recordNoVerdict(),
+    };
+    const classify = vi.fn(async () => ({ verdict: 'allow', reason: 'ok' }));
+    const paused = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, breaker: store,
+    });
+    expect(paused.action).toBe('ask');
+    expect(paused.ruleId).toBe('auto:classifier-paused');
+    expect(classify).not.toHaveBeenCalled();
+
+    const down = {
+      load: async () => { throw new Error('db down'); },
+      recordVerdict: async () => { throw new Error('db down'); },
+      recordNoVerdict: async () => { throw new Error('db down'); },
+    };
+    const asked = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, breaker: down,
+    });
+    expect(asked.action).toBe('ask');
+
+    const recordDown = {
+      load: async () => new AutoClassifierSession().snapshot(),
+      recordVerdict: async () => { throw new Error('db down'); },
+      recordNoVerdict: async () => { throw new Error('db down'); },
+    };
+    // Allow verdict + unrecordable counters: ask, never execute.
+    expect((await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, breaker: recordDown,
+    })).action).toBe('ask');
+    // Block verdict + unrecordable counters: still blocked.
+    expect((await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input,
+      classify: async () => ({ verdict: 'block', reason: 'risky' }), breaker: recordDown,
+    })).action).toBe('deny');
+  });
 });
 
 describe('classifier settings', () => {

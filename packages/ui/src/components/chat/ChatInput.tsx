@@ -112,6 +112,15 @@ interface ChatInputProps {
   cloudFolderControl?: React.ReactNode;
   /** Extra control after the folder slot (worktree toggle). */
   environmentExtra?: React.ReactNode;
+  /** Local host sandbox status (issue 6): on native Windows shell
+   * commands have no OS sandbox, shown as a resident warning bar
+   * like the bypass bar, before the first message. */
+  localSandbox?: {
+    enabled: boolean;
+    platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown';
+    available: boolean;
+    reason?: string;
+  };
 }
 
 /**
@@ -194,6 +203,7 @@ export const ChatInput = React.memo(({
   onEnvironmentChange,
   cloudFolderControl,
   environmentExtra,
+  localSandbox,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
   const activeDisplayName = isAutoModelId(selectedModelId)
@@ -516,6 +526,13 @@ export const ChatInput = React.memo(({
         {permissionMode === 'bypass' && (
           <div role="alert" className="mb-2 flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[12px] font-bold text-destructive">
             {t('chat.bypass_warning')}
+          </div>
+        )}
+        {localSandbox?.platform === 'windows' && !localSandbox.available && (
+          <div role="alert" data-windows-no-sandbox className="mb-2 flex items-center gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-1.5 text-[12px] font-bold text-status-warning">
+            {t(localSandbox.enabled
+              ? 'chat.windows_sandbox_required'
+              : 'chat.windows_no_sandbox')}
           </div>
         )}
         <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} data-composer-voice={isStarting ? 'starting' : isRecording ? 'recording' : isTranscribing ? 'transcribing' : 'idle'} className={cn(

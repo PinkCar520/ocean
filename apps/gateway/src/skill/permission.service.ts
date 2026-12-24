@@ -1,4 +1,5 @@
-import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, resolveAutoDecision as resolveCoreAutoDecision, ClassifierCircuitBreakers, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord } from '@ocean/core';
+import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, resolveAutoDecision as resolveCoreAutoDecision, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord, type ClassifierBreakerState, type ClassifierBreakerStore } from '@ocean/core';
+import { ClassifierBreakerDbStore, breakerSessionKey } from './classifier-breaker.store';
 import { AUTO_CLASSIFIER } from './auto-classifier.token';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
@@ -80,10 +81,38 @@ export class PermissionService {
     @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: PrismaClient,
   ) {}
 
-  /** Session-scoped classifier circuit breakers (A10): keyed by
-   * user + host session id, 24h idle expiry, bounded — never a global
-   * default shared across users, never paused forever. */
-  private readonly classifierBreakers = new ClassifierCircuitBreakers();
+  /** Session-scoped classifier circuit breaker (issue 6): one DB row
+   * per user + session, shared by Gateway and Worker with atomic
+   * increments — the A10 in-process map let each process count its
+   * own 3/20, so alternating processes bypassed the pause. Without a
+   * DB handle the store rejects and Auto asks the human instead of
+   * classifying against unprovable counters. */
+  private classifierBreaker(userId: string, sessionKey?: string): ClassifierBreakerDbStore {
+    if (!this.prisma) {
+      throw new Error('classifier breaker store unavailable');
+    }
+    return new ClassifierBreakerDbStore(
+      this.prisma, userId, breakerSessionKey(sessionKey ?? '__default__'));
+  }
+
+  /**
+   * Human approved the action the paused classifier popped: resume
+   * Auto for that session (consecutive counter cleared; cumulative
+   * already reset when it triggered). No-op when not paused. Called
+   * from the approval decision path; a store failure is logged and
+   * leaves Auto paused (fail closed) rather than failing the approval.
+   */
+  async resumeClassifierBreaker(
+    userId: string, sessionKey?: string,
+  ): Promise<ClassifierBreakerState | undefined> {
+    try {
+      return await this.classifierBreaker(userId, sessionKey).resume();
+    } catch (error) {
+      this.logger.error(
+        `Failed to resume classifier breaker for ${userId}: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
 
   /** Per-user snapshots; one user's policy can never leak into another's. */
   private readonly cache = new Map<string, CachedSnapshot>();
@@ -331,8 +360,21 @@ export class PermissionService {
     const settings = this.loadSettings(userId, options.sessionMode);
     const decision = options.decision
       ?? this.evaluateToolDecision(userId, toolName, args, options.mcpServer, options.sessionMode);
-    const session = this.classifierBreakers.get(
-      `${userId}\u0000${options.sessionKey ?? '__default__'}`);
+    let breaker: ClassifierBreakerStore;
+    try {
+      breaker = this.classifierBreaker(userId, options.sessionKey);
+    } catch {
+      // No DB handle: hand core a store that always rejects so the
+      // decision falls back to asking, never to a classifier allow
+      // against counters this process cannot prove.
+      const unavailable = async (): Promise<never> => {
+        throw new Error('classifier breaker store unavailable');
+      };
+      breaker = {
+        load: unavailable, recordVerdict: unavailable,
+        recordNoVerdict: unavailable,
+      };
+    }
     const snap = this.snapshot(userId);
     return resolveCoreAutoDecision({
       decision,
@@ -349,7 +391,7 @@ export class PermissionService {
       classify: this.classifier?.withModel
         ? this.classifier.withModel(settings.classifier?.model, options.modelId)
         : this.classifier,
-      session,
+      breaker,
       model: this.classifier?.resolveModelLabel?.(settings.classifier?.model, options.modelId)
         ?? process.env.OCEAN_CLASSIFIER_MODEL ?? settings.classifier?.model,
       audit: record => {

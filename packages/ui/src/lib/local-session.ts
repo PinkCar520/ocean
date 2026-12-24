@@ -129,6 +129,7 @@ export type LocalChatEvent =
         paused: boolean;
         consecutiveBlocks: number;
         totalBlocks: number;
+        consecutiveNoVerdict?: number;
         stage?: 1 | 2;
       };
     }
@@ -182,6 +183,9 @@ export interface LocalSessionBridge {
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void,
   ) => () => void;
+  /** Host sandbox status before the first turn (issue 6: the Windows
+   * no-sandbox bar must be visible before any shell command runs). */
+  getLocalRuntimeStatus?: () => Promise<{ sandbox: LocalSandboxStatus }>;
   /** Stored local turns for a session (~/.ocean/sessions); never synced. */
   loadLocalHistory?: (
     sessionId: string, workspace?: string,
@@ -434,7 +438,8 @@ export function localAuditEvent(event: LocalChatEvent): LocalAuditEvent | undefi
     return { kind: 'classifier', toolName: r.toolName, outcome: r.outcome,
       reason: r.reason.slice(0, 500), model: r.model, latencyMs: r.latencyMs,
       stage: r.stage, paused: r.paused,
-      consecutiveBlocks: r.consecutiveBlocks, totalBlocks: r.totalBlocks };
+      consecutiveBlocks: r.consecutiveBlocks, totalBlocks: r.totalBlocks,
+      consecutiveNoVerdict: r.consecutiveNoVerdict };
   }
   if (event.type === 'completed') {
     return { kind: 'run-completed', model: event.model.id, priceTier: event.priceTier };
