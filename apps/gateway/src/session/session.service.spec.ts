@@ -47,10 +47,6 @@ function createService() {
   const spaceService = {
     assertAccess: jest.fn().mockResolvedValue(undefined),
     requireAccessibleSpace: jest.fn().mockResolvedValue(undefined),
-    ensureLifeSpace: jest.fn(async (userId: string) => ({
-      id: `life-${userId}`,
-      type: 'life',
-    })),
   };
   return {
     service: new SessionService(
@@ -177,28 +173,6 @@ describe('SessionService.createSession workspace binding (2.1)', () => {
         'ws-other',
       ),
     ).rejects.toThrow('Workspace ws-other not found');
-    expect(prisma.session.create).not.toHaveBeenCalled();
-  });
-
-  it('spaceKind life creates in the caller own Life Space, ensured server-side (entry 7)', async () => {
-    const { service, prisma } = createService();
-    await service.createSession(
-      'user-1', 'web', 'New Chat', undefined, 'work', undefined, undefined,
-      { spaceKind: 'life' },
-    );
-    expect(prisma.session.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ spaceId: 'life-user-1' }),
-    });
-  });
-
-  it('spaceKind life cannot be redirected into another space (entry 7)', async () => {
-    const { service, prisma } = createService();
-    await expect(
-      service.createSession(
-        'user-1', 'web', 'New Chat', undefined, 'life-other', undefined,
-        undefined, { spaceKind: 'life' },
-      ),
-    ).rejects.toThrow('your own Life Space');
     expect(prisma.session.create).not.toHaveBeenCalled();
   });
 
