@@ -89,8 +89,9 @@ async function shell(page,host,lang,theme,info,records){
  const getPaneTop=()=>pane.evaluate(el=>el.getBoundingClientRect().top);
  const paneTop=await getPaneTop();
  // Since #245 the workspace-binding chip lives in the composer context
- // bar (folder -> permission -> model; environment lives in the
- // new-session composer menu), inside the
+ // bar (Web: folder -> permission -> model, environment in the
+ // new-session "+" menu; Desktop adds it at the head of the bar),
+ // inside the
  // composer element itself; welcome and composer must stay flush,
  // no stray gap between them.
  const bindChip=page.getByRole('button',{name:tr.chat.binding.bind,exact:true});

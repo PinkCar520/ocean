@@ -1,24 +1,28 @@
 'use client';
 
 import React from 'react';
-import { Check, Cloud, Laptop } from 'lucide-react';
+import { Check, ChevronDown, Cloud, Laptop, Lock } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 
 export type ExecutionEnvironment = 'cloud' | 'local';
 
 /**
- * One selectable environment. Web and Desktop share this menu; only
- * the option list differs: Desktop lists cloud + this machine, Web
- * lists cloud + the user's registered hosts (machine name, greyed
- * when offline), or cloud alone with a connect-Desktop hint when no
+ * One selectable environment. Web and Desktop share the option list
+ * shape; only the list and the surface differ: Desktop lists cloud +
+ * this machine in a resident context-bar selector, Web lists cloud +
+ * the user's registered hosts (machine name, greyed when offline) in
+ * the "+" menu, or cloud alone with a connect-Desktop hint when no
  * host is registered.
  */
 export interface EnvironmentOption {
@@ -32,15 +36,128 @@ export interface EnvironmentOption {
   disabled?: boolean;
 }
 
+const DEFAULT_OPTIONS: EnvironmentOption[] = [
+  { environment: 'cloud' },
+  { environment: 'local' },
+];
+
+function optionDesc(option: EnvironmentOption, t: (key: string) => string) {
+  if (option.environment === 'local' && option.online === false) {
+    return t('chat.local.environment.host_offline');
+  }
+  if (option.environment === 'local' && option.disabled) {
+    return t('chat.local.environment.host_desktop_only');
+  }
+  return t(`chat.local.environment.${option.environment}_desc`);
+}
+
+/** Shared option rows for the Desktop selector and the Web submenu. */
+function EnvironmentOptionItems({ environment, options, onChange, t }: {
+  environment: ExecutionEnvironment;
+  options: EnvironmentOption[];
+  onChange: (env: ExecutionEnvironment) => void;
+  t: (key: string) => string;
+}) {
+  const current = options.find((option) => option.environment === environment)
+    ?? { environment };
+  return (
+    <>
+      {options.map((option, index) => {
+        const OptionIcon = option.environment === 'cloud' ? Cloud : Laptop;
+        const active = environment === option.environment
+          && (option.environment === 'cloud'
+            || options.filter((o) => o.environment === 'local').length === 1
+            || option.hostName === current.hostName);
+        const disabled = option.disabled || option.online === false;
+        return (
+          <DropdownMenuItem key={`${option.environment}-${option.hostName ?? index}`}
+            disabled={disabled}
+            className={cn(
+              'min-h-0 items-start gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted',
+              disabled && 'opacity-50',
+            )}
+            onSelect={() => onChange(option.environment)}>
+            <OptionIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className={cn('block truncate', active && 'font-medium')}>
+                {option.hostName
+                  ?? t(`chat.local.environment.${option.environment}`)}
+              </span>
+              <span className="block text-[11px] leading-snug text-muted-foreground">
+                {optionDesc(option, t)}
+              </span>
+            </span>
+            {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />}
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
 /**
- * Environment entry (#12, deviation 1+2): not resident in the bottom
- * context bar. Like Anthropic's "Work in" picker it lives in the
- * new-session composer menu — the default is cloud and sending needs
- * no choice; open this only to run locally / on a specific machine.
+ * Desktop environment selector (#12): resident single selector at the
+ * head of the bottom context bar (environment -> folder -> permission
+ * -> model), like the permission/model controls beside it. The
+ * trigger shows the current environment (cloud / this machine) and
+ * opens a menu to pick; switchable only before the first message
+ * (onChange present), afterwards a single locked chip explains why.
  * Environment is where the session runs, kept separate from the
  * folder (workspace) and from attachments, which upload the same way
- * in either environment. Rendered only before the first message;
- * afterwards the environment is locked and shown nowhere resident.
+ * in either environment. This is a selector, not a session label.
+ * Web does not render this; it keeps the "+" menu entry below.
+ */
+export function EnvironmentSelector({ environment, options, onChange, t }: {
+  environment: ExecutionEnvironment;
+  options?: EnvironmentOption[];
+  onChange?: (env: ExecutionEnvironment) => void;
+  t: (key: string) => string;
+}) {
+  const CurrentIcon = environment === 'cloud' ? Cloud : Laptop;
+  const currentLabel = t(`chat.local.environment.${environment}`);
+  const ariaLabel = `${t('chat.local.environment.label')}: ${currentLabel}`;
+
+  if (!onChange) {
+    return (
+      <button type="button" disabled data-environment-selector
+        aria-label={ariaLabel}
+        title={t('chat.local.environment.locked')}
+        className="flex h-7 shrink-0 cursor-default items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground">
+        <CurrentIcon className="h-3.5 w-3.5" />
+        {currentLabel}
+        <Lock className="h-3 w-3 text-muted-foreground" />
+      </button>
+    );
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" data-environment-selector
+          aria-label={ariaLabel}
+          title={t(`chat.local.environment.${environment}_desc`)}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground transition-colors hover:bg-muted/80">
+          <CurrentIcon className="h-3.5 w-3.5" />
+          {currentLabel}
+          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="mb-2 w-60 p-1.5">
+        <EnvironmentOptionItems environment={environment}
+          options={options ?? DEFAULT_OPTIONS}
+          onChange={onChange} t={t} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * Web environment entry (#12): not resident in the bottom context
+ * bar. Like Anthropic's "Work in" picker it lives in the
+ * new-session "+" composer menu — the default is cloud and sending
+ * needs no choice; open this only to check local / a specific
+ * machine. Rendered only before the first message; afterwards the
+ * environment is locked and shown nowhere resident on Web.
  */
 /** The menu entry row: label plus current environment on the right. */
 export function EnvironmentMenuEntry({ environment, options, t }: {
@@ -73,22 +190,11 @@ export function EnvironmentMenuSubmenu({ environment, options, connectHint, onCh
   onChange: (env: ExecutionEnvironment) => void;
   t: (key: string) => string;
 }) {
-  const list: EnvironmentOption[] = options
-    ?? [{ environment: 'cloud' }, { environment: 'local' }];
+  const list: EnvironmentOption[] = options ?? DEFAULT_OPTIONS;
   const current = list.find((option) => option.environment === environment)
     ?? { environment };
   const currentLabel = current.hostName
     ?? t(`chat.local.environment.${environment}`);
-
-  const optionDesc = (option: EnvironmentOption) => {
-    if (option.environment === 'local' && option.online === false) {
-      return t('chat.local.environment.host_offline');
-    }
-    if (option.environment === 'local' && option.disabled) {
-      return t('chat.local.environment.host_desktop_only');
-    }
-    return t(`chat.local.environment.${option.environment}_desc`);
-  };
 
   return (
     <DropdownMenuSub>
@@ -99,35 +205,8 @@ export function EnvironmentMenuSubmenu({ environment, options, connectHint, onCh
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
         <DropdownMenuSubContent className="w-60 p-1.5">
-          {list.map((option, index) => {
-            const OptionIcon = option.environment === 'cloud' ? Cloud : Laptop;
-            const active = environment === option.environment
-              && (option.environment === 'cloud'
-                || list.filter((o) => o.environment === 'local').length === 1
-                || option.hostName === current.hostName);
-            const disabled = option.disabled || option.online === false;
-            return (
-              <DropdownMenuItem key={`${option.environment}-${option.hostName ?? index}`}
-                disabled={disabled}
-                className={cn(
-                  'min-h-0 items-start gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted',
-                  disabled && 'opacity-50',
-                )}
-                onSelect={() => onChange(option.environment)}>
-                <OptionIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
-                  <span className={cn('block truncate', active && 'font-medium')}>
-                    {option.hostName
-                      ?? t(`chat.local.environment.${option.environment}`)}
-                  </span>
-                  <span className="block text-[11px] leading-snug text-muted-foreground">
-                    {optionDesc(option)}
-                  </span>
-                </span>
-                {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />}
-              </DropdownMenuItem>
-            );
-          })}
+          <EnvironmentOptionItems environment={environment}
+            options={list} onChange={onChange} t={t} />
           {connectHint && (
             <>
               <DropdownMenuSeparator className="bg-border/40" />

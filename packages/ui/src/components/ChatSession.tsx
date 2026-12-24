@@ -841,10 +841,12 @@ export function ChatSession({
   // the "+" menu before the first message instead. Local sessions
   // persist on disk, so incognito stays a cloud-only mode.
   const incognitoActive = incognito && !sessionId;
-  // Environment options (deviation 2): one shared menu entry, only the
-  // list differs. Desktop lists cloud + this machine (greyed when the
-  // local host is not running); Web lists cloud + the user's
-  // registered hosts by machine name (greyed when offline), or cloud
+  // Environment options (deviation 2): Desktop shows a resident
+  // single selector in the bottom context bar, Web keeps the "+"
+  // menu entry; the option list shape is shared. Desktop lists cloud
+  // + this machine (greyed when the local host is not running); Web
+  // lists cloud + the user's registered hosts by machine name
+  // (greyed when offline), or cloud
   // alone with a connect-Desktop hint when no host is registered.
   // Local execution itself still starts from Desktop — the host RPC
   // surface has no local-chat method — so Web host options are listed
@@ -1427,6 +1429,7 @@ export function ChatSession({
               : () => undefined)
             : undefined}
           environmentOptions={environmentOptions}
+          environmentInContextBar={Boolean(localBridge)}
           environmentConnectHint={environmentConnectHint}
           cloudFolderControl={(
             <WorkspaceBindingChip
