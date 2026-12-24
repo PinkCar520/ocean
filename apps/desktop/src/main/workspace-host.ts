@@ -1,9 +1,9 @@
 import { safeStorage, utilityProcess, type UtilityProcess } from 'electron'
 import { readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { hostname } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { workspaceHostIdentity } from './workspace-host-identity'
+import { machineDisplayName } from './machine-name'
 import type { PriceTier } from '@ocean/core'
 
 type Platform = 'darwin' | 'win32' | 'linux'
@@ -95,6 +95,8 @@ export interface LocalChatRequest {
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
+  /** Explicit model pick for this turn; absent = host routing. */
+  modelId?: string
   worktree?: boolean
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]
@@ -464,8 +466,13 @@ export class WorkspaceHost {
     signal.throwIfAborted()
     if (typeof accountId !== 'string' || !accountId) throw new Error('Invalid Gateway account')
     const { hostId, credentialPath } = workspaceHostIdentity(this.directory, this.gateway, accountId)
+    // The system's friendly name verbatim (macOS ComputerName), never
+    // the DNS hostname; registered and displayed exactly as reported.
+    const name = await machineDisplayName(platform)
+    signal.throwIfAborted()
     let credential: string
     let shouldStoreCredential = false
+    let registered = false
     try {
       const decrypted = await safeStorage.decryptStringAsync(readFileSync(credentialPath))
       credential = decrypted.result
@@ -473,7 +480,8 @@ export class WorkspaceHost {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const info = { hostId, platform }
-      const { success, data } = await request('register', { ...info, name: hostname() })
+      const { success, data } = await request('register', { ...info, name })
+      registered = true
       signal.throwIfAborted()
       if (!success || data?.hostId !== hostId || typeof data.credential !== 'string' || !credentialPattern.test(data.credential)) {
         throw new Error('Invalid Workspace Host registration')
@@ -494,7 +502,15 @@ export class WorkspaceHost {
         rmSync(temporary, { force: true })
       }
     }
-    this.info = { hostId, platform, name: hostname() }
+    if (!registered) {
+      // Existing registration: refresh the stored name from the system
+      // friendly name (older registrations carry the DNS hostname).
+      // Best-effort — a gateway without the endpoint must not block
+      // login; the local display already uses the friendly name.
+      await request('name', { hostId, name }).catch(() => undefined)
+      signal.throwIfAborted()
+    }
+    this.info = { hostId, platform, name }
     this.launch(hostId, credential, signal)
   }
 

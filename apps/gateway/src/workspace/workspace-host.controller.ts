@@ -35,6 +35,13 @@ export class WorkspaceHostController {
     return { success: true, data: await this.hosts.register(userId, body) };
   }
 
+  @Post('name')
+  async rename(@Body() body: unknown, @Req() req: any) {
+    const userId = req.user?.dbId ?? req.user?.id;
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    return { success: true, data: await this.hosts.rename(userId, body) };
+  }
+
   @Delete(':hostId')
   async revoke(@Param('hostId') hostId: string, @Req() req: any) {
     const userId = req.user?.dbId ?? req.user?.id;

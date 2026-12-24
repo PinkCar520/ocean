@@ -1181,10 +1181,9 @@ export const ChatInput = React.memo(({
     </DropdownMenuContent>
   </DropdownMenu>
           <span className="text-muted-foreground/50">/</span>
-            <DropdownMenu open={isModelDropdownOpen && !localEnvironment && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
+            <DropdownMenu open={isModelDropdownOpen && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
   <DropdownMenuTrigger asChild>
-    <button disabled={localEnvironment || composerDisabled}
-      title={localEnvironment ? t('chat.local.unavailable') : undefined}
+    <button disabled={composerDisabled}
       className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0 disabled:opacity-50">
       <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
       <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
@@ -1201,7 +1200,8 @@ export const ChatInput = React.memo(({
         t={t}
       />
     </div>
-    {onReasoningEffortChange && (
+    {/* Reasoning effort is cloud-only; local turns take the model pick. */}
+    {onReasoningEffortChange && !localEnvironment && (
       <>
         <DropdownMenuSeparator className="bg-border/40" />
         <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">

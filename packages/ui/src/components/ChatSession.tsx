@@ -303,6 +303,7 @@ export function ChatSession({
     sessionId,
     spaceId,
     permissionMode,
+    selectedModelId,
     workspacePath: localWorkspacePath,
     client: host.transport.api,
     serverEnvironment: conversation?.executionEnvironment,

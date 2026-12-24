@@ -82,6 +82,7 @@ function createWindow(): void {
         (chat.workspace !== undefined && (typeof chat.workspace !== 'string' || !chat.workspace ||
           chat.workspace.length > 4096 || !isAbsolute(chat.workspace))) ||
         (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto' && chat.permissionMode !== 'bypass') ||
+        (chat.modelId !== undefined && (typeof chat.modelId !== 'string' || !chat.modelId || chat.modelId.length > 128)) ||
         (chat.worktree !== undefined && typeof chat.worktree !== 'boolean') ||
         (chat.worktree === true && chat.workspace === undefined) ||
         (chat.attachments !== undefined && (!Array.isArray(chat.attachments) ||
@@ -119,6 +120,7 @@ function createWindow(): void {
         sessionId: chat.sessionId,
         workspace: chat.workspace,
         permissionMode: chat.permissionMode,
+        modelId: chat.modelId,
         worktree: chat.worktree,
         attachments: chat.attachments,
         additionalDirectories: chat.additionalDirectories

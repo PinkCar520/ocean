@@ -83,6 +83,7 @@ export interface LocalChatRequest {
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
+  modelId?: string
   worktree?: boolean
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]
