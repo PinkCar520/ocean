@@ -104,6 +104,7 @@ type LocalChatEvent =
         paused: boolean;
         consecutiveBlocks: number;
         totalBlocks: number;
+        consecutiveNoVerdict?: number;
         stage?: 1 | 2;
       };
     }
@@ -713,6 +714,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                     && bridge.respondLocalApproval && bridge.onLocalChatEvent
                     ? {
                         localChat: bridge.localChat,
+                        getLocalRuntimeStatus: bridge.getLocalRuntimeStatus,
                         cancelLocalChat: bridge.cancelLocalChat,
                         loadLocalHistory: bridge.loadLocalHistory,
                         respondLocalApproval: bridge.respondLocalApproval,

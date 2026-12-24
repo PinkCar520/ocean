@@ -1020,6 +1020,7 @@ export function ChatSession({
           composerDisabledPlaceholder={localReadOnly
             ? t('chat.local_readonly_placeholder') : undefined}
           localEnvironment={local.isLocal}
+          localSandbox={local.isLocal ? local.sandboxStatus : undefined}
           tokenUsage={local.isLocal ? undefined : tokenUsage}
           isEmpty={isEmptyConversation}
           localInput={localInput}

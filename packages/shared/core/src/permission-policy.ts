@@ -67,6 +67,12 @@ export interface PermissionSettings {
   maxMcpOutputTokens?: number;
   sandbox?: {
     enabled?: boolean;
+    /** Require the OS sandbox for shell commands (issue 6, Anthropic
+     * failIfUnavailable semantics): implies enabled, and on a platform
+     * without a sandbox (native Windows, WSL1) shell execution is
+     * refused instead of downgrading to unsandboxed. Monotonic: any
+     * layer setting it true wins; false never loosens another layer. */
+    failIfUnavailable?: boolean;
     /** Named host variables allowed into the sandbox environment.
      * Only user/managed layers may grant this; workspace layers are
      * stripped (stripWorkspaceEscalation) and never projected. */
@@ -134,6 +140,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   const sandbox = settings.sandbox;
   const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
     && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean')
+    && (sandbox.failIfUnavailable === undefined || typeof sandbox.failIfUnavailable === 'boolean')
     && (sandbox.env === undefined || (!!sandbox.env && typeof sandbox.env === 'object' && !Array.isArray(sandbox.env)
       && (sandbox.env.passthrough === undefined || (Array.isArray(sandbox.env.passthrough)
         && sandbox.env.passthrough.length <= 64

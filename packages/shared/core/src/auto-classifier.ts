@@ -51,6 +51,9 @@ export interface ClassifierAuditRecord {
   policyVersion: string;
   consecutiveBlocks: number;
   totalBlocks: number;
+  /** Consecutive classifier calls that produced no verdict (issue 6:
+   * counted separately, never toward the block thresholds). */
+  consecutiveNoVerdict: number;
   paused: boolean;
   /** Which stage produced the final verdict (1 = filter, 2 = review). */
   stage?: 1 | 2;
@@ -60,6 +63,11 @@ export interface ClassifierAuditRecord {
 export const CLASSIFIER_DEFAULT_TIMEOUT_MS = 5_000;
 export const CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT = 3;
 export const CLASSIFIER_TOTAL_BLOCK_LIMIT = 20;
+/** Consecutive no-verdict classifier calls that terminate the turn
+ * (Anthropic Auto semantics: a server-side no-verdict denies the action, and
+ * 10 in a row may end the turn). The action is never silently allowed
+ * before that either: it falls back to asking the human. */
+export const CLASSIFIER_NO_VERDICT_LIMIT = 10;
 
 const MAX_FIELD_CHARS = 4_000;
 
@@ -151,28 +159,122 @@ export function parseClassifierVerdict(raw: unknown): ClassifierVerdict | undefi
   return { verdict, reason: (reason as string | undefined)?.slice(0, 500) || (verdict === 'allow' ? 'Classifier allowed the action.' : 'Classifier blocked the action.') };
 }
 
-/** Session-scoped circuit breaker: 3 consecutive or 20 total blocks pause Auto. */
+/** Breaker counters for one session, as observed at a transition.
+ * `totalBlocks` in a snapshot returned by a recording call is the count
+ * that triggered the pause (20); the stored counter resets to 0 at that
+ * moment, so a later load reads 0 while `paused` stays true until a
+ * human approves the popped action. Same for `consecutiveNoVerdict`
+ * at its limit: the snapshot shows 10, the stored counter restarts. */
+export interface ClassifierBreakerState {
+  consecutiveBlocks: number;
+  totalBlocks: number;
+  consecutiveNoVerdict: number;
+  paused: boolean;
+}
+
+/**
+ * Persistence port for the session breaker (issue 6). The counting
+ * scope is the session, not the process: cloud hosts back this with a
+ * DB row shared by Gateway and Worker (atomic increments, so swapping
+ * processes cannot reset the counters), local hosts use the in-memory
+ * AutoClassifierSession below. Implementations must apply the same
+ * transitions as AutoClassifierSession and return the transition
+ * snapshot described on ClassifierBreakerState. A store failure must
+ * reject: resolveAutoDecision then falls back to asking the human,
+ * never to allowing.
+ */
+export interface ClassifierBreakerStore {
+  load(): Promise<ClassifierBreakerState>;
+  recordVerdict(verdict: 'allow' | 'block'): Promise<ClassifierBreakerState>;
+  recordNoVerdict(): Promise<ClassifierBreakerState>;
+}
+
+export function classifierBreakerPaused(state: {
+  consecutiveBlocks: number; totalBlocks: number; paused: boolean;
+}): boolean {
+  return state.paused
+    || state.consecutiveBlocks >= CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT
+    || state.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT;
+}
+
+/**
+ * Session-scoped circuit breaker: 3 consecutive or 20 total blocks
+ * pause Auto and pop the action to the human; approving that action
+ * resumes Auto (resume()). The total counter resets when it triggers
+ * the pause; the consecutive counter resets on an allow or on resume.
+ * No-verdict calls (timeout / unparseable / provider down) never count
+ * toward the block thresholds and never allow: they ask the human,
+ * and 10 in a row terminate the turn.
+ */
 export class AutoClassifierSession {
   consecutiveBlocks = 0;
   totalBlocks = 0;
+  consecutiveNoVerdict = 0;
+  private pausedFlag = false;
 
   get paused(): boolean {
-    return this.consecutiveBlocks >= CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT
-      || this.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT;
+    return classifierBreakerPaused({
+      consecutiveBlocks: this.consecutiveBlocks,
+      totalBlocks: this.totalBlocks,
+      paused: this.pausedFlag,
+    });
   }
 
-  record(verdict: 'allow' | 'block'): void {
-    if (verdict === 'block') {
-      this.consecutiveBlocks += 1;
-      this.totalBlocks += 1;
-    } else {
+  snapshot(): ClassifierBreakerState {
+    return {
+      consecutiveBlocks: this.consecutiveBlocks,
+      totalBlocks: this.totalBlocks,
+      consecutiveNoVerdict: this.consecutiveNoVerdict,
+      paused: this.paused,
+    };
+  }
+
+  record(verdict: 'allow' | 'block'): ClassifierBreakerState {
+    if (verdict === 'allow') {
       this.consecutiveBlocks = 0;
+      this.consecutiveNoVerdict = 0;
+      return this.snapshot();
     }
+    this.consecutiveBlocks += 1;
+    this.totalBlocks += 1;
+    this.consecutiveNoVerdict = 0;
+    const observed = this.snapshot();
+    if (this.consecutiveBlocks >= CLASSIFIER_CONSECUTIVE_BLOCK_LIMIT
+      || this.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT) {
+      this.pausedFlag = true;
+    }
+    // Cumulative counter resets when it triggers the pause.
+    if (this.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT) this.totalBlocks = 0;
+    return { ...observed, paused: this.paused };
+  }
+
+  recordNoVerdict(): ClassifierBreakerState {
+    this.consecutiveNoVerdict += 1;
+    const observed = this.snapshot();
+    // Turn terminated at the limit; the next turn starts counting fresh.
+    if (this.consecutiveNoVerdict >= CLASSIFIER_NO_VERDICT_LIMIT) {
+      this.consecutiveNoVerdict = 0;
+    }
+    return observed;
+  }
+
+  /** Human approved the action Auto popped: resume Auto. No-op when
+   * not paused, so approvals of unrelated asks never clear counters. */
+  resume(): ClassifierBreakerState {
+    if (this.paused) {
+      this.pausedFlag = false;
+      this.consecutiveBlocks = 0;
+      this.consecutiveNoVerdict = 0;
+      if (this.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT) this.totalBlocks = 0;
+    }
+    return this.snapshot();
   }
 
   reset(): void {
     this.consecutiveBlocks = 0;
     this.totalBlocks = 0;
+    this.consecutiveNoVerdict = 0;
+    this.pausedFlag = false;
   }
 }
 
@@ -230,7 +332,11 @@ export interface ResolveAutoDecisionOptions {
   settings: PermissionSettings;
   input: ClassifierInput;
   classify?: ClassifyFn;
+  /** In-memory breaker (local hosts). Mutually exclusive with breaker. */
   session?: AutoClassifierSession;
+  /** Persisted session breaker (cloud hosts: DB row shared across
+   * Gateway/Worker). Takes precedence over session when both are set. */
+  breaker?: ClassifierBreakerStore;
   audit?: (record: ClassifierAuditRecord) => void;
   /** Model label recorded in audit; hosts resolve the actual model. */
   model?: string;
@@ -241,8 +347,9 @@ export interface ResolveAutoDecisionOptions {
  * Async layer above the synchronous rule engine. Eligible only when ALL hold:
  * Auto mode, no planning restriction, no dontAsk switch, and the rule
  * decision is a default ask (explicit ask/deny rules, MCP asks and plan
- * transitions are never classifier-overridden). Every failure path returns
- * the original ask decision unchanged, so Auto degrades to today's behavior.
+ * transitions are never classifier-overridden). Every failure path asks
+ * the human (the original ask decision), except 10 consecutive
+ * no-verdicts, which deny to terminate the turn. Nothing fails open.
  */
 export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): Promise<PermissionDecision> {
   const { decision, settings } = options;
@@ -258,20 +365,25 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     || !options.classify
   ) return decision;
 
+  // One breaker port for both hosts: persisted store when the host
+  // provides one, otherwise the in-memory session. Shadow mode never
+  // records, so it also never loads (observation must not pause Auto).
   const session = options.session;
-  if (session?.paused) {
-    return {
-      ...decision,
-      reason: `Auto classifier paused after repeated blocks (${session.consecutiveBlocks} consecutive, ${session.totalBlocks} total); asking the user instead.`,
-      ruleId: 'auto:classifier-paused',
-    };
-  }
+  const breaker: ClassifierBreakerStore | undefined = options.breaker
+    ?? (session ? {
+      load: async () => session.snapshot(),
+      recordVerdict: async verdict => session.record(verdict),
+      recordNoVerdict: async () => session.recordNoVerdict(),
+    } : undefined);
 
   const timeoutMs = config.timeoutMs ?? CLASSIFIER_DEFAULT_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const started = now();
   let stageReached: 1 | 2 = 1;
   let stage1Verdict: 'allow' | 'block' | undefined;
+  let state: ClassifierBreakerState = {
+    consecutiveBlocks: 0, totalBlocks: 0, consecutiveNoVerdict: 0, paused: false,
+  };
   const audit = (outcome: ClassifierAuditRecord['outcome'], reason: string) => {
     try {
       options.audit?.({
@@ -281,14 +393,33 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
         model: options.model ?? config.model,
         latencyMs: Math.max(0, now() - started),
         policyVersion: decision.policyVersion,
-        consecutiveBlocks: session?.consecutiveBlocks ?? 0,
-        totalBlocks: session?.totalBlocks ?? 0,
-        paused: session?.paused ?? false,
+        consecutiveBlocks: state.consecutiveBlocks,
+        totalBlocks: state.totalBlocks,
+        consecutiveNoVerdict: state.consecutiveNoVerdict,
+        paused: state.paused,
         stage: stageReached,
         stage1Verdict,
       });
     } catch { /* audit must never change the decision */ }
   };
+
+  if (breaker && !config.shadow) {
+    try {
+      state = await breaker.load();
+    } catch {
+      // Breaker state unprovable (e.g. DB down): ask the human rather
+      // than classify against counters another process may have paused.
+      audit('fallback-ask', 'classifier circuit breaker state unavailable');
+      return decision;
+    }
+    if (classifierBreakerPaused(state)) {
+      return {
+        ...decision,
+        reason: `Auto classifier paused after repeated blocks (${state.consecutiveBlocks} consecutive, ${state.totalBlocks} total); asking the user instead. Approving this action resumes Auto.`,
+        ruleId: 'auto:classifier-paused',
+      };
+    }
+  }
 
   // Two-stage review (public design): a fast single-token filter biased
   // toward blocking; only its BLOCKs go to a careful reasoning review whose
@@ -333,6 +464,25 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
   }
 
   if (!verdict) {
+    // No verdict (timeout / unparseable / provider down): never allow,
+    // never count toward the block thresholds. Ask the human; at 10
+    // consecutive no-verdicts deny outright to terminate the turn
+    // instead of popping the same unjudgeable action forever.
+    if (breaker && !config.shadow) {
+      try {
+        state = await breaker.recordNoVerdict();
+      } catch { /* counting failure still asks; it never allows */ }
+      if (state.consecutiveNoVerdict >= CLASSIFIER_NO_VERDICT_LIMIT) {
+        audit('fallback-ask', `${failure ?? 'classifier unavailable'}; ${CLASSIFIER_NO_VERDICT_LIMIT} consecutive no-verdicts, terminating the turn`);
+        return {
+          action: 'deny',
+          reason: `Auto classifier produced no verdict ${CLASSIFIER_NO_VERDICT_LIMIT} times in a row (${failure ?? 'classifier unavailable'}); terminating this turn instead of asking again. Retry when the classifier is available, or switch to Manual mode.`,
+          ruleId: 'auto:classifier-unavailable',
+          policyVersion: decision.policyVersion,
+          source: 'classifier',
+        };
+      }
+    }
     audit(config.shadow ? 'shadow-fallback' : 'fallback-ask', failure ?? 'classifier unavailable');
     return decision;
   }
@@ -342,7 +492,17 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     return decision;
   }
 
-  session?.record(verdict.verdict);
+  if (breaker) {
+    try {
+      state = await breaker.recordVerdict(verdict.verdict);
+    } catch {
+      // An allow that cannot be recorded against the shared counters
+      // must not execute (another process may already have paused);
+      // a block stays blocked either way.
+      audit('fallback-ask', 'classifier circuit breaker record failed');
+      if (verdict.verdict === 'allow') return decision;
+    }
+  }
   audit(verdict.verdict, verdict.reason);
   if (verdict.verdict === 'allow') {
     return {

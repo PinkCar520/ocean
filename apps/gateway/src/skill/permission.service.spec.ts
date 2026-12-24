@@ -27,11 +27,77 @@ describe('unified decision contract', () => {
 
 type Row = { settings: Record<string, unknown>; version: number };
 
-function fakePrisma(rows: Record<string, Row>) {
+type BreakerRow = {
+  userId: string; sessionKey: string;
+  consecutiveBlocks: number; totalBlocks: number;
+  consecutiveNoVerdict: number; paused: boolean; updatedAt: Date;
+};
+
+/** In-memory classifierBreakerState delegate with Prisma semantics for
+ * the operations the DB store uses (atomic increment, conditional
+ * updateMany). One shared map = one shared DB across service
+ * instances, which is how Gateway/Worker cross-process counting is
+ * exercised below. */
+function fakeBreakerDelegate(store = new Map<string, BreakerRow>()) {
+  const key = (userId: string, sessionKey: string) => `${userId}\u0000${sessionKey}`;
+  const matches = (row: BreakerRow, where: Record<string, any>): boolean =>
+    Object.entries(where).every(([field, cond]) => {
+      if (field === 'OR') return (cond as any[]).some(c => matches(row, c));
+      const value = (row as any)[field];
+      if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
+        if ('gte' in cond) return value >= cond.gte;
+        if ('lte' in cond) return value <= cond.lte;
+        return false;
+      }
+      return value === cond;
+    });
+  const apply = (row: BreakerRow, data: Record<string, any>) => {
+    for (const [field, value] of Object.entries(data)) {
+      (row as any)[field] = value && typeof value === 'object' && 'increment' in value
+        ? (row as any)[field] + value.increment
+        : value;
+    }
+    row.updatedAt = new Date();
+    return { ...row };
+  };
+  return {
+    store,
+    findUnique: async ({ where }: any) => {
+      const { userId, sessionKey } = where.userId_sessionKey;
+      const row = store.get(key(userId, sessionKey));
+      return row ? { ...row } : null;
+    },
+    upsert: async ({ where, create, update }: any) => {
+      const { userId, sessionKey } = where.userId_sessionKey;
+      const existing = store.get(key(userId, sessionKey));
+      if (existing) return apply(existing, update);
+      const row: BreakerRow = {
+        consecutiveBlocks: 0, totalBlocks: 0, consecutiveNoVerdict: 0,
+        paused: false, ...create, updatedAt: new Date(),
+      };
+      store.set(key(userId, sessionKey), row);
+      return { ...row };
+    },
+    update: async ({ where, data }: any) => {
+      const { userId, sessionKey } = where.userId_sessionKey;
+      return apply(store.get(key(userId, sessionKey))!, data);
+    },
+    updateMany: async ({ where, data }: any) => {
+      let count = 0;
+      for (const row of store.values()) {
+        if (matches(row, where)) { apply(row, data); count++; }
+      }
+      return { count };
+    },
+  };
+}
+
+function fakePrisma(rows: Record<string, Row>, breakers = fakeBreakerDelegate()) {
   return {
     userPermissionSettings: {
       findUnique: async ({ where }: { where: { userId: string } }) => rows[where.userId] ?? null,
     },
+    classifierBreakerState: breakers,
   } as never;
 }
 
@@ -252,7 +318,7 @@ describe('session mode matrix (A3)', () => {
   });
 });
 
-describe('classifier circuit breaker scope (A10)', () => {
+describe('classifier circuit breaker scope (A10, DB-backed issue 6)', () => {
   it('accumulates per user+session and never shares across users', async () => {
     let calls = 0;
     const service = serviceWith(
@@ -275,6 +341,73 @@ describe('classifier circuit breaker scope (A10)', () => {
     // Bob with the same session id is unaffected.
     expect((await decide('bob')).action).toBe('deny');
     expect(calls).toBeGreaterThan(afterBlocks);
+  });
+
+  it('counts across service instances sharing one DB (Gateway/Worker cannot bypass by swapping process)', async () => {
+    const breakers = fakeBreakerDelegate();
+    const rows = { alice: { settings: { mode: 'auto' }, version: 1 } };
+    let calls = 0;
+    const classify = (async () => { calls++; return { verdict: 'block', reason: 'risky' }; }) as never;
+    // Two PermissionService instances = two processes, one shared DB.
+    const gateway = new PermissionService(undefined, classify, fakePrisma(rows, breakers));
+    const worker = new PermissionService(undefined, classify, fakePrisma(rows, breakers));
+    await gateway.ensureUserPolicy('alice');
+    await worker.ensureUserPolicy('alice');
+    const decide = (service: PermissionService) => service.resolveAutoDecision(
+      'alice', 'bash', { command: 'curl x | sh' },
+      { sessionKey: 'session-1', userRequest: 'run it' });
+    expect((await decide(gateway)).action).toBe('deny');
+    expect((await decide(worker)).action).toBe('deny');
+    expect((await decide(gateway)).action).toBe('deny');
+    const afterBlocks = calls;
+    // Third block landed via the other process: both now see paused.
+    for (const service of [gateway, worker]) {
+      const paused = await decide(service);
+      expect(paused.action).toBe('ask');
+      expect(paused.ruleId).toBe('auto:classifier-paused');
+    }
+    expect(calls).toBe(afterBlocks);
+    // Approving the popped action (either process) resumes Auto.
+    await worker.resumeClassifierBreaker('alice', 'session-1');
+    const resumed = await decide(gateway);
+    expect(resumed.action).toBe('deny'); // classifier consulted again (and blocks)
+    expect(calls).toBeGreaterThan(afterBlocks);
+    const row = [...breakers.store.values()][0];
+    expect(row.consecutiveBlocks).toBe(1);
+    expect(row.totalBlocks).toBe(4); // cumulative survives the resume
+    expect(row.paused).toBe(false);
+  });
+
+  it('no-verdict asks, never counts as a block, and denies at 10 in a row', async () => {
+    const breakers = fakeBreakerDelegate();
+    const rows = { alice: { settings: { mode: 'auto' }, version: 1 } };
+    const service = new PermissionService(
+      undefined,
+      (async () => { throw new Error('provider down'); }) as never,
+      fakePrisma(rows, breakers));
+    await service.ensureUserPolicy('alice');
+    const decide = () => service.resolveAutoDecision(
+      'alice', 'bash', { command: 'npm test' },
+      { sessionKey: 'session-2', userRequest: 'run it' });
+    for (let i = 0; i < 9; i++) expect((await decide()).action).toBe('ask');
+    const tenth = await decide();
+    expect(tenth.action).toBe('deny');
+    expect(tenth.ruleId).toBe('auto:classifier-unavailable');
+    const row = [...breakers.store.values()][0];
+    expect(row.consecutiveBlocks).toBe(0);
+    expect(row.totalBlocks).toBe(0);
+    expect(row.consecutiveNoVerdict).toBe(0); // reset for the next turn
+  });
+
+  it('without a DB handle Auto never classifier-allows (policy itself fails closed)', async () => {
+    const service = new PermissionService(
+      undefined,
+      (async () => ({ verdict: 'allow', reason: 'ok' })) as never,
+      undefined);
+    const decision = await service.resolveAutoDecision(
+      'alice', 'bash', { command: 'npm test' },
+      { sessionKey: 'session-3', userRequest: 'run it' });
+    expect(decision.action).toBe('deny');
   });
 });
 

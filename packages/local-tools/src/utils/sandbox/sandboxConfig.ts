@@ -90,8 +90,13 @@ export function projectSandboxSettings(
     const sandbox = object(layer.settings.sandbox,
       ['enabled', 'enabledPlatforms', 'excludedCommands', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem', 'env'],
       'sandbox');
-    if (sandbox.failIfUnavailable !== undefined && !boolean(sandbox.failIfUnavailable, 'failIfUnavailable') ||
-        boolean(sandbox.autoAllowBashIfSandboxed, 'autoAllowBashIfSandboxed') ||
+    // failIfUnavailable is a tightening switch (issue 6): true requires
+    // the sandbox and refuses shell where none exists; false is the
+    // explicit default and never loosens another layer's true (see
+    // getSandboxFailIfUnavailable). Automatic-approval weakenings stay
+    // unsupported.
+    boolean(sandbox.failIfUnavailable, 'failIfUnavailable');
+    if (boolean(sandbox.autoAllowBashIfSandboxed, 'autoAllowBashIfSandboxed') ||
         boolean(sandbox.allowUnsandboxedCommands, 'allowUnsandboxedCommands'))
       throw new Error('Unsupported sandbox settings: weakening or automatic approval');
     const network = object(sandbox.network, ['allowedDomains', 'deniedDomains', 'allowManagedDomainsOnly'], 'network');
@@ -178,8 +183,17 @@ export function getSandboxExcludedCommands(layers: readonly SandboxSettingsLayer
   return patterns;
 }
 
+/** Monotonic fail-closed switch: any layer requiring the sandbox
+ * wins, no layer can loosen it back (issue 6). */
+export function getSandboxFailIfUnavailable(layers: readonly SandboxSettingsLayer[]): boolean {
+  return layers.some(layer => layer.settings.sandbox?.failIfUnavailable === true);
+}
+
 export interface SandboxPolicy {
   enabled: boolean;
+  /** Sandbox required: shell is refused where no sandbox exists
+   * (native Windows / WSL1) instead of running unsandboxed. */
+  failIfUnavailable?: boolean;
   excludedCommands?: readonly string[];
   enabledPlatforms?: readonly SandboxPlatform[];
   config?: SandboxConfig;

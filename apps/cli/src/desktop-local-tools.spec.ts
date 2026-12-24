@@ -112,6 +112,8 @@ describe('desktop sandbox status', () => {
     });
     expect(status).toMatchObject({ enabled: false, platform: 'windows', available: false });
     expect(status.reason).toContain('Windows shell commands run without an OS sandbox');
+    expect(status.reason).toContain('WSL2');
+    expect(status.reason).toContain('failIfUnavailable');
   });
 
   test('explicitly enabled sandbox on windows stays fail-closed, never downgraded', () => {
@@ -121,6 +123,7 @@ describe('desktop sandbox status', () => {
     });
     expect(status).toMatchObject({ enabled: true, platform: 'windows', available: false });
     expect(status.reason).toContain('fails closed');
+    expect(status.reason).toContain('WSL2');
   });
 
   test('enabled sandbox on a supported platform is available', () => {

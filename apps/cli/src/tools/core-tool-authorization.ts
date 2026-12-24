@@ -135,7 +135,16 @@ export function createCliToolAuthorization(
       let permissionSuggestions: readonly import('@ocean/core').FilesystemPermissionSuggestion[] = [];
       try { permissionSuggestions = await tools[context.toolName]?.permissionSuggestions?.(context.input) ?? []; }
       catch { /* Suggestions are advisory; an error cannot grant permission. */ }
-      return approve({ ...context, permissionSuggestions });
+      const result = await approve({ ...context, permissionSuggestions });
+      // Approving the action the paused Auto classifier popped resumes
+      // Auto (issue 6); resume() is a no-op when not paused, and an
+      // explicit denial never resumes.
+      const denied = result !== null && typeof result === 'object'
+        && (result as { kind?: unknown }).kind === 'explicit_denial';
+      if (result && !denied) {
+        try { policy.resumeClassifierBreaker(); } catch { /* breaker stays paused */ }
+      }
+      return result;
     } : undefined,
   };
 }

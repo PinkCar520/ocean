@@ -37,6 +37,7 @@ export interface LocalRunEventInput {
   paused?: boolean;
   consecutiveBlocks?: number;
   totalBlocks?: number;
+  consecutiveNoVerdict?: number;
   toolCount?: number;
 }
 
@@ -160,7 +161,8 @@ export class AuditService {
             model: event.model, latencyMs: event.latencyMs, stage: event.stage,
             paused: event.paused === true,
             consecutiveBlocks: event.consecutiveBlocks ?? 0,
-            totalBlocks: event.totalBlocks ?? 0, source: 'desktop-local' },
+            totalBlocks: event.totalBlocks ?? 0,
+            consecutiveNoVerdict: event.consecutiveNoVerdict ?? 0, source: 'desktop-local' },
           authorization: 'auto-classifier' });
       } else if (event.kind === 'tool') {
         await this.record({ ...base, action: LOCAL_TOOL_ACTION,

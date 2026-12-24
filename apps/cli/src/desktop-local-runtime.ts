@@ -278,8 +278,10 @@ function workspaceSystemPrompt(
     `The bound workspace is ${workspace}. File, shell and git tools operate there;`,
     'paths outside it need explicit permission rules.',
     sandbox.available
-      ? 'Shell commands run inside the OS sandbox.'
-      : `Shell commands run without an OS sandbox (${sandbox.reason ?? 'sandbox unavailable'}).`,
+      ? 'Shell commands run inside the OS sandbox. The sandbox is not a security boundary: file tools, hooks and MCP servers run outside it under the permission chain.'
+      : sandbox.enabled
+        ? `Shell commands are refused: the sandbox is required but unavailable (${sandbox.reason ?? 'sandbox unavailable'}). Do not retry shell commands; use file tools or ask the user.`
+        : `Shell commands run without an OS sandbox (${sandbox.reason ?? 'sandbox unavailable'}).`,
     'Tool calls may require user approval or classifier review; a denial is final for that call.',
     ...(memoryWriteGuidance
       ? ['Project memory: when you learn a durable project fact or user preference worth keeping across sessions, save it with the project_memory tool without being asked; when the user asks to remember or forget something, use project_memory in this turn. Never store credentials, sensitive personal topics (health, religion, politics, race/ethnicity, sexual orientation), or other sensitive content.']

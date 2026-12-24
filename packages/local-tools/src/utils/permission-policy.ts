@@ -33,7 +33,7 @@ import { recordDiagnosticEvent } from '../host.js';
 import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from '@ocean/core/file-system';
 import { projectMemoryFilePath } from './project-context.js';
-import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, getSandboxFailIfUnavailable, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { permissionRuleValueFromString, permissionRuleValueToString, planningTransitionBlock } from '@ocean/core';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory, transitionSessionPlanMode } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
@@ -141,6 +141,17 @@ export class PermissionPolicy {
     return { ...result, managedRulesOnly: policy.settings.allowManagedPermissionRulesOnly === true };
   }
 
+  /**
+   * Human approved the action the paused classifier popped: resume
+   * Auto for this session (issue 6). No-op when not paused, so
+   * approvals of unrelated asks never clear the counters. Local hosts
+   * are single-process, so the in-memory session breaker is the
+   * session scope here; cloud hosts persist it in DB instead.
+   */
+  resumeClassifierBreaker(): void {
+    this.classifierBreaker().resume();
+  }
+
   /** Session-scoped breaker (A10); instance fallback without a session id. */
   private classifierBreaker(): AutoClassifierSession {
     const sessionId = typeof this.options.sessionId === 'function'
@@ -205,12 +216,18 @@ export class PermissionPolicy {
   getSandboxPolicy(cwd: string): SandboxPolicy {
     const resolved = this.load(true);
     if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
-    const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
-    if (!enabled) return { enabled: false };
+    const failIfUnavailable = getSandboxFailIfUnavailable(resolved.sandboxLayers ?? []);
+    // failIfUnavailable implies enabled (issue 6): requiring the
+    // sandbox without enabling it would be a no-op switch. An enabled
+    // sandbox is already mandatory in shouldUseSandbox, so on native
+    // Windows / WSL1 this refuses shell instead of downgrading.
+    const enabled = resolved.sandboxEnabled === true
+      || process.env.OCEAN_SANDBOX_ENABLED === '1' || failIfUnavailable;
+    if (!enabled) return { enabled: false, failIfUnavailable: false };
     const workspace = fs.realpathSync(this.workspacePath), executionCwd = fs.realpathSync(cwd);
     const roots = [...(resolved.additionalWorkingDirectories?.keys() ?? [])];
     const worktreeProtection = getWorktreeSandboxProtectedPaths([workspace, executionCwd, ...roots]);
-    return { enabled: true, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), excludedCommands: getSandboxExcludedCommands(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
+    return { enabled: true, failIfUnavailable, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), excludedCommands: getSandboxExcludedCommands(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
       workspace, executionCwd, fs.realpathSync(this.homePath),
       roots, resolved.rules, [...(resolved.sandboxProtectedSettings ?? []), ...worktreeProtection],
       resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,

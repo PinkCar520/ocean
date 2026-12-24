@@ -11,6 +11,7 @@ describe('RunService', () => {
   const steps = new Map<string, any>();
   const sessions = new Map<string, any>();
   const permissionRows = new Map<string, any>();
+  const breakerRows = new Map<string, any>();
   const auditRows: any[] = [];
   let nextRun = 1;
 
@@ -22,6 +23,7 @@ describe('RunService', () => {
     scope?: string;
     policyVersion?: string;
     argsHash?: string;
+    policyRuleId?: string;
   }) {
     const id = `appr_${nextRun}`;
     if (opts.status === 'pending' && runs.has(opts.runId)) runs.get(opts.runId).status = 'waiting_for_approval';
@@ -45,7 +47,7 @@ describe('RunService', () => {
       status: opts.status,
       scope: opts.scope ?? 'once',
       policyVersion: opts.policyVersion ?? null,
-      policyRuleId: null,
+      policyRuleId: opts.policyRuleId ?? null,
       argsHash: opts.argsHash ?? null,
       sessionId: opts.sessionId ?? null,
       expiresAt: new Date(Date.now() + 60000),
@@ -150,6 +152,19 @@ describe('RunService', () => {
     auditLog: {
       create: jest.fn(async ({ data }: any) => { auditRows.push(data); return { id: `audit_${auditRows.length}` }; }),
     },
+    classifierBreakerState: {
+      findUnique: jest.fn(async ({ where }: any) => {
+        const { userId, sessionKey } = where.userId_sessionKey;
+        return breakerRows.get(`${userId}\u0000${sessionKey}`) ?? null;
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const { userId, sessionKey } = where.userId_sessionKey;
+        const row = { ...breakerRows.get(`${userId}\u0000${sessionKey}`), ...data, updatedAt: new Date() };
+        breakerRows.set(`${userId}\u0000${sessionKey}`, row);
+        return row;
+      }),
+      updateMany: jest.fn(async () => ({ count: 0 })),
+    },
     skill: { findMany: jest.fn() },
     outboxEvent: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -243,6 +258,7 @@ describe('RunService', () => {
     approvals.clear();
     steps.clear();
     sessions.clear();
+    breakerRows.clear();
     permissionRows.clear();
     auditRows.length = 0;
     (service as any).permissions.invalidateCache();
@@ -466,6 +482,28 @@ describe('RunService', () => {
     expect(result.status).toBe('approved');
     expect(runs.get(runId).status).toBe('queued');
     expect(outbox.enqueueToolRequested).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ runId, userId: 'user_1', toolCall }), expect.any(Number));
+  });
+
+  it('approving a classifier-paused action resumes the session breaker (issue 6)', async () => {
+    const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
+    const runId = snapshot.run.id;
+    runs.get(runId).metadata = { sessionId: 'session_1' };
+    runs.get(runId).status = 'waiting_for_approval';
+    breakerRows.set('user_1\u0000session_1', {
+      userId: 'user_1', sessionKey: 'session_1',
+      consecutiveBlocks: 3, totalBlocks: 5, consecutiveNoVerdict: 0,
+      paused: true, updatedAt: new Date(),
+    });
+    const approvalId = seedApproval({
+      runId, status: 'pending', sessionId: 'session_1',
+      policyRuleId: 'auto:classifier-paused',
+      stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } },
+    });
+    await service.decideApproval(runId, approvalId, 'user_1', 'approved');
+    const row = breakerRows.get('user_1\u0000session_1');
+    expect(row.paused).toBe(false);
+    expect(row.consecutiveBlocks).toBe(0);
+    expect(row.totalBlocks).toBe(5); // cumulative survives a consecutive resume
   });
 
   it('stores session scope only for session-scoped approvals', async () => {

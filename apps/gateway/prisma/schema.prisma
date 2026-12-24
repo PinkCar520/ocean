@@ -24,6 +24,7 @@ model User {
   // 关联信息
   preferences        UserPreference?
   permissionSettings UserPermissionSettings?
+  classifierBreakers ClassifierBreakerState[]
   credentials        UserCredential[]
   sessions           Session[]
   receivedChatShares ConversationShare[]
@@ -374,6 +375,27 @@ model UserPermissionSettings {
   updatedAt DateTime @updatedAt
 
   @@map("user_permission_settings")
+}
+
+// Auto 分类器熔断会话级计数（问题 6）：计数作用域是会话不是进程，
+// Gateway/Worker 共用一行、原子递增，换进程不能绕过 3 连拦/20 累计
+// 暂停。sessionKey 为会话标识（无会话时为 run id / __default__）；
+// paused 为显式暂停标记（累计触发时 totalBlocks 已重置为 0，靠它
+// 保持暂停直到人工批准被弹动作恢复）。24h 无活动过期回新计数。
+model ClassifierBreakerState {
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionKey           String
+  consecutiveBlocks    Int      @default(0)
+  totalBlocks          Int      @default(0)
+  consecutiveNoVerdict Int      @default(0)
+  paused               Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@id([userId, sessionKey])
+  @@index([updatedAt])
+  @@map("classifier_breaker_states")
 }
 
 // API Key 管理（用于 CLI / 第三方应用认证）

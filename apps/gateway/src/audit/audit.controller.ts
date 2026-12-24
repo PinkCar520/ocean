@@ -94,6 +94,7 @@ export class AuditController {
         paused: raw.paused === true,
         consecutiveBlocks: num(raw.consecutiveBlocks),
         totalBlocks: num(raw.totalBlocks),
+        consecutiveNoVerdict: num(raw.consecutiveNoVerdict),
         toolCount: num(raw.toolCount),
       });
     }

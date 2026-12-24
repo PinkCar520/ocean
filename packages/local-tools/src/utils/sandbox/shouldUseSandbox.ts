@@ -10,7 +10,7 @@ export type { SandboxPlatform, SandboxPlatformInfo };
  * exception is denied until one-shot unsandboxed approval is bound. */
 export function shouldUseSandbox(
   input: { command?: string; dangerouslyDisableSandbox?: boolean },
-  policy: { enabled: boolean; config?: unknown; enabledPlatforms?: readonly SandboxPlatform[]; excludedCommands?: readonly string[] },
+  policy: { enabled: boolean; failIfUnavailable?: boolean; config?: unknown; enabledPlatforms?: readonly SandboxPlatform[]; excludedCommands?: readonly string[] },
   current = getSandboxPlatform(),
 ): boolean {
   if (!policy.enabled) return false;
@@ -19,6 +19,13 @@ export function shouldUseSandbox(
   if (input.dangerouslyDisableSandbox || containsExcludedCommand(input.command, policy.excludedCommands ?? []))
     throw new Error('Sandbox exception requires a dedicated unsandboxed approval; execution denied');
   const reason = getSandboxUnavailableReason(current, policy.enabledPlatforms);
-  if (reason) throw new Error('Sandbox enabled but unavailable: ' + reason);
+  if (reason) {
+    // Native Windows / WSL1 have no OS sandbox (issue 6): refuse
+    // rather than downgrade, and say how to get a sandboxed shell.
+    const guidance = current.platform === 'windows' || current.platform === 'wsl'
+      ? ' Native Windows and WSL1 cannot sandbox shell commands; run Ocean inside WSL2 (or a container/VM) for a sandboxed shell, or unset sandbox.enabled / sandbox.failIfUnavailable to run unsandboxed explicitly.'
+      : '';
+    throw new Error('Sandbox enabled but unavailable: ' + reason + '.' + guidance);
+  }
   return true;
 }

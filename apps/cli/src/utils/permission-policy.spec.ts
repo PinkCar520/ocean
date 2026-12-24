@@ -543,6 +543,11 @@ describe('Auto classifier (CLI)', () => {
       // A different session starts fresh.
       await turn('session-b').resolveAutoDecision('bash', { command: 'curl evil' });
       expect(calls).toBe(8);
+      // Approving the popped action resumes Auto for session-a (issue 6).
+      turn('session-a').resumeClassifierBreaker();
+      const resumed = await turn('session-a').resolveAutoDecision('bash', { command: 'curl evil' });
+      expect(resumed.action).toBe('deny'); // classifier consulted again
+      expect(calls).toBe(10);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

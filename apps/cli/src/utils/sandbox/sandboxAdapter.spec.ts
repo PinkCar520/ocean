@@ -139,7 +139,7 @@ it('distinguishes ordinary filesystem paths from reference permission rule paths
 
 
 import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from '@ocean/local-tools/utils/sandbox/shouldUseSandbox.js';
-import { getEnabledSandboxPlatforms } from '@ocean/local-tools/utils/sandbox/sandboxConfig.js';
+import { getEnabledSandboxPlatforms, getSandboxFailIfUnavailable } from '@ocean/local-tools/utils/sandbox/sandboxConfig.js';
 
 it('recognizes platforms and never falls back when sandbox is enabled', () => {
   expect(getSandboxPlatform('darwin')).toEqual({ platform: 'macos' });
@@ -155,6 +155,40 @@ it('recognizes platforms and never falls back when sandbox is enabled', () => {
   expect(() => shouldUseSandbox({}, policy, { platform: 'linux' })).toThrow('command');
   expect(() => shouldUseSandbox({ command: 'pwd' }, { enabled: true }, { platform: 'linux' })).toThrow('policy');
   expect(shouldUseSandbox({ command: 'pwd' }, { enabled: false }, { platform: 'windows' })).toBe(false);
+});
+
+it('failIfUnavailable requires the sandbox and refuses Windows shell with WSL2 guidance (issue 6)', async () => {
+  // Monotonic: any layer's true wins, false never loosens it.
+  const layer = (value: boolean, source: 'managed' | 'project' | 'user') => ({
+    settings: { sandbox: { failIfUnavailable: value } }, sourceRoot: '/workspace', source,
+  });
+  expect(getSandboxFailIfUnavailable([layer(true, 'user'), layer(false, 'project')])).toBe(true);
+  expect(getSandboxFailIfUnavailable([layer(false, 'user')])).toBe(false);
+  expect(getSandboxFailIfUnavailable([])).toBe(false);
+  // Required-but-unavailable refuses with guidance, never downgrades.
+  const policy = { enabled: true, failIfUnavailable: true, config: {} };
+  expect(() => shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'windows' }))
+    .toThrow(/WSL2/);
+  expect(() => shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'wsl', wslVersion: 1 }))
+    .toThrow(/WSL2/);
+  expect(shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'linux' })).toBe(true);
+  // Settings alone (no sandbox.enabled) imply enabled via the switch.
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-failclosed-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    await mkdir(workspace); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    await writeFile(path.join(home, '.ocean', 'settings.json'),
+      JSON.stringify({ sandbox: { failIfUnavailable: true } }));
+    const resolved = new PermissionPolicy(workspace, home).getSandboxPolicy(workspace);
+    expect(resolved.enabled).toBe(true);
+    expect(resolved.failIfUnavailable).toBe(true);
+    expect(resolved.config).toBeDefined();
+    // Explicit false alone stays off (the stated default).
+    await writeFile(path.join(home, '.ocean', 'settings.json'),
+      JSON.stringify({ sandbox: { failIfUnavailable: false } }));
+    expect(new PermissionPolicy(workspace, home).getSandboxPolicy(workspace))
+      .toEqual({ enabled: false, failIfUnavailable: false });
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 it('intersects platform settings across managed and workspace sources', () => {

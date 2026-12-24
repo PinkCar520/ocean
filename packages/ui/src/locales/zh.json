@@ -94,6 +94,8 @@
     },
     "planning_marker": "规划中，只读探索 — 批准计划后开始执行",
     "bypass_warning": "已跳过全部审批——全部允许模式下操作不再逐项确认。",
+    "windows_no_sandbox": "Windows 本地 Shell 无 OS 沙箱——命令直接在本机运行（权限链仍生效）。需要沙箱请在 WSL2 中运行 Ocean，或设置 sandbox.failIfUnavailable 拒绝无沙箱 Shell。沙箱不是安全边界：文件工具、hooks、MCP 本就在沙箱外运行。",
+    "windows_sandbox_required": "已要求沙箱但 Windows 无 OS 沙箱——本地 Shell 将被拒绝（不降级无沙箱运行）。请在 WSL2 中运行 Ocean 以使用沙箱 Shell。",
     "permission_next_turn": "权限将在下一条消息生效",
     "menu_add_files": "添加文件或照片",
     "menu_add_project": "加入项目",
