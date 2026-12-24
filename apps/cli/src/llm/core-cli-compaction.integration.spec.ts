@@ -120,7 +120,7 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     // and worktree helpers. The CLI must load it in the new process.
     await writeFile(sessionPath, JSON.stringify({
       ...JSON.parse(await readFile(sessionPath, 'utf8')),
-      plan: { revision: 1, mode: 'plan', tasks: [{ id: '1', subject: 'Persisted plan fixture', status: 'todo' }] },
+      plan: { revision: 1, mode: 'plan', todo: { version: 1, source: 'model', revision: 0, toolCallsSinceUpdate: 0, closed: false, steps: [{ id: 'step-1', title: 'Persisted plan fixture', dependsOn: [], doneWhen: { kind: 'manual' }, status: 'pending' }] } },
       worktree: { path: workspace, branch: 'persisted-branch-fixture' },
       subagent: { parentSessionId: 'fixture-parent', toolCallId: 'fixture-child', agent: 'reader', inputDigest: 'fixture', status: 'unknown' },
     }), { mode: 0o600 });

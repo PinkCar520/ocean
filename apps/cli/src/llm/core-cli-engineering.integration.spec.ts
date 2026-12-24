@@ -379,7 +379,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     expect(verify).toThrow();
     const store = new SessionStore(join(home, '.ocean', 'sessions'));
     const saved = await store.loadPersisted(partial.sessionId, workspace);
-    expect(saved.plan).toMatchObject({ mode: 'auto', tasks: [] });
+    expect(saved.plan).toMatchObject({ mode: 'auto', todo: null });
     expect(saved.messages.filter(message => message.role === 'tool')).toHaveLength(first.length);
     const children = (await store.list(workspace)).filter(session => session.subagent);
     expect(children).toHaveLength(1);
