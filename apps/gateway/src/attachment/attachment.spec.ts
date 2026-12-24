@@ -66,11 +66,21 @@ function fakePrisma() {
           && r.spaceId === where.spaceId)),
       findFirst: jest.fn(async ({ where }: any) =>
         records.find((r) => r.id === where.id && r.ownerUserId === where.ownerUserId) ?? null),
-      updateMany: jest.fn(async () => ({ count: 0 })),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const r of records) {
+          if (!where.id.in.includes(r.id) || r.ownerUserId !== where.ownerUserId) continue;
+          if ('sessionId' in where && r.sessionId !== where.sessionId) continue;
+          if ('workspaceId' in where && r.workspaceId !== where.workspaceId) continue;
+          Object.assign(r, data); count += 1;
+        }
+        return { count };
+      }),
     },
     membership: {
       findUnique: jest.fn(async ({ where }: any) =>
-        where.spaceId_userId.userId === 'owner-1' ? { id: 'm1' } : null),
+        where.spaceId_userId.userId === 'owner-1' && where.spaceId_userId.spaceId === 'work'
+          ? { id: 'm1' } : null),
     },
     $transaction: jest.fn(async (fn: any) => fn({
       ...prisma,
@@ -149,6 +159,58 @@ describe('AttachmentService ownership', () => {
       contentType: 'text/plain', declaredContentType: 'text/plain',
       sizeBytes: 1, storageKey: 'key-2',
     })).rejects.toBeInstanceOf(HttpException);
+  });
+
+  it('claim requires live space membership (revoked member is 404)', async () => {
+    const { prisma, records } = fakePrisma();
+    seed(records, { spaceId: 'life' });
+    const service = new AttachmentService(prisma);
+    await expect(service.claimForMessage({
+      ownerUserId: 'owner-1', spaceId: 'life', refs: [{ id: ID }],
+    })).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('bound attachment claims only in its workspace; unbound stamps on first bound claim', async () => {
+    const { prisma, records } = fakePrisma();
+    seed(records, { workspaceId: 'ws-a' });
+    const service = new AttachmentService(prisma);
+    await expect(service.claimForMessage({
+      ownerUserId: 'owner-1', spaceId: 'work', workspaceId: 'ws-b', refs: [{ id: ID }],
+    })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.claimForMessage({
+      ownerUserId: 'owner-1', spaceId: 'work', workspaceId: null, refs: [{ id: ID }],
+    })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.claimForMessage({
+      ownerUserId: 'owner-1', spaceId: 'work', workspaceId: 'ws-a', refs: [{ id: ID }],
+    })).resolves.toHaveLength(1);
+
+    const unbound = fakePrisma();
+    const record = seed(unbound.records);
+    const svc2 = new AttachmentService(unbound.prisma);
+    // Life/unbound context keeps working and does not bind.
+    await svc2.claimForMessage({ ownerUserId: 'owner-1', spaceId: 'work', refs: [{ id: ID }] });
+    expect(record.workspaceId).toBeNull();
+    // First bound claim stamps the workspace; cross-workspace then fails.
+    await svc2.claimForMessage({
+      ownerUserId: 'owner-1', spaceId: 'work', workspaceId: 'ws-a', refs: [{ id: ID }],
+    });
+    expect(record.workspaceId).toBe('ws-a');
+    await expect(svc2.claimForMessage({
+      ownerUserId: 'owner-1', spaceId: 'work', workspaceId: 'ws-b', refs: [{ id: ID }],
+    })).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('worker load requires membership and workspace match', async () => {
+    const { prisma, records } = fakePrisma();
+    seed(records, { workspaceId: 'ws-a' });
+    seed(records, { id: ID2, storageKey: 'key-2' });
+    const service = new AttachmentService(prisma);
+    const same = await service.loadOwnedRecords([ID, ID2], 'owner-1', 'work', 'ws-a');
+    expect([...same.keys()].sort()).toEqual([ID, ID2].sort());
+    const cross = await service.loadOwnedRecords([ID, ID2], 'owner-1', 'work', 'ws-b');
+    expect([...cross.keys()]).toEqual([ID2]);
+    const revoked = await service.loadOwnedRecords([ID, ID2], 'owner-1', 'life', null);
+    expect(revoked.size).toBe(0);
   });
 
   it('download check requires owner and space membership', async () => {

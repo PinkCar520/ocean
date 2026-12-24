@@ -376,7 +376,7 @@ export class ChatController {
         || await memoryGloballyEnabled(this.prisma, dbUserId));
 
     // Issue 2: attachment ids only locate records. Claim them against
-    // the authenticated owner + resolved space before anything is
+    // the authenticated owner + space membership + workspace before
     // persisted or sent to the model; foreign/legacy refs are 404 and
     // the stored refs are server-normalized from the records.
     let claimedAttachments: NormalizedAttachmentRef[] | undefined;
