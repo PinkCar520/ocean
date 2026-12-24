@@ -66,9 +66,10 @@ export function useLocalSession({
   const setAdditionalDirectories = useCallback((directories: string[]) => {
     if (!sessionId) return;
     recordSessionAdditionalDirs(sessionId, directories);
-    setAdditionalDirsBySession((previous) => ({
-      ...previous, [sessionId]: directories,
-    }));
+    setAdditionalDirsBySession((previous) => Object.fromEntries([
+      ...Object.entries(previous).filter(([id]) => id !== sessionId),
+      [sessionId, directories],
+    ]));
   }, [sessionId]);
   const requestRef = useRef<string | null>(null);
   // Tools the user allowed for this session (approval card scope).

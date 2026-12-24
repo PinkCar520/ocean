@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { ModelMessage } from 'ai';
 
@@ -189,12 +189,19 @@ async function readReference(
       || path.isAbsolute(rel)) {
     throw new Error('reference escapes the workspace');
   }
-  const info = await stat(target);
-  if (!info.isFile()) throw new Error('reference is not a file');
-  if (info.size > MAX_LOCAL_ATTACHMENT_BYTES) {
-    throw new Error('reference exceeds the attachment size limit');
+  // fd-based read: the checked file is the file read (no TOCTOU
+  // between stat and readFile on the path).
+  const handle = await open(target, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error('reference is not a file');
+    if (info.size > MAX_LOCAL_ATTACHMENT_BYTES) {
+      throw new Error('reference exceeds the attachment size limit');
+    }
+    return await handle.readFile();
+  } finally {
+    await handle.close();
   }
-  return readFile(target);
 }
 
 /**
