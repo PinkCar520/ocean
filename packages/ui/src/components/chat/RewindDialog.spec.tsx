@@ -15,7 +15,14 @@ const limits = {
   maxFileBytes: 2 * 1024 * 1024,
   maxFilesPerChange: 20,
   maxCheckpointBytes: 24 * 1024 * 1024,
-  maxTurnsRetained: 200,
+  maxCheckpointsRetained: 100,
+  retentionDays: 30,
+};
+
+const previewBase = {
+  conflictReasons: {}, skipped: [], failed: [],
+  counts: { restored: 2, skipped: 0, failed: 0 },
+  warnings: [], scopeNote: 'scope',
 };
 
 describe('RewindPreviewBody', () => {
@@ -26,6 +33,7 @@ describe('RewindPreviewBody', () => {
         turnIndex={1}
         limits={limits}
         preview={{
+          ...previewBase,
           restore: ['src/a.ts'], remove: ['src/new.ts'],
           conflicts: [], checkpointIds: ['x'],
         }}
@@ -37,7 +45,7 @@ describe('RewindPreviewBody', () => {
     expect(html).toContain('快照之外的新文件');
     expect(html).toContain('不会被删除');
     expect(html).toContain('单个文件 2 MB');
-    expect(html).toContain('保留最近 200 个回合');
+    expect(html).toContain('保留最近 100 个检查点、30 天');
     expect(html).toContain('分叉点');
   });
 
@@ -46,11 +54,39 @@ describe('RewindPreviewBody', () => {
       <RewindPreviewBody
         t={t}
         preview={{
+          ...previewBase,
           restore: [], remove: [], conflicts: ['src/a.ts'],
           checkpointIds: ['x'],
+          counts: { restored: 0, skipped: 0, failed: 0 },
         }}
       />);
     expect(html).toContain('冲突文件');
     expect(html).toContain('本次回滚已阻止');
+  });
+
+  it('shows failed No-code-restore entries, warnings and counts', () => {
+    const html = renderToStaticMarkup(
+      <RewindPreviewBody
+        t={t}
+        turnIndex={0}
+        mode="both"
+        onModeChange={() => undefined}
+        limits={limits}
+        preview={{
+          ...previewBase,
+          restore: [], remove: [], conflicts: [], checkpointIds: [],
+          skipped: ['src/done.ts'],
+          failed: [{ file: 'src/gone.ts', reason: 'snapshot expired' }],
+          counts: { restored: 0, skipped: 1, failed: 1 },
+          warnings: ['shell changes are not captured'],
+        }}
+      />);
+    expect(html).toContain('无法恢复（No code restore）');
+    expect(html).toContain('src/gone.ts');
+    expect(html).toContain('snapshot expired');
+    expect(html).toContain('恢复 0 · 跳过 1 · 失败 1');
+    expect(html).toContain('shell changes are not captured');
+    expect(html).toContain('恢复代码和对话');
+    expect(html).toContain('只恢复对话');
   });
 });

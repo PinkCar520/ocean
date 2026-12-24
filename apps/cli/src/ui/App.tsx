@@ -22,6 +22,7 @@ import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
 import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { maybeSyncCliSession, runCliSyncCommand } from '../llm/cli-session-sync.js';
+import { beginCliTurnCapture, createCliRewind, runCliRewindCommand } from '../cli-rewind.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { createCliClassifier } from '../llm/auto-classifier.js';
 import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
@@ -489,6 +490,24 @@ export function InkApp(props: InkAppProps) {
         { classify: createCliClassifier(props.modelRouter, () => permissionPolicy.getClassifierModel()), userRequest: () => typeof prompt === 'string' ? prompt : prompt.filter(part => part.type === 'text').map(part => part.text).join('\n') },
       );
       let stopFeedback: string | undefined;
+      // Issue 4: checkpoint capture for /rewind. Strict scope — only
+      // file-tool edits link checkpoints; capture failure warns visibly.
+      const rewindWarnings: string[] = [];
+      const capture = await beginCliTurnCapture({
+        store: createCliRewind({ userId, workspace: props.workspace }),
+        sessionId,
+        workspace: props.workspace,
+        turnIndex: props.activeSession.session.messages
+          .filter(message => message.role === 'user').length,
+        prompt: trimmed,
+        followingPrompts: following,
+        onWarning: message => {
+          rewindWarnings.push(message);
+          setCommandOutput(message);
+          setCommandType('error');
+        },
+      });
+      try {
       await runOceanCoreLocal({
         maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
         sessionStore: props.sessionStore,
@@ -557,6 +576,7 @@ export function InkApp(props: InkAppProps) {
         onAssistantMessage: message => setMessageView(previous => acceptAssistantMessage(previous, message)),
         onTranscript: transcript => setMessageView(previous => acceptTranscript(previous, transcript)),
         onToolCall: (toolName, args, id) => {
+          capture.onToolCall(toolName, args, id);
           const now = performance.now();
           setMessageView(previous => ({
             ...previous, streamMode: 'tool-use', toolCalls: [...previous.toolCalls, { id, name: toolName, args }],
@@ -564,11 +584,15 @@ export function InkApp(props: InkAppProps) {
           }));
         },
         onToolResult: (toolName, toolResult, id) => {
+          capture.onToolResult(toolName, toolResult, id);
           const now = performance.now();
           setMessageView(previous => ({ ...acceptToolResult(previous, { id, name: toolName, result: toolResult }),
             executionProgress: observeExecutionToolResult(previous.executionProgress, toolName, toolResult, now) }));
         },
       });
+      } finally {
+        await capture.finish();
+      }
       const persisted = await props.sessionStore.load(sessionId, props.workspace);
       if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
       props.activeSession.session = persisted;
@@ -579,7 +603,10 @@ export function InkApp(props: InkAppProps) {
       });
       // 2.7: upload only when this session explicitly opted into sync.
       const syncWarning = await maybeSyncCliSession(props.sessionStore, props.workspace, sessionId);
-      if (syncWarning) setCommandOutput(syncWarning);
+      if (rewindWarnings.length > 0) {
+        setCommandOutput([...rewindWarnings, syncWarning].filter(Boolean).join('\n'));
+        setCommandType('error');
+      } else if (syncWarning) setCommandOutput(syncWarning);
       else props.activeSession.session = await props.sessionStore.load(sessionId, props.workspace) ?? props.activeSession.session;
     } catch (err: any) {
       inputQueue.setPaused(props.activeSession.session.id,true);
@@ -820,6 +847,30 @@ export function InkApp(props: InkAppProps) {
         const session = await props.sessionStore.load(props.activeSession.session.id, props.workspace);
         setCommandOutput(formatTodoState(session.plan));
         setCommandType('tasks');
+        break;
+      }
+
+      case 'rewind': {
+        const result = await runCliRewindCommand({
+          store: createCliRewind({ userId, workspace: props.workspace }),
+          sessionStore: props.sessionStore,
+          workspace: props.workspace,
+          sessionId: props.activeSession.session.id,
+          args,
+        });
+        let message = result.message;
+        if (result.session) {
+          props.activeSession.session = result.session;
+          setContextMetrics(undefined);
+          setMessageView(createMessageView(result.session.messages));
+          const syncWarning = await maybeSyncCliSession(
+            props.sessionStore, props.workspace, result.session.id);
+          if (syncWarning) message += '\n' + syncWarning;
+          else props.activeSession.session = await props.sessionStore.load(
+            result.session.id, props.workspace) ?? result.session;
+        }
+        setCommandOutput(message);
+        setCommandType('help');
         break;
       }
 

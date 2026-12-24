@@ -36,6 +36,7 @@ import {
 import { resolveApiKey } from './utils/auth.js';
 import { gatewayPrintSession } from './llm/gateway-session.js';
 import { maybeSyncCliSession, runCliSyncCommand } from './llm/cli-session-sync.js';
+import { beginCliTurnCapture, createCliRewind, runCliRewindCommand } from './cli-rewind.js';
 import { toAgentToolSet, createAgentMcpHost } from './tools/index.js';
 import { createGatewayApprovalHandler } from './approval/gateway-approval.js';
 import { discoverSkills } from './skills/loader.js';
@@ -678,6 +679,19 @@ async function runSingleQuery(
       const execute = sessionStore && sessionId
         ? (request: Parameters<typeof runOceanCoreEphemeral>[0]) => runOceanCoreLocal({ ...request, sessionStore })
         : runOceanCoreEphemeral;
+      // Issue 4: checkpoint capture so /rewind works on resumed sessions.
+      const capture = sessionStore && sessionId
+        ? await beginCliTurnCapture({
+          store: createCliRewind({ userId: options.userId, workspace: options.workspace }),
+          sessionId,
+          workspace: options.workspace,
+          turnIndex: (session?.messages ?? [])
+            .filter(message => message.role === 'user').length,
+          prompt: query,
+          onWarning: message => console.error(chalk.yellow(message)),
+        })
+        : undefined;
+      try {
       await execute({
         sessionId: executionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
@@ -734,14 +748,23 @@ async function runSingleQuery(
             tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
           }, signal);
         },
-        onToolCall: (name, input) => onEvent?.({ type: 'tool_call', name, input }),
-        onToolResult: (name, result) => onEvent?.({ type: 'tool_result', name, result }),
+        onToolCall: (name, input, callId) => {
+          capture?.onToolCall(name, input, callId);
+          onEvent?.({ type: 'tool_call', name, input });
+        },
+        onToolResult: (name, result, callId) => {
+          capture?.onToolResult(name, result, callId);
+          onEvent?.({ type: 'tool_result', name, result });
+        },
         onText: text => {
           if (!streamedText) spinner?.stop();
           onText(text);
           streamedText += text;
         },
       });
+      } finally {
+        await capture?.finish();
+      }
       if (sessionMemoryEnabled() && sessionStore && sessionId) {
         const persisted = await sessionStore.loadPersisted(sessionId, options.workspace);
         await maybeExtractSessionMemory({ store: sessionStore, session: persisted, model,
@@ -919,6 +942,16 @@ async function runReadlineRepl(options: ReplOptions) {
           { classify: createCliClassifier(modelRouter, () => approvalPolicy.getClassifierModel()), userRequest: () => trimmed },
         );
         let stopFeedback: string | undefined;
+        const capture = await beginCliTurnCapture({
+          store: createCliRewind({ userId: options.userId, workspace: options.workspace }),
+          sessionId: activeSession.session.id,
+          workspace: options.workspace,
+          turnIndex: activeSession.session.messages
+            .filter(message => message.role === 'user').length,
+          prompt: trimmed,
+          onWarning: message => console.error(chalk.yellow(message)),
+        });
+        try {
         await runOceanCoreLocal({
           maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
           sessionStore,
@@ -977,12 +1010,17 @@ async function runReadlineRepl(options: ReplOptions) {
               tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
             });
           },
+          onToolCall: (name, input, callId) => capture.onToolCall(name, input, callId),
+          onToolResult: (name, result, callId) => capture.onToolResult(name, result, callId),
           onText: text => {
             if (!streamedText) spinner.stop();
             process.stdout.write(text);
             streamedText += text;
           },
         });
+        } finally {
+          await capture.finish();
+        }
         activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
         messages.splice(0, messages.length, ...activeSession.session.messages);
         if (sessionMemoryEnabled()) activeSession.session = await maybeExtractSessionMemory({ store: sessionStore,
@@ -1051,6 +1089,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /skills            ') + chalk.white('- List available skills'));
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
       console.log(chalk.cyan('  /mcp               ') + chalk.white('- List MCP tools'));
+      console.log(chalk.cyan('  /rewind [turn]     ') + chalk.white('- Rewind code/conversation to before a turn (/undo; file-tool edits only)'));
       console.log(chalk.cyan('  /sync [on|off]     ') + chalk.white('- Sync this session to the Gateway list (default off; on uploads message text + tool activity)'));
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
       break;
@@ -1217,6 +1256,30 @@ async function handleCommand(
         for (const t of mcpTools) console.log(`  ${chalk.green(t.name)} - ${t.description}`);
       }
       break;
+    case 'rewind': {
+      try {
+        const result = await runCliRewindCommand({
+          store: createCliRewind({ userId: sessions.userId, workspace: sessions.workspace }),
+          sessionStore: sessions.store,
+          workspace: sessions.workspace,
+          sessionId: sessions.activeSession.session.id,
+          args,
+        });
+        console.log(result.message);
+        if (result.session) {
+          sessions.activeSession.session = result.session;
+          messages.splice(0, messages.length, ...result.session.messages);
+          const syncWarning = await maybeSyncCliSession(
+            sessions.store, sessions.workspace, result.session.id);
+          if (syncWarning) console.log(chalk.yellow(syncWarning));
+          else sessions.activeSession.session = await sessions.store.load(
+            result.session.id, sessions.workspace) ?? result.session;
+        }
+      } catch (error) {
+        console.log(chalk.red(error instanceof Error ? error.message : String(error)));
+      }
+      break;
+    }
     case 'sync': {
       try {
         const result = await runCliSyncCommand(

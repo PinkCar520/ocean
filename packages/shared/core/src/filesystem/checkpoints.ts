@@ -194,7 +194,11 @@ export class Checkpoints {
       const states = await Promise.all(record.files.map(async (entry) => {
         const current = digest((await this.content(await this.target(entry.path))).text);
         const before = digest(entry.before);
-        if (current !== entry.after && !(record.status !== 'applied' && current === before)) throw new Error(`Checkpoint conflict: ${entry.path}`);
+        // Already at the restore target (interrupted rollback, or the
+        // user reverted by hand) is a skip, never a conflict; anything
+        // else that is neither the journaled result nor the target is
+        // external drift and refuses the whole rollback.
+        if (current !== entry.after && current !== before) throw new Error(`Checkpoint conflict: ${entry.path}`);
         return current === before;
       }));
       record.status = 'rolling_back';
@@ -209,6 +213,17 @@ export class Checkpoints {
       }
       record.status = 'rolled_back';
       await this.save(record);
+    });
+  }
+  /** Retention sweep: drop one journal (snapshot) by id. Missing is fine;
+   * callers mark the turn expired either way so restore fails explicitly
+   * instead of silently succeeding with no backup. */
+  async delete(id: string): Promise<void> {
+    await this.coordinated(async () => {
+      const file = await this.recordPath(id);
+      await fs.unlink(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
     });
   }
 }

@@ -253,12 +253,19 @@ describe('desktop local host message dispatch', () => {
       }),
       classify: vi.fn(async () => 'allow'),
       loadHistory: vi.fn(async () => []),
-      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
-        restore: [], remove: [], conflicts: [], checkpointIds: [],
+        restore: [], remove: [], conflicts: [], conflictReasons: {},
+        skipped: [], failed: [], checkpointIds: [],
+        counts: { restored: 0, skipped: 0, failed: 0 },
+        warnings: [], scopeNote: '',
       })),
       applyRewind: vi.fn(async () => ({
-        restore: [], remove: [], conflicts: [], checkpointIds: [],
+        restore: [], remove: [], conflicts: [], conflictReasons: {},
+        skipped: [], failed: [], checkpointIds: [],
+        counts: { restored: 0, skipped: 0, failed: 0 },
+        warnings: [], scopeNote: '',
+        mode: 'both' as const, conversationTruncated: true,
       })),
       ...overrides,
     };
@@ -885,12 +892,19 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
-      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
-        restore: [], remove: [], conflicts: [], checkpointIds: [],
+        restore: [], remove: [], conflicts: [], conflictReasons: {},
+        skipped: [], failed: [], checkpointIds: [],
+        counts: { restored: 0, skipped: 0, failed: 0 },
+        warnings: [], scopeNote: '',
       })),
       applyRewind: vi.fn(async () => ({
-        restore: [], remove: [], conflicts: [], checkpointIds: [],
+        restore: [], remove: [], conflicts: [], conflictReasons: {},
+        skipped: [], failed: [], checkpointIds: [],
+        counts: { restored: 0, skipped: 0, failed: 0 },
+        warnings: [], scopeNote: '',
+        mode: 'both' as const, conversationTruncated: true,
       })),
     };
     const handle = createDesktopLocalHostHandler({
@@ -936,12 +950,19 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
-      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+      listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
-        restore: [], remove: [], conflicts: [], checkpointIds: [],
+        restore: [], remove: [], conflicts: [], conflictReasons: {},
+        skipped: [], failed: [], checkpointIds: [],
+        counts: { restored: 0, skipped: 0, failed: 0 },
+        warnings: [], scopeNote: '',
       })),
       applyRewind: vi.fn(async () => ({
-        restore: [], remove: [], conflicts: [], checkpointIds: [],
+        restore: [], remove: [], conflicts: [], conflictReasons: {},
+        skipped: [], failed: [], checkpointIds: [],
+        counts: { restored: 0, skipped: 0, failed: 0 },
+        warnings: [], scopeNote: '',
+        mode: 'both' as const, conversationTruncated: true,
       })),
     };
     const handle = createDesktopLocalHostHandler({
@@ -1120,10 +1141,51 @@ describe('desktop local rewind (#5)', () => {
     }
   });
 
+  test('checkpoint capture failure emits a non-blocking rewind-warning', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rewind-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rewind-ws-'));
+    // A regular file where the rewind manifest directory belongs
+    // makes the checkpoint record write fail.
+    mkdirSync(join(home, '.ocean'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, '.ocean', 'rewind'), 'x');
+    const fileHome = home;
+    try {
+      const runtime = await createDesktopLocalRuntime({
+        env: {},
+        home: fileHome,
+        router: fakeRouter(),
+        classify: vi.fn(async () => ({ verdict: 'allow', reason: 'ok' })) as never,
+        runEphemeral: fakeEphemeral() as never,
+        now: () => OFF_PEAK,
+        userId: 'tester',
+        sessionStore: new SessionStore(join(home, '.ocean', 'sessions')),
+      });
+      const events: DesktopLocalChatEvent[] = [];
+      const result = await runtime.runChat(
+        {
+          prompt: 'edit something', workspace, sessionId: 's-warn',
+          approve: vi.fn(async () => ({ approved: true })),
+        },
+        event => events.push(event),
+      );
+      expect(result.text).toBe('hello from local');
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'rewind-warning', turnIndex: 0, status: 'failed',
+        message: expect.stringContaining('could not be written'),
+      }));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('host handler validates and dispatches rewind messages', async () => {
     const posted: any[] = [];
     const previewRewind = vi.fn(async () => ({
-      restore: ['a.txt'], remove: [], conflicts: [], checkpointIds: [],
+      restore: ['a.txt'], remove: [], conflicts: [], conflictReasons: {},
+      skipped: [], failed: [], checkpointIds: [],
+      counts: { restored: 1, skipped: 0, failed: 0 },
+      warnings: [], scopeNote: '',
     }));
     const handle = createDesktopLocalHostHandler({
       createRuntime: async () => ({
@@ -1136,10 +1198,14 @@ describe('desktop local rewind (#5)', () => {
         runChat: vi.fn() as never,
         classify: vi.fn(async () => 'allow') as never,
         loadHistory: vi.fn(async () => []),
-        listRewind: vi.fn(async () => ({ turns: [], limits: {} as never })),
+        listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
         previewRewind,
         applyRewind: vi.fn(async () => ({
-          restore: [], remove: [], conflicts: [], checkpointIds: [],
+          restore: [], remove: [], conflicts: [], conflictReasons: {},
+          skipped: [], failed: [], checkpointIds: [],
+          counts: { restored: 0, skipped: 0, failed: 0 },
+          warnings: [], scopeNote: '',
+          mode: 'both' as const, conversationTruncated: true,
         })),
       }),
       post: message => posted.push(message),

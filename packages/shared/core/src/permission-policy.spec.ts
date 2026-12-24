@@ -36,6 +36,21 @@ describe('Bypass permission tier', () => {
     )).toMatchObject({ type: 'setMode', mode: 'bypass' });
   });
 
+  it('validates rewind checkpoint settings and strips them from workspace layers', () => {
+    expect(parsePermissionSettings({
+      fileCheckpointingEnabled: false, cleanupPeriodDays: 7,
+    })).toMatchObject({ fileCheckpointingEnabled: false, cleanupPeriodDays: 7 });
+    expect(parsePermissionSettings({ cleanupPeriodDays: -1 })).toBeNull();
+    expect(parsePermissionSettings({ cleanupPeriodDays: 1.5 })).toBeNull();
+    expect(parsePermissionSettings({ fileCheckpointingEnabled: 'no' })).toBeNull();
+    // A cloned repo must not disable the user's restore points.
+    const stripped = stripWorkspaceEscalation({
+      fileCheckpointingEnabled: false, cleanupPeriodDays: 0,
+    });
+    expect(stripped.fileCheckpointingEnabled).toBeUndefined();
+    expect(stripped.cleanupPeriodDays).toBeUndefined();
+  });
+
   it('strips auto and bypass modes from workspace-controlled layers', () => {
     expect(stripWorkspaceEscalation({ mode: 'bypass' }).mode).toBeUndefined();
     expect(stripWorkspaceEscalation({ mode: 'auto' }).mode).toBeUndefined();

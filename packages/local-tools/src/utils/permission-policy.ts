@@ -347,6 +347,18 @@ export class PermissionPolicy {
     return this.load().settings.classifier?.model;
   }
 
+  /** Local rewind checkpoint settings (issue 4). User/managed layers
+   * only (workspace layers stripped); OCEAN_DISABLE_FILE_CHECKPOINTING=1
+   * forces capture off, mirroring CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING. */
+  getRewindSettings(): { enabled: boolean; retentionDays: number } {
+    const settings = this.load().settings;
+    return {
+      enabled: settings.fileCheckpointingEnabled !== false
+        && process.env.OCEAN_DISABLE_FILE_CHECKPOINTING !== '1',
+      retentionDays: settings.cleanupPeriodDays ?? 30,
+    };
+  }
+
   /** Auto-mode policy switches (acceptEdits/dontAsk). */
   getAutoPolicies(): AutoPolicies {
     return { ...this.load().settings.autoPolicies };

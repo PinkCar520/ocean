@@ -133,6 +133,10 @@ export type LocalChatEvent =
         stage?: 1 | 2;
       };
     }
+  | {
+      type: 'rewind-warning'; turnIndex: number;
+      status: 'partial' | 'failed'; message: string;
+    }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
@@ -235,8 +239,10 @@ export interface LocalToolActivity {
   checkpointId?: string;
 }
 
+export type LocalRewindMode = 'both' | 'code' | 'conversation';
+
 export type LocalRewindTarget =
-  | { turnIndex: number }
+  | { turnIndex: number; mode?: LocalRewindMode }
   | { checkpointId: string };
 
 export interface LocalRewindTurn {
@@ -246,6 +252,10 @@ export interface LocalRewindTurn {
   workspace: string;
   checkpointIds: string[];
   files: string[];
+  captureStatus: 'captured' | 'partial' | 'failed';
+  captureError?: string;
+  shellUsed?: boolean;
+  expired?: boolean;
 }
 
 export interface LocalRewindFork {
@@ -261,15 +271,25 @@ export interface LocalRewindList {
     maxFileBytes: number;
     maxFilesPerChange: number;
     maxCheckpointBytes: number;
-    maxTurnsRetained: number;
+    maxCheckpointsRetained: number;
+    retentionDays: number;
   };
+  scopeNote: string;
 }
 
 export interface LocalRewindPreview {
   restore: string[];
   remove: string[];
   conflicts: string[];
+  conflictReasons: Record<string, string>;
+  skipped: string[];
+  failed: Array<{ file: string; reason: string }>;
   checkpointIds: string[];
+  counts: { restored: number; skipped: number; failed: number };
+  warnings: string[];
+  scopeNote: string;
+  mode?: LocalRewindMode;
+  conversationTruncated?: boolean;
   retainedTurns?: number;
 }
 
@@ -296,12 +316,16 @@ export interface LocalRunState {
   tools: LocalToolActivity[];
   approvals: LocalApprovalAsk[];
   classifierOutcomes: Array<{ toolName: string; outcome: LocalClassifierOutcome }>;
+  /** Non-blocking checkpoint capture warnings for the current turn. */
+  rewindWarnings: Array<{
+    turnIndex: number; status: 'partial' | 'failed'; message: string;
+  }>;
   error?: string;
 }
 
 export const initialLocalRunState: LocalRunState = {
   status: 'idle', text: '', toolCount: 0, tools: [], approvals: [],
-  classifierOutcomes: [],
+  classifierOutcomes: [], rewindWarnings: [],
 };
 
 /** Fold one host event into panel state. Pure; approvals stay pending
@@ -352,6 +376,11 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
     case 'classifier':
       return { ...state, classifierOutcomes: [...state.classifierOutcomes, {
         toolName: event.record.toolName, outcome: event.record.outcome,
+      }] };
+    case 'rewind-warning':
+      return { ...state, rewindWarnings: [...state.rewindWarnings, {
+        turnIndex: event.turnIndex, status: event.status,
+        message: event.message,
       }] };
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,
