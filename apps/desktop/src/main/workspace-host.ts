@@ -102,6 +102,14 @@ export interface LocalChatRequest {
   worktree?: boolean
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]
+  skillName?: string
+  webSearch?: boolean
+}
+
+export interface LocalSkillInfo {
+  name: string
+  description: string
+  source?: 'plugin' | 'user' | 'project'
 }
 
 export interface LocalRuntimeStatus {
@@ -195,6 +203,10 @@ export class WorkspaceHost {
   }>()
   private pendingTrust = new Map<string, {
     resolve: (result: { trusted: boolean; path: string }) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingSkills = new Map<string, {
+    resolve: (result: LocalSkillInfo[]) => void
     reject: (error: Error) => void
   }>()
 
@@ -346,6 +358,22 @@ export class WorkspaceHost {
     })
   }
 
+  /** Locally discovered skills for the composer menu; host discovery. */
+  localSkills(
+    workspace?: string, additionalDirectories?: string[]
+  ): Promise<LocalSkillInfo[]> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before listing local skills.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<LocalSkillInfo[]>((resolve, reject) => {
+      this.pendingSkills.set(requestId, { resolve, reject })
+      child.postMessage({
+        type: 'local-skills', requestId, workspace, additionalDirectories
+      })
+    })
+  }
+
   /** Stored local turns for reopening a session; local-only. */
   localHistory(
     sessionId: string, workspace?: string
@@ -399,6 +427,10 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingTrust]) {
       this.pendingTrust.delete(requestId)
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingSkills]) {
+      this.pendingSkills.delete(requestId)
       pending.reject(new Error(message))
     }
   }
@@ -598,6 +630,13 @@ export class WorkspaceHost {
             this.pendingTrust.delete(local.requestId)
             if (local.result) pending.resolve(local.result as { trusted: boolean; path: string })
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Workspace trust check failed.'))
+          }
+        } else if (local.type === 'local-skills-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingSkills.get(local.requestId)
+          if (pending) {
+            this.pendingSkills.delete(local.requestId)
+            if (Array.isArray(local.result)) pending.resolve(local.result as LocalSkillInfo[])
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local skills unavailable.'))
           }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)

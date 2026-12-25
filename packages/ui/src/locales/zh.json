@@ -459,7 +459,7 @@
       "unavailable": "本地会话不可用",
       "approval_once": "允许一次",
       "approval_session": "本会话内允许",
-      "slash_unavailable": "本地会话不支持技能、搜索与知识库提及",
+      "slash_unavailable": "本地会话不支持知识库提及与 /clear、/prompt",
       "approval_always": "始终允许",
       "approval_rule_session": "本会话规则",
       "approval_rule_persistent": "持久规则（写入本地设置）",

@@ -100,7 +100,8 @@ interface ChatInputProps {
   composerDisabled?: boolean;
   /** Placeholder shown while disabled; defaults to the CLI-sync text. */
   composerDisabledPlaceholder?: string;
-  /** Local environment: cloud-only controls disabled with a reason. */
+  /** Local environment: skills/search run locally; knowledge stays
+   *  cloud-only and shows the unavailable reason. */
   localEnvironment?: boolean;
   /** Execution environment (#12): where the session runs. The folder
    *  beside it is the workspace; the two concepts stay separate. */
@@ -132,6 +133,10 @@ interface ChatInputProps {
   /** Entry 7: @ workspace-file options in local sessions. id is the
    *  host reference "<rootIndex>:<relative path>". */
   localFileMentions?: Array<{ id: string; label: string; desc?: string }>;
+  /** Locally discovered skills (host catalog) for the skills menu,
+   *  slash options and @ mentions in local sessions. Same menu shape
+   *  as the cloud installed-skills list; only the source differs. */
+  localSkills?: Array<{ name: string; description: string; source?: string }>;
   /** Entry 7: file mentions currently in the editor (sync chips). */
   onMentionFilesChange?: (referencePaths: string[]) => void;
   /** Entry 7: add an additional folder mid-session (local only). */
@@ -244,6 +249,19 @@ export function MemoryMenuItem({ memory, t }: {
   );
 }
 
+/** One skills menu, two sources: cloud lists Gateway-installed
+ * skills, local lists host-discovered skills. Row shape is identical. */
+export function composerSkillCards(
+  localEnvironment: boolean,
+  installedSkills: Array<{ id: string; name: string; description: string }>,
+  localSkills: Array<{ name: string; description: string }> | undefined,
+): Array<{ id: string; name: string; description: string }> {
+  if (!localEnvironment) return installedSkills;
+  return (localSkills ?? []).map(skill => ({
+    id: skill.name, name: skill.name, description: skill.description,
+  }));
+}
+
 export const ChatInput = React.memo(({
   client = api,
   localInput,
@@ -296,6 +314,7 @@ export const ChatInput = React.memo(({
   environmentExtra,
   localSandbox,
   localFileMentions,
+  localSkills,
   onMentionFilesChange,
   onAddFolder,
   onSwitchFolder,
@@ -392,7 +411,9 @@ export const ChatInput = React.memo(({
   }, [localInput, ghostText, voiceActive]);
 
   const { projects, fetchProjects } = useProjects(undefined, client);
-  const { installedSkills } = useInstalledSkills(client);
+  const { installedSkills: cloudSkills } = useInstalledSkills(client);
+  const installedSkills = composerSkillCards(
+    localEnvironment, cloudSkills, localSkills);
   const { activeProject, setActiveProjectId } = useWorkspace();
   const desktopApi = typeof window === 'undefined'
     ? undefined
@@ -469,8 +490,11 @@ export const ChatInput = React.memo(({
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
     setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit, localEnvironment,
-    localFileMentions, onMentionFilesChange,
+    localFileMentions, onMentionFilesChange, menuSkills: installedSkills,
   };
+  const mentionSkillRef = React.useRef<string | undefined>(undefined);
+  const mentionSearchRef = React.useRef(false);
+  const mentionKnowledgeRef = React.useRef(false);
   const live = React.useRef(liveOptions);
   React.useLayoutEffect(() => {
     live.current = liveOptions;
@@ -488,23 +512,32 @@ export const ChatInput = React.memo(({
           class: 'mention',
         },
         suggestion: getMentionSuggestion((query) => {
+          const q = query.toLowerCase();
           if (live.current.localEnvironment) {
-            // Entry 7: local @ references workspace files; the host
-            // reads them confined at send time. Search/knowledge
-            // mentions stay unavailable locally (#4).
-            return (live.current.localFileMentions ?? [])
-              .filter(o => o.label.toLowerCase().includes(query.toLowerCase()))
+            // Local @: workspace files (host reads them confined at
+            // send time) plus the same Web Search entry and skill
+            // entries as cloud. Knowledge mentions stay unavailable
+            // locally (knowledge base is cloud-only for now).
+            const files = (live.current.localFileMentions ?? [])
+              .filter(o => o.label.toLowerCase().includes(q))
               .slice(0, 30)
               .map(o => ({ ...o, icon: FileText, type: 'file' }));
+            const search = MENTION_OPTIONS
+              .filter(o => o.type === 'search' && o.label.toLowerCase().includes(q));
+            const skills = live.current.menuSkills
+              .filter(skill => skill.name.toLowerCase().includes(q))
+              .map(skill => ({
+                id: `skill:${skill.name}`, label: skill.name,
+                desc: skill.description, icon: Wrench, type: 'skill',
+              }));
+            return [...search, ...skills, ...files];
           }
-          return MENTION_OPTIONS.filter(o => o.label.toLowerCase().includes(query.toLowerCase()));
+          return MENTION_OPTIONS.filter(o => o.label.toLowerCase().includes(q));
         }),
       }),
       SlashCommand.configure({
         suggestion: getSlashSuggestion((query) => {
-          const options = live.current.localEnvironment
-            ? live.current.slashOptions.filter(o => o.type !== 'skill')
-            : live.current.slashOptions;
+          const options = live.current.slashOptions;
           return options.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
         }, (props, ed, range) => {
           ed.chain().focus().deleteRange(range).run();
@@ -526,18 +559,57 @@ export const ChatInput = React.memo(({
       
       let hasSearch = false;
       let hasKnowledge = false;
+      let mentionSkill: string | undefined;
       const fileMentions: string[] = [];
       editor.state.doc.descendants((node) => {
         if (node.type.name === 'mention') {
           if (node.attrs.id === 'search') hasSearch = true;
           if (node.attrs.id === 'lexis' || node.attrs.id === 'internal') hasKnowledge = true;
           if (typeof node.attrs.id === 'string'
+              && node.attrs.id.startsWith('skill:')) {
+            mentionSkill = node.attrs.id.slice('skill:'.length);
+          }
+          if (typeof node.attrs.id === 'string'
               && /^\d+:/.test(node.attrs.id)) fileMentions.push(node.attrs.id);
         }
       });
       current.onMentionFilesChange?.(fileMentions);
-      current.setIsSearchMode(!current.localEnvironment && hasSearch);
-      current.setIsKnowledgeMode(!current.localEnvironment && hasKnowledge);
+      // Web search works in both environments; knowledge stays
+      // cloud-only, so a knowledge mention carried into a local
+      // draft still surfaces at send time instead of dropping.
+      // A mention only toggles the state it set: typing must not
+      // clear a menu toggle the user switched on.
+      if (hasSearch && !mentionSearchRef.current) {
+        mentionSearchRef.current = true;
+        current.setIsSearchMode(true);
+      } else if (!hasSearch && mentionSearchRef.current) {
+        mentionSearchRef.current = false;
+        current.setIsSearchMode(false);
+      }
+      if (hasKnowledge && !mentionKnowledgeRef.current) {
+        mentionKnowledgeRef.current = true;
+        current.setIsKnowledgeMode(true);
+      } else if (!hasKnowledge && mentionKnowledgeRef.current) {
+        mentionKnowledgeRef.current = false;
+        current.setIsKnowledgeMode(false);
+      }
+      // @ skill mention selects the same chip as the menu/slash pick;
+      // removing the mention clears a chip it set.
+      if (mentionSkill) {
+        if (current.selectedSkill?.name !== mentionSkill) {
+          const skill = current.menuSkills.find(
+            entry => entry.name === mentionSkill);
+          current.setSelectedSkill?.({
+            name: mentionSkill, provider: 'ocean',
+            desc: skill?.description, icon: Wrench,
+          });
+        }
+        mentionSkillRef.current = mentionSkill;
+      } else if (mentionSkillRef.current
+          && current.selectedSkill?.name === mentionSkillRef.current) {
+        mentionSkillRef.current = undefined;
+        current.setSelectedSkill?.(null);
+      }
       // Clearing the text does not implicitly clear a selected Skill.
     },
     onSelectionUpdate: ({ editor }) => {
@@ -881,10 +953,9 @@ export const ChatInput = React.memo(({
                   <DropdownMenuSeparator className="bg-border my-1" />
 
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger disabled={composerDisabled || localEnvironment} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
+                    <DropdownMenuSubTrigger disabled={composerDisabled} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <Wrench className="w-4 h-4 text-muted-foreground shrink-0" />
                       <span className="text-sm font-medium text-foreground flex-1">{t('chat.menu_skills')}</span>
-                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
                       <DropdownMenuSubContent className="w-60 p-1">
@@ -917,11 +988,10 @@ export const ChatInput = React.memo(({
 
                   <DropdownMenuSeparator className="bg-border my-1" />
 
-                  <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
+                  <DropdownMenuItem disabled={composerDisabled} onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Globe className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium text-foreground">{t('chat.menu_web_search')}</span>
-                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                     {isSearchMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>

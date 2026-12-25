@@ -293,6 +293,7 @@ describe('desktop local host message dispatch', () => {
       }),
       classify: vi.fn(async () => 'allow'),
       loadHistory: vi.fn(async () => []),
+      listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
@@ -602,6 +603,111 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(String(seen.systemPrompt)).toContain('review');
       expect(JSON.stringify(seen.activated)).toContain('Check the diff carefully.');
     } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('listSkills projects invocable workspace skills; skillName activates via manual channel', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const skillDir = join(workspace, '.ocean', 'skills', 'review');
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(join(skillDir, 'SKILL.md'),
+        '---\nname: review\ndescription: Review code\n---\nCheck the diff carefully.');
+      const hiddenDir = join(workspace, '.ocean', 'skills', 'hidden');
+      mkdirSync(hiddenDir, { recursive: true });
+      writeFileSync(join(hiddenDir, 'SKILL.md'),
+        '---\nname: hidden\ndescription: Hidden\nuser-invocable: false\n---\nSecret.');
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.prompt = options.prompt;
+        seen.tools = Object.keys(options.tools);
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const listed = await runtime.listSkills(workspace);
+      expect(listed).toContainEqual(expect.objectContaining({
+        name: 'review', description: 'Review code',
+      }));
+      expect(listed.map(skill => skill.name)).not.toContain('hidden');
+
+      await runtime.runChat(
+        { prompt: 'look at this', workspace, skillName: 'review',
+          webSearch: false, permissionMode: 'auto',
+          approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      // Manual-invocation prefix is what deterministically runs
+      // activate_skill in the Core runtime before the model.
+      expect(seen.prompt).toBe('/review look at this');
+      // Web-search toggle off: web tools are not registered.
+      expect(seen.tools).not.toContain('web_fetch');
+      expect(seen.tools).not.toContain('web_search');
+      expect(seen.tools).toContain('activate_skill');
+
+      await runtime.runChat(
+        { prompt: 'search it', workspace, webSearch: true,
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(seen.prompt).toBe('search it');
+      expect(seen.tools).toContain('web_fetch');
+
+      // Unknown skill fails explicitly instead of silently dropping.
+      const events: DesktopLocalChatEvent[] = [];
+      await expect(runtime.runChat(
+        { prompt: 'hi', workspace, skillName: 'nope',
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        event => events.push(event),
+      )).rejects.toThrow(/not available/);
+      expect(events.at(-1)).toMatchObject({ type: 'error' });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('skill/web without a bound folder runs on the restricted surface', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      mkdirSync(join(home, '.ocean'), { mode: 0o700 });
+      const skillDir = join(home, '.ocean', 'skills', 'greet');
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(join(skillDir, 'SKILL.md'),
+        '---\nname: greet\ndescription: Greet\n---\nSay hello.');
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.prompt = options.prompt;
+        seen.tools = Object.keys(options.tools);
+        seen.skills = options.skills?.map((skill: any) => skill.manifest.name);
+        seen.delegation = options.delegation;
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await createDesktopLocalRuntime({
+        env: {}, home, workspace,
+        router: fakeRouter(),
+        classify: vi.fn(async () => 'allow') as never,
+        runEphemeral: runEphemeral as never,
+        now: () => OFF_PEAK, userId: 'tester',
+      });
+      await runtime.runChat(
+        { prompt: 'hi there', skillName: 'greet', webSearch: true,
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(seen.prompt).toBe('/greet hi there');
+      expect(seen.skills).toContain('greet');
+      expect(seen.tools).toContain('activate_skill');
+      expect(seen.tools).toContain('web_fetch');
+      // No silent widening: file/shell/plan/delegation stay out.
+      expect(seen.tools).not.toContain('bash');
+      expect(seen.tools).not.toContain('file_write');
+      expect(seen.tools).not.toContain('EnterPlanMode');
+      expect(seen.delegation).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });
     }
   });
@@ -933,6 +1039,7 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
@@ -992,6 +1099,7 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
@@ -1243,6 +1351,7 @@ describe('desktop local rewind (#5)', () => {
         runChat: vi.fn() as never,
         classify: vi.fn(async () => 'allow') as never,
         loadHistory: vi.fn(async () => []),
+      listSkills: vi.fn(async () => []),
         workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
         previewRewind,

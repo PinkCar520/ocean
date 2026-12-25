@@ -41,6 +41,14 @@ describe('durable session Skill activation', () => {
   const skills = [manual, hidden, collision];
   expect(userSkillCommands(skills).map(x => x.name)).toEqual(['/review']);
   expect(manualSkillInput('/help', skills)).toBeUndefined();
+  expect(manualSkillInput(
+    [{ type: 'text', text: '/review attached' },
+     { type: 'text', text: 'extracted attachment text' }], skills),
+  ).toEqual({ skill_name: 'review', args: 'attached' });
+  expect(manualSkillInput(
+    [{ type: 'image', image: 'x' },
+     { type: 'text', text: 'plain prompt' }], skills),
+  ).toBeUndefined();
   const input = manualSkillInput('/review "two files"', skills)!;
   const tool = createSkillActivationTool(skills);
   await expect(tool.execute(input)).resolves.toMatchObject({ error: expect.stringContaining('disable-model-invocation') });

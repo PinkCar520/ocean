@@ -208,6 +208,7 @@ export function useLocalSession({
   const send = useCallback(async (
     text: string,
     attachments?: Array<LocalAttachmentInput & { previewUrl?: string }>,
+    options?: { skillName?: string; webSearch?: boolean },
   ): Promise<boolean> => {
     const prompt = text.trim();
     if (!bridge || !sessionId || !prompt || running) return false;
@@ -248,6 +249,8 @@ export function useLocalSession({
           : undefined,
         additionalDirectories: additionalDirectories.length
           ? additionalDirectories : undefined,
+        skillName: options?.skillName,
+        webSearch: options?.webSearch,
       });
       return true;
     } catch (error) {

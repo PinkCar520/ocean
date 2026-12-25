@@ -41,6 +41,7 @@ import { createAgentMcpHost } from './tools/index.js';
 import { McpClientManager } from './mcp/client.js';
 import { discoverSkills, buildCatalogXml } from './skills/loader.js';
 import { SkillAvailability } from './skills/availability.js';
+import { builtinCommandName } from './ui/commands/slashCommands.js';
 import type { LoadedSkill } from './types.js';
 import {
   createDesktopLocalTools,
@@ -218,6 +219,15 @@ export interface DesktopLocalChatInput {
   /** Entry 7: folders added mid-session; readable/writable roots
    * beside the primary workspace, same permission chain. */
   additionalDirectories?: readonly string[];
+  /** Composer skill pick (same chip as cloud): the host prefixes the
+   * turn prompt with /<name> so the Core manual-invocation path runs
+   * activate_skill deterministically before the model. Unknown or
+   * non-invocable names fail the turn explicitly, never drop. */
+  skillName?: string;
+  /** Composer web-search toggle (same control as cloud): explicit
+   * false removes web_fetch/web_search from this turn's tool surface,
+   * true keeps them. Absent keeps the host default surface. */
+  webSearch?: boolean;
   /**
    * Ask the user to approve one tool call. Absent or returning false
    * denies; the host handler supplies the protocol-backed version.
@@ -240,8 +250,21 @@ export interface DesktopLocalRuntimeStatus {
   error?: string;
 }
 
+export interface DesktopLocalSkillInfo {
+  name: string;
+  description: string;
+  source?: 'plugin' | 'user' | 'project';
+}
+
 export interface DesktopLocalRuntime {
   status(): DesktopLocalRuntimeStatus;
+  /** Skills the composer menu lists locally: the same discovery +
+   * availability gate runChat binds activate_skill to, projected to
+   * user-invocable entries (no conditional-path or builtin names). */
+  listSkills(
+    workspace?: string,
+    additionalDirectories?: readonly string[],
+  ): Promise<DesktopLocalSkillInfo[]>;
   /** Stored local turns for reopening a session in the main flow.
    * Local-only: reads ~/.ocean/sessions, never the Gateway. */
   loadHistory(
@@ -514,8 +537,36 @@ export async function createDesktopLocalRuntime(
       defaultWorkspace,
     );
 
+  // One discovery path for the menu and the turn: same roots, same
+  // availability gate, so a listed skill is activatable this turn.
+  const discoverEnabledSkills = (
+    workspace: string,
+    additionalDirectories: readonly string[] = [],
+  ): LoadedSkill[] => {
+    try {
+      return new SkillAvailability(
+        discoverSkills(workspace, deps.home, additionalDirectories),
+        workspace, deps.home,
+      ).enabled;
+    } catch { return []; }
+  };
+  const invocableSkills = (skills: readonly LoadedSkill[]): LoadedSkill[] =>
+    skills.filter(skill => skill.manifest['user-invocable'] !== false
+      && !skill.manifest.paths?.length
+      && !builtinCommandName('/' + skill.manifest.name));
+
   return {
     classify,
+    async listSkills(workspace, additionalDirectories) {
+      const root = workspace ?? defaultWorkspace;
+      return invocableSkills(
+        discoverEnabledSkills(root, additionalDirectories ?? []),
+      ).map(skill => ({
+        name: skill.manifest.name,
+        description: skill.manifest.description,
+        ...(skill.source ? { source: skill.source } : {}),
+      }));
+    },
     status() {
       const tier = priceTier();
       const shared = {
@@ -622,24 +673,33 @@ export async function createDesktopLocalRuntime(
         let skills: LoadedSkill[] = [];
         let sessionAdditionalDirectories: string[] = [];
         let agentMcpHost: ReturnType<typeof createAgentMcpHost> | undefined;
+        // A skill pick or the web-search toggle without a bound folder
+        // still runs for real (cloud parity): discovery/policy bind to
+        // the host default workspace, but the tool surface below is
+        // restricted to activate_skill + web tools, so no file/shell
+        // access widens silently.
+        const restrictedTools = input.workspace === undefined
+          && (input.skillName !== undefined || input.webSearch === true);
+        const toolWorkspace = input.workspace
+          ?? (restrictedTools ? defaultWorkspace : undefined);
 
-        if (input.workspace !== undefined) {
-          if (!path.isAbsolute(input.workspace)) {
+        if (toolWorkspace !== undefined) {
+          if (!path.isAbsolute(toolWorkspace)) {
             throw new Error('Local workspace path must be absolute.');
           }
-          const info = await stat(input.workspace).catch(() => undefined);
+          const info = await stat(toolWorkspace).catch(() => undefined);
           if (!info?.isDirectory()) {
             throw new Error('Local workspace path does not exist or is not a directory.');
           }
-          workspace = input.workspace;
-          sessionWorkspace = input.workspace;
+          workspace = toolWorkspace;
+          sessionWorkspace = toolWorkspace;
           // Entry 7: additional directories are validated like the
           // primary (absolute, existing directory), deduplicated and
           // capped; they join the policy, tools and skill discovery
           // for this run, so adding/removing one mid-session takes
           // effect on the next turn with rules reloaded.
           const additionalDirectories: string[] = [];
-          for (const directory of input.additionalDirectories ?? []) {
+          for (const directory of restrictedTools ? [] : input.additionalDirectories ?? []) {
             if (additionalDirectories.length >= 16) break;
             if (!path.isAbsolute(directory)
                 || directory === sessionWorkspace
@@ -648,7 +708,7 @@ export async function createDesktopLocalRuntime(
             if (dirInfo?.isDirectory()) additionalDirectories.push(directory);
           }
           sessionAdditionalDirectories = additionalDirectories;
-          if (input.worktree) {
+          if (input.worktree && !restrictedTools) {
             worktree = await ensureDesktopWorktree({
               workspace, sessionId, env: deps.env,
             });
@@ -664,17 +724,20 @@ export async function createDesktopLocalRuntime(
           sandbox = desktopSandboxStatus(policy, workspace);
           // A6: same skill discovery + availability gate as the CLI.
           // A broken skill directory must not fail the run.
-          try {
-            skills = new SkillAvailability(
-              discoverSkills(workspace, deps.home, sessionAdditionalDirectories),
-              workspace, deps.home,
-            ).enabled;
-          } catch { skills = []; }
+          skills = discoverEnabledSkills(
+            workspace, sessionAdditionalDirectories);
+          if (input.skillName !== undefined
+              && !invocableSkills(skills).some(
+                skill => skill.manifest.name === input.skillName)) {
+            throw new Error(
+              `Skill "${input.skillName}" is not available in this workspace.`);
+          }
           // A6: MCP direct connection, same config/trust rules as the
           // CLI (only trusted, explicitly enabled servers connect).
           // Connection failure degrades to no MCP tools, never a
           // failed run; the manager disconnects when the run settles.
           try {
+            if (restrictedTools) throw new Error('restricted surface');
             mcpManager = new McpClientManager({ workspacePath: workspace }, undefined, deps.home);
             await mcpManager.loadConfig();
             await mcpManager.connectAll();
@@ -747,6 +810,24 @@ export async function createDesktopLocalRuntime(
               },
             },
           };
+          // Composer web-search toggle: explicit off removes the web
+          // tools from this turn (the model cannot call what is not
+          // registered); on keeps web_fetch and, when configured,
+          // web_search. The restricted no-folder surface keeps only
+          // skill activation + web + AskUserQuestion.
+          if (input.webSearch === false) {
+            delete tools.web_fetch;
+            delete tools.web_search;
+          }
+          if (restrictedTools) {
+            const keep = new Set([
+              'activate_skill', 'web_fetch', 'web_search',
+              AskUserQuestionTool.name,
+            ]);
+            for (const name of Object.keys(tools)) {
+              if (!keep.has(name)) delete tools[name];
+            }
+          }
           authorization = createCliToolAuthorization(
             policy,
             async context => {
@@ -862,7 +943,17 @@ export async function createDesktopLocalRuntime(
           } catch { /* unreadable memory never fails the run */ }
           const memoryWriteGuidance = 'project_memory' in tools
             && policy.evaluate('project_memory', { action: 'save', key: 'probe', text: 'probe' }) !== 'deny';
-          systemPrompt = workspaceSystemPrompt(workspace, sandbox, sessionAdditionalDirectories, projectMemory, skills, memoryWriteGuidance);
+          systemPrompt = restrictedTools
+            ? [
+                'You are Ocean, running locally in Ocean Desktop.',
+                'Answer in the user\'s language, concisely and directly.',
+                'No workspace folder is bound to this session: you cannot read or modify files or run commands.',
+                ...(input.webSearch === true
+                  ? ['Web search is on for this turn: web_fetch (and web_search when registered) may be used.']
+                  : []),
+                ...(skills.length ? [buildCatalogXml(skills).trimEnd()] : []),
+              ].join('\n')
+            : workspaceSystemPrompt(workspace, sandbox, sessionAdditionalDirectories, projectMemory, skills, memoryWriteGuidance);
         }
 
         emit({
@@ -919,9 +1010,15 @@ export async function createDesktopLocalRuntime(
             ? [sessionWorkspace, ...sessionAdditionalDirectories]
             : [],
         );
+        // Skill pick rides the manual-invocation channel: the Core
+        // runtime deterministically runs activate_skill for a leading
+        // /<name> before the model. Stored history keeps the user's
+        // original text (historyPrompt below), not the prefix.
+        const effectivePrompt = input.skillName !== undefined
+          ? `/${input.skillName} ${input.prompt}` : input.prompt;
         const promptContent = attachmentParts.length
-          ? [{ type: 'text' as const, text: input.prompt }, ...attachmentParts]
-          : input.prompt;
+          ? [{ type: 'text' as const, text: effectivePrompt }, ...attachmentParts]
+          : effectivePrompt;
         const historyPrompt = input.prompt
           + localAttachmentSummary(input.attachments);
         let result;
@@ -942,8 +1039,10 @@ export async function createDesktopLocalRuntime(
           // the same Core local runtime the CLI uses; child tool calls
           // re-enter this run's authorization chain. delegate_task is
           // registered by the runtime when subagent definitions exist.
-          ...(input.workspace !== undefined
-            ? { skills, delegation: {}, agentMcpHost }
+          ...(toolWorkspace !== undefined
+            ? restrictedTools
+              ? { skills }
+              : { skills, delegation: {}, agentMcpHost }
             : {}),
           completion: {
             verify: async (_messages, text) => text.trim() ? ['Local chat reply verified'] : [],
@@ -953,7 +1052,7 @@ export async function createDesktopLocalRuntime(
             }),
           },
           streaming: true,
-          maxSteps: input.workspace !== undefined ? 50 : 8,
+          maxSteps: toolWorkspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
           onToolCall: (name, toolInput, toolCallId) => {
             const rawPath = (toolInput as { path?: unknown; file_path?: unknown } | null)?.path
@@ -1056,6 +1155,14 @@ export type DesktopLocalHostMessage =
       reasoningEffort?: ReasoningEffort;
       worktree?: boolean;
       attachments?: DesktopLocalAttachment[];
+      additionalDirectories?: string[];
+      skillName?: string;
+      webSearch?: boolean;
+    }
+  | {
+      type: 'local-skills';
+      requestId: string;
+      workspace?: string;
       additionalDirectories?: string[];
     }
   | {
@@ -1160,6 +1267,7 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
   const type = (data as { type?: unknown }).type;
   return type === 'local-chat' || type === 'local-chat-cancel' || type === 'local-status'
     || type === 'local-approval-response' || type === 'local-branch'
+    || type === 'local-skills'
     || type === 'local-worktrees' || type === 'local-worktree-remove'
     || type === 'local-history'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
@@ -1367,6 +1475,34 @@ export function createDesktopLocalHostHandler(deps: {
       }
       return true;
     }
+    if (message.type === 'local-skills') {
+      const { workspace, additionalDirectories: rawDirs } = data as {
+        workspace?: unknown; additionalDirectories?: unknown;
+      };
+      const additionalDirectories =
+        parseAdditionalDirectories(rawDirs);
+      if ((workspace !== undefined && (typeof workspace !== 'string'
+            || !workspace || workspace.length > MAX_WORKSPACE_CHARS
+            || !path.isAbsolute(workspace)))
+          || (rawDirs !== undefined && additionalDirectories === undefined)) {
+        deps.post({
+          type: 'local-skills-result', requestId,
+          error: 'Invalid local skills request.',
+        });
+        return true;
+      }
+      try {
+        const result = await (await runtime()).listSkills(
+          workspace as string | undefined, additionalDirectories);
+        deps.post({ type: 'local-skills-result', requestId, result });
+      } catch (error) {
+        deps.post({
+          type: 'local-skills-result', requestId,
+          error: error instanceof Error ? error.message : 'Local skills unavailable.',
+        });
+      }
+      return true;
+    }
     if (message.type === 'local-status') {
       try {
         const status = (await runtime()).status();
@@ -1386,12 +1522,14 @@ export function createDesktopLocalHostHandler(deps: {
       reasoningEffort: rawReasoningEffort,
       worktree, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
+      skillName, webSearch,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
       workspace?: unknown; permissionMode?: unknown; modelId?: unknown;
       reasoningEffort?: unknown;
       worktree?: unknown;
       attachments?: unknown; additionalDirectories?: unknown;
+      skillName?: unknown; webSearch?: unknown;
     };
     const reasoningEffort = rawReasoningEffort === undefined
       ? undefined
@@ -1415,7 +1553,11 @@ export function createDesktopLocalHostHandler(deps: {
         (worktree === true && workspace === undefined) ||
         (rawAttachments !== undefined && attachments === undefined) ||
         (rawAdditionalDirectories !== undefined
-          && additionalDirectories === undefined)) {
+          && additionalDirectories === undefined) ||
+        (skillName !== undefined && (typeof skillName !== 'string'
+          || !skillName || skillName.length > 128
+          || /[\s/]/.test(skillName))) ||
+        (webSearch !== undefined && typeof webSearch !== 'boolean')) {
       postError(requestId, 'Invalid local chat request.');
       return true;
     }
@@ -1468,6 +1610,8 @@ export function createDesktopLocalHostHandler(deps: {
           worktree: worktree === true,
           attachments,
           additionalDirectories,
+          skillName: skillName as string | undefined,
+          webSearch: webSearch as boolean | undefined,
           approve,
         },
         event => {
