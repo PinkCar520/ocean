@@ -552,6 +552,30 @@ export function ChatSession({
     // mentionRootsKey captures root changes; bridge identity is unstable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mentionRootsKey]);
+  // Local skills menu/slash/@ source: host discovery for the bound
+  // workspace (+ additional folders), refreshed when roots change.
+  const [localSkills, setLocalSkills] = useState<
+    Array<{ name: string; description: string; source?: string }>>([]);
+  useEffect(() => {
+    if (!local.isLocal || !localBridge?.listLocalSkills) {
+      setLocalSkills([]);
+      return;
+    }
+    let live = true;
+    void localBridge.listLocalSkills(
+      localWorkspacePath, local.additionalDirectories)
+      .then((skills) => {
+        if (live && Array.isArray(skills)) {
+          setLocalSkills(skills.filter(skill =>
+            skill && typeof skill.name === 'string'
+            && typeof skill.description === 'string'));
+        }
+      })
+      .catch(() => { if (live) setLocalSkills([]); });
+    return () => { live = false; };
+    // mentionRootsKey captures root changes; bridge identity is unstable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mentionRootsKey, local.isLocal]);
   const handleMentionFilesChange = useCallback((
     referencePaths: string[],
   ) => {
@@ -654,9 +678,13 @@ export function ChatSession({
         ? localInput : t('chat.local.attachments_only_prompt');
       if ((!localInput.trim() && attachments.length === 0)
           || local.running) return;
-      if (selectedSkill || isSearchMode || isKnowledgeMode) {
-        // Never silently drop a selected skill (#4): local runs cannot
-        // execute it, so keep the chip and explain instead of sending.
+      if (isKnowledgeMode
+          || selectedSkill?.name === 'clear'
+          || selectedSkill?.name === 'prompt') {
+        // Knowledge base stays cloud-only and /clear//prompt have no
+        // local execution: never silently drop them, keep the chip
+        // and explain instead of sending. Skills and web search run
+        // locally for real (activate_skill / web tools).
         globalToast(t('chat.local.slash_unavailable'));
         return;
       }
@@ -671,14 +699,17 @@ export function ChatSession({
       clearAttachments();
       userScrolledUpRef.current = false;
       const pendingContext = consumePendingUiContext();
+      const skillName = selectedSkill?.name;
+      setSelectedSkill(null);
       await local.send(
         pendingContext ? `${text}\n\n${pendingContext}` : text,
-        pendingAttachments.length ? pendingAttachments : undefined);
+        pendingAttachments.length ? pendingAttachments : undefined,
+        { skillName, webSearch: isSearchMode });
       return;
     }
     await onFormSubmit(e);
   }, [attachments, clearAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, sessionId,
-    setLocalInput, t, consumePendingUiContext]);
+    setLocalInput, setSelectedSkill, t, consumePendingUiContext]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
@@ -1433,6 +1464,7 @@ export function ChatSession({
           onWorkspacePathChange={handleWorkspacePathChange}
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
           localFileMentions={local.isLocal ? localFileMentions : undefined}
+          localSkills={local.isLocal ? localSkills : undefined}
           onMentionFilesChange={local.isLocal
             ? handleMentionFilesChange : undefined}
           onAddFolder={local.isLocal && sessionId
@@ -1650,7 +1682,7 @@ export function ChatSession({
                           )}
                         onMessage={(content) => {
                           const text = typeof content === 'string' ? content : JSON.stringify(content);
-                          if (local.isLocal) void local.send(text);
+                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode });
                           else sendMessage({ content: text, role: 'user' });
                         }}
                         onContextUpdate={(content) => {
@@ -1675,7 +1707,7 @@ export function ChatSession({
                             `[界面上下文更新]\n${typeof e.content === 'string' ? e.content : JSON.stringify(e.content)}`;
                         },
                         onMessage: (e) => {
-                          if (local.isLocal) void local.send(e.content);
+                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode });
                           else sendMessage({ content: e.content, role: 'user' });
                         },
                       });
@@ -1698,7 +1730,7 @@ export function ChatSession({
               workspaceHostHealth={workspaceHost?.hostId && selectedWorkspaceSnapshot &&
                 selectedWorkspaceSnapshot.hostId !== workspaceHost.hostId ? 'other-host' : workspaceHost?.health}
               onAction={(action) => {
-                if (local.isLocal) void local.send(action);
+                if (local.isLocal) void local.send(action, undefined, { webSearch: isSearchMode });
                 else onFormSubmit({ content: action, role: 'user' });
               }}
             />

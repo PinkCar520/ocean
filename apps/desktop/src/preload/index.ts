@@ -88,6 +88,14 @@ export interface LocalChatRequest {
   worktree?: boolean
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]
+  skillName?: string
+  webSearch?: boolean
+}
+
+export interface LocalSkillInfo {
+  name: string
+  description: string
+  source?: 'plugin' | 'user' | 'project'
 }
 
 export interface LocalRuntimeStatus {
@@ -189,6 +197,12 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
   getLocalRuntimeStatus: (): Promise<LocalRuntimeStatus> =>
     ipcRenderer.invoke('workspace-host-local-status'),
+  listLocalSkills: (
+    workspace?: string, additionalDirectories?: string[]
+  ): Promise<LocalSkillInfo[]> =>
+    ipcRenderer.invoke('workspace-host-local-skills', {
+      workspace, additionalDirectories
+    }),
   checkLocalWorkspaceTrust: (
     workspacePath: string, confirm?: boolean
   ): Promise<{ trusted: boolean; path: string }> =>

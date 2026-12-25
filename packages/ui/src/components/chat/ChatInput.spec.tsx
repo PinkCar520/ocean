@@ -1,7 +1,7 @@
 import React from 'react';
 import { Check, Lock } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { MemoryMenuItem, ModelSelectionMenuItems, ReasoningEffortMenuItems } from './ChatInput';
+import { composerSkillCards, MemoryMenuItem, ModelSelectionMenuItems, ReasoningEffortMenuItems } from './ChatInput';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -141,6 +141,30 @@ describe('ChatInput memory menu item (incognito UI)', () => {
       expect(locale.chat.incognito_enter).toBeTruthy();
       expect(locale.chat.incognito_exit).toBeTruthy();
       expect(locale.chat.memory_save_failed).toBeUndefined();
+    }
+  });
+});
+
+describe('ChatInput skills menu source (local/cloud one menu)', () => {
+  const cloud = [{ id: 'c1', name: 'cloud-skill', description: 'Cloud' }];
+  const local = [{ name: 'review', description: 'Review code' }];
+
+  it('cloud lists Gateway-installed skills', () => {
+    expect(composerSkillCards(false, cloud, local)).toEqual(cloud);
+  });
+
+  it('local lists host-discovered skills in the same row shape', () => {
+    expect(composerSkillCards(true, cloud, local)).toEqual([
+      { id: 'review', name: 'review', description: 'Review code' },
+    ]);
+    expect(composerSkillCards(true, cloud, undefined)).toEqual([]);
+  });
+
+  it('knowledge stays the only local-unavailable menu copy', () => {
+    for (const locale of [zh, en] as any[]) {
+      expect(locale.chat.local.unavailable).toBeTruthy();
+      expect(locale.chat.local.slash_unavailable).not.toMatch(/skill|技能/i);
+      expect(locale.chat.local.slash_unavailable).not.toMatch(/search|搜索/i);
     }
   });
 });

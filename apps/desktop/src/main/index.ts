@@ -106,6 +106,9 @@ function createWindow(): void {
             chat.additionalDirectories.some((directory) =>
               typeof directory !== 'string' || !directory ||
               directory.length > 4096 || !isAbsolute(directory)))) ||
+        (chat.skillName !== undefined && (typeof chat.skillName !== 'string' || !chat.skillName ||
+          chat.skillName.length > 128 || /[\s/]/.test(chat.skillName))) ||
+        (chat.webSearch !== undefined && typeof chat.webSearch !== 'boolean') ||
         (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||
           chat.history.some((message) => !message ||
             (message.role !== 'user' && message.role !== 'assistant') ||
@@ -125,7 +128,9 @@ function createWindow(): void {
         reasoningEffort: chat.reasoningEffort,
         worktree: chat.worktree,
         attachments: chat.attachments,
-        additionalDirectories: chat.additionalDirectories
+        additionalDirectories: chat.additionalDirectories,
+        skillName: chat.skillName,
+        webSearch: chat.webSearch
       },
       (chatEvent) => {
         if (!mainWindow.isDestroyed()) {
@@ -159,6 +164,27 @@ function createWindow(): void {
       throw new Error('Invalid workspace trust request.')
     }
     return workspaceHost.localWorkspaceTrust(query.workspacePath, query.confirm === true)
+  })
+  ipcMain.handle('workspace-host-local-skills', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted local skills request.')
+    const query = request as {
+      workspace?: unknown; additionalDirectories?: unknown
+    } | null
+    if (!query ||
+        (query.workspace !== undefined && (typeof query.workspace !== 'string' ||
+          !query.workspace || query.workspace.length > 4096 ||
+          !isAbsolute(query.workspace))) ||
+        (query.additionalDirectories !== undefined &&
+          (!Array.isArray(query.additionalDirectories) ||
+            query.additionalDirectories.length > 16 ||
+            query.additionalDirectories.some((directory) =>
+              typeof directory !== 'string' || !directory ||
+              directory.length > 4096 || !isAbsolute(directory))))) {
+      throw new Error('Invalid local skills request.')
+    }
+    return workspaceHost.localSkills(
+      query.workspace as string | undefined,
+      query.additionalDirectories as string[] | undefined)
   })
   ipcMain.handle('workspace-host-local-status', (event) => {
     if (!trusted(event)) throw new Error('Untrusted local runtime status request.')
@@ -361,6 +387,7 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-chat')
     ipcMain.removeHandler('workspace-host-local-chat-cancel')
     ipcMain.removeHandler('workspace-host-local-status')
+    ipcMain.removeHandler('workspace-host-local-skills')
     ipcMain.removeHandler('workspace-host-local-workspace-trust')
     ipcMain.removeHandler('workspace-host-local-approval-response')
     ipcMain.removeHandler('workspace-host-local-branch')

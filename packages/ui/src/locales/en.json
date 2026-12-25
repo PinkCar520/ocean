@@ -444,7 +444,7 @@
       "unavailable": "Not available in local sessions",
       "approval_once": "Allow once",
       "approval_session": "Allow for this session",
-      "slash_unavailable": "Skills, search and knowledge mentions are unavailable in local sessions",
+      "slash_unavailable": "Knowledge mentions and /clear, /prompt are unavailable in local sessions",
       "approval_always": "Always allow",
       "approval_rule_session": "Session rule",
       "approval_rule_persistent": "Persistent rule (local settings)",

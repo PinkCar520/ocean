@@ -178,6 +178,12 @@ export interface LocalAttachmentInput {
   referencePath?: string;
 }
 
+export interface LocalSkillInfo {
+  name: string;
+  description: string;
+  source?: 'plugin' | 'user' | 'project';
+}
+
 export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
@@ -195,7 +201,16 @@ export interface LocalSessionBridge {
     worktree?: boolean;
     attachments?: LocalAttachmentInput[];
     additionalDirectories?: string[];
+    /** Composer skill pick; host activates it on this local turn. */
+    skillName?: string;
+    /** Composer web-search toggle; controls web tool availability. */
+    webSearch?: boolean;
   }) => Promise<void>;
+  /** Locally discovered skills for the composer menu (host discovery,
+   * same catalog activate_skill binds to); absent on older hosts. */
+  listLocalSkills?: (
+    workspace?: string, additionalDirectories?: string[],
+  ) => Promise<LocalSkillInfo[]>;
   /** Folder trust for mid-session folder changes (entry 7). */
   checkLocalWorkspaceTrust?: (
     workspacePath: string, confirm?: boolean,

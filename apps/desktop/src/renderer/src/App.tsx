@@ -174,7 +174,15 @@ function getWorkspaceHostBridge() {
         modelId?: string;
         reasoningEffort?: 'low' | 'high' | 'max';
         worktree?: boolean;
+        attachments?: Array<{
+          name: string; mediaType: string;
+          dataBase64?: string; referencePath?: string;
+        }>;
+        additionalDirectories?: string[];
+        skillName?: string;
+        webSearch?: boolean;
       }) => Promise<void>;
+      listLocalSkills?: LocalSessionBridge['listLocalSkills'];
       cancelLocalChat?: (requestId: string) => Promise<void>;
       loadLocalHistory?: (
         sessionId: string, workspace?: string
@@ -753,6 +761,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         writeLocalFile: bridge.writeLocalFile,
                         checkLocalWorkspaceTrust:
                           bridge.checkLocalWorkspaceTrust,
+                        listLocalSkills: bridge.listLocalSkills,
                         pickLocalFolder: bridge.openFolderPicker
                           ? async () => {
                               const result =

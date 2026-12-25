@@ -221,6 +221,20 @@ test('local chat forwards to the host process and streams events back', async ()
       classifier: { wired: true, triggered: false }
     })
 
+    const skillsPromise = host.localSkills('/tmp/repo', ['/tmp/extra'])
+    const skillsRequest = child.messages.at(-1)
+    assert.equal(skillsRequest.type, 'local-skills')
+    assert.equal(skillsRequest.workspace, '/tmp/repo')
+    assert.deepEqual(skillsRequest.additionalDirectories, ['/tmp/extra'])
+    child.emit('message', {
+      type: 'local-skills-result',
+      requestId: skillsRequest.requestId,
+      result: [{ name: 'review', description: 'Review code', source: 'project' }]
+    })
+    assert.deepEqual(await skillsPromise, [
+      { name: 'review', description: 'Review code', source: 'project' }
+    ])
+
     const cancelled = []
     const cancelChat = host.localChat(
       { requestId: 'r2', prompt: 'stop me' },
