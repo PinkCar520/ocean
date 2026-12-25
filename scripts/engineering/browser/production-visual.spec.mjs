@@ -233,6 +233,7 @@ async function shell(page,host,lang,theme,info,records){
   account:tr.user_center.tabs.account,
   instructions:tr.user_center.tabs.instructions,
   permissions:tr.permissions.title,
+  memory:tr.user_center.memory.title,
   billing:tr.user_center.tabs.billing,
  };
  for(const [tab,heading] of Object.entries(tabHeadings)){
