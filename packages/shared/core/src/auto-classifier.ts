@@ -471,7 +471,15 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     if (breaker && !config.shadow) {
       try {
         state = await breaker.recordNoVerdict();
-      } catch { /* counting failure still asks; it never allows */ }
+      } catch (error) {
+        // Counting failure asks the human (never allows) and is
+        // audited as its own failure: the 10-in-a-row termination
+        // must not be decided from the stale load snapshot, and a
+        // dead counter store must be observable, not silent.
+        audit('fallback-ask',
+          `${failure ?? 'classifier unavailable'}; classifier circuit breaker record failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+        return decision;
+      }
       if (state.consecutiveNoVerdict >= CLASSIFIER_NO_VERDICT_LIMIT) {
         audit('fallback-ask', `${failure ?? 'classifier unavailable'}; ${CLASSIFIER_NO_VERDICT_LIMIT} consecutive no-verdicts, terminating the turn`);
         return {

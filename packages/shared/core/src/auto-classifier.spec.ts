@@ -242,6 +242,31 @@ describe('resolveAutoDecision', () => {
       classify: async () => ({ verdict: 'block', reason: 'risky' }), breaker: recordDown,
     })).action).toBe('deny');
   });
+
+  it('a failed no-verdict record asks and is audited, never decided from the stale snapshot', async () => {
+    const audit: ClassifierAuditRecord[] = [];
+    const store = {
+      // Stale snapshot already at the termination limit: if the
+      // failed record fell through to the limit check, this would
+      // deny on counts the store never confirmed.
+      load: async () => ({
+        consecutiveBlocks: 0, totalBlocks: 0, consecutiveNoVerdict: 10, paused: false,
+      }),
+      recordVerdict: async () => { throw new Error('db down'); },
+      recordNoVerdict: async () => { throw new Error('db down'); },
+    };
+    const result = await resolveAutoDecision({
+      decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input,
+      classify: async () => { throw new Error('provider down'); },
+      breaker: store,
+      audit: record => audit.push(record),
+    });
+    expect(result.action).toBe('ask');
+    expect(audit).toHaveLength(1);
+    expect(audit[0].outcome).toBe('fallback-ask');
+    expect(audit[0].reason).toContain('classifier circuit breaker record failed');
+    expect(audit[0].reason).toContain('db down');
+  });
 });
 
 describe('classifier settings', () => {
