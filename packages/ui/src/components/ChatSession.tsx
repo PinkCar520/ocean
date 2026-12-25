@@ -1511,18 +1511,11 @@ export function ChatSession({
               if (!sessionId && !incognito) setDraftMemoryOff(!enabled);
             },
           } : undefined}
-          environmentExtra={(
-            <>
-              {localBridge && !sessionId
-                && local.draftEnvironment === 'local' && localWorkspacePath && (
-                <label className="ml-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <input type="checkbox" checked={local.worktree}
-                    onChange={(event) => local.setWorktree(event.target.checked)} />
-                  {t('chat.local.worktree_toggle')}
-                </label>
-              )}
-            </>
-          )}
+          worktreeMenu={localBridge && local.worktreeMenuVisible
+            ? { enabled: local.worktree, onChange: local.setWorktree }
+            : undefined}
+          worktreeBranch={sessionId && local.isLocal
+            ? local.worktreeBranch : undefined}
         />
         </div>
       </div>
@@ -1593,11 +1586,11 @@ export function ChatSession({
         <LocalSidePanes
           state={local.runState}
           workspacePath={localWorkspacePath}
-          worktree={local.worktree}
-          onWorktreeChange={local.setWorktree}
           worktrees={local.worktrees}
           worktreeError={local.worktreeError}
-          onRemoveWorktree={(name) => void local.removeWorktree(name)}
+          currentWorktreeBranch={local.worktreeBranch}
+          onRemoveWorktree={(name, commitFirst) =>
+            local.removeWorktree(name, commitFirst)}
           bridge={localBridge}
           permissionMode={permissionMode}
           onRevertCheckpoint={rewindAvailable

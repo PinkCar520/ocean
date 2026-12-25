@@ -1169,6 +1169,57 @@ describe('desktop local host approval and branch protocol', () => {
     ]);
   });
 
+  test('worktree git check, session lookup and commit-first removal round-trip', async () => {
+    const posted: any[] = [];
+    const removeWorktree = vi.fn(async () => ({
+      name: 'session-x', branch: 'ocean/session-x', committed: true,
+    }));
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: async () => { throw new Error('worktree needs no runtime'); },
+      post: message => posted.push(message),
+      checkWorktreeGit: async workspacePath => workspacePath === '/tmp/repo',
+      getSessionWorktree: async ({ sessionId }) => sessionId === 's1'
+        ? { name: 'session-x', path: '/tmp/repo/.ocean/worktrees/session-x',
+            branch: 'ocean/session-x', dirty: true }
+        : null,
+      removeWorktree,
+    });
+    await handle({ type: 'local-worktree-git-check', requestId: 'g1', workspacePath: '/tmp/repo' });
+    await handle({ type: 'local-worktree-git-check', requestId: 'g2', workspacePath: '/tmp/plain' });
+    await handle({ type: 'local-session-worktree', requestId: 'w1', workspacePath: '/tmp/repo', sessionId: 's1' });
+    await handle({ type: 'local-session-worktree', requestId: 'w2', workspacePath: '/tmp/repo', sessionId: 's2' });
+    await handle({
+      type: 'local-worktree-remove', requestId: 'r1',
+      workspacePath: '/tmp/repo', name: 'session-x', commitFirst: true,
+    });
+    await handle({
+      type: 'local-worktree-remove', requestId: 'r2',
+      workspacePath: '/tmp/repo', name: 'session-x', commitFirst: 'yes',
+    });
+    expect(removeWorktree).toHaveBeenCalledTimes(1);
+    expect(removeWorktree).toHaveBeenCalledWith({
+      workspace: '/tmp/repo', name: 'session-x', commitFirst: true,
+    });
+    expect(posted).toEqual([
+      { type: 'local-worktree-git-check-result', requestId: 'g1', result: { git: true } },
+      { type: 'local-worktree-git-check-result', requestId: 'g2', result: { git: false } },
+      {
+        type: 'local-session-worktree-result', requestId: 'w1',
+        result: { name: 'session-x', path: '/tmp/repo/.ocean/worktrees/session-x',
+          branch: 'ocean/session-x', dirty: true },
+      },
+      { type: 'local-session-worktree-result', requestId: 'w2', result: null },
+      {
+        type: 'local-worktree-remove-result', requestId: 'r1',
+        result: { name: 'session-x', branch: 'ocean/session-x', committed: true },
+      },
+      {
+        type: 'local-worktree-remove-result', requestId: 'r2',
+        error: 'Invalid worktree request.',
+      },
+    ]);
+  });
+
   test('history persists locally and is restored by a fresh runtime', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-history-'));
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));

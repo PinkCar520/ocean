@@ -12,8 +12,10 @@ import * as path from 'node:path';
  *
  * Worktrees are never deleted automatically: a run ending, a session
  * closing or the app quitting all retain them. Removal is a manual,
- * explicit action and refuses while the worktree has uncommitted or
- * untracked changes; the branch is always retained.
+ * explicit action; the branch is always retained. Plain removal
+ * refuses while the worktree has uncommitted or untracked changes —
+ * the panel's commit-and-remove entry commits them to the worktree
+ * branch first, then removes the directory.
  */
 
 export interface DesktopWorktreeInfo {
@@ -28,7 +30,8 @@ export interface DesktopWorktreeEntry {
   name: string;
   path: string;
   branch: string | null;
-  /** Uncommitted or untracked changes present; removal will refuse. */
+  /** Uncommitted or untracked changes present; plain removal refuses,
+   * commit-and-remove commits them to the branch first. */
   dirty: boolean;
 }
 
@@ -70,6 +73,21 @@ async function gitOk(cwd: string, args: string[]): Promise<boolean> {
   }
 }
 
+/** git failure with its stderr, so cleanup errors are explicit. */
+async function gitOrThrow(
+  cwd: string, args: string[], action: string,
+): Promise<string> {
+  try {
+    return await git(cwd, args);
+  } catch (error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    const detail = typeof stderr === 'string' && stderr.trim()
+      ? stderr.trim().split('\n').slice(-3).join(' ')
+      : error instanceof Error ? error.message : String(error);
+    throw new Error(`${action} failed: ${detail}`);
+  }
+}
+
 async function repoRoot(workspace: string): Promise<string> {
   let root: string;
   try {
@@ -78,6 +96,25 @@ async function repoRoot(workspace: string): Promise<string> {
     throw new Error('Worktree isolation requires a git repository workspace.');
   }
   return realpath(root);
+}
+
+/**
+ * Real git detection for the Worktree menu switch: the switch only
+ * appears where a worktree can actually be created — inside a git
+ * repository (subdirectories count, creation binds the repo root)
+ * with a resolvable HEAD to branch from. Non-git folders, empty
+ * repositories and detection failures all read as false; nothing is
+ * guessed from the path.
+ */
+export async function isDesktopWorktreeWorkspace(
+  workspace: string,
+): Promise<boolean> {
+  try {
+    const root = await repoRoot(workspace);
+    return await gitOk(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  } catch {
+    return false;
+  }
 }
 
 interface RegisteredWorktree {
@@ -233,22 +270,73 @@ export async function listDesktopWorktrees(
 }
 
 /**
- * Manual removal only. Refuses while uncommitted or untracked changes
- * exist; never forces, and the branch is retained so committed work
- * stays reachable.
+ * The managed worktree bound to one session, when it currently
+ * exists. Lets a reopened session restore its locked worktree
+ * isolation (and branch identifier) from host truth instead of the
+ * renderer's memory of the draft toggle. A cleaned-up worktree
+ * reads as null; the retained branch still resumes on the next run
+ * when the session's recorded choice says worktree.
+ */
+export async function getDesktopSessionWorktree(input: {
+  workspace: string;
+  sessionId: string;
+}): Promise<DesktopWorktreeEntry | null> {
+  const name = worktreeNameForSession(input.sessionId);
+  const entries = await listDesktopWorktrees(input.workspace)
+    .catch(() => [] as DesktopWorktreeEntry[]);
+  return entries.find(entry => entry.name === name) ?? null;
+}
+
+/**
+ * Manual removal only; never forces, and the branch is retained so
+ * committed work stays reachable. Plain removal refuses while
+ * uncommitted or untracked changes exist. With commitFirst (the
+ * panel's commit-and-remove entry, after explicit confirmation) the
+ * changes are committed to the worktree branch first — gitignored
+ * files are not committed and go with the directory — and any commit
+ * failure aborts before removal, leaving the worktree untouched.
  */
 export async function removeDesktopWorktree(input: {
   workspace: string;
   name: string;
-}): Promise<{ name: string; branch: string | null }> {
+  commitFirst?: boolean;
+}): Promise<{
+  name: string; branch: string | null; committed: boolean; commit?: string;
+}> {
   if (!NAME_PATTERN.test(input.name)) throw new Error('Invalid worktree name.');
   const root = await repoRoot(input.workspace);
   const target = path.join(root, '.ocean', 'worktrees', input.name);
   const entry = (await registeredWorktrees(root)).find(item => item.path === target);
   if (!entry) throw new Error('Worktree not found.');
+  let committed = false;
+  let commit: string | undefined;
   if (await isDirty(target)) {
-    throw new Error('Worktree has uncommitted or untracked changes; commit or discard them first. Nothing was removed.');
+    if (!input.commitFirst) {
+      throw new Error('Worktree has uncommitted or untracked changes; commit or discard them first. Nothing was removed.');
+    }
+    if (!entry.branch) {
+      throw new Error('Worktree is not on a branch, so committing before removal would strand the commit. Nothing was removed.');
+    }
+    await gitOrThrow(target, ['add', '-A'], 'Staging worktree changes');
+    const nothingStaged = await gitOk(target, ['diff', '--cached', '--quiet']);
+    if (nothingStaged) {
+      // Nothing stageable (e.g. only submodule state git cannot
+      // commit here): refuse rather than remove dirty work.
+      if (await isDirty(target)) {
+        throw new Error('Worktree changes could not be committed; nothing was removed.');
+      }
+    } else {
+      await gitOrThrow(target, [
+        'commit', '-m',
+        `chore(worktree): checkpoint ${input.name} before cleanup`,
+      ], 'Committing worktree changes');
+      committed = true;
+      commit = (await git(target, ['rev-parse', 'HEAD'])).trim();
+    }
+    if (await isDirty(target)) {
+      throw new Error('Worktree still has uncommitted changes after committing; nothing was removed.');
+    }
   }
-  await git(root, ['worktree', 'remove', target]);
-  return { name: input.name, branch: entry.branch };
+  await gitOrThrow(root, ['worktree', 'remove', target], 'Removing worktree');
+  return { name: input.name, branch: entry.branch, committed, commit };
 }

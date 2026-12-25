@@ -1,6 +1,10 @@
+import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect } from 'vitest';
-import { EnvironmentMenuEntry, EnvironmentSelector, type EnvironmentOption } from './EnvironmentSelector';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  EnvironmentMenuEntry, EnvironmentSelector, WorktreeMenuItem,
+  type EnvironmentOption,
+} from './EnvironmentSelector';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -84,6 +88,43 @@ describe('EnvironmentSelector (Desktop context bar)', () => {
         onChange={() => undefined} t={t} />);
     expect(html).toContain('aria-label="运行环境: 本地"');
     expect(html).toContain('本地');
+  });
+
+  it('worktree row is one word with a switch that toggles in place', () => {
+    const onChange = vi.fn();
+    // Radix menu items need a live Menu context; assert on the tree.
+    const item = WorktreeMenuItem({ enabled: false, onChange, t });
+    expect(item.props['data-worktree-menu-item']).toBe(true);
+    const text = JSON.stringify(item.props.children, (key, value) =>
+      key === 'type' || key === '_owner' ? undefined : value);
+    expect(text).toContain('Worktree');
+    expect(text).not.toContain('并行会话');
+    const findSwitch = (node: unknown): any => {
+      if (!node || typeof node !== 'object') return undefined;
+      const element = node as React.ReactElement<any>;
+      if (element.props?.role === 'switch') return element;
+      for (const child of React.Children.toArray(element.props?.children)) {
+        const found = findSwitch(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    expect(findSwitch(item).props['aria-checked']).toBe(false);
+    const preventDefault = vi.fn();
+    item.props.onSelect({ preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith(true);
+    const onItem = WorktreeMenuItem({ enabled: true, onChange, t });
+    expect(findSwitch(onItem).props['aria-checked']).toBe(true);
+    // Copy is the single word in both locales; the long resident
+    // checkbox copy is gone.
+    for (const locale of [zh, en] as any[]) {
+      expect(locale.chat.local.worktree).toBe('Worktree');
+      expect(locale.chat.local.worktree_toggle).toBeUndefined();
+      expect(locale.chat.local.worktree_commit_remove).toBeTruthy();
+      expect(locale.chat.local.worktree_remove_dirty_desc).toContain('{{branch}}');
+      expect(locale.chat.local.worktree_remove_clean_desc).toContain('{{branch}}');
+    }
   });
 
   it('locks after the first message with the reason in the tooltip', () => {

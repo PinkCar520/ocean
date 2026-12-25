@@ -260,11 +260,25 @@ export interface LocalSessionBridge {
     permissionMode: 'manual' | 'auto' | 'bypass';
     confirmed?: boolean; expectedMtimeMs?: number;
   }) => Promise<{ path: string; sizeBytes: number; mtimeMs: number }>;
-  /** Manual worktree cleanup; absent on hosts without worktree support. */
+  /** Manual worktree cleanup; absent on hosts without worktree support.
+   * commitFirst commits dirty changes to the worktree branch before
+   * removing the directory (branch retained either way). */
   listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
   removeLocalWorktree?: (
     workspacePath: string, name: string,
-  ) => Promise<{ name: string; branch: string | null }>;
+    options?: { commitFirst?: boolean },
+  ) => Promise<{
+    name: string; branch: string | null; committed: boolean; commit?: string;
+  }>;
+  /** Real git detection for the Worktree menu switch: host-side
+   * rev-parse, false for non-git folders and detection failures.
+   * Absent on Web / older hosts, where the switch never shows. */
+  checkLocalWorkspaceGit?: (workspacePath: string) => Promise<{ git: boolean }>;
+  /** The managed worktree bound to one session, when it exists;
+   * restores locked isolation + branch identifier on reopen. */
+  getLocalSessionWorktree?: (
+    workspacePath: string, sessionId: string,
+  ) => Promise<LocalWorktreeEntry | null>;
 }
 
 export interface LocalToolActivity {
@@ -901,6 +915,78 @@ export function recordLocalTitle(sessionId: string, title: string): void {
     );
     localStorage.setItem(LOCAL_TITLE_OVERLAY_KEY, JSON.stringify(next));
   } catch { /* storage unavailable; title stays default */ }
+}
+
+/**
+ * Worktree session overlay: sessionId -> branch ('' while the choice
+ * is recorded but the first run has not reported its branch yet).
+ * The server row carries no worktree info and local turns never
+ * sync, so — like the title overlay — the choice made before the
+ * first message is recorded locally, locked from then on, and read
+ * back for the sidebar identifier and to restore isolation when the
+ * session reopens. The host lookup backfills sessions that predate
+ * the overlay.
+ */
+export const LOCAL_WORKTREE_OVERLAY_KEY = 'ocean_local_worktrees.v1';
+
+export function parseLocalWorktrees(
+  raw: string | null,
+): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const entries = Object.entries(parsed).filter(
+      ([id, branch]) => id !== '__proto__' && id !== 'constructor'
+        && id !== 'prototype' && typeof branch === 'string',
+    ) as [string, string][];
+    return Object.fromEntries(entries);
+  } catch {
+    return {};
+  }
+}
+
+export function loadLocalWorktrees(): Record<string, string> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    return parseLocalWorktrees(localStorage.getItem(LOCAL_WORKTREE_OVERLAY_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function recordLocalWorktree(sessionId: string, branch = ''): void {
+  if (sessionId === '__proto__' || sessionId === 'constructor'
+      || sessionId === 'prototype') return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const all = loadLocalWorktrees();
+    // A reported branch fills in the placeholder; never downgrade it.
+    if (all[sessionId] && !branch) return;
+    if (all[sessionId] === branch) return;
+    const next = Object.fromEntries(
+      [...Object.entries(all).filter(([id]) => id !== sessionId),
+        [sessionId, branch]],
+    );
+    localStorage.setItem(LOCAL_WORKTREE_OVERLAY_KEY, JSON.stringify(next));
+  } catch { /* storage unavailable; host lookup still restores */ }
+}
+
+/**
+ * Worktree switch visibility (Anthropic shape): only a local draft
+ * bound to a folder the host verified as a git repository, and only
+ * before the first message locks the choice. Cloud menus, non-git
+ * folders, unbound drafts and detection failures show no row.
+ */
+export function worktreeMenuVisible(input: {
+  environment: SessionEnvironment;
+  workspacePath?: string;
+  workspaceIsGit: boolean | null;
+  locked: boolean;
+}): boolean {
+  return !input.locked
+    && input.environment === 'local'
+    && Boolean(input.workspacePath)
+    && input.workspaceIsGit === true;
 }
 
 const DEFAULT_SESSION_TITLES = new Set(['New Chat', '新对话']);

@@ -245,9 +245,22 @@ const api = {
   listLocalWorktrees: (workspacePath: string): Promise<LocalWorktreeEntry[]> =>
     ipcRenderer.invoke('workspace-host-local-worktrees', workspacePath),
   removeLocalWorktree: (
-    workspacePath: string, name: string
-  ): Promise<{ name: string; branch: string | null }> =>
-    ipcRenderer.invoke('workspace-host-local-worktree-remove', { workspacePath, name }),
+    workspacePath: string, name: string,
+    options?: { commitFirst?: boolean }
+  ): Promise<{
+    name: string; branch: string | null; committed: boolean; commit?: string
+  }> =>
+    ipcRenderer.invoke('workspace-host-local-worktree-remove', {
+      workspacePath, name, commitFirst: options?.commitFirst === true
+    }),
+  checkLocalWorkspaceGit: (workspacePath: string): Promise<{ git: boolean }> =>
+    ipcRenderer.invoke('workspace-host-local-worktree-git-check', workspacePath),
+  getLocalSessionWorktree: (
+    workspacePath: string, sessionId: string
+  ): Promise<LocalWorktreeEntry | null> =>
+    ipcRenderer.invoke('workspace-host-local-session-worktree', {
+      workspacePath, sessionId
+    }),
   // User terminal (real shell over pipes, no PTY) + workspace files (A7).
   startLocalTerminal: (request: {
     id: string; workspace: string

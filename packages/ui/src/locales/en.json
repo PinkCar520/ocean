@@ -398,10 +398,14 @@
         "peak": "peak",
         "offPeak": "off-peak"
       },
-      "worktree_toggle": "Run in an isolated worktree (parallel sessions do not collide)",
+      "worktree": "Worktree",
       "worktree_branch": "worktree branch",
       "worktree_dirty": "uncommitted changes",
       "worktree_remove": "Remove",
+      "worktree_commit_remove": "Commit and remove",
+      "worktree_remove_dirty_desc": "Uncommitted changes will be committed to branch {{branch}} first, then the worktree directory will be removed. The branch is kept and can be restored; gitignored files (such as .env) are not committed and will be removed with the directory.",
+      "worktree_remove_clean_desc": "The worktree directory will be removed. Branch {{branch}} is kept and can be restored; gitignored files (such as .env) will be removed with the directory.",
+      "worktree_remove_recreate_desc": "Sending another message in this session recreates the worktree from that branch.",
       "worktree_failed": "Worktree operation failed.",
       "panes": {
         "label": "Panels",

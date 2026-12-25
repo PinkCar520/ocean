@@ -363,6 +363,41 @@ test('local approval asks forward to the chat listener and answers return to the
       branch: 'feat/x',
       verified: true
     })
+
+    // Worktree git check / session lookup / commit-first removal
+    // round-trip on the same pending-request channel.
+    const gitPromise = host.checkLocalWorktreeGit('/tmp/repo')
+    let request = child.messages.at(-1)
+    assert.equal(request.type, 'local-worktree-git-check')
+    assert.equal(request.workspacePath, '/tmp/repo')
+    child.emit('message', {
+      type: 'local-worktree-git-check-result',
+      requestId: request.requestId,
+      result: { git: true }
+    })
+    assert.deepEqual(await gitPromise, { git: true })
+
+    const sessionPromise = host.localSessionWorktree('/tmp/repo', 's1')
+    request = child.messages.at(-1)
+    assert.equal(request.type, 'local-session-worktree')
+    assert.equal(request.sessionId, 's1')
+    child.emit('message', {
+      type: 'local-session-worktree-result',
+      requestId: request.requestId,
+      result: null
+    })
+    assert.equal(await sessionPromise, null)
+
+    const removePromise = host.removeLocalWorktree('/tmp/repo', 'session-x', true)
+    request = child.messages.at(-1)
+    assert.equal(request.type, 'local-worktree-remove')
+    assert.equal(request.commitFirst, true)
+    child.emit('message', {
+      type: 'local-worktree-remove-result',
+      requestId: request.requestId,
+      error: 'Committing worktree changes failed: empty ident'
+    })
+    await assert.rejects(removePromise, /Committing worktree changes failed/)
   } finally {
     await host.stop()
     globalThis.fetch = previousFetch

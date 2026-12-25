@@ -233,13 +233,37 @@ function createWindow(): void {
   })
   ipcMain.handle('workspace-host-local-worktree-remove', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted worktree request.')
-    const removal = request as { workspacePath?: unknown; name?: unknown } | null
+    const removal = request as {
+      workspacePath?: unknown; name?: unknown; commitFirst?: unknown
+    } | null
     if (!removal || typeof removal.workspacePath !== 'string' || !removal.workspacePath ||
         removal.workspacePath.length > 4096 || !isAbsolute(removal.workspacePath) ||
-        typeof removal.name !== 'string' || !removal.name || removal.name.length > 64) {
+        typeof removal.name !== 'string' || !removal.name || removal.name.length > 64 ||
+        (removal.commitFirst !== undefined &&
+          typeof removal.commitFirst !== 'boolean')) {
       throw new Error('Invalid worktree request.')
     }
-    return workspaceHost.removeLocalWorktree(removal.workspacePath, removal.name)
+    return workspaceHost.removeLocalWorktree(
+      removal.workspacePath, removal.name, removal.commitFirst === true)
+  })
+  ipcMain.handle('workspace-host-local-worktree-git-check', (event, workspacePath: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted worktree request.')
+    if (typeof workspacePath !== 'string' || !workspacePath ||
+        workspacePath.length > 4096 || !isAbsolute(workspacePath)) {
+      throw new Error('Invalid worktree request.')
+    }
+    return workspaceHost.checkLocalWorktreeGit(workspacePath)
+  })
+  ipcMain.handle('workspace-host-local-session-worktree', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted worktree request.')
+    const query = request as { workspacePath?: unknown; sessionId?: unknown } | null
+    if (!query || typeof query.workspacePath !== 'string' || !query.workspacePath ||
+        query.workspacePath.length > 4096 || !isAbsolute(query.workspacePath) ||
+        typeof query.sessionId !== 'string' || !query.sessionId ||
+        query.sessionId.length > 128) {
+      throw new Error('Invalid worktree request.')
+    }
+    return workspaceHost.localSessionWorktree(query.workspacePath, query.sessionId)
   })
 
   const rewindRequest = (request: unknown, needsTarget: boolean) => {
@@ -393,6 +417,8 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-branch')
     ipcMain.removeHandler('workspace-host-local-worktrees')
     ipcMain.removeHandler('workspace-host-local-worktree-remove')
+    ipcMain.removeHandler('workspace-host-local-worktree-git-check')
+    ipcMain.removeHandler('workspace-host-local-session-worktree')
     ipcMain.removeHandler('workspace-host-local-rewind-list')
     ipcMain.removeHandler('workspace-host-local-rewind-preview')
     ipcMain.removeHandler('workspace-host-local-rewind-apply')

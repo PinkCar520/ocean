@@ -196,9 +196,9 @@ function getWorkspaceHostBridge() {
       ) => Promise<boolean>;
       getLocalBranch?: (workspacePath: string) => Promise<LocalBranchResult>;
       listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
-      removeLocalWorktree?: (
-        workspacePath: string, name: string
-      ) => Promise<{ name: string; branch: string | null }>;
+      removeLocalWorktree?: LocalSessionBridge['removeLocalWorktree'];
+      checkLocalWorkspaceGit?: LocalSessionBridge['checkLocalWorkspaceGit'];
+      getLocalSessionWorktree?: LocalSessionBridge['getLocalSessionWorktree'];
       listLocalRewind?: (
         sessionId: string, workspace: string
       ) => Promise<LocalRewindList>;
@@ -748,6 +748,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         onLocalChatEvent: bridge.onLocalChatEvent,
                         listLocalWorktrees: bridge.listLocalWorktrees,
                         removeLocalWorktree: bridge.removeLocalWorktree,
+                        checkLocalWorkspaceGit: bridge.checkLocalWorkspaceGit,
+                        getLocalSessionWorktree: bridge.getLocalSessionWorktree,
                         listLocalRewind: bridge.listLocalRewind,
                         previewLocalRewind: bridge.previewLocalRewind,
                         applyLocalRewind: bridge.applyLocalRewind,

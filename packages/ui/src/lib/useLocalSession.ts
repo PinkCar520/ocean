@@ -12,6 +12,7 @@ import {
   localTurnsToMessages, localUserMessage,
   recordSessionEnvironment, resolveSessionEnvironment,
   deriveLocalTitle, recordLocalTitle, LOCAL_AUDIT_PATH,
+  loadLocalWorktrees, recordLocalWorktree, worktreeMenuVisible,
   type LocalChatEvent, type LocalFlowMessage, type LocalRewindList,
   type LocalRewindPreview, type LocalRewindTarget, type LocalRunState,
   type LocalInquiryResponse, type LocalSessionBridge, type LocalTurn,
@@ -61,6 +62,8 @@ export function useLocalSession({
   const [turnMessages, setTurnMessages] = useState<LocalFlowMessage[]>([]);
   const [runState, setRunState] = useState<LocalRunState>(initialLocalRunState);
   const [worktree, setWorktree] = useState(false);
+  const [worktreeBranch, setWorktreeBranch] = useState<string | undefined>(undefined);
+  const [workspaceIsGit, setWorkspaceIsGit] = useState<boolean | null>(null);
   const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [rewindList, setRewindList] = useState<LocalRewindList | null>(null);
@@ -104,8 +107,77 @@ export function useLocalSession({
     if (!sessionId) {
       setDraftEnvironment('cloud');
       setWorktree(false);
+      setWorktreeBranch(undefined);
     }
   }, [sessionId]);
+
+  // Worktree switch gating: real host git detection for the bound
+  // draft folder, prefetched before the environment pick so the row
+  // is there when local opens. Non-git / unbound / undetectable
+  // folders show no switch, and a switch left on by a folder change
+  // is turned off here instead of failing at send time.
+  const gitCheckKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (sessionId || !bridge?.checkLocalWorkspaceGit || !workspacePath) {
+      gitCheckKeyRef.current = null;
+      setWorkspaceIsGit(null);
+      if (!sessionId && !workspacePath) setWorktree(false);
+      return;
+    }
+    // Bridge identity is unstable across renders; detect once per folder.
+    if (gitCheckKeyRef.current === workspacePath) return;
+    gitCheckKeyRef.current = workspacePath;
+    setWorkspaceIsGit(null);
+    void bridge.checkLocalWorkspaceGit(workspacePath)
+      .then((result) => {
+        if (gitCheckKeyRef.current !== workspacePath) return;
+        setWorkspaceIsGit(result?.git === true);
+        if (result?.git !== true) setWorktree(false);
+      })
+      .catch(() => {
+        if (gitCheckKeyRef.current !== workspacePath) return;
+        setWorkspaceIsGit(false);
+        setWorktree(false);
+      });
+  }, [bridge, sessionId, workspacePath]);
+
+  // Locked worktree choice restore: the recorded overlay wins; the
+  // host lookup backfills sessions created before the overlay (or on
+  // cleared storage) from the worktree that actually exists. Without
+  // this, removing the old pane checkbox would silently drop a
+  // reopened worktree session back into the main checkout.
+  const worktreeRestoreKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionId) {
+      worktreeRestoreKeyRef.current = null;
+      return;
+    }
+    const recorded = loadLocalWorktrees()[sessionId];
+    if (recorded) {
+      setWorktree(true);
+      setWorktreeBranch(recorded);
+      return;
+    }
+    if (!bridge?.getLocalSessionWorktree || !workspacePath) {
+      // Recorded '' = choice locked, branch not yet reported.
+      setWorktree(recorded !== undefined);
+      setWorktreeBranch(undefined);
+      return;
+    }
+    const key = `${sessionId}|${workspacePath}`;
+    if (worktreeRestoreKeyRef.current === key) return;
+    worktreeRestoreKeyRef.current = key;
+    setWorktree(recorded !== undefined);
+    setWorktreeBranch(undefined);
+    void bridge.getLocalSessionWorktree(workspacePath, sessionId)
+      .then((entry) => {
+        if (worktreeRestoreKeyRef.current !== key || !entry) return;
+        setWorktree(true);
+        setWorktreeBranch(entry.branch ?? undefined);
+        recordLocalWorktree(sessionId, entry.branch ?? '');
+      })
+      .catch(() => undefined);
+  }, [bridge, sessionId, workspacePath]);
 
   // Reset per-session state and restore local history into the flow.
   useEffect(() => {
@@ -189,6 +261,13 @@ export function useLocalSession({
     return bridge.onLocalChatEvent(({ requestId, event }) => {
       if (requestRef.current !== requestId) return;
       setRunState((previous) => applyLocalEvent(previous, event));
+      if (event.type === 'started' && event.worktree && sessionId) {
+        // Host-confirmed branch: fill the overlay placeholder so the
+        // sidebar/folder identifiers and reopen restore agree.
+        setWorktree(true);
+        setWorktreeBranch(event.worktree.branch);
+        recordLocalWorktree(sessionId, event.worktree.branch);
+      }
       reportAuditEvent(requestId, event);
       if (event.type === 'completed') {
         turnsRef.current = [
@@ -198,12 +277,17 @@ export function useLocalSession({
     });
   }, [bridge, reportAuditEvent]);
 
-  /** Pin the environment to a freshly created session (sticky). */
+  /** Pin the environment to a freshly created session (sticky).
+   * The worktree choice locks at the same moment: record it so the
+   * session keeps its isolation (and identifier) across reopens. */
   const bindEnvironment = useCallback((id: string) => {
     if (!bridge) return;
     recordSessionEnvironment(id, draftEnvironment);
     setEnvironments((previous) => ({ ...previous, [id]: draftEnvironment }));
-  }, [bridge, draftEnvironment]);
+    if (draftEnvironment === 'local' && worktree && workspacePath) {
+      recordLocalWorktree(id);
+    }
+  }, [bridge, draftEnvironment, worktree, workspacePath]);
 
   const send = useCallback(async (
     text: string,
@@ -335,15 +419,23 @@ export function useLocalSession({
     return () => { live = false; };
   }, [bridge, isLocal]);
 
-  const removeWorktree = useCallback(async (name: string) => {
-    if (!bridge?.removeLocalWorktree || !workspacePath) return;
+  /** Returns success so the confirm dialog closes only when the
+   * removal actually happened; failures stay visible, never silent. */
+  const removeWorktree = useCallback(async (
+    name: string, commitFirst = false,
+  ): Promise<boolean> => {
+    if (!bridge?.removeLocalWorktree || !workspacePath) return false;
     try {
-      await bridge.removeLocalWorktree(workspacePath, name);
+      await bridge.removeLocalWorktree(workspacePath, name, { commitFirst });
       setWorktreeError(null);
+      void refreshWorktrees();
+      return true;
     } catch (error) {
-      setWorktreeError(error instanceof Error ? error.message : null);
+      setWorktreeError(error instanceof Error
+        ? error.message : 'Worktree operation failed.');
+      void refreshWorktrees();
+      return false;
     }
-    void refreshWorktrees();
   }, [bridge, refreshWorktrees, workspacePath]);
 
   const previewRewind = useCallback(async (
@@ -408,6 +500,15 @@ export function useLocalSession({
     answerApproval: answer,
     worktree,
     setWorktree,
+    /** Branch identifier for the folder control / side pane. */
+    worktreeBranch: runState.worktree?.branch ?? worktreeBranch,
+    /** Menu switch row: local draft + bound git folder, pre-first. */
+    worktreeMenuVisible: worktreeMenuVisible({
+      environment: draftEnvironment,
+      workspacePath,
+      workspaceIsGit,
+      locked: Boolean(sessionId),
+    }),
     additionalDirectories,
     setAdditionalDirectories,
     worktrees,
