@@ -1,11 +1,13 @@
 'use client';
 
+import { contextTriggerClass } from './contextTriggerStyles';
+
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
 import type { ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Plus, FileText, X as CloseIcon, Search,
-  ChevronDown, Paperclip, ArrowUp, Square, Globe, Database, Check, Sparkles, FolderPlus, Folder, Laptop, Wand2, Plug, BookOpen, Wrench, Briefcase, Archive, Settings2, Bug, Puzzle, Mic, AudioLines, LoaderCircle, Brain, Lock
+  Box, Brain, Plus, FileText, X as CloseIcon, Search,
+  ChevronDown, Paperclip, ArrowUp, Square, Globe, Database, Check, Sparkles, FolderPlus, Folder, Laptop, Wand2, Plug, BookOpen, Wrench, Briefcase, Archive, Settings2, Bug, Puzzle, Mic, AudioLines, LoaderCircle, Lock
 } from 'lucide-react';
 import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -14,6 +16,7 @@ import { PopoverSurface } from '../ui/popover';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
+import { BypassPermissionDialog } from '../BypassPermissionDialog';
 import { EnvironmentMenuSubmenu, EnvironmentSelector, type EnvironmentOption } from './EnvironmentSelector';
 import { beautifyModelName } from '../../lib/chat-utils';
 import { AUTO_MODEL_ID, isAutoModelId } from '../../lib/model-selection';
@@ -114,6 +117,7 @@ interface ChatInputProps {
    *  of the bottom context bar. Web (absent): not resident, chosen
    *  from the "+" menu entry instead. */
   environmentInContextBar?: boolean;
+  hideContextControls?: boolean;
   /** No local host: menu shows the connect-Desktop hint. */
   environmentConnectHint?: boolean;
   /** Cloud folder slot (repository binding chip); local uses the
@@ -176,10 +180,7 @@ export function ModelSelectionMenuItems({ models, selectedModelId, setSelectedMo
   return (
     <>
       {entries.map((entry) => (
-        <DropdownMenuItem key={entry.id} data-model-id={entry.id} onSelect={(event) => {
-          event.preventDefault();
-          setSelectedModelId(entry.id);
-        }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
+        <DropdownMenuItem key={entry.id} data-model-id={entry.id} onSelect={() => setSelectedModelId(entry.id)} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
           <div className="flex flex-col">
             <span className="text-[14px] font-bold text-foreground">{entry.name}</span>
             <span className="text-[11px] text-muted-foreground font-medium">{entry.provider}</span>
@@ -204,10 +205,6 @@ export function ReasoningEffortMenuItems({ reasoningEffort, onReasoningEffortCha
 }) {
   return (
     <>
-      <DropdownMenuSeparator className="bg-border/40" />
-      <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">
-        {t('chat.reasoning_effort')}
-      </DropdownMenuLabel>
       {(['default', 'low', 'high', 'max'] as const).map(effort => (
         <DropdownMenuItem
           key={effort}
@@ -314,6 +311,7 @@ export const ChatInput = React.memo(({
   onEnvironmentChange,
   environmentOptions,
   environmentInContextBar = false,
+  hideContextControls = false,
   environmentConnectHint,
   cloudFolderControl,
   worktreeMenu,
@@ -361,11 +359,16 @@ export const ChatInput = React.memo(({
 
 
   const [isPermissionOpen, setIsPermissionOpen] = useState(false);
+  const [bypassConfirmationOpen, setBypassConfirmationOpen] = useState(false);
   const permissionMode = initialPermissionMode;
   const permissionTier = PERMISSION_TIERS.find(tier => tier.mode === permissionMode);
   const PermissionIcon = permissionTier?.icon ?? PERMISSION_TIERS[0].icon;
   const handlePermissionModeChange = (mode: string) => {
     if (!PERMISSION_TIERS.some(tier => tier.mode === mode)) return;
+    if (mode === 'bypass' && permissionMode !== 'bypass') {
+      setBypassConfirmationOpen(true);
+      return;
+    }
     onPermissionModeChange?.(mode);
   };
   const voiceEditorRef = useRef<Editor | null>(null);
@@ -708,11 +711,6 @@ export const ChatInput = React.memo(({
       isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
     )}>
       <div className="max-w-[800px] mx-auto relative">
-        {permissionMode === 'bypass' && (
-          <div role="alert" className="mb-2 flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[12px] font-bold text-destructive">
-            {t('chat.bypass_warning')}
-          </div>
-        )}
         {localSandbox?.platform === 'windows' && !localSandbox.available && (
           <div role="alert" data-windows-no-sandbox className="mb-2 flex items-center gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-1.5 text-[12px] font-bold text-status-warning">
             {t(localSandbox.enabled
@@ -1124,6 +1122,8 @@ export const ChatInput = React.memo(({
             locked. Web: folder -> permission -> model, environment
             not resident (defaults to cloud, "+" menu entry). */}
         <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
+          {!hideContextControls && (
+            <>
           {environmentInContextBar && (
             <>
               <EnvironmentSelector environment={environment}
@@ -1141,10 +1141,9 @@ export const ChatInput = React.memo(({
   onClick={() => setIsWorkspacePickerOpen((open) => !open)}
   disabled={!workspaceFolderEditable || !desktopApi?.openFolderPicker}
   className={cn(
-    "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-foreground",
-    workspaceFolderEditable && desktopApi?.openFolderPicker
-      ? "transition-colors hover:bg-background/70"
-      : "cursor-default opacity-80",
+    contextTriggerClass,
+    "min-w-0 text-[11px] text-foreground",
+    !(workspaceFolderEditable && desktopApi?.openFolderPicker) && "cursor-default opacity-80",
   )}
   aria-label={workspaceFolderEditable && desktopApi?.openFolderPicker
     ? t('chat.workspace_folder_select')
@@ -1261,21 +1260,21 @@ export const ChatInput = React.memo(({
     <DropdownMenuTrigger asChild>
       <button
         className={cn(
-          "flex h-9 items-center gap-1.5 rounded-full px-2.5 bg-transparent hover:bg-muted transition-all shrink-0",
+          contextTriggerClass,
           permissionMode === 'bypass'
-            ? "text-destructive hover:text-destructive"
-            : "text-muted-foreground hover:text-foreground",
+            ? "text-permission-warning"
+            : "text-muted-foreground",
         )}
         title={t('chat.approval_center')}
       >
         <PermissionIcon
           className={cn(
-            'size-4',
-            permissionMode === 'bypass' && 'text-destructive',
+            'size-3.5',
+            permissionMode === 'bypass' && 'text-permission-warning',
             (!permissionTier || (permissionTier.warn && permissionMode !== 'bypass')) && 'text-orange-500',
           )}
         />
-        <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
+        <span className="hidden sm:inline text-[11px] font-medium whitespace-nowrap">
           {t(`chat.permission_mode.${permissionMode}`, t('chat.permission_mode.unknown'))}
         </span>
       </button>
@@ -1295,40 +1294,76 @@ export const ChatInput = React.memo(({
       </div>
     </DropdownMenuContent>
   </DropdownMenu>
-          <span className="text-muted-foreground/50">/</span>
+            </>
+          )}
+          <div className="ml-auto shrink-0">
             <DropdownMenu open={isModelDropdownOpen && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
   <DropdownMenuTrigger asChild>
     <button disabled={composerDisabled}
-      className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0 disabled:opacity-50">
-      <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
+      className={cn(contextTriggerClass, "text-muted-foreground disabled:opacity-50")}>
+      <Box aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="text-[11px] font-normal text-foreground max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
+      {onReasoningEffortChange && (
+        <span className="text-[11px] font-normal text-muted-foreground whitespace-nowrap"
+          title={t('chat.reasoning_effort')}>
+          {t(`chat.reasoning_effort_${reasoningEffort ?? 'default'}`)}
+        </span>
+      )}
       <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
     </button>
   </DropdownMenuTrigger>
-  <DropdownMenuContent align="start" className="w-60 p-1.5">
-    <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
-    <DropdownMenuSeparator className="bg-border/40" />
-    <div className="max-h-[300px] overflow-y-auto no-scrollbar">
-      <ModelSelectionMenuItems
-        models={models}
-        selectedModelId={selectedModelId}
-        setSelectedModelId={setSelectedModelId}
-        t={t}
-      />
-    </div>
-    {/* Same model menu in both environments: reasoning effort shows
-        whenever the parent enables it (Auto / DeepSeek), local too. */}
+  <DropdownMenuContent align="end" className="w-60 p-1.5">
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className="gap-2 px-2.5 py-2 [&>svg:last-child]:ml-0">
+        <Box className="text-muted-foreground" />
+        <span className="shrink-0">{t('chat.available_models')}</span>
+        <span className="ml-auto min-w-0 truncate text-xs font-normal text-muted-foreground">
+          {activeDisplayName}
+        </span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuSubContent sideOffset={8} className="w-60 p-1.5">
+          <div className="max-h-[min(300px,60vh)] overflow-y-auto no-scrollbar">
+            <ModelSelectionMenuItems
+              models={models}
+              selectedModelId={selectedModelId}
+              setSelectedModelId={setSelectedModelId}
+              t={t}
+            />
+          </div>
+        </DropdownMenuSubContent>
+      </DropdownMenuPortal>
+    </DropdownMenuSub>
     {onReasoningEffortChange && (
-      <ReasoningEffortMenuItems
-        reasoningEffort={reasoningEffort}
-        onReasoningEffortChange={onReasoningEffortChange}
-        t={t}
-      />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className="gap-2 px-2.5 py-2 [&>svg:last-child]:ml-0">
+          <Brain className="text-muted-foreground" />
+          <span className="shrink-0">{t('chat.reasoning_effort')}</span>
+          <span className="ml-auto min-w-0 truncate text-xs font-normal text-muted-foreground">
+            {t(`chat.reasoning_effort_${reasoningEffort ?? 'default'}`)}
+          </span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuSubContent sideOffset={8} className="w-44 p-1.5">
+            <ReasoningEffortMenuItems
+              reasoningEffort={reasoningEffort}
+              onReasoningEffortChange={onReasoningEffortChange}
+              t={t}
+            />
+          </DropdownMenuSubContent>
+        </DropdownMenuPortal>
+      </DropdownMenuSub>
     )}
   </DropdownMenuContent>
 </DropdownMenu>
+          </div>
         </div>
         {tokenUsage !== undefined && <TokenUsageIndicators usage={tokenUsage} t={t} />}
       </div>
+
+      <BypassPermissionDialog open={bypassConfirmationOpen}
+        onOpenChange={setBypassConfirmationOpen}
+        onConfirm={() => onPermissionModeChange?.('bypass')} />
 
       <ProjectCreateModal
         client={client}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
@@ -22,7 +23,7 @@ import { isAutoModelId } from '../lib/model-selection';
 import { useSessionModes } from '../lib/useSessionModes';
 import { getBranchMetadata, getSiblings } from '../lib/message-tree';
 import { browserChatHost, type ChatHost } from '../lib/chat-host';
-import { ActiveContextPanel, type WorkspaceHostHealth } from './chat/ActiveContext';
+
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
 import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
@@ -68,6 +69,8 @@ import {
   TooltipTrigger,
   TooltipContent
 } from './ui/tooltip';
+
+export type WorkspaceHostHealth = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable';
 
 export interface ChatSessionProps {
   host?: ChatHost;
@@ -778,7 +781,7 @@ export function ChatSession({
       language?: string;
     }
   } | null>(null);
-  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(true);
+  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
 
   // ── Branching Metadata Calculation ──
   const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
@@ -889,13 +892,29 @@ export function ChatSession({
     })
     : null;
 
-  const rightSidebarPreview = useSidebarPreview(!isRightSidebarOpen && !previewAttachment && !activeCapsule);
+  const rightSidebarPreview = useSidebarPreview(!isRightSidebarOpen && !previewAttachment && !activeCapsule && !(incognito && !sessionId));
   const showHeader = Boolean(sessionId || messages.length > 0 || status === 'submitted');
   // Ghost entry (Anthropic shape): new chats outside a project only;
   // inside a project there is no ghost and memory is turned off from
   // the "+" menu before the first message instead. Local sessions
   // persist on disk, so incognito stays a cloud-only mode.
   const incognitoActive = incognito && !sessionId;
+  const incognitoViewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!incognitoActive || !incognitoViewRef.current) return;
+    const view = incognitoViewRef.current;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    // The workspace remains mounted underneath the temporary view.
+    const siblings = Array.from(document.body.children)
+      .filter((element): element is HTMLElement => element instanceof HTMLElement && element !== view);
+    const previousInert = siblings.map(element => element.inert);
+    siblings.forEach(element => { element.inert = true; });
+    view.querySelector<HTMLElement>('[data-incognito-close]')?.focus();
+    return () => {
+      siblings.forEach((element, index) => { element.inert = previousInert[index]; });
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [incognitoActive]);
   // Environment options (deviation 2): Desktop shows a resident
   // single selector in the bottom context bar, Web keeps the "+"
   // menu entry; the option list shape is shared. Desktop lists cloud
@@ -963,15 +982,32 @@ export function ChatSession({
   }, [messages]);
   const shareLeafId = !isLoading && !isLoadingHistory && initialMessages.some(message => message.id === lastVisibleMessageId)
     ? lastVisibleMessageId : undefined;
-  return (
-    <div
-      className={cn("flex-1 flex overflow-hidden h-full relative", showHeader && "pt-14")}
+  const sessionView = (
+    <motion.div
+      key="chat-session-view"
+      initial={incognitoActive && !reducedMotion ? { opacity: 0 } : false}
+      animate={incognitoActive ? { opacity: 1 } : undefined}
+      exit={incognitoActive ? {
+        opacity: 0,
+        transition: { duration: reducedMotion ? 0 : 0.12, ease: 'easeOut' },
+      } : undefined}
+      transition={{ duration: reducedMotion ? 0 : incognitoActive ? 0.16 : 0, ease: 'easeOut' }}
+      ref={incognitoActive ? incognitoViewRef : undefined}
+      data-incognito-theme={incognitoActive ? '' : undefined}
+      className={cn("flex-1 flex overflow-hidden h-full relative",
+        showHeader || incognitoActive ? "pt-14" : "",
+        incognitoActive && "fixed inset-0 z-[250] bg-[#171717] text-[#e5e5e5]")}
       onDragOver={handleDragOver}
     >
-      {showHeader && (
+      {incognitoActive && (
+        <div aria-hidden="true" className="titlebar-drag absolute inset-x-0 top-0 h-14"
+          style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+      )}
+      {showHeader && !incognitoActive && (
         <header className={cn(
           UI_LAYER.navigation,
-          'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border bg-background pl-4',
+          'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border pl-4',
+          incognitoActive ? 'bg-[#171717] border-transparent' : 'bg-background',
           ghostVisible ? 'pr-24' : 'pr-12',
           reserveLeftSidebarToggle && 'md:pl-14',
           reserveDesktopWindowControls && 'md:pl-32',
@@ -990,12 +1026,20 @@ export function ChatSession({
           />
         </header>
       )}
+      {incognitoActive && (
+        <div className={cn(UI_LAYER.navigation,
+          "pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center gap-2 text-sm text-[#e5e5e5]")}>
+          <Ghost aria-hidden="true" className="size-4 text-[#a3a3a3]" />
+          <span>{t('chat.incognito_title')}</span>
+        </div>
+      )}
       {ghostVisible && !previewAttachment && !activeCapsule && (
         <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
                 data-incognito-ghost
+                data-incognito-close={incognitoActive ? '' : undefined}
                 aria-pressed={incognitoActive}
                 aria-label={t(incognitoActive ? 'chat.incognito_exit' : 'chat.incognito_enter')}
                 disabled={isLoading}
@@ -1015,7 +1059,7 @@ export function ChatSession({
                   ? 'bg-muted text-foreground'
                   : 'text-muted-foreground'}
               >
-                <Ghost size={16} />
+                {incognitoActive ? <CloseIcon size={16} /> : <Ghost size={16} />}
               </HeaderIconButton>
             </TooltipTrigger>
             <TooltipContent variant="inverse" side="bottom">
@@ -1025,7 +1069,7 @@ export function ChatSession({
         </div>
       )}
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
-      {(!previewAttachment && !activeCapsule) && (
+      {(!incognitoActive && !previewAttachment && !activeCapsule) && (
         <div className={cn(UI_LAYER.navigation, "absolute right-3 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
@@ -1048,7 +1092,10 @@ export function ChatSession({
           </Tooltip>
         </div>
       )}
-      <div data-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col relative overflow-hidden bg-card/40 transition-all duration-300">
+      <div data-chat-pane className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col relative overflow-hidden transition-colors duration-300",
+        incognitoActive ? "rounded-2xl bg-background text-foreground" : "bg-card/40",
+      )}>
         <AnimatePresence>
           {isDragging && (
             <motion.div
@@ -1074,7 +1121,7 @@ export function ChatSession({
           scrollRef={scrollRef}
           open={findOpen}
           focusRequest={findFocusRequest}
-          belowHeader={showHeader}
+          belowHeader={showHeader || incognitoActive}
           close={closeFind}
         />
         <div
@@ -1358,11 +1405,6 @@ export function ChatSession({
               : t('chat.memory_forgotten_notice', { count: notice.count ?? 1 })}
           </p>
         ))}
-        {incognito && !sessionId && (
-          <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
-            {t('chat.incognito_active')}
-          </p>
-        )}
         {permissionNextTurn && (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {t('chat.permission_next_turn')}
@@ -1400,6 +1442,7 @@ export function ChatSession({
             {t('chat.local.attachments_notice')}
           </p>
         )}
+        <div className={cn("shrink-0", isEmptyConversation && "mb-auto")}>
         <ChatInput
           client={host.transport.api}
           composerDisabled={composerReadOnly}
@@ -1486,6 +1529,7 @@ export function ChatSession({
             : undefined}
           environmentOptions={environmentOptions}
           environmentInContextBar={Boolean(localBridge)}
+          hideContextControls={incognitoActive}
           environmentConnectHint={environmentConnectHint}
           cloudFolderControl={(
             <WorkspaceBindingChip
@@ -1517,6 +1561,12 @@ export function ChatSession({
           worktreeBranch={sessionId && local.isLocal
             ? local.worktreeBranch : undefined}
         />
+        {incognitoActive && (
+          <p role="status" className="mx-auto mt-3 w-full max-w-[800px] px-4 pb-4 text-center text-xs text-muted-foreground">
+            {t('chat.incognito_active')}
+          </p>
+        )}
+        </div>
         </div>
       </div>
 
@@ -1601,7 +1651,7 @@ export function ChatSession({
       )}
 
       {/* Sidebar Right (Capsule Panel + Preview + Meta) */}
-      <aside onPointerEnter={rightSidebarPreview.keep} onPointerLeave={rightSidebarPreview.leave} className={cn(
+      {!incognitoActive && <aside onPointerEnter={rightSidebarPreview.keep} onPointerLeave={rightSidebarPreview.leave} className={cn(
         "absolute right-0 top-0 bottom-0 z-40 border-l border-border bg-background lg:bg-background/80 backdrop-blur-md flex-col h-full overflow-hidden transition-all duration-300",
         (previewAttachment || activeCapsule)
           ? "lg:relative translate-x-0 flex w-full lg:w-[560px] opacity-100"
@@ -1718,15 +1768,7 @@ export function ChatSession({
         ) : (
           <div className="flex flex-col h-full overflow-y-auto custom-scrollbar relative">
             <div className="h-14 border-b border-border/60 shrink-0 w-full" />
-            <ActiveContextPanel
-              workspacePath={selectedWorkspaceSnapshot?.roots.find(root => root.role === 'primary')?.path ?? selectedWorkspacePath}
-              workspaceHostHealth={workspaceHost?.hostId && selectedWorkspaceSnapshot &&
-                selectedWorkspaceSnapshot.hostId !== workspaceHost.hostId ? 'other-host' : workspaceHost?.health}
-              onAction={(action) => {
-                if (local.isLocal) void local.send(action, undefined, { webSearch: isSearchMode });
-                else onFormSubmit({ content: action, role: 'user' });
-              }}
-            />
+
             {!local.isLocal && sessionId
               && bindingInit?.sessionId === sessionId
               && bindingInit.binding
@@ -1741,7 +1783,16 @@ export function ChatSession({
             )}
           </div>
         )}
-      </aside>
-    </div>
+      </aside>}
+    </motion.div>
+  );
+  return (
+    <>
+      {!incognitoActive && sessionView}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>{incognitoActive ? sessionView : null}</AnimatePresence>,
+        document.body,
+      )}
+    </>
   );
 }

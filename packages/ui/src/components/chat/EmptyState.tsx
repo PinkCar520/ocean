@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Search, Wrench, ClipboardList, Rocket } from 'lucide-react';
+import { Search, Wrench, ClipboardList, Rocket } from 'lucide-react';
 
 interface EmptyStateProps {
   t: any;
@@ -24,9 +24,9 @@ export function EmptyState({
   return (
     <div data-chat-welcome className="flex flex-col w-full min-w-0 gap-6">
       {/* Center Title */}
-      <div className="flex flex-col items-center justify-center text-center animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="flex flex-col items-center justify-center text-center">
         <h1 className="text-4xl font-display font-black text-foreground tracking-tight mb-2">Ocean</h1>
-        <p className="text-muted-foreground font-medium text-lg">What can I help you with today?</p>
+        <p className="text-muted-foreground font-medium text-lg">{t('chat.welcome_prompt')}</p>
       </div>
 
       {/* Suggested Prompts */}

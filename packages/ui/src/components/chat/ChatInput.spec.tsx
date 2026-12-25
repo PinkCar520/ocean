@@ -85,7 +85,7 @@ describe('ChatInput reasoning effort menu (same in both environments)', () => {
       .toEqual(['default', 'low', 'high', 'max']);
     const text = JSON.stringify(tree.props.children, (key, value) =>
       key === 'type' || key === '_owner' ? undefined : value);
-    expect(text).toContain('推理强度');
+    expect(text).toContain('高');
     const hasCheck = (node: unknown): boolean => {
       if (!node || typeof node !== 'object') return false;
       const element = node as React.ReactElement<any>;
