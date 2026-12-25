@@ -9,6 +9,7 @@ import {
   Plus,
   FolderOpen,
   FolderRoot,
+  GitBranch,
   GitMerge,
   BookOpen,
   Sparkles,
@@ -50,7 +51,9 @@ import {
 } from './ui/dropdown-menu';
 import type { ConversationSummary } from '../lib/useConversations';
 import { cliSyncBadge } from '../lib/cli-sync';
-import { applyLocalTitleOverlay, loadLocalTitles } from '../lib/local-session';
+import {
+  applyLocalTitleOverlay, loadLocalTitles, loadLocalWorktrees,
+} from '../lib/local-session';
 import { isLifeConversation } from '../lib/space-filter';
 
 interface SidebarProps {
@@ -84,6 +87,7 @@ const chatDragType = 'application/x-ocean-conversation';
 function ChatRow({
   chat,
   isActive,
+  worktreeBranch,
   onLoad,
   onRename,
   onDelete,
@@ -91,6 +95,9 @@ function ChatRow({
 }: {
   chat: ConversationSummary;
   isActive: boolean;
+  /** Managed-worktree branch for local worktree sessions (overlay);
+   * undefined for ordinary sessions. '' before the branch reports. */
+  worktreeBranch?: string;
   onLoad: () => void;
   onRename: (title: string) => void;
   onDelete: () => void;
@@ -180,6 +187,18 @@ function ChatRow({
         {isLifeConversation(chat) && (
           <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
             {t('space.life', '生活')}
+          </span>
+        )}
+        {worktreeBranch !== undefined && (
+          <span
+            data-worktree-badge
+            title={worktreeBranch
+              ? `${t('chat.local.worktree_branch')} ${worktreeBranch}`
+              : t('chat.local.worktree')}
+            className="shrink-0 inline-flex items-center gap-1 rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+          >
+            <GitBranch className="w-3 h-3" />
+            {t('chat.local.worktree')}
           </span>
         )}
         {cliSyncBadge(chat) && (
@@ -570,6 +589,10 @@ export function Sidebar({
     (conversations ?? []) as ConversationSummary[],
     loadLocalTitles(),
   );
+  // Worktree identifier overlay: the server row has no worktree
+  // info, so local worktree sessions are marked from the same local
+  // record that restores their isolation on reopen.
+  const localWorktrees = loadLocalWorktrees();
 
   // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
   const recentChats = visibleConversations.slice(0, 12);
@@ -598,6 +621,8 @@ export function Sidebar({
       key={chat.id}
       chat={chat}
       isActive={chat.id === currentChatId}
+      worktreeBranch={chat.executionEnvironment === 'local'
+        ? localWorktrees[chat.id] : undefined}
       onLoad={() => onLoadConversation?.(chat.id)}
       onRename={title => onRenameConversation?.(chat.id, title)}
       onDelete={() => onDeleteConversation?.(chat.id)}

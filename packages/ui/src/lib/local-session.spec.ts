@@ -5,6 +5,7 @@ import {
   localInquirySteps, localRunAssistantMessage, localTurnIndexOf, localTurnsToMessages,
   parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
+  parseLocalWorktrees, worktreeMenuVisible,
   parseSessionAdditionalDirs,
   resolveSessionEnvironment,
   type LocalAuditBatch, type LocalChatEvent,
@@ -211,6 +212,29 @@ describe('local environment authority + title overlay (#3)', () => {
     expect(parseLocalTitles('{"__proto__":{"polluted":true},"constructor":"x"}'))
       .toEqual({});
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('worktree overlay parses branch records and drops junk keys', () => {
+    expect(parseLocalWorktrees('{"a":"ocean/session-a","b":"","c":1}'))
+      .toEqual({ a: 'ocean/session-a', b: '' });
+    expect(parseLocalWorktrees('junk')).toEqual({});
+    expect(parseLocalWorktrees('{"__proto__":"x","constructor":"y"}')).toEqual({});
+  });
+
+  it('worktree switch shows only for a local git-bound draft pre-first', () => {
+    const base = {
+      environment: 'local' as const, workspacePath: '/repo',
+      workspaceIsGit: true, locked: false,
+    };
+    expect(worktreeMenuVisible(base)).toBe(true);
+    // Cloud menu: no row.
+    expect(worktreeMenuVisible({ ...base, environment: 'cloud' })).toBe(false);
+    // Non-git folder and failed/pending detection: no row.
+    expect(worktreeMenuVisible({ ...base, workspaceIsGit: false })).toBe(false);
+    expect(worktreeMenuVisible({ ...base, workspaceIsGit: null })).toBe(false);
+    // Unbound draft and after the first message locks the choice.
+    expect(worktreeMenuVisible({ ...base, workspacePath: undefined })).toBe(false);
+    expect(worktreeMenuVisible({ ...base, locked: true })).toBe(false);
   });
 
   it('carries the checkpoint id from tool event to diff-card output', () => {

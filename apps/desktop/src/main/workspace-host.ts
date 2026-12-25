@@ -282,14 +282,37 @@ export class WorkspaceHost {
   }
 
   removeLocalWorktree(
-    workspacePath: string, name: string
-  ): Promise<{ name: string; branch: string | null }> {
-    return this.worktreeRequest('local-worktree-remove', { workspacePath, name })
+    workspacePath: string, name: string, commitFirst?: boolean
+  ): Promise<{
+    name: string; branch: string | null; committed: boolean; commit?: string
+  }> {
+    return this.worktreeRequest('local-worktree-remove', {
+      workspacePath, name, commitFirst: commitFirst === true
+    })
+  }
+
+  /** Real git detection for the Worktree menu switch (host-side
+   * rev-parse; false for non-git folders and detection failures). */
+  async checkLocalWorktreeGit(workspacePath: string): Promise<{ git: boolean }> {
+    return this.worktreeRequest('local-worktree-git-check', { workspacePath })
+  }
+
+  /** The managed worktree bound to one session, when it exists. */
+  localSessionWorktree(
+    workspacePath: string, sessionId: string
+  ): Promise<LocalWorktreeEntry | null> {
+    return this.worktreeRequest('local-session-worktree', {
+      workspacePath, sessionId
+    })
   }
 
   private worktreeRequest<T>(
-    type: 'local-worktrees' | 'local-worktree-remove',
-    fields: { workspacePath: string; name?: string }
+    type: 'local-worktrees' | 'local-worktree-remove'
+      | 'local-worktree-git-check' | 'local-session-worktree',
+    fields: {
+      workspacePath: string; name?: string;
+      commitFirst?: boolean; sessionId?: string
+    }
   ): Promise<T> {
     const child = this.child
     if (!child) throw new Error('Workspace Host is not running; sign in before managing worktrees.')
@@ -603,7 +626,9 @@ export class WorkspaceHost {
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local branch query failed.'))
           }
         } else if ((local.type === 'local-worktrees-result'
-            || local.type === 'local-worktree-remove-result')
+            || local.type === 'local-worktree-remove-result'
+            || local.type === 'local-worktree-git-check-result'
+            || local.type === 'local-session-worktree-result')
             && typeof local.requestId === 'string') {
           const pending = this.pendingWorktrees.get(local.requestId)
           if (pending) {

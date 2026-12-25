@@ -70,6 +70,8 @@ import {
 } from './utils/permissions/workspaceTrust.js';
 import {
   ensureDesktopWorktree,
+  getDesktopSessionWorktree,
+  isDesktopWorktreeWorkspace,
   listDesktopWorktrees,
   removeDesktopWorktree,
   type DesktopWorktreeEntry,
@@ -1171,7 +1173,15 @@ export type DesktopLocalHostMessage =
     }
   | { type: 'local-chat-cancel'; requestId: string }
   | { type: 'local-worktrees'; requestId: string; workspacePath: string }
-  | { type: 'local-worktree-remove'; requestId: string; workspacePath: string; name: string }
+  | {
+      type: 'local-worktree-remove'; requestId: string;
+      workspacePath: string; name: string; commitFirst?: boolean;
+    }
+  | { type: 'local-worktree-git-check'; requestId: string; workspacePath: string }
+  | {
+      type: 'local-session-worktree'; requestId: string;
+      workspacePath: string; sessionId: string;
+    }
   | { type: 'local-status'; requestId: string }
   | {
       type: 'local-approval-response';
@@ -1269,6 +1279,7 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-approval-response' || type === 'local-branch'
     || type === 'local-skills'
     || type === 'local-worktrees' || type === 'local-worktree-remove'
+    || type === 'local-worktree-git-check' || type === 'local-session-worktree'
     || type === 'local-history'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
     || type === 'local-rewind-apply' || type === 'local-workspace-trust';
@@ -1281,8 +1292,15 @@ export function createDesktopLocalHostHandler(deps: {
   approvalTimeoutMs?: number;
   queryBranch?: (workspacePath: string) => Promise<DesktopLocalBranchResult>;
   listWorktrees?: (workspacePath: string) => Promise<DesktopWorktreeEntry[]>;
-  removeWorktree?: (input: { workspace: string; name: string }) =>
-    Promise<{ name: string; branch: string | null }>;
+  removeWorktree?: (input: {
+    workspace: string; name: string; commitFirst?: boolean;
+  }) => Promise<{
+    name: string; branch: string | null; committed: boolean; commit?: string;
+  }>;
+  checkWorktreeGit?: (workspacePath: string) => Promise<boolean>;
+  getSessionWorktree?: (input: {
+    workspace: string; sessionId: string;
+  }) => Promise<DesktopWorktreeEntry | null>;
 }): (data: unknown) => Promise<boolean> {
   let runtimePromise: Promise<DesktopLocalRuntime> | undefined;
   const active = new Map<string, AbortController>();
@@ -1359,24 +1377,42 @@ export function createDesktopLocalHostHandler(deps: {
       }
       return true;
     }
-    if (message.type === 'local-worktrees' || message.type === 'local-worktree-remove') {
-      const { workspacePath, name } = data as { workspacePath?: unknown; name?: unknown };
-      const resultType = message.type === 'local-worktrees'
-        ? 'local-worktrees-result' : 'local-worktree-remove-result';
+    if (message.type === 'local-worktrees'
+        || message.type === 'local-worktree-remove'
+        || message.type === 'local-worktree-git-check'
+        || message.type === 'local-session-worktree') {
+      const { workspacePath, name, commitFirst, sessionId } = data as {
+        workspacePath?: unknown; name?: unknown;
+        commitFirst?: unknown; sessionId?: unknown;
+      };
+      const resultType = `${message.type}-result`;
       if (typeof workspacePath !== 'string' || !workspacePath
           || workspacePath.length > MAX_WORKSPACE_CHARS
           || !path.isAbsolute(workspacePath)
           || (message.type === 'local-worktree-remove'
-            && (typeof name !== 'string' || !name || name.length > 64))) {
+            && ((typeof name !== 'string' || !name || name.length > 64)
+              || (commitFirst !== undefined && typeof commitFirst !== 'boolean')))
+          || (message.type === 'local-session-worktree'
+            && !validRequestId(sessionId))) {
         deps.post({ type: resultType, requestId, error: 'Invalid worktree request.' });
         return true;
       }
       try {
         const result = message.type === 'local-worktrees'
           ? await (deps.listWorktrees ?? listDesktopWorktrees)(workspacePath)
-          : await (deps.removeWorktree ?? removeDesktopWorktree)({
-              workspace: workspacePath, name: name as string,
-            });
+          : message.type === 'local-worktree-remove'
+            ? await (deps.removeWorktree ?? removeDesktopWorktree)({
+                workspace: workspacePath, name: name as string,
+                commitFirst: commitFirst === true,
+              })
+            : message.type === 'local-worktree-git-check'
+              ? {
+                  git: await (deps.checkWorktreeGit
+                    ?? isDesktopWorktreeWorkspace)(workspacePath),
+                }
+              : await (deps.getSessionWorktree ?? getDesktopSessionWorktree)({
+                  workspace: workspacePath, sessionId: sessionId as string,
+                });
         deps.post({ type: resultType, requestId, result });
       } catch (error) {
         deps.post({

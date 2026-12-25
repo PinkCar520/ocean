@@ -81,6 +81,45 @@ function EnvironmentOptionItems({ environment, options, onChange, t }: {
 }
 
 /**
+ * Worktree switch row at the bottom of the environment menu
+ * (Anthropic shape): one word, a switch, nothing resident in the
+ * context bar. The caller only passes it for a local draft bound to
+ * a host-verified git repository before the first message; cloud
+ * menus never carry the row. Selecting toggles in place and keeps
+ * the menu open so the state change is visible.
+ */
+export function WorktreeMenuItem({ enabled, onChange, t }: {
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+  t: (key: string) => string;
+}) {
+  return (
+    <DropdownMenuItem
+      data-worktree-menu-item
+      className="min-h-0 items-center gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
+      onSelect={(event) => {
+        event.preventDefault();
+        onChange(!enabled);
+      }}>
+      <span className="min-w-0 flex-1 truncate">
+        {t('chat.local.worktree')}
+      </span>
+      <span role="switch" aria-checked={enabled}
+        aria-label={t('chat.local.worktree')}
+        className={cn(
+          'relative h-4 w-7 shrink-0 rounded-full transition-colors',
+          enabled ? 'bg-primary' : 'bg-muted-foreground/30',
+        )}>
+        <span className={cn(
+          'absolute top-0.5 h-3 w-3 rounded-full bg-background transition-all',
+          enabled ? 'left-3.5' : 'left-0.5',
+        )} />
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
+/**
  * Desktop environment selector (#12): resident single selector at the
  * head of the bottom context bar (environment -> folder -> permission
  * -> model), like the permission/model controls beside it. The
@@ -92,10 +131,14 @@ function EnvironmentOptionItems({ environment, options, onChange, t }: {
  * in either environment. This is a selector, not a session label.
  * Web does not render this; it keeps the "+" menu entry below.
  */
-export function EnvironmentSelector({ environment, options, onChange, t }: {
+export function EnvironmentSelector({ environment, options, onChange, worktree, t }: {
   environment: ExecutionEnvironment;
   options?: EnvironmentOption[];
   onChange?: (env: ExecutionEnvironment) => void;
+  /** Worktree switch at the menu bottom; present only for a local
+   * draft bound to a git repository (caller-gated, re-gated here on
+   * the local environment so cloud menus never show it). */
+  worktree?: { enabled: boolean; onChange: (enabled: boolean) => void };
   t: (key: string) => string;
 }) {
   const CurrentIcon = environment === 'cloud' ? Cloud : Laptop;
@@ -131,6 +174,13 @@ export function EnvironmentSelector({ environment, options, onChange, t }: {
         <EnvironmentOptionItems environment={environment}
           options={options ?? DEFAULT_OPTIONS}
           onChange={onChange} t={t} />
+        {worktree && environment === 'local' && (
+          <>
+            <DropdownMenuSeparator className="bg-border/40" />
+            <WorktreeMenuItem enabled={worktree.enabled}
+              onChange={worktree.onChange} t={t} />
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

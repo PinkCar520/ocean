@@ -413,10 +413,14 @@
         "peak": "峰时",
         "offPeak": "闲时"
       },
-      "worktree_toggle": "在独立 worktree 中运行（并行会话互不踩文件）",
+      "worktree": "Worktree",
       "worktree_branch": "worktree 分支",
       "worktree_dirty": "有未提交改动",
       "worktree_remove": "清理",
+      "worktree_commit_remove": "提交并清理",
+      "worktree_remove_dirty_desc": "未提交改动将先提交到分支 {{branch}}，然后删除 worktree 目录。分支保留，可恢复；被 gitignore 的文件（如 .env）不会提交，会随目录一并删除。",
+      "worktree_remove_clean_desc": "将删除 worktree 目录。分支 {{branch}} 保留，可恢复；被 gitignore 的文件（如 .env）会随目录一并删除。",
+      "worktree_remove_recreate_desc": "继续在此会话发送消息时，会从该分支重建 worktree。",
       "worktree_failed": "worktree 操作失败。",
       "panes": {
         "label": "面板",

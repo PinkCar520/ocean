@@ -119,8 +119,13 @@ interface ChatInputProps {
   /** Cloud folder slot (repository binding chip); local uses the
    *  folder picker instead, so the two never show at once. */
   cloudFolderControl?: React.ReactNode;
-  /** Extra control after the folder slot (worktree toggle). */
-  environmentExtra?: React.ReactNode;
+  /** Worktree switch for the environment menu bottom; present only
+   *  for a local draft bound to a host-verified git repository,
+   *  before the first message locks it. Cloud menus carry no row. */
+  worktreeMenu?: { enabled: boolean; onChange: (enabled: boolean) => void };
+  /** Branch of this session's managed worktree, shown beside the
+   *  folder control once locked in (same wording as the side pane). */
+  worktreeBranch?: string;
   /** Local host sandbox status (issue 6): on native Windows shell
    * commands have no OS sandbox, shown as a resident warning bar
    * like the bypass bar, before the first message. */
@@ -311,7 +316,8 @@ export const ChatInput = React.memo(({
   environmentInContextBar = false,
   environmentConnectHint,
   cloudFolderControl,
-  environmentExtra,
+  worktreeMenu,
+  worktreeBranch,
   localSandbox,
   localFileMentions,
   localSkills,
@@ -1122,7 +1128,8 @@ export const ChatInput = React.memo(({
             <>
               <EnvironmentSelector environment={environment}
                 options={environmentOptions}
-                onChange={onEnvironmentChange} t={t} />
+                onChange={onEnvironmentChange}
+                worktree={worktreeMenu} t={t} />
               <span className="text-muted-foreground/50">/</span>
             </>
           )}
@@ -1157,6 +1164,13 @@ export const ChatInput = React.memo(({
     <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
   )}
 </button>
+              {worktreeBranch && (
+                <span data-worktree-branch
+                  title={`${t('chat.local.worktree_branch')} ${worktreeBranch}`}
+                  className="max-w-40 truncate font-mono text-muted-foreground">
+                  {worktreeBranch}
+                </span>
+              )}
               {isWorkspacePickerOpen && (
     <PopoverSurface
       ref={workspacePickerRef}
@@ -1242,7 +1256,6 @@ export const ChatInput = React.memo(({
               </span>
             )
           )}
-          {environmentExtra}
           <span className="text-muted-foreground/50">/</span>
             <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
     <DropdownMenuTrigger asChild>
