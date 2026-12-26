@@ -163,7 +163,35 @@ describe('RunService', () => {
         breakerRows.set(`${userId}\u0000${sessionKey}`, row);
         return row;
       }),
-      updateMany: jest.fn(async () => ({ count: 0 })),
+      // Conditional updateMany with Prisma semantics (exact match,
+      // gte/lte, OR): resume()'s CAS clear only lands when the row
+      // still carries the counters it read.
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const matches = (row: any, cond: Record<string, any>): boolean =>
+          Object.entries(cond).every(([field, expected]) => {
+            if (field === 'OR') return (expected as any[]).some(c => matches(row, c));
+            const value = row[field];
+            if (expected && typeof expected === 'object' && !(expected instanceof Date)) {
+              if ('gte' in expected) return value >= expected.gte;
+              if ('lte' in expected) return value <= expected.lte;
+              return false;
+            }
+            return value === expected;
+          });
+        let count = 0;
+        for (const [key, row] of breakerRows) {
+          if (!matches(row, where)) continue;
+          const next = { ...row, updatedAt: new Date() };
+          for (const [field, value] of Object.entries(data)) {
+            next[field] = value && typeof value === 'object' && 'increment' in (value as any)
+              ? row[field] + (value as any).increment
+              : value;
+          }
+          breakerRows.set(key, next);
+          count++;
+        }
+        return { count };
+      }),
     },
     skill: { findMany: jest.fn() },
     outboxEvent: {
