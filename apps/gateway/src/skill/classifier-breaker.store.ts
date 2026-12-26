@@ -190,21 +190,38 @@ export class ClassifierBreakerDbStore implements ClassifierBreakerStore {
   }
 
   /** Human approved the popped action: resume Auto for this session.
-   * No-op (and no row created) when the breaker is not paused. */
+   * No-op (and no row created) when the breaker is not paused.
+   * The clear is a compare-and-swap on the exact counters just read:
+   * a block/no-verdict increment landing between the read and this
+   * write changes a counter, the conditional update matches nothing,
+   * and the newer counts survive (Auto stays paused, fail-closed)
+   * instead of being wiped by an absolute assignment. */
   async resume(): Promise<ClassifierBreakerState> {
     const row = await this.expireIfIdle(
       await this.delegate.findUnique({ where: this.where }));
     if (!row || !classifierBreakerPaused(row)) {
       return row ? this.state(row) : { ...ZERO };
     }
-    const updated = await this.delegate.update({
-      where: this.where,
-      data: {
-        paused: false, consecutiveBlocks: 0, consecutiveNoVerdict: 0,
-        ...(row.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT
-          ? { totalBlocks: 0 } : {}),
+    const cleared = {
+      paused: false, consecutiveBlocks: 0, consecutiveNoVerdict: 0,
+      totalBlocks: row.totalBlocks >= CLASSIFIER_TOTAL_BLOCK_LIMIT
+        ? 0 : row.totalBlocks,
+    };
+    const result = await this.delegate.updateMany({
+      where: {
+        userId: this.userId, sessionKey: this.sessionKey,
+        consecutiveBlocks: row.consecutiveBlocks,
+        totalBlocks: row.totalBlocks,
+        consecutiveNoVerdict: row.consecutiveNoVerdict,
+        paused: row.paused,
       },
+      data: cleared,
     });
-    return this.state(updated);
+    if (result.count) return this.state({ ...cleared, updatedAt: row.updatedAt });
+    // Concurrent transition won the race; report the live state
+    // untouched rather than clearing counts this resume never saw.
+    const current = await this.expireIfIdle(
+      await this.delegate.findUnique({ where: this.where }));
+    return current ? this.state(current) : { ...ZERO };
   }
 }

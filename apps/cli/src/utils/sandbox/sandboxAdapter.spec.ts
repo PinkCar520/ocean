@@ -172,6 +172,13 @@ it('failIfUnavailable requires the sandbox and refuses Windows shell with WSL2 g
   expect(() => shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'wsl', wslVersion: 1 }))
     .toThrow(/WSL2/);
   expect(shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'linux' })).toBe(true);
+  // The switch implies enabled at the shouldUseSandbox layer itself:
+  // a policy carrying only failIfUnavailable never runs unsandboxed,
+  // and the refusal says both settings must be unset to opt out.
+  const switchOnly = { enabled: false, failIfUnavailable: true, config: {} };
+  expect(shouldUseSandbox({ command: 'pwd' }, switchOnly, { platform: 'linux' })).toBe(true);
+  expect(() => shouldUseSandbox({ command: 'pwd' }, switchOnly, { platform: 'windows' }))
+    .toThrow(/unset both sandbox\.enabled and sandbox\.failIfUnavailable/);
   // Settings alone (no sandbox.enabled) imply enabled via the switch.
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-failclosed-')));
   try {
