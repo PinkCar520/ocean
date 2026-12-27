@@ -42,7 +42,18 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
       if (!ctx?.userId) throw new TerminalToolError('memory requires run context');
       const args = schema.parse(input);
       try {
+        // Pause semantics (reference: Claude memory pause keeps stored
+        // memories but stops using and adding to them; deleting stays
+        // available from settings and by asking to forget). So list
+        // and save are gated by the global switch, forget is not.
+        const enabled = await memoryGloballyEnabled(prisma, ctx.userId);
         if (args.action === 'list') {
+          if (!enabled) {
+            return {
+              memories: [],
+              error: 'Memory is turned off in settings; saved memories are kept but not used.',
+            };
+          }
           const memories = await listMemories(prisma, ctx.userId);
           return {
             memories: memories.map((memory) => ({
@@ -53,7 +64,7 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
             })),
           };
         }
-        if (!(await memoryGloballyEnabled(prisma, ctx.userId))) {
+        if (args.action === 'save' && !enabled) {
           return { saved: false, error: 'Memory is turned off in settings; nothing was stored.' };
         }
         if (args.action === 'save') {

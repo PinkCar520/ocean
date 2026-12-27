@@ -556,9 +556,11 @@ export function ChatSession({
   // workspace (+ additional folders), refreshed when roots change.
   const [localSkills, setLocalSkills] = useState<
     Array<{ name: string; description: string; source?: string }>>([]);
+  const [localSkillsError, setLocalSkillsError] = useState<string | undefined>();
   useEffect(() => {
     if (!local.isLocal || !localBridge?.listLocalSkills) {
       setLocalSkills([]);
+      setLocalSkillsError(undefined);
       return;
     }
     let live = true;
@@ -569,9 +571,14 @@ export function ChatSession({
           setLocalSkills(skills.filter(skill =>
             skill && typeof skill.name === 'string'
             && typeof skill.description === 'string'));
+          setLocalSkillsError(undefined);
         }
       })
-      .catch(() => { if (live) setLocalSkills([]); });
+      .catch((error) => {
+        if (!live) return;
+        setLocalSkills([]);
+        setLocalSkillsError(error instanceof Error ? error.message : String(error));
+      });
     return () => { live = false; };
     // mentionRootsKey captures root changes; bridge identity is unstable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1187,6 +1194,16 @@ export function ChatSession({
               </div>
             ))}
 
+            {local.isLocal && local.runState.warnings.map((warning, index) => (
+              <div
+                key={`warning-${index}`}
+                className="rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm text-status-warning"
+                role="status"
+              >
+                {warning}
+              </div>
+            ))}
+
             {local.isLocal && local.runState.approvals.map((ask) => {
               const inquirySteps = localInquirySteps(ask.toolName, ask.input);
               return inquirySteps ? (
@@ -1465,6 +1482,7 @@ export function ChatSession({
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
           localFileMentions={local.isLocal ? localFileMentions : undefined}
           localSkills={local.isLocal ? localSkills : undefined}
+          skillsError={local.isLocal ? localSkillsError : undefined}
           onMentionFilesChange={local.isLocal
             ? handleMentionFilesChange : undefined}
           onAddFolder={local.isLocal && sessionId

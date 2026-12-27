@@ -667,6 +667,44 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('skill discovery failure surfaces its cause; delegate_task is visible when definitions exist', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      const runtime = await createDesktopLocalRuntime({
+        env: {}, home, workspace,
+        router: fakeRouter(),
+        classify: vi.fn(async () => 'allow') as never,
+        runEphemeral: fakeEphemeral() as never,
+        now: () => OFF_PEAK, userId: 'tester',
+      });
+      // Missing root: discovery throws instead of a silent empty list.
+      await expect(runtime.listSkills(join(workspace, 'missing-root')))
+        .rejects.toThrow(/Skill discovery failed/);
+      // No subagent definitions yet: no delegate_task on the surface.
+      // (User-level definitions on the test machine would also count,
+      // so only assert the positive direction below.)
+      const agentDir = join(workspace, '.ocean', 'agents');
+      mkdirSync(agentDir, { recursive: true });
+      writeFileSync(join(agentDir, 'reviewer.md'),
+        '---\nname: reviewer\ndescription: Review code\n---\nReview the diff.');
+      expect(runtime.status().tools).toContain('delegate_task');
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'auto',
+          approve: async () => ({ approved: true }) },
+        event => events.push(event),
+      );
+      const started = events.find(event => event.type === 'started');
+      expect(started).toMatchObject({
+        tools: expect.arrayContaining(['delegate_task']),
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('skill/web without a bound folder runs on the restricted surface', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));

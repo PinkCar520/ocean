@@ -17,7 +17,7 @@
 const PATTERNS: ReadonlyArray<{ reason: string; pattern: RegExp }> = [
   {
     reason: 'private key material',
-    pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
   },
   {
     reason: 'credential assignment',
@@ -26,7 +26,7 @@ const PATTERNS: ReadonlyArray<{ reason: string; pattern: RegExp }> = [
   },
   {
     reason: 'bearer token',
-    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/,
+    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
   },
   {
     reason: 'provider API key',
@@ -44,7 +44,7 @@ const PATTERNS: ReadonlyArray<{ reason: string; pattern: RegExp }> = [
     // user researches religious history" must not be refused.
     reason: 'sensitive personal topic',
     pattern:
-      /(?:用户|我|他|她)(?:患有|确诊|正在服用|长期服用|信仰|信奉|是.{0,6}教徒|支持.{0,8}党|投票给|是.{0,4}族人?|的性取向是|是同性恋|是异性恋|是双性恋)|(?:诊断为|确诊为).{0,12}(?:症|病|炎|癌|抑郁|焦虑)|\b(?:the user|i) (?:has|have|was diagnosed with|takes medication for|is a (?:muslim|christian|jewish|buddhist|hindu|atheist)|votes? for|supports the \w+ party|is (?:gay|lesbian|bisexual|straight))\b|\bdiagnosed with [a-z ]{2,30}(?:disorder|disease|cancer|diabetes|depression|anxiety)\b/i,
+      /(?:用户|我|他|她)(?:患有|确诊|正在服用|长期服用|信仰|信奉|是.{0,6}教徒|支持.{0,8}党|投票给|是.{0,4}族人?|的性取向是|是同性恋|是异性恋|是双性恋)|(?:诊断为|确诊为).{0,12}(?:症|病|炎|癌|抑郁|焦虑)|\b(?:the user|i) (?:(?:has|have) (?:depression|anxiety|diabetes|cancer|hiv|aids|epilepsy|schizophrenia|bipolar disorder|a (?:mental health|medical) condition)|was diagnosed with|takes medication for|is a (?:muslim|christian|jewish|buddhist|hindu|atheist)|votes? for|supports the \w+ party|is (?:gay|lesbian|bisexual|straight))\b|\bdiagnosed with [a-z ]{2,30}(?:disorder|disease|cancer|diabetes|depression|anxiety)\b/i,
   },
   {
     // Mainland ID card: 17 digits + check digit/X. Long digit strings

@@ -19,7 +19,9 @@ describe('sensitiveMemoryReason (A5 敏感类不存)', () => {
   it('refuses keys, tokens and private key material', () => {
     expect(sensitiveMemoryReason('key is sk-1234567890abcdefghijklmnopqrstuv')).toBe('provider API key');
     expect(sensitiveMemoryReason('Authorization: Bearer abcdefghijklmnop1234')).toBe('bearer token');
+    expect(sensitiveMemoryReason('authorization: bearer abcdefghijklmnop1234')).toBe('bearer token');
     expect(sensitiveMemoryReason('-----BEGIN RSA PRIVATE KEY-----')).toBe('private key material');
+    expect(sensitiveMemoryReason('-----begin rsa private key-----')).toBe('private key material');
   });
 
   it('refuses sensitive personal topics attributed to the user', () => {
@@ -27,6 +29,10 @@ describe('sensitiveMemoryReason (A5 敏感类不存)', () => {
     expect(sensitiveMemoryReason('用户信仰佛教')).toBe('sensitive personal topic');
     expect(sensitiveMemoryReason('用户投票给某党候选人')).toBe('sensitive personal topic');
     expect(sensitiveMemoryReason('the user was diagnosed with depression')).toBe('sensitive personal topic');
+    expect(sensitiveMemoryReason('I have depression')).toBe('sensitive personal topic');
+    // Ordinary English with has/have is not a sensitive topic.
+    expect(sensitiveMemoryReason('I have a meeting tomorrow')).toBeUndefined();
+    expect(sensitiveMemoryReason('The user has a project deadline')).toBeUndefined();
     // Project/topic facts about the same domains still save.
     expect(sensitiveMemoryReason('Ocean 是健康管理应用，用户研究宗教史')).toBeUndefined();
     expect(sensitiveMemoryReason('用户得了最佳新人奖')).toBeUndefined();

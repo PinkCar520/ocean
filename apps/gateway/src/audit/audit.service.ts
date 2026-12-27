@@ -32,6 +32,7 @@ export interface LocalRunEventInput {
   permissionMode?: string;
   sandboxAvailable?: boolean;
   worktree?: boolean;
+  delegateTask?: boolean;
   latencyMs?: number;
   stage?: number;
   paused?: boolean;
@@ -180,6 +181,7 @@ export class AuditService {
             priceTier: event.priceTier, permissionMode: event.permissionMode,
             sandboxAvailable: event.sandboxAvailable,
             worktree: event.worktree === true,
+            delegateTask: event.delegateTask === true,
             toolCount: event.toolCount, source: 'desktop-local' },
           authorization: 'desktop-local' });
         if (event.kind === 'run-started' && (event.toolCount ?? 0) > 0) {

@@ -40,6 +40,7 @@ import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { createAgentMcpHost } from './tools/index.js';
 import { McpClientManager } from './mcp/client.js';
 import { discoverSkills, buildCatalogXml } from './skills/loader.js';
+import { loadSubagents } from './subagents/delegate.js';
 import { SkillAvailability } from './skills/availability.js';
 import { builtinCommandName } from './ui/commands/slashCommands.js';
 import type { LoadedSkill } from './types.js';
@@ -181,6 +182,13 @@ export type DesktopLocalChatEvent =
       type: 'rewind-warning';
       turnIndex: number;
       status: 'partial' | 'failed';
+      message: string;
+    }
+  | {
+      /** Non-blocking host warning (skill discovery failure, plan
+       * mode choice not applied): shown in the message flow, the
+       * turn continues. Never a silent swallow. */
+      type: 'warning';
       message: string;
     }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
@@ -544,26 +552,47 @@ export async function createDesktopLocalRuntime(
   const discoverEnabledSkills = (
     workspace: string,
     additionalDirectories: readonly string[] = [],
-  ): LoadedSkill[] => {
+  ): { skills: LoadedSkill[]; error?: string } => {
     try {
-      return new SkillAvailability(
-        discoverSkills(workspace, deps.home, additionalDirectories),
-        workspace, deps.home,
-      ).enabled;
-    } catch { return []; }
+      return {
+        skills: new SkillAvailability(
+          discoverSkills(workspace, deps.home, additionalDirectories),
+          workspace, deps.home,
+        ).enabled,
+      };
+    } catch (error) {
+      // Never silent: callers surface the cause (menu error row, turn
+      // failure when a skill was picked, warning otherwise) instead
+      // of a misleading empty catalog / "not available".
+      return {
+        skills: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   };
   const invocableSkills = (skills: readonly LoadedSkill[]): LoadedSkill[] =>
     skills.filter(skill => skill.manifest['user-invocable'] !== false
       && !skill.manifest.paths?.length
       && !builtinCommandName('/' + skill.manifest.name));
+  // delegate_task is registered by the Core runtime only when
+  // subagent definitions exist (reference: Claude Code's Agent tool
+  // is a named tool in the tool list); mirror that exact gate so
+  // status/started tool surfaces show the capability when present.
+  const delegationAvailable = (workspace: string): boolean => {
+    try { return loadSubagents(workspace).length > 0; }
+    catch { return false; }
+  };
 
   return {
     classify,
     async listSkills(workspace, additionalDirectories) {
       const root = workspace ?? defaultWorkspace;
-      return invocableSkills(
-        discoverEnabledSkills(root, additionalDirectories ?? []),
-      ).map(skill => ({
+      const discovered = discoverEnabledSkills(
+        root, additionalDirectories ?? []);
+      if (discovered.error) {
+        throw new Error(`Skill discovery failed: ${discovered.error}`);
+      }
+      return invocableSkills(discovered.skills).map(skill => ({
         name: skill.manifest.name,
         description: skill.manifest.description,
         ...(skill.source ? { source: skill.source } : {}),
@@ -574,7 +603,8 @@ export async function createDesktopLocalRuntime(
       const shared = {
         priceTier: tier,
         classifier: classifierStatus(),
-        tools: [...DESKTOP_LOCAL_TOOL_NAMES, 'EnterPlanMode', 'ExitPlanMode', AskUserQuestionTool.name],
+        tools: [...DESKTOP_LOCAL_TOOL_NAMES, 'EnterPlanMode', 'ExitPlanMode', AskUserQuestionTool.name,
+          ...(delegationAvailable(defaultWorkspace) ? ['delegate_task'] : [])],
         sandbox: statusSandbox(),
       };
       try {
@@ -725,14 +755,24 @@ export async function createDesktopLocalRuntime(
           permissionMode = policy.getSelectedMode();
           sandbox = desktopSandboxStatus(policy, workspace);
           // A6: same skill discovery + availability gate as the CLI.
-          // A broken skill directory must not fail the run.
-          skills = discoverEnabledSkills(
+          // A broken skill directory must not fail the run, but it is
+          // never silent: a picked skill fails with the cause, an
+          // unpicked turn carries a visible warning.
+          const discovered = discoverEnabledSkills(
             workspace, sessionAdditionalDirectories);
+          skills = discovered.skills;
+          if (discovered.error && input.skillName === undefined) {
+            emit({
+              type: 'warning',
+              message: `Skill discovery failed: ${discovered.error}`,
+            });
+          }
           if (input.skillName !== undefined
               && !invocableSkills(skills).some(
                 skill => skill.manifest.name === input.skillName)) {
-            throw new Error(
-              `Skill "${input.skillName}" is not available in this workspace.`);
+            throw new Error(discovered.error
+              ? `Skill "${input.skillName}" could not be loaded: skill discovery failed: ${discovered.error}`
+              : `Skill "${input.skillName}" is not available in this workspace.`);
           }
           // A6: MCP direct connection, same config/trust rules as the
           // CLI (only trusted, explicitly enabled servers connect).
@@ -805,7 +845,21 @@ export async function createDesktopLocalRuntime(
                     policy.applySessionUpdates([{
                       type: 'setMode', mode: pendingPlanMode, destination: 'session',
                     }]);
-                  } catch { /* mode choice is best-effort after approval */ }
+                  } catch (error) {
+                    // Never silent: the plan exited but the chosen
+                    // execution mode did not apply. Warn the user in
+                    // the flow and tell the model in the tool result;
+                    // the current mode stays in force.
+                    const message = `Plan approved, but switching to ${pendingPlanMode} mode failed: `
+                      + (error instanceof Error ? error.message : String(error))
+                      + '. The previous permission mode remains in effect.';
+                    emit({ type: 'warning', message });
+                    const data = (result as { data: Record<string, unknown> }).data;
+                    data.warning = message;
+                    if (typeof data.message === 'string') {
+                      data.message = `${data.message}\n${message}`;
+                    }
+                  }
                 }
                 pendingPlanMode = undefined;
                 return result;
@@ -963,7 +1017,15 @@ export async function createDesktopLocalRuntime(
           model,
           priceTier: tier,
           classifier: classifierStatus(),
-          tools: Object.keys(tools),
+          tools: [
+            ...Object.keys(tools),
+            // Registered inside the Core runtime when definitions
+            // exist; list it so UI/audit see the capability surface.
+            ...(!restrictedTools && toolWorkspace !== undefined
+              && !('delegate_task' in tools)
+              && delegationAvailable(workspace)
+              ? ['delegate_task'] : []),
+          ],
           sandbox,
           ...(permissionMode ? { permissionMode } : {}),
           ...(worktree ? { worktree } : {}),

@@ -138,6 +138,7 @@ export type LocalChatEvent =
       type: 'rewind-warning'; turnIndex: number;
       status: 'partial' | 'failed'; message: string;
     }
+  | { type: 'warning'; message: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
@@ -372,12 +373,14 @@ export interface LocalRunState {
   rewindWarnings: Array<{
     turnIndex: number; status: 'partial' | 'failed'; message: string;
   }>;
+  /** Non-blocking host warnings for the current turn. */
+  warnings: string[];
   error?: string;
 }
 
 export const initialLocalRunState: LocalRunState = {
   status: 'idle', text: '', toolCount: 0, tools: [], approvals: [],
-  classifierOutcomes: [], rewindWarnings: [],
+  classifierOutcomes: [], rewindWarnings: [], warnings: [],
 };
 
 /** Fold one host event into panel state. Pure; approvals stay pending
@@ -434,6 +437,8 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         turnIndex: event.turnIndex, status: event.status,
         message: event.message,
       }] };
+    case 'warning':
+      return { ...state, warnings: [...state.warnings, event.message] };
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,
         model: event.model, priceTier: event.priceTier, approvals: [] };
@@ -509,6 +514,7 @@ export function localAuditEvent(event: LocalChatEvent): LocalAuditEvent | undefi
     return { kind: 'run-started', model: event.model.id,
       priceTier: event.priceTier, permissionMode: event.permissionMode,
       sandboxAvailable: event.sandbox.available, toolCount: event.tools.length,
+      delegateTask: event.tools.includes('delegate_task'),
       worktree: event.worktree !== undefined };
   }
   if (event.type === 'tool' && event.phase === 'result') {
