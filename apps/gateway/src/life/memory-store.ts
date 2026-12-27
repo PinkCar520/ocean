@@ -100,10 +100,21 @@ function validateType(type: unknown): MemoryType {
 
 function validateTags(tags: unknown): string[] {
   if (!Array.isArray(tags)) return [];
-  return tags
+  const cleaned = tags
     .filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
     .map((tag) => tag.trim().slice(0, 64))
     .slice(0, 8);
+  // Tags are stored and recalled with the memory, so they pass the
+  // same sensitive-content guard as the content itself.
+  for (const tag of cleaned) {
+    const sensitive = sensitiveMemoryReason(tag);
+    if (sensitive) {
+      throw new MemoryRejectedError(
+        `Refused to store memory: a tag appears to contain ${sensitive}. Sensitive content is never saved to memory.`,
+      );
+    }
+  }
+  return cleaned;
 }
 
 export async function saveMemory(

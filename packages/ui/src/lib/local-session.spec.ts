@@ -66,6 +66,24 @@ describe('local session state', () => {
     expect(state.rewindWarnings).toEqual([]);
   });
 
+  it('folds host warnings and audits delegate_task presence', () => {
+    let state = applyLocalEvent(initialLocalRunState, {
+      ...started, tools: ['file_edit', 'delegate_task'],
+    });
+    state = applyLocalEvent(state, {
+      type: 'warning', message: 'Skill discovery failed: EACCES',
+    });
+    expect(state.warnings).toEqual(['Skill discovery failed: EACCES']);
+    expect(state.toolCount).toBe(2);
+    const batch = localAuditEvents([
+      { ...started, tools: ['file_edit', 'delegate_task'] },
+    ], []);
+    expect(batch[0]).toMatchObject({ kind: 'run-started', delegateTask: true });
+    // A new run starts clean.
+    state = applyLocalEvent(state, started);
+    expect(state.warnings).toEqual([]);
+  });
+
   it('folds worktree info and audits only the isolation flag', () => {
     const withWorktree: LocalChatEvent = {
       ...started,
