@@ -7,6 +7,7 @@ import { execFile, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
 import { recordDiagnosticEvent } from '../host.js'
 
@@ -21,8 +22,55 @@ function memoize<A extends unknown[], R>(fn: (...args: A) => R, key?: (...args: 
     return value
   }
 }
+/**
+ * Resolve @vscode/ripgrep from this package's own tree. import-meta is
+ * empty when Desktop bundles the workspace host to CommonJS, which made
+ * createRequire(import-meta.url) throw and broke grep/glob in local
+ * runs. Anchor instead at this module (stack frame in ESM hosts,
+ * __filename in CommonJS hosts), then walk ancestors of the entry/cwd
+ * for the workspace and packaged node_modules layouts — the same
+ * pattern as @ocean/core's tokenizer. Anchoring at the real package
+ * location is what makes the pnpm virtual store resolvable.
+ */
+function ripgrepRequire(): NodeRequire {
+  const anchors: string[] = []
+  const stack = new Error().stack ?? ''
+  for (const line of stack.split('\n').slice(1)) {
+    const url = line.match(/file:\/\/[^\s)]+/)
+    if (url) { anchors.push(url[0].replace(/:\d+:\d+$/, '')); break }
+    const plain = line.match(/\((\/[^\s)]+|[A-Za-z]:\\[^\s)]+)\)/)
+    if (plain) { anchors.push(pathToFileURL(plain[1].replace(/:\d+:\d+$/, '')).href); break }
+  }
+  if (typeof __filename !== 'undefined') anchors.push(pathToFileURL(__filename).href)
+  const suffixes = [
+    path.join('packages', 'local-tools', 'dist', 'utils', 'ripgrep.js'),
+    path.join('node_modules', '@ocean', 'local-tools', 'dist', 'utils', 'ripgrep.js'),
+  ]
+  const starts = [process.cwd(), process.argv[1] ? path.dirname(process.argv[1]) : undefined]
+  for (const start of starts) {
+    if (!start) continue
+    let dir = start
+    for (;;) {
+      for (const suffix of suffixes) anchors.push(pathToFileURL(path.join(dir, suffix)).href)
+      const parent = path.dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  }
+  let lastError: unknown
+  for (const anchor of anchors) {
+    try {
+      const require = createRequire(anchor)
+      require.resolve('@vscode/ripgrep')
+      return require
+    } catch (error) {
+      lastError = error
+    }
+  }
+  throw lastError
+}
 const getRipgrepConfig = memoize((): RipgrepConfig => {
-  const require = createRequire(import.meta.url)
+  const require = ripgrepRequire()
   const packageEntry = require.resolve('@vscode/ripgrep')
   const resolveBinary = createRequire(packageEntry).resolve
   const platform = '@vscode/ripgrep-' + process.platform + '-' + process.arch

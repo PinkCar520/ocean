@@ -493,7 +493,17 @@ async function toEntry(entry: RegisteredWorktree): Promise<DesktopWorktreeEntry>
 export async function listDesktopWorktrees(
   workspace: string,
 ): Promise<DesktopWorktreeEntry[]> {
-  const root = await repoRoot(workspace);
+  // Listing is a read for the cleanup entry: a non-git (or missing)
+  // workspace simply has no managed worktrees. Throwing here made the
+  // Desktop host log an error on every refresh for the default local
+  // folder. Creating/removing worktrees still refuses explicitly, and
+  // failures after the root resolves still propagate.
+  let root: string;
+  try {
+    root = await repoRoot(workspace);
+  } catch {
+    return [];
+  }
   const dir = path.join(root, '.ocean', 'worktrees');
   const entries = (await registeredWorktrees(root))
     .filter(entry => path.dirname(entry.path) === dir

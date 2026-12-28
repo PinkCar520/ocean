@@ -1,13 +1,53 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import { access, lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { sandboxEnvPassthrough, type SandboxConfig } from './config.js';
 import { buildSandboxEnv } from './env.js';
 import { getSandboxPlatform, getSandboxUnavailableReason } from './platform.js';
+
+/**
+ * Directory holding this package's built files (worker.js,
+ * native/ocean-sandbox-helper). import-meta is empty when Desktop
+ * bundles the workspace host to CommonJS, so resolving these paths
+ * from import-meta.url threw and sandboxed commands could not start.
+ * Anchor at this module (stack frame in ESM hosts, __filename in
+ * CommonJS hosts), then walk ancestors of the entry/cwd for the
+ * workspace and packaged node_modules layouts; the first candidate
+ * that actually contains worker.js wins.
+ */
+export function sandboxPackageFile(relative: string): string {
+  const dirs: string[] = [];
+  const stack = new Error().stack ?? '';
+  for (const line of stack.split('\n').slice(1)) {
+    const url = line.match(/file:\/\/[^\s)]+/);
+    if (url) { dirs.push(path.dirname(fileURLToPath(url[0].replace(/:\d+:\d+$/, '')))); break; }
+    const plain = line.match(/\((\/[^\s)]+|[A-Za-z]:\\[^\s)]+)\)/);
+    if (plain) { dirs.push(path.dirname(plain[1].replace(/:\d+:\d+$/, ''))); break; }
+  }
+  if (typeof __filename !== 'undefined') dirs.push(path.dirname(__filename));
+  const suffixes = [
+    path.join('packages', 'sandbox', 'dist'),
+    path.join('node_modules', '@ocean', 'sandbox', 'dist'),
+    path.join('node_modules', '@ocean', 'local-tools', 'node_modules', '@ocean', 'sandbox', 'dist'),
+  ];
+  const starts = [process.cwd(), process.argv[1] ? path.dirname(process.argv[1]) : undefined];
+  for (const start of starts) {
+    if (!start) continue;
+    let dir = start;
+    for (;;) {
+      for (const suffix of suffixes) dirs.push(path.join(dir, suffix));
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  const dist = dirs.find(dir => existsSync(path.join(dir, 'worker.js'))) ?? dirs[0] ?? process.cwd();
+  return path.join(dist, relative);
+}
 
 const inside = (root: string, target: string) => {
   const rel = path.relative(root, target);
@@ -31,7 +71,7 @@ export async function resolveSandboxHelper(writable: readonly string[]): Promise
   if (platform.platform === 'macos' && !configured) return undefined;
   const candidate = configured
     ? (path.isAbsolute(configured) ? configured : undefined)
-    : fileURLToPath(new URL('./native/ocean-sandbox-helper', import.meta.url));
+    : sandboxPackageFile(path.join('native', 'ocean-sandbox-helper'));
   if (!candidate)
     throw new Error('Sandbox enabled: OCEAN_SANDBOX_HELPER must be an absolute trusted helper path');
   let executable: string;
@@ -88,7 +128,7 @@ export async function runSandboxedCommand(
     await writeFile(settings, JSON.stringify({ config, helperPath, writableTmp, env }), { flag: 'wx', mode: 0o600 });
     options.verifyPolicy?.();
     options.signal?.throwIfAborted();
-    const worker = fileURLToPath(new URL('./worker.js', import.meta.url));
+    const worker = sandboxPackageFile('worker.js');
     const child = execFileAsync(
       process.execPath, [worker, settings, command],
       { cwd: options.cwd, timeout: options.timeout, maxBuffer: options.maxBuffer,
