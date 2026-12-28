@@ -154,7 +154,7 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
         : s.status,
       updatedAt: event.at,
     });
-    return { ...snap, steps, closed: true };
+    return { ...snap, steps, closed: true, revision: snap.revision + 1 };
   }
 
   if (event.type === 'tool_failed') {
@@ -163,7 +163,7 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
     const current = steps.find(s => s.status === 'in_progress')
       ?? steps.find(s => s.status === 'pending' && depsCompleted(s, steps));
     if (current) { current.status = 'failed'; current.evidenceEventId = event.eventId; current.updatedAt = event.at; changed = true; }
-    return { ...snap, steps, toolCallsSinceUpdate: changed ? 0 : snap.toolCallsSinceUpdate + 1 };
+    return { ...snap, steps, revision: changed ? snap.revision + 1 : snap.revision, toolCallsSinceUpdate: changed ? 0 : snap.toolCallsSinceUpdate + 1 };
   }
 
   // Start the first runnable pending step when evidence activity begins.
@@ -221,6 +221,7 @@ export function applyTodoEvent(snap: TodoSnapshot, event: TodoEvidenceEvent): To
 
   return {
     ...snap, steps,
+    revision: changed ? snap.revision + 1 : snap.revision,
     toolCallsSinceUpdate: changed ? 0
       : snap.toolCallsSinceUpdate + (event.type === 'tool_succeeded' ? 1 : 0),
   };

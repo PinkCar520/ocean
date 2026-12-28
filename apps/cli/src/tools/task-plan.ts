@@ -9,8 +9,13 @@ export type { SessionTodoState };
 
 
 /**
- * One todo system (编号3): the contracts TodoSnapshot is the only state,
- * shared with the Gateway server todo. The model declares steps; status is
+ * One todo system (编号3): the contracts TodoSnapshot is the only state
+ * shape and state machine. Each execution host owns its list — this tool
+ * owns the local session list; the Gateway derives the cloud Run list from
+ * its persisted declaration plus RunStep evidence. State is not shared
+ * across hosts (same split as Claude/Codex/dsh: one authoritative list
+ * per session/run, other surfaces render a projection). The model
+ * declares steps; status is
  * derived from tool-execution evidence fed by the tool host, and a model
  * completion claim passes the evidence gate (claimTodoStep) instead of
  * self-checking. `mode: 'plan'` is the legacy planning restriction only.
@@ -130,7 +135,7 @@ export function createTaskPlanTool(options: {
 
   return {
     name: 'task_plan',
-    description: 'Declare and track the current session todo list (one system, shared with the server todo). Use start with ordered subjects (optionally {subject, doneWhen, dependsOn} per step), update to start/fail a step, and exit to clear when work is complete. Completion is derived from tool-execution evidence: update status="done" only confirms a step the evidence already completed, otherwise it is refused with feedback — run the verifying test/tool first. Manual steps surface for human confirmation. Task tracking does not enter permission Plan mode or authorize changes.',
+    description: 'Declare and track the current session todo list. start refuses to replace an active list with unfinished steps (exit it first); add refuses a closed list (start a new one). Use start with ordered subjects (optionally {subject, doneWhen, dependsOn} per step), update to start/fail a step, and exit to clear when work is complete. Completion is derived from tool-execution evidence: update status="done" only confirms a step the evidence already completed, otherwise it is refused with feedback — run the verifying test/tool first. Manual steps surface for human confirmation. Task tracking does not enter permission Plan mode or authorize changes.',
     inputSchema: taskPlanInput,
     async isPlanMode() {
       return (await load(options.getSessionId())).mode === 'plan';
@@ -169,7 +174,8 @@ export function createTaskPlanTool(options: {
         });
       }
       if (todo !== state.todo) {
-        await save(sessionId, { ...state, revision: state.revision + 1, todo });
+        // One revision counter: the snapshot's. Session state mirrors it.
+        await save(sessionId, { ...state, revision: todo.revision, todo });
       }
     },
     /**
@@ -181,7 +187,8 @@ export function createTaskPlanTool(options: {
       const sessionId = options.getSessionId();
       const state = await load(sessionId);
       if (state.todo && !state.todo.closed && state.todo.steps.length) return false;
-      await save(sessionId, { ...state, revision: state.revision + 1, todo: snapshotFromAgp(declaration) });
+      const todo = { ...snapshotFromAgp(declaration), revision: state.revision + 1 };
+      await save(sessionId, { ...state, revision: todo.revision, todo });
       return true;
     },
     async execute(input: z.infer<typeof taskPlanInput>): Promise<TaskPlanToolResult> {
@@ -192,22 +199,36 @@ export function createTaskPlanTool(options: {
         switch (input.action) {
           case 'start': {
             if (!input.subjects?.length) return { error: 'Provide 1–32 task subjects to start a plan.', ...view(state) };
-            const todo = snapshotFromModelSteps(input.subjects.map(subject =>
+            // Never silently overwrite an active list (same guard as
+            // declareAgp): unfinished steps must be finished or the list
+            // explicitly exited first. A closed/all-terminal list may be
+            // replaced by a new declaration.
+            if (state.todo && !state.todo.closed
+              && state.todo.steps.some(s => !['completed', 'failed', 'interrupted'].includes(s.status))) {
+              return { error: 'An active todo list with unfinished steps already exists. Update its steps, or exit it before starting a new list.', ...view(state) };
+            }
+            const declared = snapshotFromModelSteps(input.subjects.map(subject =>
               typeof subject === 'string'
                 ? { title: subject }
                 : { title: subject.subject, doneWhen: subject.doneWhen, dependsOn: subject.dependsOn }));
-            const next = { revision: state.revision + 1, mode: state.mode, todo };
+            const todo = { ...declared, revision: state.revision + 1 };
+            const next = { revision: todo.revision, mode: state.mode, todo };
             await save(sessionId, next);
             return { ...view(next), message: `Todo revision ${next.revision} saved with ${todo.steps.length} step(s). Completion derives from execution evidence.` };
           }
           case 'add': {
             if (!input.subject) return { error: 'Provide a subject to add a task.', ...view(state) };
+            // A closed list is terminal: adding must not revive it with
+            // its old steps. Start a new list instead.
+            if (state.todo?.closed) {
+              return { error: 'This todo list is closed. Use start to declare a new list.', ...view(state) };
+            }
             const steps = state.todo?.steps ?? [];
             if (steps.length >= 32) return { error: 'A todo list can contain at most 32 steps.', ...view(state) };
             const id = `step-${steps.reduce((max, s) => Math.max(max, Number(s.id.replace('step-', '')) || 0), 0) + 1}`;
             const todo = todoSnapshotSchema.parse({
               version: 1, source: state.todo?.source ?? 'model',
-              revision: (state.todo?.revision ?? 0) + 1,
+              revision: state.revision + 1,
               toolCallsSinceUpdate: 0, closed: false,
               steps: [...steps, {
                 id, title: input.subject,
@@ -216,7 +237,7 @@ export function createTaskPlanTool(options: {
                 status: 'pending',
               }],
             });
-            const next = { revision: state.revision + 1, mode: state.mode, todo };
+            const next = { revision: todo.revision, mode: state.mode, todo };
             await save(sessionId, next);
             return { ...view(next), message: `Todo revision ${next.revision} saved with ${todo.steps.length} step(s).` };
           }
@@ -226,9 +247,11 @@ export function createTaskPlanTool(options: {
             const claim = { doing: 'start', done: 'complete', failed: 'fail', todo: 'reset' }[input.status] as
               'start' | 'complete' | 'fail' | 'reset';
             const result = claimTodoStep(state.todo, input.id, claim, at);
-            const next = result.snapshot === state.todo
+            const claimed = result.snapshot === state.todo ? state.todo
+              : { ...result.snapshot, revision: Math.max(result.snapshot.revision, state.revision + 1) };
+            const next = claimed === state.todo
               ? state
-              : { revision: state.revision + 1, mode: state.mode, todo: result.snapshot };
+              : { revision: claimed.revision, mode: state.mode, todo: claimed };
             if (next !== state) await save(sessionId, next);
             if (!result.accepted) return { error: result.reason ?? 'Claim refused by the evidence gate.', ...view(next) };
             return { ...view(next), message: `Step ${input.id} ${input.status}.` };
