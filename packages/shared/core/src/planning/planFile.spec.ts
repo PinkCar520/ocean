@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile, chmod, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,6 +27,18 @@ describe('Core private plan document', () => {
       await expect(a.write('Denied', next.digest, () => { throw Error('denied'); })).rejects.toThrow('denied');
       expect(a.read()).toEqual(next);
       await expect(a.write('x'.repeat(16001), next.digest, () => {})).rejects.toThrow('16000 bytes');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('heals a legacy 0755 storage root and plans directory', async () => {
+    if (process.platform === 'win32') return;
+    const root = await mkdtemp(join(tmpdir(), 'ocean-core-plan-legacy-'));
+    try {
+      await chmod(root, 0o755);
+      await mkdir(join(root, 'plans'), { mode: 0o755 });
+      const plan = new PlanFile(root, 's1', root);
+      expect((await stat(root)).mode & 0o777).toBe(0o700);
+      expect((await stat(join(root, 'plans'))).mode & 0o777).toBe(0o700);
+      expect(plan.read()).toBeUndefined();
     } finally { await rm(root, { recursive: true, force: true }); }
   });
   it('rejects a redirected private document without touching its target', async () => {

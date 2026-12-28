@@ -1,6 +1,6 @@
-import { realpathSync, statSync, lstatSync, mkdirSync, openSync, closeSync, fstatSync, readSync, writeFileSync, fsyncSync, renameSync, unlinkSync, constants } from 'node:fs';
+import { realpathSync, statSync, lstatSync, openSync, closeSync, fstatSync, readSync, writeFileSync, fsyncSync, renameSync, unlinkSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { storageRoot, privateDirectory, privateFile, internalDigest } from '@ocean/core';
+import { storageRoot, privateDirectory, privateFile, ensurePrivateDirectory, internalDigest } from '@ocean/core';
 import * as path from 'node:path';
 import { transitionPlanningRestriction, applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWindowsPathPattern, type SessionPermissionContext } from '@ocean/core';
 
@@ -33,8 +33,7 @@ const MAX_STATE_BYTES = 1024;
 function selectionBinding(rootDir:string,workspace:string,sessionId:string,generation?:string):Binding {
   const parent = storageRoot(rootDir);
   const root = path.join(parent,'permission-state');
-  try {mkdirSync(root,{mode:0o700});} catch(error) {if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
-  if(!privateDirectory(root))throw new Error('Unsafe session permission storage.');
+  if(!ensurePrivateDirectory(root))throw new Error('Unsafe session permission storage.');
   const identity = internalDigest(JSON.stringify([realpathSync(workspace),sessionId,generation ?? null]));
   return {root,file:path.join(root,identity+'.json'),identity};
 }

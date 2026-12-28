@@ -1,1 +1,1 @@
-export { privateDirectory, privateFile, storageRoot, internalDigest } from '@ocean/core';
+export { privateDirectory, privateFile, storageRoot, ensurePrivateDirectory, internalDigest } from '@ocean/core';
