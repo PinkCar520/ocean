@@ -139,8 +139,8 @@ export interface CodeReadDb {
   membership: {
     findUnique(args: {
       where: { spaceId_userId: { spaceId: string; userId: string } };
-      select: { id: true };
-    }): Promise<{ id: string } | null>;
+      select: { id: true; status: true };
+    }): Promise<{ id: string; status: string } | null>;
   };
   codeDiff: {
     create(args: {
