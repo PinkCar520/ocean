@@ -54,6 +54,13 @@ describe('desktop worktree', () => {
     expect(readFileSync(join(repo, 'file.txt'), 'utf8')).toBe('base\n');
   });
 
+  test('listing a non-git folder is an empty list, not an error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ocean-not-git-'));
+    dirs.push(dir);
+    await expect(listDesktopWorktrees(dir)).resolves.toEqual([]);
+    await expect(listDesktopWorktrees(join(dir, 'missing'))).resolves.toEqual([]);
+  });
+
   test('same session resumes its worktree with changes retained', async () => {
     const repo = makeRepo();
     const first = await ensureDesktopWorktree({ workspace: repo, sessionId: 's1' });
