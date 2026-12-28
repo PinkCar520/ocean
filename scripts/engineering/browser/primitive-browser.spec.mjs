@@ -554,6 +554,50 @@ async function verifyDesignContracts(page,testInfo){
  }).toBe(4);
  await content.getByRole('menuitem',{name:'Select fixture submenu'}).click();
  await expect(region.getByLabel('Submenu selection')).toHaveText('selected');
+ // Branch picker: hovering the Branch row expands the branch
+ // submenu beside "Where to work" (main menu stays up), like the
+ // "+" and model submenus; it must not swap the main panel away.
+ const branchFixture=region.getByRole('group',{name:'Branch selector fixture'});
+ await branchFixture.locator('[data-branch-pill]').click();
+ const where=page.locator('[data-where-to-work]');
+ await expect(where).toBeVisible();
+ const branchRow=where.locator('[data-branch-row]');
+ const branchPicker=page.locator('[data-branch-picker]');
+ await expect(branchPicker).toBeHidden();
+ await branchRow.hover();
+ await expect(branchPicker).toBeVisible();
+ await expect(where).toBeVisible();
+ // Submenu attaches to the Branch row: SUBMENU_GAP (4) plus the
+ // submenu surface's 1px border, since the picker div sits inside it.
+ await expect.poll(async()=>{
+  const a=await branchRow.boundingBox(),b=await branchPicker.boundingBox();
+  return a&&b?Math.round(b.x-a.x-a.width):null;
+ }).toBe(5);
+ // Search inside the submenu filters without the menu typeahead
+ // stealing focus, and ArrowLeft moves the caret, not the submenu.
+ const branchSearch=branchPicker.locator('[data-branch-search]');
+ await branchSearch.fill('easy');
+ await expect(branchSearch).toHaveValue('easy');
+ await expect(branchPicker.locator('[data-branch-option="fix/easy-batch"]')).toBeVisible();
+ await expect(branchPicker.locator('[data-branch-option="feat/hover-submenu"]')).toBeHidden();
+ await branchSearch.press('ArrowLeft');
+ await expect(branchPicker).toBeVisible();
+ await branchSearch.fill('');
+ // Moving to another row collapses the submenu, main stays up.
+ await where.locator('[data-new-worktree-row]').hover();
+ await expect(branchPicker).toBeHidden();
+ await expect(where).toBeVisible();
+ // Hover again and pick: selection takes effect, submenu
+ // collapses, "Where to work" stays up.
+ await branchRow.hover();
+ await expect(branchPicker).toBeVisible();
+ await branchPicker.locator('[data-branch-option="feat/hover-submenu"]').click();
+ await expect(branchFixture.getByLabel('Branch selection')).toHaveText('feat/hover-submenu');
+ await expect(branchFixture.locator('[data-branch-pill]')).toContainText('feat/hover-submenu');
+ await expect(branchPicker).toBeHidden();
+ await expect(where).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(where).toBeHidden();
 }
 
 async function verifyArtifactTransport(page){

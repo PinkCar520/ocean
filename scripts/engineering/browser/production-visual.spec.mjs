@@ -96,11 +96,14 @@ async function shell(page,host,lang,theme,info,records){
  // no stray gap between them.
  const bindChip=page.getByRole('button',{name:tr.chat.binding.bind,exact:true});
  await expect(bindChip).toBeVisible();
- // The branch pill ("Where to work") is Desktop-bridge + local-git
- // only, fed over IPC (no HTTP API to map in the data server). This
- // harness renderer has no bridge on either host, so the facet
- // contract here is absence; presence is covered by unit tests.
+ // The branch pill ("Where to work", Branch row hover submenu) is
+ // Desktop-bridge + local-git only, fed over IPC (no HTTP API to
+ // map in the data server). This harness renderer has no bridge on
+ // either host, so the facet contract here is absence; the hover
+ // submenu expansion is covered by the primitive browser fixture.
  await expect(page.locator('[data-branch-pill]')).toHaveCount(0);
+ await expect(page.locator('[data-where-to-work]')).toHaveCount(0);
+ await expect(page.locator('[data-branch-picker]')).toHaveCount(0);
  const welcomeGap=await page.evaluate(()=>{
   const welcome=document.querySelector('[data-chat-welcome]').getBoundingClientRect();
   const composer=document.querySelector('[data-chat-composer]').getBoundingClientRect();
