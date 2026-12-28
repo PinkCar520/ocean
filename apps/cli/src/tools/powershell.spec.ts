@@ -119,6 +119,33 @@ describe('CLI PowerShell tool', () => {
     expect(reducePowerShellDecisions(collectPowerShellRuleDecisions({ command: 'fixture' }, evidence, evaluate))?.behavior).toBe('deny');
   });
 
+  it('keeps explicit path deny when native parsing fails instead of downgrading to ask', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-fallback-'));
+    const allow = () => ({ action: 'allow' as const, source: 'rule' });
+    const denyNotes = (_operation: 'read' | 'write', target: string) => ({
+      action: target.endsWith('notes.txt') ? 'deny' as const : 'allow' as const, source: 'rule',
+    });
+    // Unit level: literal candidates carry the path deny without an AST.
+    for (const command of ["'notes.txt' | Get-Content", "Get-Content -LiteralPath 'notes.txt'", 'Get-Content notes.txt', "Get-Content -LiteralPath 'FileSystem::notes.txt'"]) {
+      expect(reducePowerShellDecisions(collectPowerShellFallbackDecisions(
+        { command }, allow, { cwd: tempRoot, evaluatePath: denyNotes },
+      ))?.behavior, command).toBe('deny');
+    }
+    expect(reducePowerShellDecisions(collectPowerShellFallbackDecisions(
+      { command: "Get-Content 'other.txt'" }, allow, { cwd: tempRoot, evaluatePath: denyNotes },
+    ))?.behavior).toBe('ask');
+    // End to end with parse failure injected via a missing executable.
+    const previous = process.env.OCEAN_POWERSHELL_BIN;
+    process.env.OCEAN_POWERSHELL_BIN = path.join(tempRoot, 'missing-pwsh');
+    try {
+      expect(await checkPowerShellSubcommandPolicy({ command: "'notes.txt' | Get-Content" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+      expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content 'other.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('ask');
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_POWERSHELL_BIN;
+      else process.env.OCEAN_POWERSHELL_BIN = previous;
+    }
+  });
+
   it('collects reference provider and script requirement asks while Deny wins over Ask and Allow', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-permissions-'));
     const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });

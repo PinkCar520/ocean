@@ -264,13 +264,27 @@ export function nativePowerShellReadOnlySegments(evidence: PowerShellAstEvidence
 
 /** Degraded parser mode: fragments may only contribute Deny, never Allow.
  * False positives are preferable to silently downgrading a configured deny. */
-const PS_ASSIGN_PREFIX_RE = /^\$[\w:]+\s*(?:[+\-*/%]|\?\?)?\s*=\s*/
+function stripAssignPrefix(value: string): string {
+  if (!value.startsWith('$')) return value;
+  let i = 1;
+  while (i < value.length && /[\w:]/.test(value[i])) i++;
+  if (i === 1) return value;
+  let j = i;
+  while (j < value.length && (value[j] === ' ' || value[j] === '\t')) j++;
+  if ('+-*/%'.includes(value[j] ?? '')) j++;
+  else if (value.startsWith('??', j)) j += 2;
+  while (j < value.length && (value[j] === ' ' || value[j] === '\t')) j++;
+  if (value[j] !== '=') return value;
+  j++;
+  while (j < value.length && /\s/.test(value[j])) j++;
+  return value.slice(j);
+}
 export function powerShellDenyFragments(source: string): readonly string[] {
   const normalized = source.replace(/`[\r\n]+\s*/g, '').replace(/`/g, '');
   return [...new Set([source, ...normalized.split(/[;|\r\n{}()&]+/)].map(fragment => {
     let value = fragment.trim();
     for (let i = 0; i < 32; i++) {
-      const next = value.replace(PS_ASSIGN_PREFIX_RE, '');
+      const next = stripAssignPrefix(value);
       if (next === value) break;
       value = next;
     }

@@ -80,7 +80,8 @@ export async function checkPowerShellSubcommandPolicy(
     const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
     const commandInput = { ...input, command: input.command };
     if (!evidence?.valid) {
-      return reducePowerShellDecisions(collectPowerShellFallbackDecisions(commandInput, evaluate))?.behavior === 'deny' ? 'deny' : 'ask';
+      // Parse failure/timeout must not downgrade an explicit path deny.
+      return reducePowerShellDecisions(collectPowerShellFallbackDecisions(commandInput, evaluate, { cwd, evaluatePath }))?.behavior === 'deny' ? 'deny' : 'ask';
     }
     // Native path restrictions must be settled before advisory classifiers.
     // A later parsing/classification failure may ask but cannot downgrade a
@@ -107,7 +108,13 @@ export async function checkPowerShellSubcommandPolicy(
     if (reduced?.behavior === 'ask') return 'ask';
     // Apply identical path constraints to explicit allow and dynamic allow.
     return await resolvePowerShellCommandSegments(input, workspace, signal, additionalRoots) ? undefined : 'ask';
-  } catch { return 'ask'; }
+  } catch {
+    // A failure before path evidence settled still cannot downgrade an
+    // explicit path/command deny recoverable from the literal command.
+    return reducePowerShellDecisions(collectPowerShellFallbackDecisions(
+      { command: input.command }, evaluate, { cwd: workspace, evaluatePath },
+    ))?.behavior === 'deny' ? 'deny' : 'ask';
+  }
 }
 
 /** Execute a PowerShell command directly, without a second shell parser. */
