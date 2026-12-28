@@ -356,6 +356,10 @@ model UserPreference {
   // 生活记忆全局开关（A5）：false = 不读不写，存量保留；重置走删除全部。
   memoryEnabled Boolean @default(true)
 
+  // 敏感主题记忆开关（默认关）：主模型标记的敏感主题保存仅开启时落库；
+  // 证件/密钥类硬拦不受此开关影响。本地同名同形态（user settings）。
+  memorySensitiveTopicsEnabled Boolean @default(false)
+
   // 存储常用 Prompt、工作流偏好等
   customInstructions String? @db.Text
   config             Json?

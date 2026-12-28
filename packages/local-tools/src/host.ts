@@ -42,6 +42,9 @@ export interface ToolContext {
   getPermissionMode?: () => import('@ocean/core/permission-policy').PermissionMode | undefined;
   autoPolicies?: import('@ocean/core/permission-policy').AutoPolicies;
   getAutoPolicies?: () => import('@ocean/core/permission-policy').AutoPolicies | undefined;
+  /** Host-read sensitive-topic memory switch (default off), same form
+   * as the cloud memory setting; never a model argument. */
+  getMemorySensitiveTopicsEnabled?: () => boolean;
   commandPermissionSettings?: { value: import('@ocean/core/permission-policy').PermissionSettings; root: string };
   permissionSources?: ReadonlySet<'user' | 'project' | 'local'>;
   cwd: string;

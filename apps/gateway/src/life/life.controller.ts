@@ -85,12 +85,26 @@ export class LifeController {
   async setMemorySettings(@Body() body: any, @Req() req: any) {
     const userId = this.userId(req);
     if (!userId) return { success: false, error: 'Unauthorized' };
-    if (typeof body?.memoryEnabled !== 'boolean') {
-      throw new BadRequestException('memoryEnabled must be a boolean');
+    const patch: {
+      memoryEnabled?: boolean;
+      memorySensitiveTopicsEnabled?: boolean;
+    } = {};
+    for (const key of ['memoryEnabled', 'memorySensitiveTopicsEnabled'] as const) {
+      if (body?.[key] !== undefined) {
+        if (typeof body[key] !== 'boolean') {
+          throw new BadRequestException(`${key} must be a boolean`);
+        }
+        patch[key] = body[key];
+      }
+    }
+    if (Object.keys(patch).length === 0) {
+      throw new BadRequestException(
+        'memoryEnabled or memorySensitiveTopicsEnabled must be a boolean',
+      );
     }
     return {
       success: true,
-      data: await this.lifeService.setMemorySettings(userId, body.memoryEnabled),
+      data: await this.lifeService.setMemorySettings(userId, patch),
     };
   }
 

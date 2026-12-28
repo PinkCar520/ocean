@@ -1371,7 +1371,9 @@ export function ChatSession({
           <p key={`${notice.runId}:${notice.toolCallId}`} role="status"
             className="mx-auto w-full max-w-3xl px-4 pb-2 text-xs text-muted-foreground">
             {notice.action === 'saved'
-              ? t('chat.memory_saved_notice')
+              ? t(notice.sensitiveTopic
+                ? 'chat.memory_sensitive_saved_notice'
+                : 'chat.memory_saved_notice')
               : t('chat.memory_forgotten_notice', { count: notice.count ?? 1 })}
           </p>
         ))}

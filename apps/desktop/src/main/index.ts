@@ -190,6 +190,16 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted local runtime status request.')
     return workspaceHost.localStatus()
   })
+  // Memory settings switch (one control, cloud + local): absent
+  // enabled reads the local user-layer opt-in, a boolean writes it.
+  ipcMain.handle('workspace-host-local-memory-sensitive-topics', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted local memory settings request.')
+    const query = request as { enabled?: unknown } | null
+    if (!query || (query.enabled !== undefined && typeof query.enabled !== 'boolean')) {
+      throw new Error('Invalid local memory settings request.')
+    }
+    return workspaceHost.localMemorySensitiveTopics(query.enabled as boolean | undefined)
+  })
   ipcMain.handle('workspace-host-local-approval-response', (event, response: unknown) => {
     if (!trusted(event)) return false
     const reply = response as {
@@ -411,6 +421,7 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-chat')
     ipcMain.removeHandler('workspace-host-local-chat-cancel')
     ipcMain.removeHandler('workspace-host-local-status')
+    ipcMain.removeHandler('workspace-host-local-memory-sensitive-topics')
     ipcMain.removeHandler('workspace-host-local-skills')
     ipcMain.removeHandler('workspace-host-local-workspace-trust')
     ipcMain.removeHandler('workspace-host-local-approval-response')

@@ -72,6 +72,12 @@ export interface PermissionSettings {
   fileCheckpointingEnabled?: boolean;
   /** Days local checkpoint snapshots are kept before the sweep. */
   cleanupPeriodDays?: number;
+  /** Sensitive-topic memory opt-in (default off): the main model marks
+   * sensitive-topic saves and only a user/managed layer may allow them
+   * to be stored locally; workspace layers are stripped so a cloned
+   * repo cannot opt the user in. Same switch, same form as the cloud
+   * memory setting. Credential/ID content is hard-blocked regardless. */
+  memorySensitiveTopicsEnabled?: boolean;
   sandbox?: {
     enabled?: boolean;
     /** Require the OS sandbox for shell commands (issue 6, Anthropic
@@ -171,7 +177,9 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
       || typeof settings.fileCheckpointingEnabled === 'boolean')
     && (settings.cleanupPeriodDays === undefined
       || (Number.isInteger(settings.cleanupPeriodDays)
-        && settings.cleanupPeriodDays >= 0 && settings.cleanupPeriodDays <= 3_650));
+        && settings.cleanupPeriodDays >= 0 && settings.cleanupPeriodDays <= 3_650))
+    && (settings.memorySensitiveTopicsEnabled === undefined
+      || typeof settings.memorySensitiveTopicsEnabled === 'boolean');
 }
 
 /** Resolve a settings file's permission mode while retaining its rule lists. */
@@ -193,6 +201,7 @@ export function parsePermissionSettings(value: unknown): PermissionSettings | nu
 export function stripWorkspaceEscalation(settings: PermissionSettings): PermissionSettings {
   const { mode, permissions, classifier: _classifier, sandbox,
     fileCheckpointingEnabled: _checkpointing, cleanupPeriodDays: _cleanup,
+    memorySensitiveTopicsEnabled: _memorySensitiveTopics,
     ...rest } = settings;
   const { defaultMode, ...nestedRest } = permissions ?? {};
   // A workspace layer must not authorize host credentials into the

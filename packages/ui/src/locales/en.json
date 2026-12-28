@@ -510,7 +510,8 @@
       "readonly_note": "Cloud files are read-only. Asking Ocean to modify creates a reviewable diff proposal; the repository is not changed directly.",
       "ask_modify_prompt": "Please modify `{{path}}` in the bound repository: read it with code.read first, then propose the change with code.edit. My request: ",
       "proposal_note": "Reviewable proposal — not yet applied to the repository. Applying it requires a separate branch/PR submission."
-    }
+    },
+    "memory_sensitive_saved_notice": "Saved a sensitive-topic memory. View or delete it in Settings - Memory."
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -923,7 +924,7 @@
     "memory": {
       "title": "Memory",
       "enabled": "Generate memory",
-      "enabled_desc": "When on, Ocean automatically saves preferences, decisions and facts worth keeping across chats and recalls them later. When off, memory is neither read nor written; saved memories are kept. Sensitive content (IDs, accounts, finances, and sensitive topics such as health, religion or politics) is never saved.",
+      "enabled_desc": "When on, Ocean automatically saves preferences, decisions and facts worth keeping across chats and recalls them later. When off, memory is neither read nor written; saved memories are kept. Credentials, government ID numbers, payment details and verification codes are never saved.",
       "on": "On",
       "off": "Off",
       "add_placeholder": "Add a memory…",
@@ -935,7 +936,10 @@
       "reset_desc": "Delete every saved memory. This cannot be undone. The global switch stays as-is.",
       "reset_confirm": "Delete all memories? This cannot be undone.",
       "load_failed": "Failed to load memory",
-      "save_failed": "Save failed"
+      "save_failed": "Save failed",
+      "local_sync_failed": "Could not sync this switch to local settings on this device, so local chats may not follow it yet. Check that the local host is running and no managed policy locks the setting, then reopen Memory settings.",
+      "sensitive_topics": "Sensitive topics",
+      "sensitive_topics_desc": "When off (default), facts about sensitive personal topics such as health, religion, politics, race or ethnicity, or sexual orientation are not saved to memory. When on, Ocean may save them and shows a notice each time; you can view or delete them below. IDs, credentials and payment details are never saved either way."
     }
   },
   "all_chats": {

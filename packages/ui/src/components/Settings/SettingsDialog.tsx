@@ -20,7 +20,7 @@ import { MemoryTab } from './tabs/MemoryTab';
 import { AccountTab } from './tabs/AccountTab';
 import { BillingTab } from './tabs/BillingTab';
 
-function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved'>) {
+function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved' | 'localMemorySettings'>) {
   const { t } = useTranslation();
   const { isLoading, saveStatus } = useSettings();
   const [activeTab, setActiveTab] = useState('general');
@@ -105,7 +105,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
                 {activeTab === 'account' && <AccountTab onSignOut={onSignOut} />}
                 {activeTab === 'instructions' && <InstructionsTab />}
                 {activeTab === 'permissions' && <PermissionsTab onPermissionModeSaved={onPermissionModeSaved} />}
-                {activeTab === 'memory' && <MemoryTab />}
+                {activeTab === 'memory' && <MemoryTab localMemorySettings={localMemorySettings} />}
                 {activeTab === 'billing' && <BillingTab onConversationsCleared={onConversationsCleared} />}
               </motion.div>
             </AnimatePresence>
@@ -135,7 +135,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
   );
 }
 
-export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut, onPermissionModeSaved }: SettingsDialogProps) {
+export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings }: SettingsDialogProps) {
   const { t } = useTranslation();
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
@@ -146,7 +146,7 @@ export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConv
       >
         <DialogTitle className="sr-only">{t('settings.settings')}</DialogTitle>
         <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
-          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} onPermissionModeSaved={onPermissionModeSaved} />
+          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} onPermissionModeSaved={onPermissionModeSaved} localMemorySettings={localMemorySettings} />
         </SettingsProvider>
       </DialogContent>
     </Dialog>

@@ -21,7 +21,7 @@ const readOnly=new Map([
  ['/api/spaces',data([{id:'work',name:'Work',type:'work',role:'owner'}])],
  ['/api/workspaces',data([])],
  ['/api/workspace-hosts',data([])],
- ['/api/life/memory-settings',data({memoryEnabled:true})],
+ ['/api/life/memory-settings',data({memoryEnabled:true,memorySensitiveTopicsEnabled:false})],
  ['/api/life/memories',data([])],
  ['/api/user/node-status',{isOnline:false,info:{}}],
  ['/api/approvals/pending',[]],

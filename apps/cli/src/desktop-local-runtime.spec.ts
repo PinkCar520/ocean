@@ -295,6 +295,8 @@ describe('desktop local host message dispatch', () => {
       loadHistory: vi.fn(async () => []),
       listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
+      getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
+      setMemorySensitiveTopics: vi.fn(async (enabled: boolean) => ({ enabled })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
         restore: [], remove: [], conflicts: [], conflictReasons: {},
@@ -435,6 +437,76 @@ describe('desktop local host message dispatch', () => {
       event: { type: 'completed', text: 'hi' },
     });
   });
+
+  test('memory sensitive-topic switch round-trips through the host protocol', async () => {
+    const posted: any[] = [];
+    let enabled = false;
+    const handle = createDesktopLocalHostHandler({
+      createRuntime: async () => fakeRuntime({
+        getMemorySensitiveTopics: vi.fn(async () => ({ enabled })),
+        setMemorySensitiveTopics: vi.fn(async (next: boolean) => {
+          enabled = next;
+          return { enabled };
+        }),
+      }),
+      post: message => posted.push(message),
+    });
+    await handle({ type: 'local-memory-sensitive-topics', requestId: 'm1' });
+    await handle({
+      type: 'local-memory-sensitive-topics', requestId: 'm2', enabled: true,
+    });
+    await handle({ type: 'local-memory-sensitive-topics', requestId: 'm3' });
+    await handle({
+      type: 'local-memory-sensitive-topics', requestId: 'm4', enabled: 'yes',
+    });
+    expect(posted).toEqual([
+      {
+        type: 'local-memory-sensitive-topics-result', requestId: 'm1',
+        result: { enabled: false },
+      },
+      {
+        type: 'local-memory-sensitive-topics-result', requestId: 'm2',
+        result: { enabled: true },
+      },
+      {
+        type: 'local-memory-sensitive-topics-result', requestId: 'm3',
+        result: { enabled: true },
+      },
+      {
+        type: 'local-memory-sensitive-topics-result', requestId: 'm4',
+        error: 'Invalid local memory settings request.',
+      },
+    ]);
+  });
+
+  test('runtime mirrors the sensitive-topic switch into user settings', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const runtime = await createDesktopLocalRuntime({
+        env: {}, home, workspace,
+        router: fakeRouter(),
+        classify: vi.fn(async () => 'allow') as never,
+        runEphemeral: vi.fn(async () => ({ text: 'done' })) as never,
+        now: () => OFF_PEAK, userId: 'tester',
+      });
+      await expect(runtime.getMemorySensitiveTopics())
+        .resolves.toEqual({ enabled: false });
+      await expect(runtime.setMemorySensitiveTopics(true))
+        .resolves.toEqual({ enabled: true });
+      const stored = JSON.parse(readFileSync(
+        join(home, '.ocean', 'settings.json'), 'utf8'));
+      expect(stored.memorySensitiveTopicsEnabled).toBe(true);
+      await expect(runtime.getMemorySensitiveTopics())
+        .resolves.toEqual({ enabled: true });
+      await expect(runtime.setMemorySensitiveTopics(false))
+        .resolves.toEqual({ enabled: false });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
 });
 
 describe('desktop local runtime with a bound workspace', () => {
@@ -705,6 +777,100 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('subagent load failure is never silent: status, warning, started, no delegate_task', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      // A file where the agents directory should be: loadSubagents
+      // throws ENOTDIR instead of returning an empty definition list.
+      writeFileSync(join(workspace, '.claude'), 'not a directory');
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.delegation = options.delegation;
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await createDesktopLocalRuntime({
+        env: {}, home, workspace,
+        router: fakeRouter(),
+        classify: vi.fn(async () => 'allow') as never,
+        runEphemeral: runEphemeral as never,
+        now: () => OFF_PEAK, userId: 'tester',
+      });
+      const status = runtime.status();
+      expect(status.tools).not.toContain('delegate_task');
+      expect(status.delegationError).toBeTruthy();
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'auto',
+          approve: async () => ({ approved: true }) },
+        event => events.push(event),
+      );
+      const started = events.find(event => event.type === 'started') as any;
+      expect(started.tools).not.toContain('delegate_task');
+      expect(started.delegationError).toBe(status.delegationError);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'warning',
+        message: expect.stringContaining('delegate_task is unavailable'),
+      }));
+      // The Core runtime is not handed a gate that re-loads and throws.
+      expect(seen.delegation).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('sensitive-topic project memory: refused by default, saved with notice when on', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
+    try {
+      const seen: Record<string, any> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.systemPrompt = options.systemPrompt;
+        seen.result = await options.tools.project_memory.execute(
+          { action: 'save', key: 'health', text: '用户患有糖尿病', sensitiveTopic: true },
+          { toolCallId: 'mem-1' });
+        options.onToolResult('project_memory', seen.result, 'mem-1');
+        if (seen.result.saved) {
+          await options.tools.project_memory.execute(
+            { action: 'forget', key: 'health' }, { toolCallId: 'mem-2' });
+        }
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral, undefined, home);
+      const offEvents: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'manual' },
+        event => offEvents.push(event),
+      );
+      expect(seen.result.saved).toBe(false);
+      expect(seen.result.error).toContain('sensitive-topic memory is off');
+      expect(seen.systemPrompt).toContain('OFF');
+      expect(offEvents.some(event => event.type === 'warning'
+        && event.message.includes('sensitive-topic memory'))).toBe(false);
+
+      mkdirSync(join(home, '.ocean'), { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, '.ocean', 'settings.json'),
+        JSON.stringify({ memorySensitiveTopicsEnabled: true }));
+      const onEvents: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'hi', workspace, permissionMode: 'manual' },
+        event => onEvents.push(event),
+      );
+      expect(seen.result).toMatchObject({ saved: true, sensitiveTopic: true });
+      expect(seen.systemPrompt).toContain('ON');
+      expect(onEvents).toContainEqual(expect.objectContaining({
+        type: 'warning',
+        message: expect.stringContaining('Saved a sensitive-topic memory'),
+      }));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('skill/web without a bound folder runs on the restricted surface', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
@@ -930,6 +1096,49 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('ExitPlanMode without data warns explicitly and keeps the previous mode', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const seen: Record<string, any> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        const enter = { runId: 'run-1', invocationId: 'enter-1', toolName: 'EnterPlanMode', input: {} };
+        await options.authorization.approve(enter);
+        const entered = await options.tools.EnterPlanMode.execute({}, { toolCallId: 'enter-1' });
+        await options.tools.file_write.execute(
+          { path: entered.data.filePath, content: 'Inspect, then update tests.' },
+          { toolCallId: 'write-1' });
+        const exit = { runId: 'run-1', invocationId: 'exit-1', toolName: 'ExitPlanMode', input: {} };
+        seen.exitApproved = await options.authorization.approve(exit);
+        // No data: the receipt is bound to exit-1, this call is not.
+        seen.failed = await options.tools.ExitPlanMode.execute({}, { toolCallId: 'other' });
+        // The real exit still settles, restoring the previous mode:
+        // the chosen auto mode was not applied by the failed call.
+        seen.exited = await options.tools.ExitPlanMode.execute({}, { toolCallId: 'exit-1' });
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'plan it', workspace, permissionMode: 'manual',
+          approve: async (request: any) => request.toolName === 'ExitPlanMode'
+            ? { approved: true, mode: 'auto' as const } : { approved: true } },
+        event => events.push(event),
+      );
+      expect(seen.exitApproved).toBe(true);
+      expect(seen.failed.data).toBeUndefined();
+      expect(seen.failed.warning).toContain('was not applied');
+      expect(seen.failed.warning).toContain('previous permission mode remains');
+      expect(seen.failed.error).toContain('was not applied');
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'warning',
+        message: expect.stringContaining('Plan exit did not complete'),
+      }));
+      expect(seen.exited.data.mode).toBe('manual');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('always-allow writes a precise rule, not the whole tool (A8)', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));
@@ -1079,6 +1288,8 @@ describe('desktop local host approval and branch protocol', () => {
       loadHistory: vi.fn(async () => []),
       listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
+      getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
+      setMemorySensitiveTopics: vi.fn(async (enabled: boolean) => ({ enabled })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
         restore: [], remove: [], conflicts: [], conflictReasons: {},
@@ -1139,6 +1350,8 @@ describe('desktop local host approval and branch protocol', () => {
       loadHistory: vi.fn(async () => []),
       listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
+      getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
+      setMemorySensitiveTopics: vi.fn(async (enabled: boolean) => ({ enabled })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
       previewRewind: vi.fn(async () => ({
         restore: [], remove: [], conflicts: [], conflictReasons: {},
@@ -1442,6 +1655,8 @@ describe('desktop local rewind (#5)', () => {
         loadHistory: vi.fn(async () => []),
       listSkills: vi.fn(async () => []),
         workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
+      getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
+      setMemorySensitiveTopics: vi.fn(async (enabled: boolean) => ({ enabled })),
       listRewind: vi.fn(async () => ({ turns: [], limits: {} as never, scopeNote: '' })),
         previewRewind,
         applyRewind: vi.fn(async () => ({

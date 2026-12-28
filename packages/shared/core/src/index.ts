@@ -61,7 +61,14 @@ export type {
   ClassifierBreakerStore,
 } from './auto-classifier.js';
 export { SessionPermissionGrants, canonicalPermissionInput } from './session-permission-grants.js';
-export { sensitiveMemoryReason } from './sensitive-memory.js';
+export {
+  hardBlockedMemoryReason,
+  memorySensitiveTopicGuidance,
+  MEMORY_SENSITIVE_TOPIC_MARKING_GUIDANCE,
+  MEMORY_HARD_BLOCK_GUIDANCE,
+  SENSITIVE_TOPIC_MEMORY_REFUSAL,
+  SENSITIVE_TOPIC_MEMORY_SAVED_NOTICE,
+} from './sensitive-memory.js';
 
 export interface BugDetail {
   id: string;
@@ -238,7 +245,7 @@ export type { AgentModelDecision, AgentModelRequestPolicy, AgentModelPort, Agent
 export { chatImageMiddleware } from './chat-image-middleware.js';
 
 export { parseNativePowerShell, decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath } from './powershell/ast.js';
-export { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, powerShellFallbackPathCandidates, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions, type EvaluatePathRule } from './powershell/permissions.js';
+export { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions } from './powershell/permissions.js';
 export type { PowerShellPermissionDecision } from './powershell/permissions.js';
 export { referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo } from './powershell/gitSafety.js';
 export { getCommandPrefixStatic as getPowerShellCommandPrefixStatic, getCompoundCommandPrefixesStatic as getPowerShellCompoundCommandPrefixesStatic } from './powershell/staticPrefix.js';

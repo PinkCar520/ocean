@@ -1,16 +1,23 @@
 /**
- * Sensitive-content guard for long-term memory (A5).
+ * Hard-block guard for long-term memory (A5, sensitive-topic switch).
  *
- * Memory is written automatically by the main model and recalled into
- * future sessions, so credential-grade content must never enter it —
- * the same stance as the reference chat memory (sensitive topics are
- * not stored by default; Ocean has no sensitive-topic opt-in, so the
- * refusal is unconditional). This is a deterministic backstop behind
- * the tool description; it errs on the side of refusing credential-
- * grade content, while topic patterns stay narrowly first-person so
- * ordinary project facts about health/religion/politics still save.
+ * Sensitive *topics* (health, religion, politics, race/ethnicity,
+ * sexual orientation) are judged by the main model when it writes:
+ * the model marks such a save with `sensitiveTopic: true`, and the
+ * user's "sensitive topics" memory setting (default off, same form
+ * locally and in the cloud) decides whether a marked save is stored.
+ * There is deliberately no topic wordlist here — regex topic patterns
+ * refused ordinary facts ("支持党建模块", "家族企业创始人") while
+ * missing paraphrases, so topic judgment belongs to the model.
  *
- * Returns a short reason when the text must not be stored, else
+ * What remains deterministic is the credential/identity floor:
+ * government ID numbers, payment cards, verification codes and
+ * credential material are never stored, even with the sensitive-topic
+ * switch on, and the refusal says so. This is a backstop behind the
+ * tool description; it errs on the side of refusing credential-grade
+ * content only.
+ *
+ * Returns a short reason when the text must never be stored, else
  * undefined. The reason never echoes the matched secret.
  */
 
@@ -38,19 +45,23 @@ const PATTERNS: ReadonlyArray<{ reason: string; pattern: RegExp }> = [
     pattern: /(?:验证码|verification code|one[- ]time code|otp)\s*[:：]?\s*\d{4,8}\b/i,
   },
   {
-    // Sensitive topics (issue 5): health, religion, politics, race /
-    // ethnicity and sexual orientation attributed to the user. Narrow
-    // attribution shapes only — "the project is a health app" or "the
-    // user researches religious history" must not be refused.
-    reason: 'sensitive personal topic',
-    pattern:
-      /(?:用户|我|他|她)(?:患有|确诊|正在服用|长期服用|信仰|信奉|是.{0,6}教徒|支持.{0,8}党|投票给|是.{0,4}族人?|的性取向是|是同性恋|是异性恋|是双性恋)|(?:诊断为|确诊为).{0,12}(?:症|病|炎|癌|抑郁|焦虑)|\b(?:the user|i) (?:(?:has|have) (?:depression|anxiety|diabetes|cancer|hiv|aids|epilepsy|schizophrenia|bipolar disorder|a (?:mental health|medical) condition)|was diagnosed with|takes medication for|is a (?:muslim|christian|jewish|buddhist|hindu|atheist)|votes? for|supports the \w+ party|is (?:gay|lesbian|bisexual|straight))\b|\bdiagnosed with [a-z ]{2,30}(?:disorder|disease|cancer|diabetes|depression|anxiety)\b/i,
-  },
-  {
     // Mainland ID card: 17 digits + check digit/X. Long digit strings
     // of this shape are refused even if the checksum is not verified.
     reason: 'identity document number',
     pattern: /\b\d{17}[\dXx]\b/,
+  },
+  {
+    // Labeled government ID (passport / driving licence / SSN / 社保…):
+    // the label plus a digit-bearing token. A bare mention ("护照在抽屉")
+    // has no such token and still saves.
+    reason: 'identity document number',
+    pattern:
+      /(?:身份证|护照|驾驶证|驾照|军官证|社保|医保|passport|social security|ssn|driver'?s licen[cs]e)\s*(?:号|号码|number|no\.?)?\s*[:：]?\s*[A-Za-z0-9-]*\d[A-Za-z0-9-]{4,}/i,
+  },
+  {
+    // US SSN shape, unlabeled.
+    reason: 'identity document number',
+    pattern: /\b\d{3}-\d{2}-\d{4}\b/,
   },
 ];
 
@@ -81,10 +92,48 @@ function containsCardNumber(text: string): boolean {
   return false;
 }
 
-export function sensitiveMemoryReason(text: string): string | undefined {
+/** Reason the text must never enter memory, regardless of any switch. */
+export function hardBlockedMemoryReason(text: string): string | undefined {
   for (const { reason, pattern } of PATTERNS) {
     if (pattern.test(text)) return reason;
   }
   if (containsCardNumber(text)) return 'payment card number';
   return undefined;
 }
+
+/**
+ * One write-guidance text for every memory surface (cloud `memory`,
+ * local `project_memory`): the model judges sensitive topics and
+ * marks them; the user's switch state is stated plainly so the model
+ * does not attempt a save the host will refuse, and a stored
+ * sensitive-topic memory is always surfaced to the user.
+ */
+const SENSITIVE_TOPIC_MARKING =
+  'Sensitive personal topics (health, religion, politics, race or ethnicity, sexual orientation) are your judgment call: when a fact is about such a topic, mark the save with sensitiveTopic: true. ';
+
+export function memorySensitiveTopicGuidance(
+  sensitiveTopicsEnabled: boolean,
+): string {
+  return sensitiveTopicsEnabled
+    ? SENSITIVE_TOPIC_MARKING
+      + 'The user has turned sensitive-topic memory ON in Settings - Memory, so a marked save is stored and the user is shown a notice that it was saved; mention it in your reply too.'
+    : SENSITIVE_TOPIC_MARKING
+      + 'Sensitive-topic memory is OFF in Settings - Memory (the default), so do not save sensitive-topic facts; a marked save is refused and nothing is stored. If the user asks you to remember one, tell them it was not stored and that they can turn on sensitive topics in Settings - Memory.';
+}
+
+/** Switch-state-free form for tool descriptions (state rides guidance). */
+export const MEMORY_SENSITIVE_TOPIC_MARKING_GUIDANCE =
+  SENSITIVE_TOPIC_MARKING
+  + 'Sensitive-topic memory is off by default in Settings - Memory: a marked save is stored only when the user has turned it on there, and then the user is shown a notice; when it is off the save is refused, nothing is stored, and you must tell the user.';
+
+/** Hard floor, stated to the model and in every refusal. */
+export const MEMORY_HARD_BLOCK_GUIDANCE =
+  'Never store credentials or keys, government ID numbers, account or payment details, or verification codes: those are always refused, even when sensitive-topic memory is on, and the refusal must be told to the user.';
+
+/** Refusal for a model-marked sensitive-topic save while the switch is off. */
+export const SENSITIVE_TOPIC_MEMORY_REFUSAL =
+  'Refused to store memory: it is marked as a sensitive personal topic and sensitive-topic memory is off in Settings - Memory. Nothing was stored; tell the user, and that they can turn sensitive topics on there.';
+
+/** Visible notice returned (and shown) when a sensitive-topic save lands. */
+export const SENSITIVE_TOPIC_MEMORY_SAVED_NOTICE =
+  'Saved a sensitive-topic memory. The user can view or delete it in Settings - Memory.';

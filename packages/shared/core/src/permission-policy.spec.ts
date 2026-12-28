@@ -51,6 +51,16 @@ describe('Bypass permission tier', () => {
     expect(stripped.cleanupPeriodDays).toBeUndefined();
   });
 
+  it('validates the sensitive-topic memory switch and strips it from workspace layers', () => {
+    expect(parsePermissionSettings({ memorySensitiveTopicsEnabled: true }))
+      .toMatchObject({ memorySensitiveTopicsEnabled: true });
+    expect(parsePermissionSettings({ memorySensitiveTopicsEnabled: 'yes' }))
+      .toBeNull();
+    // A cloned repo must not opt the user into sensitive-topic memory.
+    expect(stripWorkspaceEscalation({ memorySensitiveTopicsEnabled: true })
+      .memorySensitiveTopicsEnabled).toBeUndefined();
+  });
+
   it('strips auto and bypass modes from workspace-controlled layers', () => {
     expect(stripWorkspaceEscalation({ mode: 'bypass' }).mode).toBeUndefined();
     expect(stripWorkspaceEscalation({ mode: 'auto' }).mode).toBeUndefined();

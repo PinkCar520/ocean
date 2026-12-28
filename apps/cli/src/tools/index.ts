@@ -88,7 +88,10 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     file_patch: createFilePatchTool(readFileState),
     NotebookEdit: createNotebookEditTool(notebookSnapshots),
     lsp: createLspTool(),
-    project_memory: createMemoryTool(),
+    project_memory: createMemoryTool({
+      sensitiveTopicsEnabled: context.getMemorySensitiveTopicsEnabled
+        ?? (() => readPolicy.getMemorySensitiveTopicsEnabled()),
+    }),
     grep: createGrepTool(canRead),
     glob: createGlobTool(canRead),
     local_git: createGitAgentTool(context.cwd),

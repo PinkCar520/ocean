@@ -361,14 +361,18 @@ describe('ChatService unified-entry escalation', () => {
       { sequence: 2, type: 'tool.completed', toolCallId: 'tc1', result: { saved: true, id: 'm1', deduplicated: false } },
       { sequence: 3, type: 'tool.requested', toolCall: { id: 'tc2', name: 'memory', input: { action: 'save', content: 'password: x' } } },
       { sequence: 4, type: 'tool.completed', toolCallId: 'tc2', result: { saved: false, error: 'refused' } },
+      { sequence: 5, type: 'tool.requested', toolCall: { id: 'tc3', name: 'memory', input: { action: 'save', content: 'sensitive fact', sensitiveTopic: true } } },
+      { sequence: 6, type: 'tool.completed', toolCallId: 'tc3', result: { saved: true, id: 'm2', deduplicated: false, sensitiveTopic: true } },
       done,
     );
     await pending;
     const notices = chunks.filter(c => c.type === 'data-memory');
     expect(notices).toEqual([
       { type: 'data-memory', data: { action: 'saved', runId: 'run_1', toolCallId: 'tc1' } },
+      { type: 'data-memory', data: { action: 'saved', runId: 'run_1', toolCallId: 'tc3', sensitiveTopic: true } },
     ]);
     expect(JSON.stringify(notices)).not.toContain('likes tea');
+    expect(JSON.stringify(notices)).not.toContain('sensitive fact');
     // Memory write-back alone is not a work escalation.
     expect(chunks.some(c => c.type === 'data-conversation-escalation')).toBe(false);
   });

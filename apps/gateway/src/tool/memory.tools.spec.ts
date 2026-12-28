@@ -1,13 +1,24 @@
 import { createMemoryTool } from './memory.tools';
 
 /** Minimal Prisma double: one stored memory, switchable global flag. */
-function fakePrisma(enabled: boolean) {
-  const memories = [{
+function fakePrisma(enabled: boolean, sensitiveTopics = false) {
+  const memories: any[] = [{
     id: 'm1', content: '住在南京', type: 'note', tags: [], spaceId: 'life-u1',
   }];
+  let seq = 1;
   const prisma: any = {
     userPreference: {
-      findUnique: jest.fn(async () => ({ memoryEnabled: enabled })),
+      findUnique: jest.fn(async () => ({
+        memoryEnabled: enabled,
+        memorySensitiveTopicsEnabled: sensitiveTopics,
+      })),
+    },
+    space: {
+      findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, type: 'life' })),
+    },
+    membership: {
+      findUnique: jest.fn(async () => ({ id: 'membership-1' })),
+      create: jest.fn(async () => ({})),
     },
     lifeMemory: {
       findMany: jest.fn(async ({ where }: any) => memories.filter(
@@ -16,8 +27,18 @@ function fakePrisma(enabled: boolean) {
             || row.content.includes(where.content.contains)),
       )),
       findFirst: jest.fn(async ({ where }: any) => memories.find(
-        (row) => row.spaceId === where.spaceId && row.id === where.id,
+        (row) => row.spaceId === where.spaceId
+          && (where.id === undefined || row.id === where.id)
+          && (where.content === undefined || row.content === where.content),
       ) ?? null),
+      create: jest.fn(async ({ data }: any) => {
+        const row = { id: `m${++seq}`, ...data };
+        memories.push(row);
+        return row;
+      }),
+      count: jest.fn(async ({ where }: any) => memories.filter(
+        (row) => row.spaceId === where.spaceId,
+      ).length),
       delete: jest.fn(async ({ where }: any) => {
         const index = memories.findIndex((row) => row.id === where.id);
         return memories.splice(index, 1)[0];
@@ -61,6 +82,37 @@ describe('memory tool global switch (pause semantics)', () => {
       { action: 'forget', query: '南京' }, { userId: 'u1' } as any);
     expect(result.forgotten).toBe(1);
     expect(memories).toHaveLength(0);
+  });
+
+  it('marked sensitive save is refused while the switch is off', async () => {
+    const { prisma, memories } = fakePrisma(true, false);
+    const tool = createMemoryTool(prisma);
+    const result: any = await tool.execute(
+      { action: 'save', content: '用户患有糖尿病', sensitiveTopic: true },
+      { userId: 'u1' } as any);
+    expect(result.saved).toBe(false);
+    expect(result.error).toContain('sensitive-topic memory is off');
+    expect(memories).toHaveLength(1);
+    // Unmarked ordinary topic facts still save.
+    const ordinary: any = await tool.execute(
+      { action: 'save', content: '用户支持党建模块的开发' },
+      { userId: 'u1' } as any);
+    expect(ordinary.saved).toBe(true);
+  });
+
+  it('marked sensitive save stores with notice while on; hard block refuses', async () => {
+    const { prisma } = fakePrisma(true, true);
+    const tool = createMemoryTool(prisma);
+    const saved: any = await tool.execute(
+      { action: 'save', content: '用户患有糖尿病', sensitiveTopic: true },
+      { userId: 'u1' } as any);
+    expect(saved).toMatchObject({ saved: true, sensitiveTopic: true });
+    expect(saved.notice).toContain('sensitive-topic memory');
+    const refused: any = await tool.execute(
+      { action: 'save', content: '身份证 110101199001011234', sensitiveTopic: true },
+      { userId: 'u1' } as any);
+    expect(refused.saved).toBe(false);
+    expect(refused.error).toContain('never saved to memory');
   });
 
   it('list returns memories while memory is on', async () => {

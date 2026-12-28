@@ -89,7 +89,7 @@ function createRunner(
     userPermissionSettings: { findUnique: jest.fn().mockResolvedValue(null) },
     userPreference: {
       findUnique: jest.fn().mockResolvedValue(
-        opts.memory ? { memoryEnabled: opts.memory.enabled } : null),
+        opts.memory ? { memoryEnabled: opts.memory.enabled, memorySensitiveTopicsEnabled: false } : null),
     },
     lifeMemory: {
       findMany: jest.fn().mockResolvedValue(

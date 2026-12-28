@@ -1,3 +1,5 @@
+import type { LocalMemorySensitiveTopicsBridge } from '../../lib/local-session';
+
 export interface UserPreferences {
   defaultModel?: string;
   theme?: 'light' | 'dark' | 'system';
@@ -49,4 +51,8 @@ export interface SettingsDialogProps {
   onConversationsCleared?: () => void;
   /** Settings-page permission mode saved = new-session default (#2). */
   onPermissionModeSaved?: (mode: 'manual' | 'auto' | 'bypass') => void;
+  /** Desktop only: local mirror for the Memory sensitive-topic
+   * switch, so the one switch governs local turns too. Absent on
+   * Web, where the switch writes the cloud preference only. */
+  localMemorySettings?: LocalMemorySensitiveTopicsBridge;
 }

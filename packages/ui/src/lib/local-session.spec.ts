@@ -8,6 +8,9 @@ import {
   parseLocalWorktrees, worktreeMenuVisible,
   parseSessionAdditionalDirs,
   resolveSessionEnvironment,
+  LocalMemorySyncError, saveMemorySensitiveTopics,
+  syncLocalMemorySensitiveTopics,
+  type LocalMemorySensitiveTopicsBridge,
   type LocalAuditBatch, type LocalChatEvent,
 } from './local-session';
 
@@ -79,6 +82,14 @@ describe('local session state', () => {
       { ...started, tools: ['file_edit', 'delegate_task'] },
     ], []);
     expect(batch[0]).toMatchObject({ kind: 'run-started', delegateTask: true });
+    // Delegation load failure keeps its diagnostic cause in the audit.
+    const failed = localAuditEvents([
+      { ...started, tools: ['file_edit'], delegationError: 'ENOTDIR: not a directory' },
+    ], []);
+    expect(failed[0]).toMatchObject({
+      kind: 'run-started', delegateTask: false,
+      delegationError: 'ENOTDIR: not a directory',
+    });
     // A new run starts clean.
     state = applyLocalEvent(state, started);
     expect(state.warnings).toEqual([]);
@@ -324,5 +335,91 @@ describe('session additional directories (entry 7)', () => {
       .toEqual({ s1: ['/a', '/b'] });
     expect(parseSessionAdditionalDirs('junk')).toEqual({});
     expect(parseSessionAdditionalDirs(null)).toEqual({});
+  });
+});
+
+describe('memory sensitive-topic switch, one control cloud + local', () => {
+  function fakeBridge(initial: boolean, effective?: boolean) {
+    const calls: string[] = [];
+    let local = initial;
+    const bridge: LocalMemorySensitiveTopicsBridge = {
+      getLocalMemorySensitiveTopics: async () => {
+        calls.push('get');
+        return { enabled: local };
+      },
+      setLocalMemorySensitiveTopics: async (enabled) => {
+        calls.push(`set:${enabled}`);
+        local = effective ?? enabled;
+        return { enabled: local };
+      },
+    };
+    return { bridge, calls, local: () => local };
+  }
+
+  it('load reconciles the local mirror to the displayed cloud value', async () => {
+    const inLine = fakeBridge(true);
+    await syncLocalMemorySensitiveTopics(inLine.bridge, true);
+    expect(inLine.calls).toEqual(['get']); // no write when already in line
+
+    const drifted = fakeBridge(false);
+    await syncLocalMemorySensitiveTopics(drifted.bridge, true);
+    expect(drifted.calls).toEqual(['get', 'set:true']);
+    expect(drifted.local()).toBe(true);
+
+    const handEdited = fakeBridge(true);
+    await syncLocalMemorySensitiveTopics(handEdited.bridge, false);
+    expect(handEdited.local()).toBe(false);
+  });
+
+  it('load surfaces a managed override instead of diverging silently', async () => {
+    const locked = fakeBridge(false, false);
+    await expect(syncLocalMemorySensitiveTopics(locked.bridge, true))
+      .rejects.toBeInstanceOf(LocalMemorySyncError);
+    const down: LocalMemorySensitiveTopicsBridge = {
+      getLocalMemorySensitiveTopics: async () => { throw new Error('host down'); },
+      setLocalMemorySensitiveTopics: async () => { throw new Error('host down'); },
+    };
+    await expect(syncLocalMemorySensitiveTopics(down, false))
+      .rejects.toBeInstanceOf(LocalMemorySyncError);
+  });
+
+  it('web flip writes the cloud preference only', async () => {
+    const saved: boolean[] = [];
+    await saveMemorySensitiveTopics({
+      next: true, previous: false,
+      saveCloud: async (next) => { saved.push(next); },
+    });
+    expect(saved).toEqual([true]);
+  });
+
+  it('desktop flip writes local first, then cloud', async () => {
+    const { bridge, calls, local } = fakeBridge(false);
+    const order: string[] = [];
+    await saveMemorySensitiveTopics({
+      bridge, next: true, previous: false,
+      saveCloud: async () => { order.push(...calls, 'cloud'); },
+    });
+    expect(order).toEqual(['set:true', 'cloud']);
+    expect(local()).toBe(true);
+  });
+
+  it('desktop flip leaves cloud untouched when local cannot take effect', async () => {
+    const locked = fakeBridge(false, false);
+    let cloudSaved = false;
+    await expect(saveMemorySensitiveTopics({
+      bridge: locked.bridge, next: true, previous: false,
+      saveCloud: async () => { cloudSaved = true; },
+    })).rejects.toBeInstanceOf(LocalMemorySyncError);
+    expect(cloudSaved).toBe(false);
+  });
+
+  it('desktop flip rolls the local mirror back when the cloud save fails', async () => {
+    const { bridge, calls, local } = fakeBridge(false);
+    await expect(saveMemorySensitiveTopics({
+      bridge, next: true, previous: false,
+      saveCloud: async () => { throw new Error('gateway down'); },
+    })).rejects.toThrow('gateway down');
+    expect(calls).toEqual(['set:true', 'set:false']);
+    expect(local()).toBe(false);
   });
 });

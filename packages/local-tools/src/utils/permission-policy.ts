@@ -359,6 +359,35 @@ export class PermissionPolicy {
     };
   }
 
+  /** Sensitive-topic memory opt-in (default off). User/managed layers
+   * only — workspace layers are stripped, so a cloned repo cannot
+   * opt the user into storing sensitive-topic memories. Invalid
+   * settings fail closed (off). */
+  getMemorySensitiveTopicsEnabled(): boolean {
+    const policy = this.load();
+    return !policy.invalid
+      && policy.settings.memorySensitiveTopicsEnabled === true;
+  }
+
+  /** Write the sensitive-topic opt-in to the user layer
+   * (~/.ocean/settings.json) through the same locked, atomic
+   * updateSettings path as every other settings write, preserving
+   * unrelated keys. Only a trusted host calls this after the human
+   * flips the Memory settings switch; no tool exposes it. Returns
+   * the effective value after the write, so a managed layer that
+   * overrides the user layer is visible to the caller instead of a
+   * silent divergence. */
+  async setMemorySensitiveTopicsEnabled(enabled: boolean): Promise<boolean> {
+    if (this.load(true).settings.allowManagedPermissionRulesOnly) {
+      throw new Error('Memory settings are managed; the local switch is read-only.');
+    }
+    await this.updateSettings('userSettings', settings => ({
+      ...settings,
+      memorySensitiveTopicsEnabled: enabled,
+    }));
+    return this.getMemorySensitiveTopicsEnabled();
+  }
+
   /** Auto-mode policy switches (acceptEdits/dontAsk). */
   getAutoPolicies(): AutoPolicies {
     return { ...this.load().settings.autoPolicies };

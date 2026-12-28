@@ -257,10 +257,14 @@ export class ChatService {
           // discoverable later in the management tab. No content is
           // echoed — the notice says it happened, settings show what.
           if (call?.name === 'memory' && event.result && typeof event.result === 'object') {
-            const result = event.result as { saved?: unknown; forgotten?: unknown };
+            const result = event.result as {
+              saved?: unknown; forgotten?: unknown; sensitiveTopic?: unknown;
+            };
             if (result.saved === true) {
               onChunk({ type: 'data-memory', data: {
                 action: 'saved', runId, toolCallId: event.toolCallId,
+                ...(result.sensitiveTopic === true
+                  ? { sensitiveTopic: true } : {}),
               } });
             } else if (typeof result.forgotten === 'number' && result.forgotten > 0) {
               onChunk({ type: 'data-memory', data: {

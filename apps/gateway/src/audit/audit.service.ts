@@ -33,6 +33,8 @@ export interface LocalRunEventInput {
   sandboxAvailable?: boolean;
   worktree?: boolean;
   delegateTask?: boolean;
+  /** Bounded subagent-load diagnostic cause (run-started only). */
+  delegationError?: string;
   latencyMs?: number;
   stage?: number;
   paused?: boolean;
@@ -182,6 +184,8 @@ export class AuditService {
             sandboxAvailable: event.sandboxAvailable,
             worktree: event.worktree === true,
             delegateTask: event.delegateTask === true,
+            ...(event.delegationError
+              ? { delegationError: event.delegationError } : {}),
             toolCount: event.toolCount, source: 'desktop-local' },
           authorization: 'desktop-local' });
         if (event.kind === 'run-started' && (event.toolCount ?? 0) > 0) {

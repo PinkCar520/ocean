@@ -159,6 +159,7 @@ export function desktopToolContext(input: DesktopLocalToolsInput): ToolContext {
     commandAdditionalDirectories: input.additionalDirectories,
     getPermissionMode: () => policy.getSelectedMode(),
     getAutoPolicies: () => policy.getAutoPolicies(),
+    getMemorySensitiveTopicsEnabled: () => policy.getMemorySensitiveTopicsEnabled(),
     getSandboxPolicy: cwd => policy.getSandboxPolicy(cwd),
   };
 }

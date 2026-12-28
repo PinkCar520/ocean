@@ -45,8 +45,13 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
         findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
       },
       userPreference: {
-        findUnique: jest.fn().mockResolvedValue({ memoryEnabled: true }),
-        upsert: jest.fn().mockImplementation(async ({ update }: any) => update),
+        findUnique: jest.fn().mockResolvedValue({
+          memoryEnabled: true,
+          memorySensitiveTopicsEnabled: false,
+        }),
+        upsert: jest.fn().mockImplementation(
+          async ({ create, update }: any) => ({ ...create, ...update }),
+        ),
       },
       contextGrant: {
         findMany: jest
@@ -100,8 +105,21 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
     await expect(svc.updateMemory('u1', 'm1', { content: 'edited' }))
       .resolves.toMatchObject({ content: 'edited' });
     await expect(svc.resetMemories('u1')).resolves.toEqual({ deleted: 3 });
-    await expect(svc.memorySettings('u1')).resolves.toEqual({ memoryEnabled: true });
-    await expect(svc.setMemorySettings('u1', false)).resolves.toEqual({ memoryEnabled: false });
+    await expect(svc.memorySettings('u1')).resolves.toEqual({
+      memoryEnabled: true,
+      memorySensitiveTopicsEnabled: false,
+    });
+    await expect(svc.setMemorySettings('u1', { memoryEnabled: false }))
+      .resolves.toEqual({
+        memoryEnabled: false,
+        memorySensitiveTopicsEnabled: false,
+      });
+    await expect(svc.setMemorySettings('u1', {
+      memorySensitiveTopicsEnabled: true,
+    })).resolves.toEqual({
+      memoryEnabled: true,
+      memorySensitiveTopicsEnabled: true,
+    });
   });
 
   it('privacyOverview：返回本空间授权与策略', async () => {

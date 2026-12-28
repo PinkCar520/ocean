@@ -10,10 +10,10 @@ import {
   MemoryRejectedError,
   forgetMemory,
   listMemories,
-  memoryGloballyEnabled,
+  memorySettings,
   resetMemories,
   saveMemory,
-  setMemoryGloballyEnabled,
+  setMemorySettings,
   updateMemory,
 } from './memory-store';
 
@@ -97,19 +97,16 @@ export class LifeService {
     return resetMemories(this.prisma, userId);
   }
 
-  /** 全局开关：关 = 不读不写、存量保留。 */
+  /** 记忆开关：全局关 = 不读不写、存量保留；敏感主题默认关。 */
   async memorySettings(userId: string) {
-    return { memoryEnabled: await memoryGloballyEnabled(this.prisma, userId) };
+    return memorySettings(this.prisma, userId);
   }
 
-  async setMemorySettings(userId: string, memoryEnabled: boolean) {
-    return {
-      memoryEnabled: await setMemoryGloballyEnabled(
-        this.prisma,
-        userId,
-        memoryEnabled,
-      ),
-    };
+  async setMemorySettings(
+    userId: string,
+    patch: { memoryEnabled?: boolean; memorySensitiveTopicsEnabled?: boolean },
+  ) {
+    return setMemorySettings(this.prisma, userId, patch);
   }
 
   /** 隐私概览：本人 Life Space 的授权（ContextGrant）与策略（PolicySet）。 */

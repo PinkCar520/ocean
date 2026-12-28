@@ -105,6 +105,7 @@ export interface LocalRuntimeStatus {
   classifier: { wired: true; triggered: boolean }
   tools: string[]
   sandbox: LocalSandboxStatus
+  delegationError?: string
   error?: string
 }
 
@@ -198,6 +199,13 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
   getLocalRuntimeStatus: (): Promise<LocalRuntimeStatus> =>
     ipcRenderer.invoke('workspace-host-local-status'),
+  // Memory settings switch, local side: read/write the sensitive-topic
+  // opt-in in ~/.ocean/settings.json (user layer). Writes resolve with
+  // the effective value so a managed override is never silent.
+  getLocalMemorySensitiveTopics: (): Promise<{ enabled: boolean }> =>
+    ipcRenderer.invoke('workspace-host-local-memory-sensitive-topics', {}),
+  setLocalMemorySensitiveTopics: (enabled: boolean): Promise<{ enabled: boolean }> =>
+    ipcRenderer.invoke('workspace-host-local-memory-sensitive-topics', { enabled }),
   listLocalSkills: (
     workspace?: string, additionalDirectories?: string[]
   ): Promise<LocalSkillInfo[]> =>
