@@ -72,6 +72,10 @@
   --color-status-warning-action: #b45309;
   --color-status-info-action: #0369a1;
   --color-status-danger-action: #be123c;
+  --color-incognito-chrome: #171717;
+  --color-incognito-foreground: #e5e5e5;
+  --color-incognito-muted: #a3a3a3;
+  --color-context-hover: #e9e7e6;
   --color-code-surface: #1e1e1e;
   --color-code-foreground: #cbd5e1;
   --color-terminal-surface: #171716;
@@ -158,6 +162,69 @@
 
 @layer base {
   :root {
+    /* Preserve the normal root theme for the conversation surface in incognito. */
+    --ocean-normal-accent: var(--accent);
+    --ocean-normal-accent-foreground: var(--accent-foreground);
+    --ocean-normal-background: var(--background);
+    --ocean-normal-border: var(--border);
+    --ocean-normal-card: var(--card);
+    --ocean-normal-card-foreground: var(--card-foreground);
+    --ocean-normal-category-hr: var(--category-hr);
+    --ocean-normal-category-legal: var(--category-legal);
+    --ocean-normal-category-operations: var(--category-operations);
+    --ocean-normal-color-accent: var(--color-accent);
+    --ocean-normal-color-accent-foreground: var(--color-accent-foreground);
+    --ocean-normal-color-background: var(--color-background);
+    --ocean-normal-color-border: var(--color-border);
+    --ocean-normal-color-card: var(--color-card);
+    --ocean-normal-color-card-foreground: var(--color-card-foreground);
+    --ocean-normal-color-category-hr: var(--color-category-hr);
+    --ocean-normal-color-category-legal: var(--color-category-legal);
+    --ocean-normal-color-category-operations: var(--color-category-operations);
+    --ocean-normal-color-destructive: var(--color-destructive);
+    --ocean-normal-color-destructive-foreground: var(--color-destructive-foreground);
+    --ocean-normal-color-foreground: var(--color-foreground);
+    --ocean-normal-color-input: var(--color-input);
+    --ocean-normal-color-muted: var(--color-muted);
+    --ocean-normal-color-muted-foreground: var(--color-muted-foreground);
+    --ocean-normal-color-permission-warning: var(--color-permission-warning);
+    --ocean-normal-color-plan-premium: var(--color-plan-premium);
+    --ocean-normal-color-popover: var(--color-popover);
+    --ocean-normal-color-popover-foreground: var(--color-popover-foreground);
+    --ocean-normal-color-primary: var(--color-primary);
+    --ocean-normal-color-primary-foreground: var(--color-primary-foreground);
+    --ocean-normal-color-ring: var(--color-ring);
+    --ocean-normal-color-secondary: var(--color-secondary);
+    --ocean-normal-color-secondary-foreground: var(--color-secondary-foreground);
+    --ocean-normal-color-sidebar: var(--color-sidebar);
+    --ocean-normal-color-status-danger: var(--color-status-danger);
+    --ocean-normal-color-status-info: var(--color-status-info);
+    --ocean-normal-color-status-success: var(--color-status-success);
+    --ocean-normal-color-status-warning: var(--color-status-warning);
+    --ocean-normal-color-thinking-active: var(--color-thinking-active);
+    --ocean-normal-destructive: var(--destructive);
+    --ocean-normal-destructive-foreground: var(--destructive-foreground);
+    --ocean-normal-foreground: var(--foreground);
+    --ocean-normal-input: var(--input);
+    --ocean-normal-muted: var(--muted);
+    --ocean-normal-muted-foreground: var(--muted-foreground);
+    --ocean-normal-permission-warning: var(--permission-warning);
+    --ocean-normal-plan-premium: var(--plan-premium);
+    --ocean-normal-popover: var(--popover);
+    --ocean-normal-popover-foreground: var(--popover-foreground);
+    --ocean-normal-primary: var(--primary);
+    --ocean-normal-primary-foreground: var(--primary-foreground);
+    --ocean-normal-radius: var(--radius);
+    --ocean-normal-ring: var(--ring);
+    --ocean-normal-secondary: var(--secondary);
+    --ocean-normal-secondary-foreground: var(--secondary-foreground);
+    --ocean-normal-sidebar: var(--sidebar);
+    --ocean-normal-status-danger: var(--status-danger);
+    --ocean-normal-status-info: var(--status-info);
+    --ocean-normal-status-success: var(--status-success);
+    --ocean-normal-status-warning: var(--status-warning);
+    --ocean-normal-thinking-active: var(--thinking-active);
+
     /* Kinetic Minimalism Core */
     --background: 20 40% 98%; /* #fcf9f8 surface */
     --foreground: 0 2% 11%;    /* #1c1b1b on-surface */
@@ -202,7 +269,40 @@
     --sidebar: 22 17% 96%;     /* #F6F3F2 */
   }
 
-  :root.dark {
+  :root.dark,
+  [data-incognito-theme],
+  [data-incognito-theme] [data-chat-pane] {
+    /* Resolve theme aliases here so nested utilities use the incognito tokens. */
+    --color-background: hsl(var(--background));
+    --color-foreground: hsl(var(--foreground));
+    --color-card: hsl(var(--card));
+    --color-card-foreground: hsl(var(--card-foreground));
+    --color-popover: hsl(var(--popover));
+    --color-popover-foreground: hsl(var(--popover-foreground));
+    --color-primary: hsl(var(--primary));
+    --color-primary-foreground: hsl(var(--primary-foreground));
+    --color-secondary: hsl(var(--secondary));
+    --color-secondary-foreground: hsl(var(--secondary-foreground));
+    --color-muted: hsl(var(--muted));
+    --color-muted-foreground: hsl(var(--muted-foreground));
+    --color-accent: hsl(var(--accent));
+    --color-accent-foreground: hsl(var(--accent-foreground));
+    --color-destructive: hsl(var(--destructive));
+    --color-destructive-foreground: hsl(var(--destructive-foreground));
+    --color-border: hsl(var(--border));
+    --color-input: hsl(var(--input));
+    --color-ring: hsl(var(--ring));
+    --color-status-success: var(--status-success);
+    --color-status-warning: var(--status-warning);
+    --color-permission-warning: var(--permission-warning);
+    --color-status-info: var(--status-info);
+    --color-status-danger: var(--status-danger);
+    --color-thinking-active: var(--thinking-active);
+    --color-category-legal: var(--category-legal);
+    --color-category-operations: var(--category-operations);
+    --color-category-hr: var(--category-hr);
+    --color-plan-premium: var(--plan-premium);
+    --color-sidebar: hsl(var(--sidebar));
     --background: 60 2% 12%;      /* #1f1f1e */
     --foreground: 0 0% 98%;
 
@@ -243,6 +343,81 @@
     --category-hr: var(--color-orange-400);
 
     --sidebar: 60 2% 9%;          /* #171716 */
+  }
+
+  [data-incognito-theme] [data-chat-pane] {
+    --accent: var(--ocean-normal-accent);
+    --accent-foreground: var(--ocean-normal-accent-foreground);
+    --background: var(--ocean-normal-background);
+    --border: var(--ocean-normal-border);
+    --card: var(--ocean-normal-card);
+    --card-foreground: var(--ocean-normal-card-foreground);
+    --category-hr: var(--ocean-normal-category-hr);
+    --category-legal: var(--ocean-normal-category-legal);
+    --category-operations: var(--ocean-normal-category-operations);
+    --color-accent: var(--ocean-normal-color-accent);
+    --color-accent-foreground: var(--ocean-normal-color-accent-foreground);
+    --color-background: var(--ocean-normal-color-background);
+    --color-border: var(--ocean-normal-color-border);
+    --color-card: var(--ocean-normal-color-card);
+    --color-card-foreground: var(--ocean-normal-color-card-foreground);
+    --color-category-hr: var(--ocean-normal-color-category-hr);
+    --color-category-legal: var(--ocean-normal-color-category-legal);
+    --color-category-operations: var(--ocean-normal-color-category-operations);
+    --color-destructive: var(--ocean-normal-color-destructive);
+    --color-destructive-foreground: var(--ocean-normal-color-destructive-foreground);
+    --color-foreground: var(--ocean-normal-color-foreground);
+    --color-input: var(--ocean-normal-color-input);
+    --color-muted: var(--ocean-normal-color-muted);
+    --color-muted-foreground: var(--ocean-normal-color-muted-foreground);
+    --color-permission-warning: var(--ocean-normal-color-permission-warning);
+    --color-plan-premium: var(--ocean-normal-color-plan-premium);
+    --color-popover: var(--ocean-normal-color-popover);
+    --color-popover-foreground: var(--ocean-normal-color-popover-foreground);
+    --color-primary: var(--ocean-normal-color-primary);
+    --color-primary-foreground: var(--ocean-normal-color-primary-foreground);
+    --color-ring: var(--ocean-normal-color-ring);
+    --color-secondary: var(--ocean-normal-color-secondary);
+    --color-secondary-foreground: var(--ocean-normal-color-secondary-foreground);
+    --color-sidebar: var(--ocean-normal-color-sidebar);
+    --color-status-danger: var(--ocean-normal-color-status-danger);
+    --color-status-info: var(--ocean-normal-color-status-info);
+    --color-status-success: var(--ocean-normal-color-status-success);
+    --color-status-warning: var(--ocean-normal-color-status-warning);
+    --color-thinking-active: var(--ocean-normal-color-thinking-active);
+    --destructive: var(--ocean-normal-destructive);
+    --destructive-foreground: var(--ocean-normal-destructive-foreground);
+    --foreground: var(--ocean-normal-foreground);
+    --input: var(--ocean-normal-input);
+    --muted: var(--ocean-normal-muted);
+    --muted-foreground: var(--ocean-normal-muted-foreground);
+    --permission-warning: var(--ocean-normal-permission-warning);
+    --plan-premium: var(--ocean-normal-plan-premium);
+    --popover: var(--ocean-normal-popover);
+    --popover-foreground: var(--ocean-normal-popover-foreground);
+    --primary: var(--ocean-normal-primary);
+    --primary-foreground: var(--ocean-normal-primary-foreground);
+    --radius: var(--ocean-normal-radius);
+    --ring: var(--ocean-normal-ring);
+    --secondary: var(--ocean-normal-secondary);
+    --secondary-foreground: var(--ocean-normal-secondary-foreground);
+    --sidebar: var(--ocean-normal-sidebar);
+    --status-danger: var(--ocean-normal-status-danger);
+    --status-info: var(--ocean-normal-status-info);
+    --status-success: var(--ocean-normal-status-success);
+    --status-warning: var(--ocean-normal-status-warning);
+    --thinking-active: var(--ocean-normal-thinking-active);
+  }
+
+  [data-incognito-theme] {
+    --background: 0 0% 14%;
+    --card: 0 0% 19%;
+    --popover: 0 0% 19%;
+    --muted: 0 0% 16%;
+    --accent: 0 0% 19%;
+    --border: 0 0% 24%;
+    --input: 0 0% 24%;
+    --sidebar: 0 0% 9%;
   }
 }
 
