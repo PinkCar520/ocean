@@ -146,6 +146,10 @@ interface ChatInputProps {
    *  slash options and @ mentions in local sessions. Same menu shape
    *  as the cloud installed-skills list; only the source differs. */
   localSkills?: Array<{ name: string; description: string; source?: string }>;
+  /** Skill catalog load failure (host discovery error locally); the
+   * skills submenu shows it instead of a silent empty list. Same row
+   * shape local and cloud. */
+  skillsError?: string;
   /** Entry 7: file mentions currently in the editor (sync chips). */
   onMentionFilesChange?: (referencePaths: string[]) => void;
   /** Entry 7: add an additional folder mid-session (local only). */
@@ -319,6 +323,7 @@ export const ChatInput = React.memo(({
   localSandbox,
   localFileMentions,
   localSkills,
+  skillsError,
   onMentionFilesChange,
   onAddFolder,
   onSwitchFolder,
@@ -963,6 +968,16 @@ export const ChatInput = React.memo(({
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
                       <DropdownMenuSubContent className="w-60 p-1">
+                        {installedSkills.length === 0 && (
+                          <DropdownMenuItem disabled className="flex flex-col items-start gap-0.5 px-2.5 py-1.5 cursor-not-allowed opacity-60 mb-0.5">
+                            <span className="text-sm font-medium text-foreground">
+                              {skillsError ? t('chat.menu_skills_failed') : t('chat.menu_no_skills')}
+                            </span>
+                            {skillsError && (
+                              <span className="text-xs text-muted-foreground break-words">{skillsError}</span>
+                            )}
+                          </DropdownMenuItem>
+                        )}
                         {installedSkills.map(skill => (
                           <DropdownMenuItem
                             key={skill.id}

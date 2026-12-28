@@ -108,6 +108,8 @@
     "menu_new_project": "Start a new project",
     "menu_moved_project": "Chat moved to {{name}}",
     "menu_skills": "Skills",
+    "menu_no_skills": "No skills available",
+    "menu_skills_failed": "Skills could not be loaded",
     "menu_manage_skills": "Manage skills",
     "menu_add_skill": "Add skill",
     "menu_add_plugins": "Add plugins...",

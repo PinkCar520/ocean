@@ -125,9 +125,46 @@ export async function collectPowerShellGuardDecisions(evidence: PowerShellAstEvi
 /** Host rule adapter: keeps the live managed/session policy authoritative. */
 type EvaluateRule = (input: Record<string, unknown>) => { action: 'allow' | 'deny' | 'ask'; source: string };
 
-/** Reference parse-failed restriction scan; no exact Allow escape hatch. */
-export function collectPowerShellFallbackDecisions(input: { command: string }, evaluate: EvaluateRule): PowerShellPermissionDecision[] {
+export type EvaluatePathRule = (operation: 'read' | 'write', path: string) => { action: 'allow' | 'deny' | 'ask'; source: string };
+
+/** Literal path candidates recoverable without an AST: quoted strings and
+ * bare tokens that look like paths. Used only to preserve explicit path
+ * deny rules when native parsing fails; never to grant anything. */
+export function powerShellFallbackPathCandidates(command: string): string[] {
+  const candidates = new Set<string>();
+  const add = (raw: string) => {
+    let value = raw.trim();
+    while (value && '([{'.includes(value[0])) value = value.slice(1);
+    while (value && ')]};,'.includes(value[value.length - 1])) value = value.slice(0, -1);
+    value = value.replace(/^FileSystem::/i, '');
+    if (!value || value.startsWith('$') || PS_TOKENIZER_DASH_CHARS.has(value[0] ?? '')) return;
+    candidates.add(value);
+  };
+  for (const match of command.matchAll(/'([^']*)'|"([^"]*)"/g)) add(match[1] ?? match[2] ?? '');
+  for (const token of command.replace(/'[^']*'|"[^"]*"/g, ' ').split(/[\s|;&,(){}[\]]+/)) {
+    if (/[./\\]/.test(token)) add(token);
+  }
+  return [...candidates];
+}
+
+/** Reference parse-failed restriction scan; no exact Allow escape hatch.
+ * Path deny rules are checked against literal candidates so a parse
+ * failure or timeout cannot downgrade an explicit deny to ask. */
+export function collectPowerShellFallbackDecisions(
+  input: { command: string }, evaluate: EvaluateRule,
+  pathCheck?: { cwd: string; evaluatePath?: EvaluatePathRule },
+): PowerShellPermissionDecision[] {
   const decisions: PowerShellPermissionDecision[] = [];
+  if (pathCheck?.evaluatePath) {
+    for (const candidate of powerShellFallbackPathCandidates(input.command)) {
+      const target = resolve(pathCheck.cwd, candidate.replace(/[\\/]/g, '/'));
+      if (pathCheck.evaluatePath('read', target).action === 'deny' ||
+          pathCheck.evaluatePath('write', target).action === 'deny') {
+        decisions.push({ behavior: 'deny', message: 'Path denied by rule' });
+        break;
+      }
+    }
+  }
   for (const command of powerShellDenyFragments(input.command)) {
     const firstTok = command.split(/\s+/)[0] ?? '';
     if (resolveToCanonical(firstTok) === 'remove-item') {

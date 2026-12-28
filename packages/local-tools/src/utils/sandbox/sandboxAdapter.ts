@@ -6,7 +6,8 @@ export { convertToSandboxConfig, convertToSandboxRuntimeConfig, resolvePathPatte
 export type { SandboxConfig, SandboxPolicy, SandboxRuntimeConfig } from './sandboxConfig.js';
 
 export function isSandboxingEnabled(policy: SandboxPolicy): boolean {
-  return policy.enabled;
+  // failIfUnavailable implies enabled (see shouldUseSandbox).
+  return policy.enabled || policy.failIfUnavailable === true;
 }
 
 interface ExecutionOptions {

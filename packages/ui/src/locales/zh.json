@@ -104,6 +104,8 @@
     "menu_new_project": "新建项目",
     "menu_moved_project": "对话已移至 {{name}}",
     "menu_skills": "技能",
+    "menu_no_skills": "暂无可用技能",
+    "menu_skills_failed": "技能加载失败",
     "menu_manage_skills": "管理技能",
     "menu_add_skill": "添加技能",
     "menu_add_plugins": "添加插件…",

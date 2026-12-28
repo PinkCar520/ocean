@@ -109,6 +109,7 @@ type LocalChatEvent =
       };
     }
   | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
+  | { type: 'warning'; message: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 

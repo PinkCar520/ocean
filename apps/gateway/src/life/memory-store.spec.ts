@@ -102,6 +102,10 @@ describe('memory-store (A5)', () => {
       .rejects.toBeInstanceOf(MemoryRejectedError);
     await expect(saveMemory(prisma, 'u1', { content: '  ' }))
       .rejects.toBeInstanceOf(MemoryRejectedError);
+    // Tags pass the same sensitive guard as content.
+    await expect(saveMemory(prisma, 'u1', {
+      content: '普通事实', tags: ['bearer abcdefghijklmnop1234'],
+    })).rejects.toBeInstanceOf(MemoryRejectedError);
   });
 
   it('forget by query deletes matching memories only in own space', async () => {
