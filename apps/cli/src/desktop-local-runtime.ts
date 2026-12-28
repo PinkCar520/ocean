@@ -240,9 +240,12 @@ export interface DesktopLocalChatInput {
    * activate_skill deterministically before the model. Unknown or
    * non-invocable names fail the turn explicitly, never drop. */
   skillName?: string;
-  /** Composer web-search toggle (same control as cloud): explicit
-   * false removes web_fetch/web_search from this turn's tool surface,
-   * true keeps them. Absent keeps the host default surface. */
+  /** Composer web-search toggle (same control and semantics as
+   * cloud): explicit false removes web_fetch/web_search from this
+   * turn's tool surface, true keeps them. Absent keeps the host
+   * default surface on a workspace-bound turn, but the restricted
+   * no-folder surface is minimal by construction — a skill pick
+   * alone never grants web tools, so absent counts as off there. */
   webSearch?: boolean;
   /**
    * Ask the user to approve one tool call. Absent or returning false
@@ -935,12 +938,16 @@ export async function createDesktopLocalRuntime(
               },
             },
           };
-          // Composer web-search toggle: explicit off removes the web
-          // tools from this turn (the model cannot call what is not
-          // registered); on keeps web_fetch and, when configured,
-          // web_search. The restricted no-folder surface keeps only
-          // skill activation + web + AskUserQuestion.
-          if (input.webSearch === false) {
+          // Composer web-search toggle (issue 11, same semantics as
+          // cloud): explicit off removes the web tools from this
+          // turn (the model cannot call what is not registered); on
+          // keeps web_fetch and, when configured, web_search. The
+          // restricted no-folder surface keeps only skill activation
+          // + AskUserQuestion, plus web tools only when the toggle
+          // is explicitly on — picking a skill alone (toggle off or
+          // absent) never retains them silently.
+          if (input.webSearch === false
+              || (restrictedTools && input.webSearch !== true)) {
             delete tools.web_fetch;
             delete tools.web_search;
           }
@@ -1073,9 +1080,12 @@ export async function createDesktopLocalRuntime(
                 'You are Ocean, running locally in Ocean Desktop.',
                 'Answer in the user\'s language, concisely and directly.',
                 'No workspace folder is bound to this session: you cannot read or modify files or run commands.',
-                ...(input.webSearch === true
-                  ? ['Web search is on for this turn: web_fetch (and web_search when registered) may be used.']
-                  : []),
+                // Issue 11: the restricted prompt always states the
+                // web toggle state, matching the tool surface above
+                // (on = web tools registered, off/absent = removed).
+                input.webSearch === true
+                  ? 'Web search is on for this turn: web_fetch (and web_search when registered) may be used.'
+                  : 'Web search is off for this turn: no web tools are available, so do not claim to browse or fetch pages.',
                 ...(skills.length ? [buildCatalogXml(skills).trimEnd()] : []),
               ].join('\n')
             : workspaceSystemPrompt(workspace, sandbox, sessionAdditionalDirectories, projectMemory, skills, memoryWriteGuidance, policy.getMemorySensitiveTopicsEnabled());

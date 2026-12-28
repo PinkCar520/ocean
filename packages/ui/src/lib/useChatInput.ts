@@ -319,6 +319,12 @@ export function useChatInput({
       setIsLocalThinking(false);
       setLocalInput(val);
       setAttachments(filesToUpload);
+      // Issue 12: a failed send keeps the skill chip selection so
+      // resending does not require picking the skill again. A newer
+      // pick made while sending wins over the restored one.
+      if (currentSkill) {
+        setSelectedSkill((previous) => previous ?? currentSkill);
+      }
     }
   }, [
     localInput, 

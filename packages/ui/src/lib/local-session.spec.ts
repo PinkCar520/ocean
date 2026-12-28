@@ -3,6 +3,7 @@ import {
   applyLocalEvent, diffCardFromStructuredDiff, initialLocalRunState,
   insertForkMarker, localAuditEvents, LocalAuditReporter,
   localInquirySteps, localRunAssistantMessage, localTurnIndexOf, localTurnsToMessages,
+  localUserMessage,
   parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
   parseLocalWorktrees, worktreeMenuVisible,
@@ -421,5 +422,17 @@ describe('memory sensitive-topic switch, one control cloud + local', () => {
     })).rejects.toThrow('gateway down');
     expect(calls).toEqual(['set:true', 'set:false']);
     expect(local()).toBe(false);
+  });
+});
+
+describe('local user message skill part (issue 12)', () => {
+  it('carries the skill pick in the same part shape as cloud', () => {
+    expect(localUserMessage('m1', 'review this', undefined, 'review').parts)
+      .toEqual([
+        { type: 'skill', name: 'review', provider: 'ocean' },
+        { type: 'text', text: 'review this' },
+      ]);
+    expect(localUserMessage('m2', 'hi').parts)
+      .toEqual([{ type: 'text', text: 'hi' }]);
   });
 });

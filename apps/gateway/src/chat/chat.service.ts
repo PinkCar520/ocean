@@ -44,7 +44,10 @@ function buildRunPrompt(
     parts.push(`user: ${ctx.userMessage}`);
   }
   const flags: string[] = [];
-  if (ctx.search) flags.push('search: on');
+  // Issue 11: state the web toggle explicitly either way, matching
+  // the tool surface (off removes web tools) and the local prompt.
+  if (ctx.search === true) flags.push('search: on');
+  else if (ctx.search === false) flags.push('search: off');
   if (ctx.knowledge) flags.push('knowledge: on');
   if (modelId) flags.push(`model: ${modelId}`);
   if (flags.length) parts.push(`[context] ${flags.join(' | ')}`);

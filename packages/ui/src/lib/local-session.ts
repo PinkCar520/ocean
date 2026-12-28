@@ -860,10 +860,19 @@ export function localUserMessage(
   id: string,
   text: string,
   attachments?: Array<{ name: string; contentType: string; url?: string }>,
+  skillName?: string,
 ): LocalFlowMessage {
   return {
     id, role: 'user', content: text,
-    parts: [{ type: 'text', text }],
+    // Issue 12: same skill part shape as a cloud user message, so
+    // regenerate/retry/edit resends can carry the pick and restore
+    // skill activation on the retry turn in either environment.
+    parts: [
+      ...(skillName
+        ? [{ type: 'skill', name: skillName, provider: 'ocean' }]
+        : []),
+      { type: 'text', text },
+    ],
     ...(attachments?.length
       ? { experimental_attachments: attachments } : {}),
   };
