@@ -73,6 +73,10 @@ export function WhereToWorkPanel({ control, label, subOpen, onSubOpenChange,
         {t('chat.local.where_to_work')}
       </div>
       <DropdownMenuItem data-new-worktree-row
+        // Moving onto this row collapses the branch submenu even
+        // when search focus sits inside it (Electron keeps the
+        // Radix sub open on focus alone); main menu stays up.
+        onPointerMove={() => { if (subOpen) onSubOpenChange(false); }}
         role="switch" aria-checked={control.worktreeEnabled}
         aria-label={t('chat.local.new_worktree')}
         onSelect={(event) => {
