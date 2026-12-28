@@ -996,7 +996,7 @@ export function ChatSession({
       data-incognito-theme={incognitoActive ? '' : undefined}
       className={cn("flex-1 flex overflow-hidden h-full relative",
         showHeader || incognitoActive ? "pt-14" : "",
-        incognitoActive && "fixed inset-0 z-[250] bg-[#171717] text-[#e5e5e5]")}
+        incognitoActive && "fixed inset-0 z-[250] bg-incognito-chrome text-incognito-foreground")}
       onDragOver={handleDragOver}
     >
       {incognitoActive && (
@@ -1007,7 +1007,7 @@ export function ChatSession({
         <header className={cn(
           UI_LAYER.navigation,
           'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border pl-4',
-          incognitoActive ? 'bg-[#171717] border-transparent' : 'bg-background',
+          incognitoActive ? 'bg-incognito-chrome border-transparent' : 'bg-background',
           ghostVisible ? 'pr-24' : 'pr-12',
           reserveLeftSidebarToggle && 'md:pl-14',
           reserveDesktopWindowControls && 'md:pl-32',
@@ -1028,8 +1028,8 @@ export function ChatSession({
       )}
       {incognitoActive && (
         <div className={cn(UI_LAYER.navigation,
-          "pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center gap-2 text-sm text-[#e5e5e5]")}>
-          <Ghost aria-hidden="true" className="size-4 text-[#a3a3a3]" />
+          "pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center gap-2 text-sm text-incognito-foreground")}>
+          <Ghost aria-hidden="true" className="size-4 text-incognito-muted" />
           <span>{t('chat.incognito_title')}</span>
         </div>
       )}

@@ -65,7 +65,7 @@ function EnvironmentOptionItems({ environment, options, onChange, t }: {
           <DropdownMenuItem key={`${option.environment}-${option.hostName ?? index}`}
             disabled={disabled}
             className={cn(
-              'min-h-0 items-center gap-2 px-3 py-1.5 hover:bg-[#e9e7e6] focus:bg-[#e9e7e6] dark:hover:bg-muted dark:focus:bg-muted',
+              'min-h-0 items-center gap-2 px-3 py-1.5 hover:bg-context-hover focus:bg-context-hover dark:hover:bg-muted dark:focus:bg-muted',
               disabled && 'opacity-50',
             )}
             onSelect={() => onChange(option.environment)}>
