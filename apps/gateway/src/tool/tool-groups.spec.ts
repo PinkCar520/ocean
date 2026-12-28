@@ -138,6 +138,29 @@ describe('resolveContextToolNames (判定点优先级)', () => {
     ).toEqual([]);
   });
 
+  it('web toggle off removes web tools, explicit toolNames cannot re-add (issue 11)', () => {
+    const off = resolveContextToolNames({
+      binding: null, autoEscalation: true, search: false,
+    });
+    expect(off).not.toContain('web.get');
+    expect(off).not.toContain('web_search');
+    expect(off).toContain('activate_skill');
+    expect(
+      resolveContextToolNames({
+        binding: null, autoEscalation: true, search: false,
+        explicitToolNames: ['web.get', 'web_search', 'echo'],
+      }),
+    ).toEqual(['echo']);
+    // On / absent (API caller did not state a toggle) keeps them.
+    for (const search of [true, undefined] as const) {
+      const names = resolveContextToolNames({
+        binding: null, autoEscalation: true, search,
+      });
+      expect(names).toContain('web.get');
+      expect(names).toContain('web_search');
+    }
+  });
+
   it('memory tool rides the ceiling in pure chat, gated by memoryEnabled only', () => {
     // 总开关关（纯聊天）仍可记住/忘掉：记忆不是 work 升级。
     expect(

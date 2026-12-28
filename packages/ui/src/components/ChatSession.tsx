@@ -709,12 +709,19 @@ export function ChatSession({
       clearAttachments();
       userScrolledUpRef.current = false;
       const pendingContext = consumePendingUiContext();
-      const skillName = selectedSkill?.name;
+      const pendingSkill = selectedSkill;
+      const skillName = pendingSkill?.name;
       setSelectedSkill(null);
-      await local.send(
+      const sent = await local.send(
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
         { skillName, webSearch: isSearchMode });
+      // Issue 12: a failed local send keeps the skill chip selection
+      // (same as cloud) so resending needs no re-pick; a newer pick
+      // made during the run wins.
+      if (!sent && pendingSkill) {
+        setSelectedSkill((previous) => previous ?? pendingSkill);
+      }
       return;
     }
     await onFormSubmit(e);
@@ -865,7 +872,14 @@ export function ChatSession({
   }, [textAreaRef]);
 
   // ── Actions ──
-  const { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry } = useMessageActions({ host, messages, fullTree, sendMessage, isLoading });
+  const { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry } = useMessageActions({
+    host, messages, fullTree, sendMessage, isLoading,
+    // Issue 12: local regenerate/retry/edit resend on the Desktop
+    // runtime carrying the original skillName (same form as cloud).
+    localSend: local.isLocal
+      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode })
+      : undefined,
+  });
 
   const onExtractArtifact = useCallback((artifact: any) => {
     setActiveCapsule({ artifact: { ...artifact, type: 'code' } });

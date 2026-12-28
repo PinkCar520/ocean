@@ -496,6 +496,9 @@ export class ChatController {
               explicitToolNames: body.toolNames,
               productCeiling: gatewayProductToolNames(),
               memoryEnabled,
+              // Issue 11: composer 联网开关与本地同一口径，显式关
+              // 时 web 工具不进本回合工具面。
+              search: body.search,
             }),
             body.nonInteractive === true && body.sdkApproval === true,
           );

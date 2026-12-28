@@ -82,6 +82,11 @@ export function useLocalSession({
     ]));
   }, [sessionId]);
   const requestRef = useRef<string | null>(null);
+  // Terminal error of the in-flight request (issue 12): the bridge
+  // resolves after the error event instead of rejecting, so send()
+  // reads this to report failure and the composer can keep the
+  // skill chip selection.
+  const runErrorRef = useRef<string | null>(null);
   // Tools the user allowed for this session (approval card scope).
   const runMessageIdRef = useRef<string | null>(null);
   const turnsRef = useRef<LocalTurn[]>([]);
@@ -260,6 +265,7 @@ export function useLocalSession({
     if (!bridge) return;
     return bridge.onLocalChatEvent(({ requestId, event }) => {
       if (requestRef.current !== requestId) return;
+      if (event.type === 'error') runErrorRef.current = requestId;
       setRunState((previous) => applyLocalEvent(previous, event));
       if (event.type === 'started' && event.worktree && sessionId) {
         // Host-confirmed branch: fill the overlay placeholder so the
@@ -303,7 +309,8 @@ export function useLocalSession({
         name: attachment.name,
         contentType: attachment.mediaType,
         url: attachment.previewUrl,
-      })));
+      })),
+      options?.skillName);
     runMessageIdRef.current = `local-assistant-${requestId}`;
     requestRef.current = requestId;
     setTurnMessages((previous) => [...previous, userMessage]);
@@ -315,6 +322,7 @@ export function useLocalSession({
       recordLocalTitle(sessionId, deriveLocalTitle(prompt));
     }
     turnsRef.current = [...priorTurns, { role: 'user', content: prompt }];
+    runErrorRef.current = null;
     try {
       await bridge.localChat({
         requestId,
@@ -336,13 +344,15 @@ export function useLocalSession({
         skillName: options?.skillName,
         webSearch: options?.webSearch,
       });
-      return true;
+      // The bridge resolves on the terminal error event too; only a
+      // completed turn counts as sent (issue 12).
+      return runErrorRef.current !== requestId;
     } catch (error) {
       setRunState((previous) => previous.status === 'running'
         ? { ...previous, status: 'error', approvals: [],
             error: error instanceof Error ? error.message : undefined }
         : previous);
-      return true;
+      return false;
     }
   }, [additionalDirectories, bridge, permissionMode, reasoningEffort, running,
     selectedModelId, sessionId, workspacePath, worktree]);

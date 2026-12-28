@@ -198,6 +198,8 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
         space: { id: 'life-u1', type: 'work' },
       }),
     );
+    // Issue 11: the web toggle state is stated explicitly either way.
+    expect(run.create.mock.calls[0][1].input).toContain('search: off');
   });
 
   it.each([

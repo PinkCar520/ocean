@@ -192,7 +192,14 @@ export interface ResolveContextToolNamesInput {
   productCeiling?: string[];
   /** 记忆开关合成结果（全局 && 单会话 && 非 incognito）；缺省开。 */
   memoryEnabled?: boolean;
+  /** Composer 联网开关（与本地同一口径，issue 11）：显式关 ⇒
+   * web.get/web_search 不进工具面；开/缺省保留（缺省为 API 调用方
+   * 未表态，产品 UI 恒传布尔）。 */
+  search?: boolean;
 }
+
+/** 联网开关管辖的 web 工具（本地对应 web_fetch/web_search）。 */
+export const WEB_TOOL_NAMES = ['web.get', 'web_search'] as const;
 
 /**
  * 唯一判定点的纯逻辑：优先级 总开关 > 分组天花板 > 显式 toolNames。
@@ -219,10 +226,18 @@ export function resolveContextToolNames(
           input.productCeiling === undefined ||
           input.productCeiling.includes(name),
       );
+  // 联网开关显式关：web 工具从天花板剔除，显式 toolNames 也不能
+  // 把它加回来（与本地 webSearch=false 删 web_fetch/web_search
+  // 同一口径）；只选技能的回合不会静默保留 web 面。
+  const webGatedGroup = input.search === false
+    ? group.filter(
+        (name) => !(WEB_TOOL_NAMES as readonly string[]).includes(name),
+      )
+    : group;
   const ceiling = [
     ...(input.productCeiling === undefined
-      ? group
-      : group.filter((name) => input.productCeiling!.includes(name))),
+      ? webGatedGroup
+      : webGatedGroup.filter((name) => input.productCeiling!.includes(name))),
     ...system,
     ...memory,
   ];

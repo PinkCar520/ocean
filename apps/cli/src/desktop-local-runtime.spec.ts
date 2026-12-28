@@ -884,6 +884,7 @@ describe('desktop local runtime with a bound workspace', () => {
       const runEphemeral = vi.fn(async (options: any) => {
         seen.prompt = options.prompt;
         seen.tools = Object.keys(options.tools);
+        seen.systemPrompt = options.systemPrompt;
         seen.skills = options.skills?.map((skill: any) => skill.manifest.name);
         seen.delegation = options.delegation;
         options.onText('done');
@@ -905,11 +906,26 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(seen.skills).toContain('greet');
       expect(seen.tools).toContain('activate_skill');
       expect(seen.tools).toContain('web_fetch');
+      expect(String(seen.systemPrompt)).toContain('Web search is on');
       // No silent widening: file/shell/plan/delegation stay out.
       expect(seen.tools).not.toContain('bash');
       expect(seen.tools).not.toContain('file_write');
       expect(seen.tools).not.toContain('EnterPlanMode');
       expect(seen.delegation).toBeUndefined();
+
+      // Issue 11: skill-only restricted surface (toggle off or
+      // absent) retains no web tools, and the prompt says so.
+      for (const webSearch of [false, undefined] as const) {
+        await runtime.runChat(
+          { prompt: 'hi there', skillName: 'greet', webSearch,
+            permissionMode: 'auto', approve: async () => ({ approved: true }) },
+          () => undefined,
+        );
+        expect(seen.tools).toContain('activate_skill');
+        expect(seen.tools).not.toContain('web_fetch');
+        expect(seen.tools).not.toContain('web_search');
+        expect(String(seen.systemPrompt)).toContain('Web search is off');
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });
