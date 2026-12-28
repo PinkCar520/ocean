@@ -111,6 +111,11 @@ export function useLocalSession({
     ]));
   }, [sessionId]);
   const requestRef = useRef<string | null>(null);
+  // Bridge identity is recreated per render by the Desktop shell;
+  // effects that reset or subscribe must key on presence/session,
+  // never identity, or a parent rerender wipes the live flow.
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
   // Terminal error of the in-flight request (issue 12): the bridge
   // resolves after the error event instead of rejecting, so send()
   // reads this to report failure and the composer can keep the
@@ -329,9 +334,9 @@ export function useLocalSession({
     branchAppliedRef.current = false;
     requestRef.current = null;
     runMessageIdRef.current = null;
-    if (!bridge?.loadLocalHistory || !sessionId) return;
+    if (!bridgeRef.current?.loadLocalHistory || !sessionId) return;
     let active = true;
-    void bridge.loadLocalHistory(sessionId, workspacePath)
+    void bridgeRef.current.loadLocalHistory(sessionId, workspacePath)
       .then((turns) => {
         if (!active || !Array.isArray(turns)) return;
         const clean = turns.filter((turn) =>
@@ -359,9 +364,10 @@ export function useLocalSession({
       });
     return () => { active = false; };
     // workspacePath is the binding at open time; rebinding mid-session
-    // must not reload (and clobber) the flow.
+    // must not reload (and clobber) the flow. Bridge identity changes
+    // every render and must not reset the flow either: presence only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, sessionId]);
+  }, [hasBridge, sessionId]);
 
   // The bridge object identity is not stable across renders; refresh
   // only when the session/workspace/run-status key actually changes.
@@ -400,8 +406,8 @@ export function useLocalSession({
     return auditReporterRef.current;
   }, [client]);
   useEffect(() => {
-    if (bridge) void auditReporter().flush();
-  }, [auditReporter, bridge]);
+    if (hasBridge) void auditReporter().flush();
+  }, [auditReporter, hasBridge]);
 
   const reportAuditEvent = useCallback((requestId: string, event: LocalChatEvent) => {
     const audit = localAuditEvent(event);
@@ -412,8 +418,8 @@ export function useLocalSession({
   }, [auditReporter, sessionId, spaceId]);
 
   useEffect(() => {
-    if (!bridge) return;
-    return bridge.onLocalChatEvent(({ requestId, event }) => {
+    if (!hasBridge) return;
+    return bridgeRef.current!.onLocalChatEvent(({ requestId, event }) => {
       if (requestRef.current !== requestId) return;
       if (event.type === 'error') runErrorRef.current = requestId;
       setRunState((previous) => applyLocalEvent(previous, event));
@@ -431,7 +437,7 @@ export function useLocalSession({
         ];
       }
     });
-  }, [bridge, reportAuditEvent]);
+  }, [hasBridge, reportAuditEvent]);
 
   /** Pin the environment to a freshly created session (sticky).
    * The worktree choice locks at the same moment: record it so the

@@ -552,6 +552,54 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     homePath: '/',
   });
 
+  // Stable bridge identity: consumers key effects on it, and a
+  // fresh object per render reset the local message flow.
+  const localBridge = useMemo(() => {
+    const bridge = getWorkspaceHostBridge();
+    return bridge?.localChat && bridge.cancelLocalChat
+      && bridge.respondLocalApproval && bridge.onLocalChatEvent
+      ? {
+          localChat: bridge.localChat,
+          getLocalRuntimeStatus: bridge.getLocalRuntimeStatus,
+          getLocalMemorySensitiveTopics:
+            bridge.getLocalMemorySensitiveTopics,
+          setLocalMemorySensitiveTopics:
+            bridge.setLocalMemorySensitiveTopics,
+          cancelLocalChat: bridge.cancelLocalChat,
+          loadLocalHistory: bridge.loadLocalHistory,
+          respondLocalApproval: bridge.respondLocalApproval,
+          onLocalChatEvent: bridge.onLocalChatEvent,
+          listLocalWorktrees: bridge.listLocalWorktrees,
+          removeLocalWorktree: bridge.removeLocalWorktree,
+          listLocalBranches: bridge.listLocalBranches,
+          switchLocalBranch: bridge.switchLocalBranch,
+          getLocalSessionWorktree: bridge.getLocalSessionWorktree,
+          listLocalRewind: bridge.listLocalRewind,
+          previewLocalRewind: bridge.previewLocalRewind,
+          applyLocalRewind: bridge.applyLocalRewind,
+          startLocalTerminal: bridge.startLocalTerminal,
+          writeLocalTerminal: bridge.writeLocalTerminal,
+          interruptLocalTerminal: bridge.interruptLocalTerminal,
+          killLocalTerminal: bridge.killLocalTerminal,
+          onLocalTerminalEvent: bridge.onLocalTerminalEvent,
+          listLocalFiles: bridge.listLocalFiles,
+          readLocalFile: bridge.readLocalFile,
+          writeLocalFile: bridge.writeLocalFile,
+          checkLocalWorkspaceTrust:
+            bridge.checkLocalWorkspaceTrust,
+          listLocalSkills: bridge.listLocalSkills,
+          pickLocalFolder: bridge.openFolderPicker
+            ? async () => {
+                const result =
+                  await bridge.openFolderPicker!();
+                return result.success && result.path
+                  ? result.path : null;
+              }
+            : undefined,
+        }
+      : undefined;
+  }, [workspaceHostHealth]);
+
   const localWorkspaces = workspaceHostInfo
     ? workspaces.filter(workspace => workspace.hostId === workspaceHostInfo.hostId)
     : [];
@@ -743,51 +791,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 workspaceHost={{ hostId: workspaceHostInfo?.hostId, health: workspaceHostHealth, name: workspaceHostInfo?.name }}
                 onWorkspacePathChange={handleWorkspacePathChange}
                 canSelectWorkspaceFolder
-                localBridge={(() => {
-                  const bridge = getWorkspaceHostBridge();
-                  return bridge?.localChat && bridge.cancelLocalChat
-                    && bridge.respondLocalApproval && bridge.onLocalChatEvent
-                    ? {
-                        localChat: bridge.localChat,
-                        getLocalRuntimeStatus: bridge.getLocalRuntimeStatus,
-                        getLocalMemorySensitiveTopics:
-                          bridge.getLocalMemorySensitiveTopics,
-                        setLocalMemorySensitiveTopics:
-                          bridge.setLocalMemorySensitiveTopics,
-                        cancelLocalChat: bridge.cancelLocalChat,
-                        loadLocalHistory: bridge.loadLocalHistory,
-                        respondLocalApproval: bridge.respondLocalApproval,
-                        onLocalChatEvent: bridge.onLocalChatEvent,
-                        listLocalWorktrees: bridge.listLocalWorktrees,
-                        removeLocalWorktree: bridge.removeLocalWorktree,
-                        listLocalBranches: bridge.listLocalBranches,
-                        switchLocalBranch: bridge.switchLocalBranch,
-                        getLocalSessionWorktree: bridge.getLocalSessionWorktree,
-                        listLocalRewind: bridge.listLocalRewind,
-                        previewLocalRewind: bridge.previewLocalRewind,
-                        applyLocalRewind: bridge.applyLocalRewind,
-                        startLocalTerminal: bridge.startLocalTerminal,
-                        writeLocalTerminal: bridge.writeLocalTerminal,
-                        interruptLocalTerminal: bridge.interruptLocalTerminal,
-                        killLocalTerminal: bridge.killLocalTerminal,
-                        onLocalTerminalEvent: bridge.onLocalTerminalEvent,
-                        listLocalFiles: bridge.listLocalFiles,
-                        readLocalFile: bridge.readLocalFile,
-                        writeLocalFile: bridge.writeLocalFile,
-                        checkLocalWorkspaceTrust:
-                          bridge.checkLocalWorkspaceTrust,
-                        listLocalSkills: bridge.listLocalSkills,
-                        pickLocalFolder: bridge.openFolderPicker
-                          ? async () => {
-                              const result =
-                                await bridge.openFolderPicker!();
-                              return result.success && result.path
-                                ? result.path : null;
-                            }
-                          : undefined,
-                      }
-                    : undefined;
-                })()}
+                localBridge={localBridge}
                 createSession={createSession}
                 onStreamFinished={onStreamFinished}
                 onRenameConversation={(id, title) => handleRenameChat(id, title, true)}
