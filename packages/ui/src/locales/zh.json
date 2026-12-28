@@ -317,6 +317,7 @@
       },
       "loading": "加载中…",
       "load_failed": "加载失败，请重试",
+      "retry": "重试",
       "no_repositories": "暂无仓库",
       "no_workspaces": "暂无 Workspace",
       "unavailable": "不可用",

@@ -119,6 +119,11 @@ interface ChatInputProps {
    *  from the "+" menu entry instead. */
   environmentInContextBar?: boolean;
   hideContextControls?: boolean;
+  /** After the first message (and on reopening a session) the
+   * environment / folder / branch pickers hide entirely — no
+   * disabled read-only chips, no empty row. Permission and model
+   * stay visible and changeable. Drafts show all three. */
+  hideContextPickers?: boolean;
   /** No local host: menu shows the connect-Desktop hint. */
   environmentConnectHint?: boolean;
   /** Cloud folder slot (repository binding chip); local uses the
@@ -316,6 +321,7 @@ export const ChatInput = React.memo(({
   environmentOptions,
   environmentInContextBar = false,
   hideContextControls = false,
+  hideContextPickers = false,
   environmentConnectHint,
   cloudFolderControl,
   branchControl,
@@ -1133,11 +1139,15 @@ export const ChatInput = React.memo(({
             Desktop: environment (where it runs) -> folder
             (workspace) -> branch (git folders) -> permission ->
             model, environment a single
-            selector switchable only before the first message, then
-            locked. Web: folder -> permission -> model, environment
+            selector switchable only before the first message; after
+            sending, environment/folder/branch hide and only
+            permission -> model remain. Web: folder -> permission
+            -> model, environment
             not resident (defaults to cloud, "+" menu entry). */}
         <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
           {!hideContextControls && (
+            <>
+          {!hideContextPickers && (
             <>
           {environmentInContextBar && (
             <>
@@ -1266,6 +1276,8 @@ export const ChatInput = React.memo(({
             )
           )}
           <span className="text-muted-foreground/50">/</span>
+            </>
+          )}
             <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
     <DropdownMenuTrigger asChild>
       <button

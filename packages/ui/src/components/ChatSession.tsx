@@ -1579,6 +1579,7 @@ export function ChatSession({
           environmentOptions={environmentOptions}
           environmentInContextBar={Boolean(localBridge)}
           hideContextControls={incognitoActive}
+          hideContextPickers={Boolean(sessionId)}
           environmentConnectHint={environmentConnectHint}
           cloudFolderControl={(
             <WorkspaceBindingChip
@@ -1604,14 +1605,15 @@ export function ChatSession({
               if (!sessionId && !incognito) setDraftMemoryOff(!enabled);
             },
           } : undefined}
-          branchControl={localBridge && local.branchPillVisible
+          branchControl={!sessionId && localBridge && local.branchPillVisible
             ? {
                 label: local.branchPillLabel,
                 branches: local.branches,
                 selectedBranch: local.selectedBranch,
                 worktreeEnabled: local.worktree,
-                // Editable only before the first message creates the
-                // session; afterwards the pill is a locked identifier.
+                error: local.branchError ?? undefined,
+                // Draft only: after the first message the branch
+                // pill hides with environment/folder.
                 onSelectBranch: !sessionId
                   ? local.setSelectedBranch : undefined,
                 onWorktreeChange: !sessionId

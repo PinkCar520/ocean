@@ -404,6 +404,27 @@ test('local approval asks forward to the chat listener and answers return to the
       git: true, current: 'main', branches: ['main', 'feat/x']
     })
 
+    const switchPromise = host.switchLocalBranch('/tmp/repo', 'feat/x')
+    request = child.messages.at(-1)
+    assert.equal(request.type, 'local-branch-switch')
+    assert.equal(request.workspacePath, '/tmp/repo')
+    assert.equal(request.branch, 'feat/x')
+    child.emit('message', {
+      type: 'local-branch-switch-result',
+      requestId: request.requestId,
+      result: { branch: 'feat/x', switched: true }
+    })
+    assert.deepEqual(await switchPromise, { branch: 'feat/x', switched: true })
+
+    const dirtyPromise = host.switchLocalBranch('/tmp/repo', 'main')
+    request = child.messages.at(-1)
+    child.emit('message', {
+      type: 'local-branch-switch-result',
+      requestId: request.requestId,
+      error: 'Cannot switch to branch main: uncommitted changes.'
+    })
+    await assert.rejects(dirtyPromise, /uncommitted changes/)
+
     const sessionPromise = host.localSessionWorktree('/tmp/repo', 's1')
     request = child.messages.at(-1)
     assert.equal(request.type, 'local-session-worktree')

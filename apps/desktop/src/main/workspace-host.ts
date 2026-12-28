@@ -316,6 +316,15 @@ export class WorkspaceHost {
     return this.worktreeRequest('local-branches', { workspacePath })
   }
 
+  /** Switch the folder's checkout to the picked branch now (New
+   * worktree off); dirty/conflict/missing branch rejects with
+   * the reason and changes nothing. */
+  async switchLocalBranch(
+    workspacePath: string, branch: string
+  ): Promise<{ branch: string; switched: boolean }> {
+    return this.worktreeRequest('local-branch-switch', { workspacePath, branch })
+  }
+
   /** The managed worktree bound to one session, when it exists. */
   localSessionWorktree(
     workspacePath: string, sessionId: string
@@ -327,10 +336,11 @@ export class WorkspaceHost {
 
   private worktreeRequest<T>(
     type: 'local-worktrees' | 'local-worktree-remove'
-      | 'local-branches' | 'local-session-worktree',
+      | 'local-branches' | 'local-session-worktree'
+      | 'local-branch-switch',
     fields: {
       workspacePath: string; name?: string;
-      commitFirst?: boolean; sessionId?: string
+      commitFirst?: boolean; sessionId?: string; branch?: string
     }
   ): Promise<T> {
     const child = this.child
@@ -672,6 +682,7 @@ export class WorkspaceHost {
         } else if ((local.type === 'local-worktrees-result'
             || local.type === 'local-worktree-remove-result'
             || local.type === 'local-branches-result'
+            || local.type === 'local-branch-switch-result'
             || local.type === 'local-session-worktree-result')
             && typeof local.requestId === 'string') {
           const pending = this.pendingWorktrees.get(local.requestId)

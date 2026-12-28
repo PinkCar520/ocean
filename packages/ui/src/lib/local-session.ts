@@ -313,8 +313,9 @@ export interface LocalSessionBridge {
     /** Isolate in a managed git worktree; default off. */
     worktree?: boolean;
     /** Branch the session is based on, first turn only: worktree
-     * starts its session branch at this tip, otherwise the checkout
-     * switches to it (dirty/conflict refuses explicitly). */
+     * starts its session branch at this tip; otherwise the checkout
+     * already switched at pick time and this is a no-op guard
+     * (dirty/conflict refuses explicitly). */
     branch?: string;
     attachments?: LocalAttachmentInput[];
     additionalDirectories?: string[];
@@ -401,6 +402,13 @@ export interface LocalSessionBridge {
    * false` for non-git folders and detection failures. Absent on
    * Web / older hosts, where the pill never shows. */
   listLocalBranches?: (workspacePath: string) => Promise<LocalBranchList>;
+  /** Switch the bound folder's checkout to the picked branch right
+   * away (New worktree off): host-side git, dirty/conflict/missing
+   * branch rejects with the reason and changes nothing. Absent on
+   * Web / older hosts. */
+  switchLocalBranch?: (
+    workspacePath: string, branch: string,
+  ) => Promise<{ branch: string; switched: boolean }>;
   /** The managed worktree bound to one session, when it exists;
    * restores locked isolation + branch identifier on reopen. */
   getLocalSessionWorktree?: (
@@ -802,6 +810,16 @@ export const LOCAL_AUDIT_PATH = '/api/audit/local-run';
  * the Gateway, so the server neither knows nor needs it.
  */
 export type SessionEnvironment = 'local' | 'cloud';
+
+/** New-draft default (Williams, 2026-12-28): Desktop (local bridge
+ * present) starts local so folder/branch pickers are immediately
+ * usable; Web has no local bridge and stays cloud. The previous
+ * session's choice never carries over. */
+export function defaultDraftEnvironment(
+  hasLocalBridge: boolean,
+): SessionEnvironment {
+  return hasLocalBridge ? 'local' : 'cloud';
+}
 
 export const SESSION_ENVIRONMENT_KEY = 'ocean_session_environments.v1';
 
@@ -1223,6 +1241,35 @@ export function filterBranches(
   const needle = query.trim().toLowerCase();
   if (!needle) return [...branches];
   return branches.filter(branch => branch.toLowerCase().includes(needle));
+}
+
+/**
+ * Apply a "Where to work" branch pick (Williams, 2026-12-28:
+ * selecting switches immediately, not on first send). With New
+ * worktree on the pick is only recorded as the worktree's base
+ * branch — the main checkout must not move, or isolation is
+ * meaningless. With it off the bound folder's checkout switches
+ * now, through the host's existing switch (dirty/conflict/missing
+ * branch refuses). A refusal throws so the caller keeps the pill
+ * on the old branch and shows the reason; the failed pick is
+ * never recorded as applied. Already on the branch is a no-op.
+ */
+export async function applyBranchPick(input: {
+  worktree: boolean;
+  workspacePath?: string;
+  branch: string;
+  currentBranch: string | null;
+  switchBranch?: LocalSessionBridge['switchLocalBranch'];
+}): Promise<'recorded' | 'already' | 'switched'> {
+  if (input.worktree) return 'recorded';
+  if (input.currentBranch === input.branch) return 'already';
+  if (!input.workspacePath || !input.switchBranch) {
+    throw new Error(
+      `Cannot switch to branch ${input.branch}: `
+      + 'the local host cannot switch branches. Nothing was changed.');
+  }
+  const result = await input.switchBranch(input.workspacePath, input.branch);
+  return result.switched ? 'switched' : 'already';
 }
 
 const DEFAULT_SESSION_TITLES = new Set(['New Chat', '新对话']);

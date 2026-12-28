@@ -169,7 +169,8 @@ async function requireLocalBranch(root: string, branch: string): Promise<void> {
 
 /**
  * Base a non-worktree session on the picked branch: switch the
- * workspace checkout to it before the first turn runs. Already on
+ * workspace checkout to it when the branch is picked (and re-check
+ * as a no-op on the first turn). Already on
  * the branch is a no-op (dirty work in place is the user's own).
  * A switch over uncommitted or untracked changes refuses outright —
  * never a silent carry-over, stash or fallback to the current

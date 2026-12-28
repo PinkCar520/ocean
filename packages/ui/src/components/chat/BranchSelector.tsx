@@ -40,6 +40,9 @@ export interface BranchControl {
   branches: string[];
   selectedBranch?: string;
   worktreeEnabled: boolean;
+  /** Immediate-switch refusal, shown in the menu; the pill and
+   * check stay on the branch that is actually checked out. */
+  error?: string;
   /** Present only before the first message locks the pick. */
   onSelectBranch?: (branch: string) => void;
   onWorktreeChange?: (enabled: boolean) => void;
@@ -127,6 +130,12 @@ export function WhereToWorkPanel({ control, label, subOpen, onSubOpenChange,
           </DropdownMenuSubContent>
         </DropdownMenuPortal>
       </DropdownMenuSub>
+      {control.error && (
+        <div role="alert" data-branch-error
+          className="mx-1 mb-1 mt-1 rounded-md border border-status-warning/40 bg-status-warning/10 px-2.5 py-2 text-sm text-status-warning">
+          {control.error}
+        </div>
+      )}
     </>
   );
 }

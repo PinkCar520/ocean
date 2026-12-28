@@ -270,6 +270,19 @@ function createWindow(): void {
     }
     return workspaceHost.listLocalBranches(workspacePath)
   })
+  ipcMain.handle('workspace-host-local-branch-switch', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted branch request.')
+    const query = request as {
+      workspacePath?: unknown; branch?: unknown
+    } | null
+    if (!query || typeof query.workspacePath !== 'string' || !query.workspacePath ||
+        query.workspacePath.length > 4096 || !isAbsolute(query.workspacePath) ||
+        typeof query.branch !== 'string' || !query.branch ||
+        query.branch.length > 1024) {
+      throw new Error('Invalid branch request.')
+    }
+    return workspaceHost.switchLocalBranch(query.workspacePath, query.branch)
+  })
   ipcMain.handle('workspace-host-local-session-worktree', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted worktree request.')
     const query = request as { workspacePath?: unknown; sessionId?: unknown } | null

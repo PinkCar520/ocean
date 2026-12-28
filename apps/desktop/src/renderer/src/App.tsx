@@ -205,6 +205,7 @@ function getWorkspaceHostBridge() {
       listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
       removeLocalWorktree?: LocalSessionBridge['removeLocalWorktree'];
       listLocalBranches?: LocalSessionBridge['listLocalBranches'];
+      switchLocalBranch?: LocalSessionBridge['switchLocalBranch'];
       getLocalSessionWorktree?: LocalSessionBridge['getLocalSessionWorktree'];
       listLocalRewind?: (
         sessionId: string, workspace: string
@@ -760,6 +761,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         listLocalWorktrees: bridge.listLocalWorktrees,
                         removeLocalWorktree: bridge.removeLocalWorktree,
                         listLocalBranches: bridge.listLocalBranches,
+                        switchLocalBranch: bridge.switchLocalBranch,
                         getLocalSessionWorktree: bridge.getLocalSessionWorktree,
                         listLocalRewind: bridge.listLocalRewind,
                         previewLocalRewind: bridge.previewLocalRewind,

@@ -76,7 +76,7 @@ export function WorkspaceBindingChipView({ display, t, disabled, title, onClick 
  * Draft mode (cloudOnly) is a repository picker only — picking is
  * optional, and onPickNone is the explicit send-unbound choice.
  */
-export function BindingPickerView({ repositories, workspaces, loading, error, t, onPick, cloudOnly, onPickNone }: {
+export function BindingPickerView({ repositories, workspaces, loading, error, t, onPick, cloudOnly, onPickNone, onRetry }: {
   repositories: RepositoryChoice[];
   workspaces: WorkspaceChoice[];
   loading: boolean;
@@ -85,6 +85,8 @@ export function BindingPickerView({ repositories, workspaces, loading, error, t,
   onPick: (target: BindingTarget) => void;
   cloudOnly?: boolean;
   onPickNone?: () => void;
+  /** Re-request the choices after a load failure. */
+  onRetry?: () => void;
 }) {
   return (
     <div className="w-72 space-y-3">
@@ -94,7 +96,22 @@ export function BindingPickerView({ repositories, workspaces, loading, error, t,
           <Loader2 className="size-3.5 animate-spin" />{t('chat.binding.loading')}
         </p>
       ) : error ? (
-        <p className="text-xs text-status-warning">{t('chat.binding.load_failed')}</p>
+        <div className="space-y-1">
+          <p className="px-2 text-xs text-status-warning">{t('chat.binding.load_failed')}</p>
+          {/* A load failure must not trap the draft: sending
+              unbound stays available, and retry really re-requests
+              instead of the copy promising it with no button. */}
+          {onPickNone && (
+            <button type="button" className={menuItemClass} onClick={onPickNone}>
+              <span className="min-w-0 flex-1 truncate">{t('chat.binding.no_repository')}</span>
+            </button>
+          )}
+          {onRetry && (
+            <button type="button" className={menuItemClass} onClick={onRetry}>
+              <span className="min-w-0 flex-1 truncate">{t('chat.binding.retry')}</span>
+            </button>
+          )}
+        </div>
       ) : (
         <>
           <div className="space-y-1">
@@ -405,6 +422,7 @@ export function WorkspaceBindingChip({
             onPick={(target) => void bind(target)}
             cloudOnly={draftMode}
             onPickNone={draftMode ? () => void unbind() : undefined}
+            onRetry={() => void loadChoices()}
           />
         )}
         {panel === 'menu' && (

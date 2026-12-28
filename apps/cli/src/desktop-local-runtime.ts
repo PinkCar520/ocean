@@ -235,8 +235,9 @@ export interface DesktopLocalChatInput {
   /**
    * Branch the session is based on ("Where to work" pick), sent on
    * the first turn only: with worktree the session branch starts at
-   * this branch's tip; without, the workspace checkout switches to
-   * it (dirty/conflict refuses explicitly). Requires a workspace.
+   * this branch's tip; without, the checkout already switched at
+   * pick time and this re-checks as a no-op guard (dirty/conflict
+   * refuses explicitly). Requires a workspace.
    */
   branch?: string;
   /** Entry 7: this turn's attachments (inline bytes or @ references). */
@@ -1391,6 +1392,10 @@ export type DesktopLocalHostMessage =
     }
   | { type: 'local-branches'; requestId: string; workspacePath: string }
   | {
+      type: 'local-branch-switch'; requestId: string;
+      workspacePath: string; branch: string;
+    }
+  | {
       type: 'local-session-worktree'; requestId: string;
       workspacePath: string; sessionId: string;
     }
@@ -1491,7 +1496,8 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-approval-response' || type === 'local-branch'
     || type === 'local-skills'
     || type === 'local-worktrees' || type === 'local-worktree-remove'
-    || type === 'local-branches' || type === 'local-session-worktree'
+    || type === 'local-branches' || type === 'local-branch-switch'
+    || type === 'local-session-worktree'
     || type === 'local-history'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
     || type === 'local-rewind-apply' || type === 'local-workspace-trust'
@@ -1512,6 +1518,9 @@ export function createDesktopLocalHostHandler(deps: {
     commit?: string; pruned?: boolean;
   }>;
   listBranches?: (workspacePath: string) => Promise<DesktopBranchList>;
+  switchBranch?: (input: {
+    workspace: string; branch: string;
+  }) => Promise<{ branch: string; switched: boolean }>;
   getSessionWorktree?: (input: {
     workspace: string; sessionId: string;
   }) => Promise<DesktopWorktreeEntry | null>;
@@ -1594,10 +1603,11 @@ export function createDesktopLocalHostHandler(deps: {
     if (message.type === 'local-worktrees'
         || message.type === 'local-worktree-remove'
         || message.type === 'local-branches'
+        || message.type === 'local-branch-switch'
         || message.type === 'local-session-worktree') {
-      const { workspacePath, name, commitFirst, sessionId } = data as {
+      const { workspacePath, name, commitFirst, sessionId, branch } = data as {
         workspacePath?: unknown; name?: unknown;
-        commitFirst?: unknown; sessionId?: unknown;
+        commitFirst?: unknown; sessionId?: unknown; branch?: unknown;
       };
       const resultType = `${message.type}-result`;
       if (typeof workspacePath !== 'string' || !workspacePath
@@ -1606,6 +1616,8 @@ export function createDesktopLocalHostHandler(deps: {
           || (message.type === 'local-worktree-remove'
             && ((typeof name !== 'string' || !name || name.length > 64)
               || (commitFirst !== undefined && typeof commitFirst !== 'boolean')))
+          || (message.type === 'local-branch-switch'
+            && (typeof branch !== 'string' || !branch || branch.length > 1024))
           || (message.type === 'local-session-worktree'
             && !validRequestId(sessionId))) {
         deps.post({ type: resultType, requestId, error: 'Invalid worktree request.' });
@@ -1621,6 +1633,10 @@ export function createDesktopLocalHostHandler(deps: {
               })
             : message.type === 'local-branches'
               ? await (deps.listBranches ?? listDesktopBranches)(workspacePath)
+              : message.type === 'local-branch-switch'
+                ? await (deps.switchBranch ?? switchDesktopBranch)({
+                    workspace: workspacePath, branch: branch as string,
+                  })
               : await (deps.getSessionWorktree ?? getDesktopSessionWorktree)({
                   workspace: workspacePath, sessionId: sessionId as string,
                 });
