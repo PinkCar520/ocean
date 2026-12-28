@@ -79,6 +79,14 @@ export function useLocalSession({
   // must not force the checkout back. A refused first send (dirty
   // checkout) leaves this false so the retry applies the same pick.
   const branchAppliedRef = useRef(false);
+  // Draft pick pinned at session creation, with the folder it was
+  // picked in. The first send must apply it in that folder: if the
+  // workspace resolution ever lands elsewhere (or nowhere), refuse
+  // visibly instead of switching the wrong repository or silently
+  // dropping the pick.
+  const pendingBranchRef = useRef<{
+    sessionId: string; path: string; branch: string;
+  } | null>(null);
   const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [rewindList, setRewindList] = useState<LocalRewindList | null>(null);
@@ -274,9 +282,13 @@ export function useLocalSession({
       })
       .catch(() => {
         // Unknown history: do not risk switching the checkout of a
-        // session that may already have run.
+        // session that may already have run. A just-created session
+        // is the exception: its pick was pinned at creation and no
+        // turn can have run yet, so a failed history read must not
+        // silently drop the branch.
         if (active) {
-          branchAppliedRef.current = true;
+          branchAppliedRef.current =
+            pendingBranchRef.current?.sessionId !== sessionId;
           setHistoryLoadedFor(sessionId);
         }
       });
@@ -365,7 +377,12 @@ export function useLocalSession({
     setEnvironments((previous) => ({ ...previous, [id]: draftEnvironment }));
     if (draftEnvironment === 'local' && workspacePath) {
       if (worktree) recordLocalWorktree(id);
-      if (selectedBranch) recordLocalBranch(id, selectedBranch);
+      if (selectedBranch) {
+        recordLocalBranch(id, selectedBranch);
+        pendingBranchRef.current = {
+          sessionId: id, path: workspacePath, branch: selectedBranch,
+        };
+      }
     }
     branchPickRef.current = null;
   }, [bridge, draftEnvironment, selectedBranch, worktree, workspacePath]);
@@ -389,6 +406,21 @@ export function useLocalSession({
     runMessageIdRef.current = `local-assistant-${requestId}`;
     requestRef.current = requestId;
     setTurnMessages((previous) => [...previous, userMessage]);
+    const pendingBranch = pendingBranchRef.current?.sessionId === sessionId
+      ? pendingBranchRef.current : null;
+    if (pendingBranch && workspacePath !== pendingBranch.path) {
+      // Never apply the pick in another folder, and never drop it
+      // silently: surface the refusal in the flow and keep the
+      // pick pending for a corrected retry.
+      setRunState({
+        ...initialLocalRunState, status: 'error',
+        error: `Cannot switch to branch ${pendingBranch.branch}: `
+          + `the session workspace is ${workspacePath ?? 'not bound'}, `
+          + `not the folder the branch was picked in (${pendingBranch.path}). `
+          + 'Nothing was sent.',
+      });
+      return false;
+    }
     setRunState({ ...initialLocalRunState, status: 'running' });
     const priorTurns = turnsRef.current;
     // Deterministic sidebar title from the first user message (#3),
@@ -414,8 +446,10 @@ export function useLocalSession({
         // First turn only: the host bases the session on this branch
         // (worktree tip or in-place switch, dirty refuses). Later
         // turns send nothing so agent-made branches stand.
-        branch: workspacePath && selectedBranch && !branchAppliedRef.current
-          ? selectedBranch : undefined,
+        branch: pendingBranch
+          ? pendingBranch.branch
+          : workspacePath && selectedBranch && !branchAppliedRef.current
+            ? selectedBranch : undefined,
         attachments: attachments?.length
           ? attachments.map(({ previewUrl: _preview, ...rest }) => rest)
           : undefined,
@@ -427,7 +461,10 @@ export function useLocalSession({
       // The bridge resolves on the terminal error event too; only a
       // completed turn counts as sent (issue 12).
       const sent = runErrorRef.current !== requestId;
-      if (sent) branchAppliedRef.current = true;
+      if (sent) {
+        branchAppliedRef.current = true;
+        if (pendingBranch) pendingBranchRef.current = null;
+      }
       return sent;
     } catch (error) {
       setRunState((previous) => previous.status === 'running'

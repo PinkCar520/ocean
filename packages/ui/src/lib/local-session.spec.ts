@@ -8,7 +8,7 @@ import {
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
   parseLocalBranches, parseLocalWorktrees, branchPillVisible, filterBranches,
   parseSessionAdditionalDirs,
-  resolveSessionEnvironment,
+  resolveSessionEnvironment, resolveSelectedWorkspacePath,
   LocalMemorySyncError, saveMemorySensitiveTopics,
   syncLocalMemorySensitiveTopics,
   type LocalMemorySensitiveTopicsBridge,
@@ -272,6 +272,47 @@ describe('local environment authority + title overlay (#3)', () => {
       .toEqual({ a: 'feat/x' });
     expect(parseLocalBranches('junk')).toEqual({});
     expect(parseLocalBranches('{"__proto__":"x","constructor":"y"}')).toEqual({});
+  });
+
+  it('draft folder carries into the created session before binding loads', () => {
+    // Draft: the picked folder wins.
+    expect(resolveSelectedWorkspacePath({
+      sessionId: null, draftWorkspacePath: '/repo-b',
+    })).toBe('/repo-b');
+    // Just created, binding read still pending and no workspacePath
+    // prop (Desktop): the carried draft folder must win over the
+    // first-registered-workspace fallback the caller would use, or
+    // the first turn applies the branch pick in the wrong repo.
+    expect(resolveSelectedWorkspacePath({
+      sessionId: 's1', draftWorkspacePath: '/repo-b',
+      draftBoundWorkspace: { sessionId: 's1', path: '/repo-b' },
+    })).toBe('/repo-b');
+    // The carry only matches its own session; other sessions keep
+    // the prop/binding resolution.
+    expect(resolveSelectedWorkspacePath({
+      sessionId: 's2', draftWorkspacePath: '/repo-b',
+      draftBoundWorkspace: { sessionId: 's1', path: '/repo-b' },
+    })).toBeUndefined();
+    expect(resolveSelectedWorkspacePath({
+      sessionId: 's1', workspacePath: '/repo-a',
+      draftBoundWorkspace: { sessionId: 's1', path: '/repo-b' },
+    })).toBe('/repo-a');
+  });
+
+  it('a refused branch switch errors visibly in the main flow', () => {
+    // Dirty checkout: host errors before 'started', no text streams.
+    const state = applyLocalEvent(initialLocalRunState, {
+      type: 'error',
+      message: 'Cannot switch to branch feat/x: the workspace has '
+        + 'uncommitted or untracked changes.',
+    });
+    const message = localRunAssistantMessage('m1', state);
+    expect(message.content).toContain('Cannot switch to branch feat/x');
+    expect(message.parts.at(-1)).toEqual({
+      type: 'text',
+      text: 'Cannot switch to branch feat/x: the workspace has '
+        + 'uncommitted or untracked changes.',
+    });
   });
 
   it('branch search filters case-insensitively, order preserved', () => {

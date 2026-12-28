@@ -2,12 +2,21 @@
 
 import { contextTriggerClass } from './contextTriggerStyles';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronRight, GitBranch, Lock, Split } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Check, GitBranch, Lock, Split } from 'lucide-react';
 import { Command } from 'cmdk';
 import { cn } from '../../lib/utils';
 import { filterBranches } from '../../lib/local-session';
-import { PopoverSurface } from '../ui/popover';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu';
 import { CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 /**
@@ -15,8 +24,12 @@ import { CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
  * beside the folder pill showing the branch the session is based
  * on. Before the first message it opens "Where to work" — the New
  * worktree switch (moved out of the environment menu) and the
- * Branch row — and the Branch row opens the searchable branch
- * list. After the first message the pick locks and the pill is a
+ * Branch row. The Branch row is a hover submenu, the same Radix
+ * DropdownMenuSub the "+" menu and the model menu use: hovering it
+ * expands the searchable branch list beside the main menu (main
+ * menu stays up), moving to another row collapses it, and click /
+ * ArrowRight / Enter open it as the keyboard-and-touch fallback.
+ * After the first message the pick locks and the pill is a
  * read-only identifier, like the environment chip. The caller only
  * passes it for a local session bound to a host-verified git
  * repository; cloud and non-git folders render no pill.
@@ -32,29 +45,43 @@ export interface BranchControl {
   onWorktreeChange?: (enabled: boolean) => void;
 }
 
-
-/** "Where to work" panel: New worktree switch + Branch row. */
-export function WhereToWorkPanel({ control, label, onOpenBranches, t }: {
+/**
+ * "Where to work" menu contents: New worktree switch + Branch
+ * submenu row. Rendered inside the BranchSelector DropdownMenu;
+ * the branch list lives in the submenu, not a replacement panel.
+ */
+export function WhereToWorkPanel({ control, label, subOpen, onSubOpenChange,
+  query, onQueryChange, onSelectBranch, autoFocusSearch,
+  branchRowRef, searchInputRef, onBranchRowKeyDown, onBranchRowClick, t }: {
   control: BranchControl;
   label: string;
-  onOpenBranches: () => void;
+  subOpen: boolean;
+  onSubOpenChange: (open: boolean) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
+  onSelectBranch: (branch: string) => void;
+  autoFocusSearch: boolean;
+  branchRowRef: React.RefObject<HTMLDivElement | null>;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
+  onBranchRowKeyDown: (event: React.KeyboardEvent) => void;
+  onBranchRowClick: () => void;
   t: (key: string) => string;
 }) {
   return (
-    <PopoverSurface data-where-to-work role="dialog"
-      aria-label={t('chat.local.where_to_work')}
-      className="absolute bottom-full left-0 z-50 mb-2 w-72 max-w-[calc(100vw_-_2rem)] p-1.5">
+    <>
       <div className="px-2.5 pb-1 pt-1.5 text-sm text-muted-foreground">
         {t('chat.local.where_to_work')}
       </div>
-      <button type="button" data-new-worktree-row
+      <DropdownMenuItem data-new-worktree-row
         role="switch" aria-checked={control.worktreeEnabled}
         aria-label={t('chat.local.new_worktree')}
-        onClick={() => control.onWorktreeChange?.(!control.worktreeEnabled)}
-        className={cn(
-          CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-          'flex w-full items-center text-left text-foreground',
-        )}>
+        onSelect={(event) => {
+          // Toggling the switch keeps the menu up, like a switch
+          // row should; selecting a branch is what closes a layer.
+          event.preventDefault();
+          control.onWorktreeChange?.(!control.worktreeEnabled);
+        }}
+        className="cursor-pointer text-foreground">
         <Split className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">
           {t('chat.local.new_worktree')}
@@ -70,45 +97,67 @@ export function WhereToWorkPanel({ control, label, onOpenBranches, t }: {
             control.worktreeEnabled ? 'left-[18px]' : 'left-0.5',
           )} />
         </span>
-      </button>
-      <button type="button" data-branch-row
-        aria-label={`${t('chat.local.branch')}: ${label}`}
-        onClick={onOpenBranches}
-        className={cn(
-          CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-          'flex w-full items-center text-left text-foreground',
-        )}>
-        <GitBranch className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">
-          {t('chat.local.branch')}
-        </span>
-        <span className="max-w-32 truncate text-muted-foreground">
-          {label}
-        </span>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-      </button>
-    </PopoverSurface>
+      </DropdownMenuItem>
+      <DropdownMenuSub open={subOpen} onOpenChange={onSubOpenChange}>
+        <DropdownMenuSubTrigger ref={branchRowRef} data-branch-row
+          aria-label={`${t('chat.local.branch')}: ${label}`}
+          onKeyDown={onBranchRowKeyDown}
+          onClick={onBranchRowClick}
+          className="cursor-pointer text-foreground data-[state=open]:bg-muted [&>svg:last-child]:ml-0">
+          <GitBranch className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">
+            {t('chat.local.branch')}
+          </span>
+          <span className="ml-auto max-w-32 truncate text-muted-foreground">
+            {label}
+          </span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuSubContent
+            aria-label={t('chat.local.branch')}
+            className="w-80 max-w-[calc(100vw_-_2rem)] overflow-hidden p-0">
+            <BranchListPanel control={control} query={query}
+              onQueryChange={onQueryChange} onSelect={onSelectBranch}
+              autoFocusSearch={autoFocusSearch}
+              searchInputRef={searchInputRef} t={t} />
+          </DropdownMenuSubContent>
+        </DropdownMenuPortal>
+      </DropdownMenuSub>
+    </>
   );
 }
 
-/** Branch picker: search box on top, check on the picked branch,
- * hover/keyboard highlight on the active row. */
-export function BranchListPanel({ control, query, onQueryChange, onSelect, t }: {
+/** Branch picker submenu contents: search box on top, check on
+ * the picked branch, hover/keyboard highlight on the active row. */
+export function BranchListPanel({ control, query, onQueryChange, onSelect,
+  autoFocusSearch = false, searchInputRef, t }: {
   control: BranchControl;
   query: string;
   onQueryChange: (query: string) => void;
   onSelect: (branch: string) => void;
+  autoFocusSearch?: boolean;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
   t: (key: string) => string;
 }) {
   const visibleBranches = filterBranches(control.branches, query);
   return (
-    <PopoverSurface data-branch-picker role="dialog"
-      aria-label={t('chat.local.branch')}
-      className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw_-_2rem)] overflow-hidden">
+    <div data-branch-picker
+      onKeyDown={(event) => {
+        // cmdk (inside this wrapper) already handled the key for
+        // the search box and list. Keep it from reaching the
+        // Radix menu, whose typeahead and ArrowLeft-submenu-close
+        // would fight typing and caret movement. Escape and Tab
+        // keep the menu's own behavior: Escape closes the whole menu,
+        // Tab stays trapped, same as the "+" and model menus.
+        if (event.key !== 'Escape' && event.key !== 'Tab') {
+          event.stopPropagation();
+        }
+      }}>
       <Command label={t('chat.local.search_branches')} shouldFilter={false}>
         <div className="border-b border-border px-3">
           <Command.Input
-            autoFocus
+            ref={searchInputRef}
+            autoFocus={autoFocusSearch}
             value={query}
             onValueChange={onQueryChange}
             data-branch-search
@@ -140,7 +189,7 @@ export function BranchListPanel({ control, query, onQueryChange, onSelect, t }: 
           ))}
         </Command.List>
       </Command>
-    </PopoverSurface>
+    </div>
   );
 }
 
@@ -149,26 +198,29 @@ export function BranchSelector({ control, t }: {
   t: (key: string) => string;
 }) {
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<'where' | 'branches'>('where');
+  const [subOpen, setSubOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const branchRowRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  // How the submenu was opened decides search focus: click and
+  // keyboard opens land in the search box (the old click-through
+  // behavior); a hover open must not steal focus from wherever
+  // the user is, matching the "+" and model submenus.
+  const openCauseRef = useRef<'click' | 'keyboard' | null>(null);
   const editable = Boolean(control.onSelectBranch);
   const label = control.label ?? t('chat.local.branch_detached');
 
-  const close = () => {
-    setOpen(false);
-    setView('where');
-    setQuery('');
+  const handleSubOpenChange = (next: boolean) => {
+    setSubOpen(next);
+    if (!next) {
+      setQuery('');
+      openCauseRef.current = null;
+    }
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) close();
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [open ]);
+  const focusSearch = () => {
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
 
   if (!editable) {
     return (
@@ -184,39 +236,54 @@ export function BranchSelector({ control, t }: {
   }
 
   return (
-    <span ref={rootRef} className="relative inline-flex min-w-0"
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !open) return;
-        event.preventDefault();
-        if (view === 'branches') {
-          setView('where');
-          setQuery('');
-        } else {
-          close();
-        }
-      }}>
-      <button type="button" data-branch-pill
-        aria-label={`${t('chat.local.branch')}: ${label}`}
-        aria-haspopup="dialog" aria-expanded={open}
-        title={`${t('chat.local.branch')}: ${label}`}
-        onClick={() => (open ? close() : setOpen(true))}
-        className={cn(contextTriggerClass, 'min-w-0 text-foreground')}>
-        <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="max-w-40 truncate">{label}</span>
-      </button>
-      {open && view === 'where' && (
+    <DropdownMenu open={open} onOpenChange={(next) => {
+      setOpen(next);
+      if (!next) handleSubOpenChange(false);
+    }}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" data-branch-pill
+          aria-label={`${t('chat.local.branch')}: ${label}`}
+          title={`${t('chat.local.branch')}: ${label}`}
+          className={cn(contextTriggerClass, 'min-w-0 text-foreground')}>
+          <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <span className="max-w-40 truncate">{label}</span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top"
+        data-where-to-work
+        aria-label={t('chat.local.where_to_work')}
+        className="mb-2 w-72 max-w-[calc(100vw_-_2rem)] p-1.5">
         <WhereToWorkPanel control={control} label={label}
-          onOpenBranches={() => setView('branches')} t={t} />
-      )}
-      {open && view === 'branches' && (
-        <BranchListPanel control={control} query={query}
-          onQueryChange={setQuery}
-          onSelect={(branch) => {
+          subOpen={subOpen} onSubOpenChange={handleSubOpenChange}
+          query={query} onQueryChange={setQuery}
+          onSelectBranch={(branch) => {
             control.onSelectBranch?.(branch);
-            setView('where');
-            setQuery('');
-          }} t={t} />
-      )}
-    </span>
+            // Picking collapses the submenu only; "Where to
+            // work" stays up so the worktree switch is still
+            // reachable, as with the old panel swap.
+            handleSubOpenChange(false);
+            branchRowRef.current?.focus();
+          }}
+          autoFocusSearch={openCauseRef.current !== null}
+          branchRowRef={branchRowRef}
+          searchInputRef={searchInputRef}
+          onBranchRowKeyDown={(event) => {
+            if (event.key !== 'ArrowRight' && event.key !== 'Enter'
+              && event.key !== ' ') return;
+            openCauseRef.current = 'keyboard';
+            // Radix focuses the submenu container on a keyboard
+            // open; land in the search box instead.
+            focusSearch();
+          }}
+          onBranchRowClick={() => {
+            // A click opens the picker (or commits to the
+            // hover-opened one); either way focus the search box,
+            // as the old click-through panel did.
+            if (!subOpen) openCauseRef.current = 'click';
+            focusSearch();
+          }}
+          t={t} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

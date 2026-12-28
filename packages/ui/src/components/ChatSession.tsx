@@ -46,7 +46,7 @@ import { LocalSidePanes } from './chat/LocalSidePanes';
 import { CloudFilePane } from './chat/CloudFilePane';
 import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
-import { localInquirySteps } from '../lib/local-session';
+import { localInquirySteps, resolveSelectedWorkspacePath } from '../lib/local-session';
 import { TodoBar } from './chat/TodoBar';
 import { projectTodo } from '../lib/todo-projection';
 import { localMeasurementRecord, reportTodoMeasurement, useServerTodo } from '../lib/useServerTodo';
@@ -203,7 +203,16 @@ export function ChatSession({
   }, [sessionId, host]);
   const [draftWorkspacePath, setDraftWorkspacePath] = useState<string | undefined>();
   const [draftWorkspaceSnapshot, setDraftWorkspaceSnapshot] = useState<WorkspaceSnapshot>();
-  const selectedWorkspacePath = sessionId ? workspacePath ?? undefined : draftWorkspacePath;
+  // Draft folder carried into the session it created, synchronously:
+  // the server binding read lags the auto-submitted first message,
+  // and without this the first local turn (and its branch pick)
+  // would fall back to the first registered workspace.
+  const [draftBoundWorkspace, setDraftBoundWorkspace] = useState<{
+    sessionId: string; path: string;
+  } | null>(null);
+  const selectedWorkspacePath = resolveSelectedWorkspacePath({
+    sessionId, workspacePath, draftWorkspacePath, draftBoundWorkspace,
+  });
   const selectedWorkspaceSnapshot = sessionId
     ? workspaceSnapshot ?? undefined
     : draftWorkspaceSnapshot ?? workspaceSnapshots.find(snapshot =>
@@ -481,7 +490,13 @@ export function ChatSession({
     removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
-    sendMessage, createSession: createSessionForWorkspace, onSessionCreated: (id: string) => { bindDraftMode(id); local.bindEnvironment(id); }, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
+    sendMessage, createSession: createSessionForWorkspace, onSessionCreated: (id: string) => {
+      bindDraftMode(id);
+      if (draftWorkspacePath) {
+        setDraftBoundWorkspace({ sessionId: id, path: draftWorkspacePath });
+      }
+      local.bindEnvironment(id);
+    }, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext,
     incognito: incognito && !sessionId && !local.isLocal,

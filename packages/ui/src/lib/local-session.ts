@@ -980,7 +980,17 @@ export function localRunAssistantMessage(
       : {}),
   }));
   if (state.text) parts.push({ type: 'text', text: state.text });
-  return { id, role: 'assistant', content: state.text, parts };
+  // A refused first turn (e.g. dirty checkout cannot switch to the
+  // picked branch) errors before any text streams. The error must
+  // land in the main flow, not only the side pane, or the send
+  // looks like a silent no-op.
+  if (state.status === 'error' && state.error) {
+    parts.push({ type: 'text', text: state.error });
+  }
+  const content = [state.text,
+    state.status === 'error' ? state.error : undefined,
+  ].filter(Boolean).join('\n\n');
+  return { id, role: 'assistant', content, parts };
 }
 
 /**
@@ -1174,6 +1184,27 @@ export function recordLocalBranch(sessionId: string, branch: string): void {
  * capability here — the same control simply does not render, the
  * existing local/cloud facet rule.
  */
+/**
+ * Workspace path for the composer across draft -> session creation.
+ * The draft folder pick must carry into the just-created session
+ * synchronously: the server binding read is async and the first
+ * message auto-submits immediately, so falling back to the first
+ * registered workspace (or none) would run the first turn — and
+ * apply the branch pick — in the wrong repository, or drop the
+ * branch entirely. The carried path only matches its own session.
+ */
+export function resolveSelectedWorkspacePath(input: {
+  sessionId: string | null;
+  workspacePath?: string | null;
+  draftWorkspacePath?: string;
+  draftBoundWorkspace?: { sessionId: string; path: string } | null;
+}): string | undefined {
+  if (!input.sessionId) return input.draftWorkspacePath;
+  return input.workspacePath
+    ?? (input.draftBoundWorkspace?.sessionId === input.sessionId
+      ? input.draftBoundWorkspace.path : undefined);
+}
+
 export function branchPillVisible(input: {
   environment: SessionEnvironment;
   workspacePath?: string;

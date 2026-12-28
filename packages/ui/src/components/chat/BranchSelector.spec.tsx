@@ -5,6 +5,10 @@ import {
   BranchListPanel, BranchSelector, WhereToWorkPanel,
   type BranchControl,
 } from './BranchSelector';
+import {
+  DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from '../ui/dropdown-menu';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -25,6 +29,23 @@ const control = (overrides: Partial<BranchControl> = {}): BranchControl => ({
   ...overrides,
 });
 
+const wherePanel = (overrides: Partial<BranchControl> = {}) =>
+  WhereToWorkPanel({
+    control: control(overrides),
+    label: 'main',
+    subOpen: false,
+    onSubOpenChange: () => undefined,
+    query: '',
+    onQueryChange: () => undefined,
+    onSelectBranch: () => undefined,
+    autoFocusSearch: false,
+    branchRowRef: React.createRef<HTMLDivElement>(),
+    searchInputRef: React.createRef<HTMLInputElement>(),
+    onBranchRowKeyDown: () => undefined,
+    onBranchRowClick: () => undefined,
+    t,
+  });
+
 describe('BranchSelector pill', () => {
   it('shows the branch with a branch icon before the first message', () => {
     const html = renderToStaticMarkup(
@@ -33,8 +54,12 @@ describe('BranchSelector pill', () => {
     expect(html).toContain('aria-label="Branch: main"');
     expect(html).toContain('>main<');
     expect(html).not.toContain('disabled');
-    // Panel stays closed until the pill is clicked.
+    // A menu trigger like the "+" and model controls, not a dialog;
+    // the panel stays closed until the pill is clicked.
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('data-where-to-work');
+    expect(html).not.toContain('data-branch-picker');
   });
 
   it('locks after the first message as a read-only identifier', () => {
@@ -63,34 +88,62 @@ describe('BranchSelector pill', () => {
 });
 
 describe('WhereToWorkPanel', () => {
-  it('has the New worktree switch and the Branch row with current pick', () => {
-    const onWorktreeChange = vi.fn();
-    const onOpenBranches = vi.fn();
+  it('Branch row is a hover submenu trigger, not a panel swap', () => {
+    const onSubOpenChange = vi.fn();
     const panel = WhereToWorkPanel({
-      control: control({ worktreeEnabled: true, onWorktreeChange }),
+      control: control(),
       label: 'main',
-      onOpenBranches,
+      subOpen: true,
+      onSubOpenChange,
+      query: '',
+      onQueryChange: () => undefined,
+      onSelectBranch: () => undefined,
+      autoFocusSearch: false,
+      branchRowRef: React.createRef<HTMLDivElement>(),
+      searchInputRef: React.createRef<HTMLInputElement>(),
+      onBranchRowKeyDown: () => undefined,
+      onBranchRowClick: () => undefined,
       t,
     });
-    const html = renderToStaticMarkup(panel);
-    expect(html).toContain('data-where-to-work');
-    expect(html).toContain('Where to work');
-    expect(html).toContain('New worktree');
-    expect(html).toContain('data-new-worktree-row');
-    expect(html).toContain('role="switch"');
-    expect(html).toContain('aria-checked="true"');
-    expect(html).toContain('data-branch-row');
-    expect(html).toContain('>Branch<');
-    expect(html).toContain('>main<');
-
     const rows = React.Children.toArray(panel.props.children) as
       React.ReactElement<any>[];
-    const switchRow = rows.find(row => row.props['data-new-worktree-row']);
-    switchRow?.props.onClick();
+    // Header, New worktree switch, Branch submenu: the branch
+    // list expands beside this menu instead of replacing it, the
+    // same DropdownMenuSub the "+" and model menus use (hover
+    // expands after Radix's delay, moving away collapses).
+    const sub = rows.find(row => row.type === DropdownMenuSub);
+    expect(sub).toBeTruthy();
+    expect(sub?.props.open).toBe(true);
+    expect(sub?.props.onOpenChange).toBe(onSubOpenChange);
+
+    const subChildren = React.Children.toArray(sub?.props.children) as
+      React.ReactElement<any>[];
+    const trigger = subChildren.find(
+      row => row.type === DropdownMenuSubTrigger);
+    expect(trigger?.props['data-branch-row']).toBe(true);
+    expect(trigger?.props['aria-label']).toBe('Branch: main');
+    expect(trigger?.props.className).toContain('data-[state=open]:bg-muted');
+
+    const portal = subChildren.find(row => row.type !== DropdownMenuSubTrigger);
+    const subContent = portal?.props.children as React.ReactElement<any>;
+    expect(subContent.type).toBe(DropdownMenuSubContent);
+    expect(subContent.props.children.type).toBe(BranchListPanel);
+  });
+
+  it('New worktree switch toggles without closing the menu', () => {
+    const onWorktreeChange = vi.fn();
+    const panel = wherePanel({ worktreeEnabled: true, onWorktreeChange });
+    const rows = React.Children.toArray(panel.props.children) as
+      React.ReactElement<any>[];
+    const switchRow = rows.find(row => row.type === DropdownMenuItem);
+    expect(switchRow?.props['data-new-worktree-row']).toBe(true);
+    expect(switchRow?.props.role).toBe('switch');
+    expect(switchRow?.props['aria-checked']).toBe(true);
+    const event = { preventDefault: vi.fn() };
+    switchRow?.props.onSelect(event);
+    // preventDefault keeps "Where to work" up while toggling.
+    expect(event.preventDefault).toHaveBeenCalled();
     expect(onWorktreeChange).toHaveBeenCalledWith(false);
-    const branchRow = rows.find(row => row.props['data-branch-row']);
-    branchRow?.props.onClick();
-    expect(onOpenBranches).toHaveBeenCalled();
   });
 });
 
@@ -114,6 +167,27 @@ describe('BranchListPanel', () => {
         onQueryChange={() => undefined} onSelect={() => undefined} t={t} />);
     expect(html).toContain('fix/easy-batch');
     expect(html).not.toContain('feat/memory-sensitive-switch');
+  });
+
+  it('search keys stay in the picker; Escape/Tab keep menu behavior', () => {
+    const panel = BranchListPanel({
+      control: control(), query: '',
+      onQueryChange: () => undefined, onSelect: () => undefined, t,
+    });
+    const onKeyDown = panel.props.onKeyDown as
+      (event: { key: string; stopPropagation: () => void }) => void;
+    // Typing and caret keys must not reach the Radix menu's
+    // typeahead / ArrowLeft-submenu-close.
+    for (const key of ['f', 'ArrowLeft', 'ArrowDown', 'Enter', ' ']) {
+      const event = { key, stopPropagation: vi.fn() };
+      onKeyDown(event);
+      expect(event.stopPropagation).toHaveBeenCalled();
+    }
+    for (const key of ['Escape', 'Tab']) {
+      const event = { key, stopPropagation: vi.fn() };
+      onKeyDown(event);
+      expect(event.stopPropagation).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps branch copy complete in both locales', () => {

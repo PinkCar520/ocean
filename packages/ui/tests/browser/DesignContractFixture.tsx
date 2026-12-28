@@ -6,6 +6,38 @@ import { Status } from '../../src/components/ui/status'
 import { Button } from '../../src/components/ui/button'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuPortal, DropdownMenuSubContent, DropdownMenuItem } from '../../src/components/ui/dropdown-menu'
 import type { ConversationSummary } from '../../src/lib/useConversations'
+import { BranchSelector } from '../../src/components/chat/BranchSelector'
+import en from '../../src/locales/en.json'
+
+const t = (key: string) => {
+  const value = key.split('.').reduce<unknown>(
+    (node, part) => (node as Record<string, unknown>)?.[part], en)
+  return typeof value === 'string' ? value : key
+}
+
+// Real BranchSelector so the browser spec can hover the Branch
+// row and assert the branch submenu expands beside "Where to
+// work" instead of replacing it.
+function BranchSelectorFixture() {
+  const [branch, setBranch] = React.useState('main')
+  const [worktree, setWorktree] = React.useState(false)
+  return (
+    <div role="group" aria-label="Branch selector fixture">
+      <BranchSelector
+        control={{
+          label: branch,
+          branches: ['main', 'feat/hover-submenu', 'fix/easy-batch'],
+          selectedBranch: branch,
+          worktreeEnabled: worktree,
+          onSelectBranch: setBranch,
+          onWorktreeChange: setWorktree,
+        }}
+        t={t} />
+      <output aria-label="Branch selection">{branch}</output>
+      <output aria-label="Worktree selection">{String(worktree)}</output>
+    </div>
+  )
+}
 
 const conversations: ConversationSummary[] = [{
   id: 'fixture-history', title: 'Fixture conversation', channel: 'chat', status: 'active',
@@ -37,5 +69,6 @@ export function DesignContractFixture() {
       </DropdownMenuContent>
     </DropdownMenu>
     <output aria-label="Submenu selection">{selected}</output>
+    <BranchSelectorFixture />
   </section>
 }
