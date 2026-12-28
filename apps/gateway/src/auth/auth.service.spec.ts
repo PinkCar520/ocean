@@ -4,7 +4,9 @@ import type { PrismaClient } from '@prisma/client';
 
 describe('login device sessions', () => {
   const prisma = {
-    membership: { upsert: jest.fn() },
+    membership: { upsert: jest.fn(), create: jest.fn() },
+    user: { findFirst: jest.fn(), create: jest.fn() },
+    $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     loginSession: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -24,11 +26,9 @@ describe('login device sessions', () => {
     const secondSession = jwt.verify(second.access_token);
 
     expect(firstSession.jti).not.toBe(secondSession.jti);
-    expect(prisma.membership.upsert).toHaveBeenCalledWith({
-      where: { spaceId_userId: { spaceId: 'code', userId: user.id } },
-      create: { spaceId: 'code', userId: user.id, role: 'owner' },
-      update: {},
-    });
+    // Login grants nothing: a revoked membership must not resurrect.
+    expect(prisma.membership.upsert).not.toHaveBeenCalled();
+    expect(prisma.membership.create).not.toHaveBeenCalled();
     expect(prisma.loginSession.create).toHaveBeenCalledWith({
       data: {
         id: firstSession.jti,
@@ -43,6 +43,27 @@ describe('login device sessions', () => {
     expect(prisma.loginSession.deleteMany).toHaveBeenCalledWith({
       where: { id: firstSession.jti, userId: user.id },
     });
+  });
+
+  it('register grants seed memberships exactly once, inside one transaction', async () => {
+    prisma.user.findFirst.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({
+      id: 'user-9',
+      workId: 'WB-1234',
+      email: 'a@example.com',
+      name: 'a',
+      avatar: null,
+    });
+    await service.register('a@example.com', 'secret-password');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.membership.create).toHaveBeenCalledTimes(2);
+    expect(prisma.membership.create).toHaveBeenCalledWith({
+      data: { spaceId: 'work', userId: 'user-9', role: 'owner', status: 'active' },
+    });
+    expect(prisma.membership.create).toHaveBeenCalledWith({
+      data: { spaceId: 'code', userId: 'user-9', role: 'owner', status: 'active' },
+    });
+    expect(prisma.membership.upsert).not.toHaveBeenCalled();
   });
 
   it('scopes remote device sign-out to the authenticated account', async () => {

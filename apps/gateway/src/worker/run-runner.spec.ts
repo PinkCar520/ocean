@@ -98,7 +98,7 @@ function createRunner(
         }))),
     },
     runStep: { findMany: jest.fn().mockResolvedValue(historySteps), findFirst: jest.fn().mockResolvedValue(null) },
-    membership: { findUnique: jest.fn().mockResolvedValue({ id: 'm1' }) },
+    membership: { findUnique: jest.fn().mockResolvedValue({ id: 'm1', status: 'active' }) },
     session: { findFirst: jest.fn().mockResolvedValue({ workspaceId: null }) },
     attachment: {
       findMany: jest.fn(async ({ where }: any) => (opts.attachments ?? []).filter((record: any) =>

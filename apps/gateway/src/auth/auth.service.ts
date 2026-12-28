@@ -18,15 +18,18 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
-  /** Seed spaces every account belongs to (migration seeds the spaces and
-   * backfilled only users existing then; later accounts must be granted
-   * here or space-guarded routes such as GET /api/code/repositories 403). */
-  private async ensureSeedSpaceMemberships(userId: string) {
+  /** Seed spaces granted once, at account creation, inside the caller's
+   * transaction. Login never grants: automatic granting must not resurrect
+   * a membership an admin revoked (OpenAI workspace rule); a revoked row
+   * stays revoked until an admin explicitly restores it. Plain create, not
+   * upsert — creation happens once, a unique clash is a bug to surface. */
+  static async grantSeedSpaceMemberships(
+    tx: Pick<PrismaClient, 'membership'>,
+    userId: string,
+  ) {
     for (const spaceId of ['work', 'code']) {
-      await this.prisma.membership.upsert({
-        where: { spaceId_userId: { spaceId, userId } },
-        create: { spaceId, userId, role: 'owner' },
-        update: {},
+      await tx.membership.create({
+        data: { spaceId, userId, role: 'owner', status: 'active' },
       });
     }
   }
@@ -48,22 +51,27 @@ export class AuthService {
     const hashedPassword = await bcrypt.hash(password, 10);
     const workId = `WB-${Math.floor(1000 + Math.random() * 9000)}`;
 
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        workId,
-        name: name || email.split('@')[0],
-        password: hashedPassword,
-        preferences: {
-          create: {
-            defaultModel: 'deepseek-v3',
-            language: 'zh-CN',
+    // User + preferences + seed memberships in one transaction: a grant
+    // failure rolls the account back instead of leaving a half-created
+    // user that can neither use space-guarded routes nor re-register.
+    const user = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          email,
+          workId,
+          name: name || email.split('@')[0],
+          password: hashedPassword,
+          preferences: {
+            create: {
+              defaultModel: 'deepseek-v3',
+              language: 'zh-CN',
+            },
           },
         },
-      },
+      });
+      await AuthService.grantSeedSpaceMemberships(tx, created.id);
+      return created;
     });
-
-    await this.ensureSeedSpaceMemberships(user.id);
 
     return this.login(user, userAgent, ip);
   }
@@ -72,9 +80,9 @@ export class AuthService {
    * 登录验证
    */
   async login(user: any, userAgent?: string, ip?: string) {
-    // Accounts created before a seed space existed (or before this grant)
-    // heal on login instead of staying locked out of space-guarded routes.
-    await this.ensureSeedSpaceMemberships(user.id);
+    // Login is pure authentication and grants nothing: seed memberships
+    // are granted once at account creation, so a revoked membership is
+    // never resurrected by signing in again.
     const sessionId = randomUUID();
     const payload = {
       jti: sessionId,

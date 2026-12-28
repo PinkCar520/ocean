@@ -629,7 +629,7 @@ describe('SessionService unified list (spaceId=all)', () => {
     prisma.session.findMany.mockResolvedValue([]);
     await service.getSessions('user-1', 'all');
     expect(prisma.membership.findMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1' },
+      where: { userId: 'user-1', status: 'active' },
       select: { spaceId: true },
     });
     expect(prisma.session.findMany).toHaveBeenCalledWith(

@@ -139,8 +139,8 @@ export interface CodeReadDb {
   membership: {
     findUnique(args: {
       where: { spaceId_userId: { spaceId: string; userId: string } };
-      select: { id: true };
-    }): Promise<{ id: string } | null>;
+      select: { id: true; status: true };
+    }): Promise<{ id: string; status: string } | null>;
   };
   codeDiff: {
     create(args: {
@@ -280,9 +280,9 @@ function createCodeReadCore(
       where: {
         spaceId_userId: { spaceId: repository.spaceId, userId },
       },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    if (!membership) {
+    if (!membership || membership.status !== 'active') {
       return toolError(
         'SPACE_ACCESS_DENIED',
         'User no longer has access to the bound repository space.',
