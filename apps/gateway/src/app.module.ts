@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { MetricsModule } from './obs/metrics.module';
 import { AuditModule } from './audit/audit.module';
-import { AuditController } from './audit/audit.controller';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ConfigModule } from '@nestjs/config';
 import { gatewayEnvFilePaths } from './config/gateway-env-files';
@@ -63,7 +62,6 @@ import { WorkspaceModule } from './workspace/workspace.module';
       provide: APP_GUARD,
       useClass: SsoAuthGuard, // 全局认证守卫
     },
-    AuditController,
   ],
 })
 export class AppModule {}

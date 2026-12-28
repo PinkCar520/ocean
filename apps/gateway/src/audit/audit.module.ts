@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { AuditService } from './audit.service';
+import { AuditController } from './audit.controller';
 
 /**
  * Phase 7 7b：审计日志——全局横切服务。
@@ -8,6 +9,7 @@ import { AuditService } from './audit.service';
  */
 @Global()
 @Module({
+  controllers: [AuditController],
   providers: [
     AuditService,
     // String token so consumers can inject without a runtime import
