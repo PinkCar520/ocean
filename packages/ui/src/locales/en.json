@@ -302,6 +302,7 @@
       },
       "loading": "Loading…",
       "load_failed": "Failed to load, please retry",
+      "retry": "Retry",
       "no_repositories": "No repositories",
       "no_workspaces": "No workspaces",
       "unavailable": "Unavailable",

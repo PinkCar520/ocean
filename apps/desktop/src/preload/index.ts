@@ -273,6 +273,12 @@ const api = {
     }),
   listLocalBranches: (workspacePath: string): Promise<LocalBranchList> =>
     ipcRenderer.invoke('workspace-host-local-branches', workspacePath),
+  switchLocalBranch: (
+    workspacePath: string, branch: string
+  ): Promise<{ branch: string; switched: boolean }> =>
+    ipcRenderer.invoke('workspace-host-local-branch-switch', {
+      workspacePath, branch
+    }),
   getLocalSessionWorktree: (
     workspacePath: string, sessionId: string
   ): Promise<LocalWorktreeEntry | null> =>

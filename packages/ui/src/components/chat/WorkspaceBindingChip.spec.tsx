@@ -1,5 +1,6 @@
+import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   BindingMenuView, BindingPickerView, WorkspaceBindingChipView,
 } from './WorkspaceBindingChip';
@@ -79,6 +80,36 @@ describe('BindingPickerView', () => {
     expect(html).toContain('不选也可直接发送');
     expect(html).not.toContain('本地文件夹');
     expect(html).not.toContain('desk');
+  });
+});
+
+describe('BindingPickerView load failure', () => {
+  it('keeps no-bind and a working retry instead of replacing the picker', () => {
+    const onPickNone = vi.fn();
+    const onRetry = vi.fn();
+    const view = BindingPickerView({
+      t, loading: false, error: true, onPick: noop,
+      cloudOnly: true, onPickNone, onRetry,
+      repositories: [], workspaces: [],
+    });
+    const html = renderToStaticMarkup(view);
+    expect(html).toContain('加载失败，请重试');
+    expect(html).toContain('不绑定仓库');
+    expect(html).toContain('重试');
+    // Both actions are real buttons wired to their handlers.
+    const buttons: Array<React.ReactElement<any>> = [];
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      const element = node as React.ReactElement<any>;
+      if (element.type === 'button') buttons.push(element);
+      React.Children.toArray(element.props?.children).forEach(walk);
+    };
+    walk(view);
+    expect(buttons).toHaveLength(2);
+    buttons[0].props.onClick();
+    buttons[1].props.onClick();
+    expect(onPickNone).toHaveBeenCalledTimes(1);
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
 

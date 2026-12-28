@@ -7,6 +7,7 @@ import {
   parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
   parseLocalBranches, parseLocalWorktrees, branchPillVisible, filterBranches,
+  applyBranchPick, defaultDraftEnvironment,
   parseSessionAdditionalDirs,
   resolveSessionEnvironment, resolveSelectedWorkspacePath,
   LocalMemorySyncError, saveMemorySensitiveTopics,
@@ -321,6 +322,52 @@ describe('local environment authority + title overlay (#3)', () => {
     expect(filterBranches(branches, 'FEAT')).toEqual(['feat/Memory']);
     expect(filterBranches(branches, 'batch')).toEqual(['fix/easy-batch']);
     expect(filterBranches(branches, 'nope')).toEqual([]);
+  });
+
+  it('new draft defaults local on Desktop, cloud on Web', () => {
+    expect(defaultDraftEnvironment(true)).toBe('local');
+    expect(defaultDraftEnvironment(false)).toBe('cloud');
+  });
+
+  it('branch pick switches immediately; worktree pick only records the base', async () => {
+    const calls: Array<[string, string]> = [];
+    const switchBranch = async (path: string, branch: string) => {
+      calls.push([path, branch]);
+      return { branch, switched: true };
+    };
+    // Worktree off, non-default draft folder: checkout switches at
+    // pick time, before any send.
+    await expect(applyBranchPick({
+      worktree: false, workspacePath: '/repo-b', branch: 'feat/x',
+      currentBranch: 'main', switchBranch,
+    })).resolves.toBe('switched');
+    expect(calls).toEqual([['/repo-b', 'feat/x']]);
+    // Worktree on: main checkout must not move; pick is the base.
+    await expect(applyBranchPick({
+      worktree: true, workspacePath: '/repo-b', branch: 'feat/y',
+      currentBranch: 'feat/x', switchBranch,
+    })).resolves.toBe('recorded');
+    expect(calls).toEqual([['/repo-b', 'feat/x']]);
+    // Already on the branch: no host call.
+    await expect(applyBranchPick({
+      worktree: false, workspacePath: '/repo-b', branch: 'feat/x',
+      currentBranch: 'feat/x', switchBranch,
+    })).resolves.toBe('already');
+    expect(calls).toHaveLength(1);
+    // Dirty refusal throws so the caller keeps the pill on the old
+    // branch and shows the reason; nothing is recorded as applied.
+    await expect(applyBranchPick({
+      worktree: false, workspacePath: '/repo-b', branch: 'main',
+      currentBranch: 'feat/x',
+      switchBranch: async () => {
+        throw new Error('Cannot switch to branch main: uncommitted changes.');
+      },
+    })).rejects.toThrow(/uncommitted/);
+    // No host capability: explicit refusal, never a silent record.
+    await expect(applyBranchPick({
+      worktree: false, workspacePath: '/repo-b', branch: 'main',
+      currentBranch: 'feat/x',
+    })).rejects.toThrow(/cannot switch branches/);
   });
 
   it('carries the checkpoint id from tool event to diff-card output', () => {

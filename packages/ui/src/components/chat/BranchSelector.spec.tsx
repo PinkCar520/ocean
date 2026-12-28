@@ -147,6 +147,25 @@ describe('WhereToWorkPanel', () => {
   });
 });
 
+describe('WhereToWorkPanel switch refusal', () => {
+  it('shows the refusal in the menu and keeps the checked branch', () => {
+    const panel = wherePanel({
+      error: 'Cannot switch to branch feat/memory-sensitive-switch: '
+        + 'the workspace has uncommitted or untracked changes.',
+    });
+    const rows = React.Children.toArray(panel.props.children) as
+      React.ReactElement<any>[];
+    const alert = rows.find(row => row.props?.['data-branch-error']);
+    expect(alert).toBeTruthy();
+    expect(alert?.props.role).toBe('alert');
+    expect(alert?.props.children).toContain('uncommitted or untracked');
+    // No error row when the switch succeeded.
+    const clean = React.Children.toArray(
+      wherePanel().props.children) as React.ReactElement<any>[];
+    expect(clean.some(row => row.props?.['data-branch-error'])).toBe(false);
+  });
+});
+
 describe('BranchListPanel', () => {
   it('search box on top, check on the picked branch, hover highlight rows', () => {
     const html = renderToStaticMarkup(

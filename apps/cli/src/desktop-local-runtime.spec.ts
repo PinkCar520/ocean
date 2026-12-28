@@ -1554,6 +1554,64 @@ describe('desktop local host approval and branch protocol', () => {
     ]);
   });
 
+  test('branch switch message switches the folder immediately, dirty refuses', async () => {
+    // Real path: a draft folder that is not any default workspace,
+    // picked before any send. The checkout must already be on the
+    // picked branch when the message returns; no chat runs.
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-switch-'));
+    try {
+      const { execFileSync } = await import('node:child_process');
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      writeFileSync(join(workspace, 'file.txt'), 'base\n');
+      git('add', '.');
+      git('commit', '-qm', 'base');
+      const initial = git('branch', '--show-current').trim();
+      git('branch', 'feat/picked');
+      const posted: any[] = [];
+      const handle = createDesktopLocalHostHandler({
+        createRuntime: async () => { throw new Error('switch needs no runtime'); },
+        post: message => posted.push(message),
+      });
+      await handle({
+        type: 'local-branch-switch', requestId: 's1',
+        workspacePath: workspace, branch: 'feat/picked',
+      });
+      expect(git('branch', '--show-current').trim()).toBe('feat/picked');
+      expect(posted.at(-1)).toEqual({
+        type: 'local-branch-switch-result', requestId: 's1',
+        result: { branch: 'feat/picked', switched: true },
+      });
+      // Dirty folder: refusal carries the reason, branch unchanged.
+      writeFileSync(join(workspace, 'file.txt'), 'dirty\n');
+      await handle({
+        type: 'local-branch-switch', requestId: 's2',
+        workspacePath: workspace, branch: initial,
+      });
+      expect(git('branch', '--show-current').trim()).toBe('feat/picked');
+      expect(posted.at(-1).type).toBe('local-branch-switch-result');
+      expect(posted.at(-1).error).toMatch(/uncommitted or untracked/);
+      // Missing branch and malformed requests refuse explicitly.
+      git('checkout', '--', 'file.txt');
+      await handle({
+        type: 'local-branch-switch', requestId: 's3',
+        workspacePath: workspace, branch: 'feat/gone',
+      });
+      expect(posted.at(-1).error).toMatch(/does not exist/);
+      await handle({
+        type: 'local-branch-switch', requestId: 's4',
+        workspacePath: workspace, branch: 42,
+      });
+      expect(posted.at(-1).error).toBe('Invalid worktree request.');
+      expect(git('branch', '--show-current').trim()).toBe('feat/picked');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('history persists locally and is restored by a fresh runtime', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-history-'));
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));

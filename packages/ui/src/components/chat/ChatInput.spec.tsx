@@ -1,7 +1,9 @@
 import React from 'react';
 import { Check, Lock } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { composerSkillCards, MemoryMenuItem, ModelSelectionMenuItems, ReasoningEffortMenuItems } from './ChatInput';
+import { ChatInput, composerSkillCards, MemoryMenuItem, ModelSelectionMenuItems, ReasoningEffortMenuItems } from './ChatInput';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { WorkspaceProvider } from '../../contexts/WorkspaceContext';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -166,5 +168,68 @@ describe('ChatInput skills menu source (local/cloud one menu)', () => {
       expect(locale.chat.local.slash_unavailable).not.toMatch(/skill|技能/i);
       expect(locale.chat.local.slash_unavailable).not.toMatch(/search|搜索/i);
     }
+  });
+});
+
+describe('ChatInput context bar after sending', () => {
+  const tEn = (key: string, fallback?: string) => {
+    const value = key.split('.').reduce<unknown>(
+      (node, part) => (node as Record<string, unknown>)?.[part], en);
+    return typeof value === 'string' ? value : fallback ?? key;
+  };
+  const render = (hideContextPickers: boolean, cloud = false) =>
+    renderToStaticMarkup(
+      <WorkspaceProvider token={null}>
+      <ChatInput
+        localInput="" setLocalInput={() => undefined}
+        attachments={[]} addFiles={() => undefined}
+        removeFile={() => undefined}
+        isModelDropdownOpen={false} setIsModelDropdownOpen={() => undefined}
+        isSearchMode={false} setIsSearchMode={() => undefined}
+        isKnowledgeMode={false} setIsKnowledgeMode={() => undefined}
+        onFormSubmit={() => undefined} handleStop={() => undefined}
+        isLoading={false} models={models} selectedModelId="auto"
+        setSelectedModelId={() => undefined}
+        textAreaRef={React.createRef<HTMLTextAreaElement>()}
+        t={tEn}
+        environment={cloud ? 'cloud' : 'local'}
+        localEnvironment={!cloud}
+        environmentInContextBar
+        onEnvironmentChange={() => undefined}
+        hideContextPickers={hideContextPickers}
+        workspacePath="/repo-b"
+        cloudFolderControl={<span data-cloud-folder>repo-chip</span>}
+        branchControl={{
+          label: 'feat/x', branches: ['main', 'feat/x'],
+          selectedBranch: 'feat/x', worktreeEnabled: false,
+          onSelectBranch: () => undefined,
+          onWorktreeChange: () => undefined,
+        }}
+      />
+      </WorkspaceProvider>);
+
+  it('draft shows environment, folder and branch; permission and model stay', () => {
+    const html = render(false);
+    expect(html).toContain('data-environment-selector');
+    expect(html).toContain('repo-b');
+    expect(html).toContain('data-branch-pill');
+    expect(html).toContain('feat/x');
+  });
+
+  it('after sending, environment/folder/branch hide; permission and model remain', () => {
+    const html = render(true);
+    expect(html).not.toContain('data-environment-selector');
+    expect(html).not.toContain('repo-b');
+    expect(html).not.toContain('data-branch-pill');
+    // Permission tier label and the model picker are still there.
+    expect(html).toContain(en.chat.permission_mode.auto);
+    expect(html).toContain(en.chat.model_auto);
+    // No empty placeholder row for the hidden pickers.
+    expect(html).toContain('data-context-bar');
+  });
+
+  it('cloud folder chip hides after sending too', () => {
+    expect(render(false, true)).toContain('data-cloud-folder');
+    expect(render(true, true)).not.toContain('data-cloud-folder');
   });
 });
