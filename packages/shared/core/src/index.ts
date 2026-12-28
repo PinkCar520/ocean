@@ -313,7 +313,7 @@ export { ExitPlanModeV2Tool } from './planning/ExitPlanModeTool/ExitPlanModeV2To
 export { AskUserQuestionTool, resolveUserQuestions, createInteractiveAskUserQuestionTool, canAskUserQuestion } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
 export { PlanFile } from './planning/planFile.js';
 export type { PlanReview } from './planning/planFile.js';
-export { privateDirectory, privateFile, storageRoot, internalDigest } from './planning/internalStorage.js';
+export { privateDirectory, privateFile, storageRoot, ensurePrivateDirectory, internalDigest } from './planning/internalStorage.js';
 export { bindPlanFileTools } from './planning/planFileTools.js';
 export { planningToolScope } from './planning/planningToolScope.js';
 export { createHostedPlan, readHostedPlan, hostedPlanPath, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './planning/hostedPlan.js';

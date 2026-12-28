@@ -33,7 +33,7 @@ export async function resolveApiKey(): Promise<string | null> {
  */
 export async function saveCredentials(creds: { apiKey: string; userId?: string }): Promise<void> {
   // Ensure directory exists
-  await fs.mkdir(CRED_DIR, { recursive: true });
+  await fs.mkdir(CRED_DIR, { recursive: true, mode: 0o700 });
 
   // Read existing or create new
   let existing = {};

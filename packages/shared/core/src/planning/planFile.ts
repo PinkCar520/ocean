@@ -1,6 +1,6 @@
-import { constants,lstatSync,mkdirSync,openSync,closeSync,fstatSync,readSync,realpathSync,unlinkSync } from 'node:fs';
+import { constants,lstatSync,openSync,closeSync,fstatSync,readSync,realpathSync,unlinkSync } from 'node:fs';
 import * as path from 'node:path';
-import { privateDirectory,privateFile,storageRoot,internalDigest } from './internalStorage.js';
+import { privateDirectory,privateFile,storageRoot,ensurePrivateDirectory,internalDigest } from './internalStorage.js';
 import { acquireProcessLock, atomicWriteFile } from '../filesystem/file-system.js';
 
 import { MAX_PLAN_BYTES, validatePlanContent } from './planDocument.js';
@@ -15,8 +15,7 @@ export class PlanFile {
   constructor(rootDir:string,id:string,workspace:string,generation?:string){
     const root=storageRoot(rootDir);
     const directory=path.join(root,'plans');
-    try{mkdirSync(directory,{mode:0o700});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
-    if(!privateDirectory(directory))throw new Error('Unsafe private plan directory.');
+    if(!ensurePrivateDirectory(directory))throw new Error('Unsafe private plan directory.');
     const info=lstatSync(directory);
     this.directory=directory;this.directoryIdentity={dev:info.dev,ino:info.ino};
     const identity = generation === undefined ? [realpathSync(workspace),id] : [realpathSync(workspace),id,generation];
