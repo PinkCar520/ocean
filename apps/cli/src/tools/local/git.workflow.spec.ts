@@ -390,6 +390,40 @@ it('does not remove a clean worktree until the session exit is persisted', async
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('prunes a manually deleted worktree on exit remove and resumes its branch on re-enter', async () => {
+  const root = await repository();
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const context = { cwd: root, userId: 'u', sessionId: session.id };
+    const tools = await toAgentToolSet(context, undefined, [], store);
+    const entered = await tools.EnterWorktree.execute({ name: 'deleted' }, {});
+    expect(entered.error).toBeUndefined();
+    await writeFile(join(entered.worktreePath, 'agent.ts'), 'committed in worktree');
+    git(entered.worktreePath, 'commit', '-qam', 'worktree work');
+    const resumed = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
+    await rm(entered.worktreePath, { recursive: true, force: true });
+
+    // Directory gone: exit remove prunes only the stale registration;
+    // the advanced branch (with its commit) is retained, not deleted.
+    expect(await resumed.ExitWorktree.execute({ action: 'remove' }, {}))
+      .toMatchObject({ action: 'remove', branchRetained: true });
+    expect((await store.load(session.id, root)).worktree).toBeUndefined();
+    expect(git(root, 'worktree', 'list', '--porcelain'))
+      .not.toContain(entered.worktreePath);
+    expect(git(root, 'show', 'worktree-deleted:agent.ts'))
+      .toBe('committed in worktree');
+
+    // Re-entering the same name resumes the retained branch instead
+    // of failing on the stale entry or the existing branch.
+    const again = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
+    const reentered = await again.EnterWorktree.execute({ name: 'deleted' }, {});
+    expect(reentered.error).toBeUndefined();
+    expect(await readFile(join(reentered.worktreePath, 'agent.ts'), 'utf8'))
+      .toBe('committed in worktree');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it('retains the worktree on cleanup refusal after durable exit without stale session binding', async () => {
   const root = await repository();
   try {

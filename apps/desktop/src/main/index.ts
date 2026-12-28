@@ -86,6 +86,11 @@ function createWindow(): void {
         (chat.reasoningEffort !== undefined && chat.reasoningEffort !== 'low' && chat.reasoningEffort !== 'high' && chat.reasoningEffort !== 'max') ||
         (chat.worktree !== undefined && typeof chat.worktree !== 'boolean') ||
         (chat.worktree === true && chat.workspace === undefined) ||
+        (chat.branch !== undefined && (typeof chat.branch !== 'string' || !chat.branch ||
+          chat.branch.length > 1024 ||
+          // eslint-disable-next-line no-control-regex
+          /[\u0000-\u001f\u007f]/.test(chat.branch))) ||
+        (chat.branch !== undefined && chat.workspace === undefined) ||
         (chat.attachments !== undefined && (!Array.isArray(chat.attachments) ||
           chat.attachments.length > 10 ||
           chat.attachments.some((attachment) => !attachment ||
@@ -127,6 +132,7 @@ function createWindow(): void {
         modelId: chat.modelId,
         reasoningEffort: chat.reasoningEffort,
         worktree: chat.worktree,
+        branch: chat.branch,
         attachments: chat.attachments,
         additionalDirectories: chat.additionalDirectories,
         skillName: chat.skillName,
@@ -256,13 +262,13 @@ function createWindow(): void {
     return workspaceHost.removeLocalWorktree(
       removal.workspacePath, removal.name, removal.commitFirst === true)
   })
-  ipcMain.handle('workspace-host-local-worktree-git-check', (event, workspacePath: unknown) => {
-    if (!trusted(event)) throw new Error('Untrusted worktree request.')
+  ipcMain.handle('workspace-host-local-branches', (event, workspacePath: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted branch request.')
     if (typeof workspacePath !== 'string' || !workspacePath ||
         workspacePath.length > 4096 || !isAbsolute(workspacePath)) {
-      throw new Error('Invalid worktree request.')
+      throw new Error('Invalid branch request.')
     }
-    return workspaceHost.checkLocalWorktreeGit(workspacePath)
+    return workspaceHost.listLocalBranches(workspacePath)
   })
   ipcMain.handle('workspace-host-local-session-worktree', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted worktree request.')
@@ -428,7 +434,7 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-branch')
     ipcMain.removeHandler('workspace-host-local-worktrees')
     ipcMain.removeHandler('workspace-host-local-worktree-remove')
-    ipcMain.removeHandler('workspace-host-local-worktree-git-check')
+    ipcMain.removeHandler('workspace-host-local-branches')
     ipcMain.removeHandler('workspace-host-local-session-worktree')
     ipcMain.removeHandler('workspace-host-local-rewind-list')
     ipcMain.removeHandler('workspace-host-local-rewind-preview')

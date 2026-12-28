@@ -6,7 +6,7 @@ import {
   localUserMessage,
   parseSessionEnvironments,
   applyLocalTitleOverlay, deriveLocalTitle, parseLocalTitles,
-  parseLocalWorktrees, worktreeMenuVisible,
+  parseLocalBranches, parseLocalWorktrees, branchPillVisible, filterBranches,
   parseSessionAdditionalDirs,
   resolveSessionEnvironment,
   LocalMemorySyncError, saveMemorySensitiveTopics,
@@ -251,20 +251,35 @@ describe('local environment authority + title overlay (#3)', () => {
     expect(parseLocalWorktrees('{"__proto__":"x","constructor":"y"}')).toEqual({});
   });
 
-  it('worktree switch shows only for a local git-bound draft pre-first', () => {
+  it('branch pill shows only for a local git-bound session', () => {
     const base = {
       environment: 'local' as const, workspacePath: '/repo',
-      workspaceIsGit: true, locked: false,
+      workspaceIsGit: true,
     };
-    expect(worktreeMenuVisible(base)).toBe(true);
-    // Cloud menu: no row.
-    expect(worktreeMenuVisible({ ...base, environment: 'cloud' })).toBe(false);
-    // Non-git folder and failed/pending detection: no row.
-    expect(worktreeMenuVisible({ ...base, workspaceIsGit: false })).toBe(false);
-    expect(worktreeMenuVisible({ ...base, workspaceIsGit: null })).toBe(false);
-    // Unbound draft and after the first message locks the choice.
-    expect(worktreeMenuVisible({ ...base, workspacePath: undefined })).toBe(false);
-    expect(worktreeMenuVisible({ ...base, locked: true })).toBe(false);
+    expect(branchPillVisible(base)).toBe(true);
+    // Cloud has no branch capability: no pill.
+    expect(branchPillVisible({ ...base, environment: 'cloud' })).toBe(false);
+    // Non-git folder and failed/pending detection: no pill.
+    expect(branchPillVisible({ ...base, workspaceIsGit: false })).toBe(false);
+    expect(branchPillVisible({ ...base, workspaceIsGit: null })).toBe(false);
+    // Unbound folder: no pill. (Locked sessions keep the pill as a
+    // read-only identifier; editability is the caller's gate.)
+    expect(branchPillVisible({ ...base, workspacePath: undefined })).toBe(false);
+  });
+
+  it('branch overlay parses picks and drops junk keys', () => {
+    expect(parseLocalBranches('{"a":"feat/x","b":"","c":1}'))
+      .toEqual({ a: 'feat/x' });
+    expect(parseLocalBranches('junk')).toEqual({});
+    expect(parseLocalBranches('{"__proto__":"x","constructor":"y"}')).toEqual({});
+  });
+
+  it('branch search filters case-insensitively, order preserved', () => {
+    const branches = ['main', 'feat/Memory', 'fix/easy-batch'];
+    expect(filterBranches(branches, '')).toEqual(branches);
+    expect(filterBranches(branches, 'FEAT')).toEqual(['feat/Memory']);
+    expect(filterBranches(branches, 'batch')).toEqual(['fix/easy-batch']);
+    expect(filterBranches(branches, 'nope')).toEqual([]);
   });
 
   it('carries the checkpoint id from tool event to diff-card output', () => {

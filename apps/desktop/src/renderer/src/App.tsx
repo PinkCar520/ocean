@@ -65,6 +65,8 @@ interface LocalWorktreeEntry {
   path: string;
   branch: string | null;
   dirty: boolean;
+  /** Directory deleted by hand; cleanup prunes the stale entry. */
+  missing: boolean;
 }
 
 type LocalChatEvent =
@@ -176,6 +178,7 @@ function getWorkspaceHostBridge() {
         modelId?: string;
         reasoningEffort?: 'low' | 'high' | 'max';
         worktree?: boolean;
+        branch?: string;
         attachments?: Array<{
           name: string; mediaType: string;
           dataBase64?: string; referencePath?: string;
@@ -201,7 +204,7 @@ function getWorkspaceHostBridge() {
       getLocalBranch?: (workspacePath: string) => Promise<LocalBranchResult>;
       listLocalWorktrees?: (workspacePath: string) => Promise<LocalWorktreeEntry[]>;
       removeLocalWorktree?: LocalSessionBridge['removeLocalWorktree'];
-      checkLocalWorkspaceGit?: LocalSessionBridge['checkLocalWorkspaceGit'];
+      listLocalBranches?: LocalSessionBridge['listLocalBranches'];
       getLocalSessionWorktree?: LocalSessionBridge['getLocalSessionWorktree'];
       listLocalRewind?: (
         sessionId: string, workspace: string
@@ -756,7 +759,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                         onLocalChatEvent: bridge.onLocalChatEvent,
                         listLocalWorktrees: bridge.listLocalWorktrees,
                         removeLocalWorktree: bridge.removeLocalWorktree,
-                        checkLocalWorkspaceGit: bridge.checkLocalWorkspaceGit,
+                        listLocalBranches: bridge.listLocalBranches,
                         getLocalSessionWorktree: bridge.getLocalSessionWorktree,
                         listLocalRewind: bridge.listLocalRewind,
                         previewLocalRewind: bridge.previewLocalRewind,

@@ -74,14 +74,16 @@ import {
 import {
   ensureDesktopWorktree,
   getDesktopSessionWorktree,
-  isDesktopWorktreeWorkspace,
+  listDesktopBranches,
   listDesktopWorktrees,
   removeDesktopWorktree,
+  switchDesktopBranch,
+  type DesktopBranchList,
   type DesktopWorktreeEntry,
   type DesktopWorktreeInfo,
 } from './desktop-worktree.js';
 
-export type { DesktopWorktreeEntry, DesktopWorktreeInfo };
+export type { DesktopBranchList, DesktopWorktreeEntry, DesktopWorktreeInfo };
 export type { DesktopLocalAttachment } from './desktop-local-attachments.js';
 export type { RewindList, RewindMode, RewindPreview, RewindResult } from './local-rewind.js';
 
@@ -230,6 +232,13 @@ export interface DesktopLocalChatInput {
    * (default off, session-level opt-in). Requires a workspace.
    */
   worktree?: boolean;
+  /**
+   * Branch the session is based on ("Where to work" pick), sent on
+   * the first turn only: with worktree the session branch starts at
+   * this branch's tip; without, the workspace checkout switches to
+   * it (dirty/conflict refuses explicitly). Requires a workspace.
+   */
+  branch?: string;
   /** Entry 7: this turn's attachments (inline bytes or @ references). */
   attachments?: readonly DesktopLocalAttachment[];
   /** Entry 7: folders added mid-session; readable/writable roots
@@ -785,7 +794,22 @@ export async function createDesktopLocalRuntime(
             if (dirInfo?.isDirectory()) additionalDirectories.push(directory);
           }
           sessionAdditionalDirectories = additionalDirectories;
-          if (input.worktree && !restrictedTools) {
+          if (!restrictedTools && input.branch !== undefined) {
+            if (input.worktree) {
+              worktree = await ensureDesktopWorktree({
+                workspace, sessionId, env: deps.env,
+                baseBranch: input.branch,
+              });
+              workspace = worktree.path;
+            } else {
+              // Base the session on the picked branch in place; a
+              // dirty/conflicting switch throws here, before any
+              // tool or model runs, never a silent fallback.
+              await switchDesktopBranch({
+                workspace, branch: input.branch,
+              });
+            }
+          } else if (input.worktree && !restrictedTools) {
             worktree = await ensureDesktopWorktree({
               workspace, sessionId, env: deps.env,
             });
@@ -1337,6 +1361,7 @@ export type DesktopLocalHostMessage =
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
       worktree?: boolean;
+      branch?: string;
       attachments?: DesktopLocalAttachment[];
       additionalDirectories?: string[];
       skillName?: string;
@@ -1364,7 +1389,7 @@ export type DesktopLocalHostMessage =
       type: 'local-worktree-remove'; requestId: string;
       workspacePath: string; name: string; commitFirst?: boolean;
     }
-  | { type: 'local-worktree-git-check'; requestId: string; workspacePath: string }
+  | { type: 'local-branches'; requestId: string; workspacePath: string }
   | {
       type: 'local-session-worktree'; requestId: string;
       workspacePath: string; sessionId: string;
@@ -1466,7 +1491,7 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-approval-response' || type === 'local-branch'
     || type === 'local-skills'
     || type === 'local-worktrees' || type === 'local-worktree-remove'
-    || type === 'local-worktree-git-check' || type === 'local-session-worktree'
+    || type === 'local-branches' || type === 'local-session-worktree'
     || type === 'local-history'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
     || type === 'local-rewind-apply' || type === 'local-workspace-trust'
@@ -1483,9 +1508,10 @@ export function createDesktopLocalHostHandler(deps: {
   removeWorktree?: (input: {
     workspace: string; name: string; commitFirst?: boolean;
   }) => Promise<{
-    name: string; branch: string | null; committed: boolean; commit?: string;
+    name: string; branch: string | null; committed: boolean;
+    commit?: string; pruned?: boolean;
   }>;
-  checkWorktreeGit?: (workspacePath: string) => Promise<boolean>;
+  listBranches?: (workspacePath: string) => Promise<DesktopBranchList>;
   getSessionWorktree?: (input: {
     workspace: string; sessionId: string;
   }) => Promise<DesktopWorktreeEntry | null>;
@@ -1567,7 +1593,7 @@ export function createDesktopLocalHostHandler(deps: {
     }
     if (message.type === 'local-worktrees'
         || message.type === 'local-worktree-remove'
-        || message.type === 'local-worktree-git-check'
+        || message.type === 'local-branches'
         || message.type === 'local-session-worktree') {
       const { workspacePath, name, commitFirst, sessionId } = data as {
         workspacePath?: unknown; name?: unknown;
@@ -1593,11 +1619,8 @@ export function createDesktopLocalHostHandler(deps: {
                 workspace: workspacePath, name: name as string,
                 commitFirst: commitFirst === true,
               })
-            : message.type === 'local-worktree-git-check'
-              ? {
-                  git: await (deps.checkWorktreeGit
-                    ?? isDesktopWorktreeWorkspace)(workspacePath),
-                }
+            : message.type === 'local-branches'
+              ? await (deps.listBranches ?? listDesktopBranches)(workspacePath)
               : await (deps.getSessionWorktree ?? getDesktopSessionWorktree)({
                   workspace: workspacePath, sessionId: sessionId as string,
                 });
@@ -1770,7 +1793,7 @@ export function createDesktopLocalHostHandler(deps: {
     const {
       prompt, history: rawHistory, sessionId, workspace, permissionMode, modelId,
       reasoningEffort: rawReasoningEffort,
-      worktree, attachments: rawAttachments,
+      worktree, branch, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
       skillName, webSearch,
     } = data as {
@@ -1778,6 +1801,7 @@ export function createDesktopLocalHostHandler(deps: {
       workspace?: unknown; permissionMode?: unknown; modelId?: unknown;
       reasoningEffort?: unknown;
       worktree?: unknown;
+      branch?: unknown;
       attachments?: unknown; additionalDirectories?: unknown;
       skillName?: unknown; webSearch?: unknown;
     };
@@ -1801,6 +1825,9 @@ export function createDesktopLocalHostHandler(deps: {
         (rawReasoningEffort !== undefined && reasoningEffort === undefined) ||
         (worktree !== undefined && typeof worktree !== 'boolean') ||
         (worktree === true && workspace === undefined) ||
+        (branch !== undefined && (typeof branch !== 'string' || !branch
+          || branch.length > 1024 || /[\u0000-\u001f\u007f]/.test(branch))) ||
+        (branch !== undefined && workspace === undefined) ||
         (rawAttachments !== undefined && attachments === undefined) ||
         (rawAdditionalDirectories !== undefined
           && additionalDirectories === undefined) ||
@@ -1858,6 +1885,7 @@ export function createDesktopLocalHostHandler(deps: {
           modelId: modelId as string | undefined,
           reasoningEffort,
           worktree: worktree === true,
+          branch: branch as string | undefined,
           attachments,
           additionalDirectories,
           skillName: skillName as string | undefined,

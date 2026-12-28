@@ -113,7 +113,9 @@ export function LocalSidePanes({
             {worktrees.map((entry) => (
               <li key={entry.name} className="flex items-center gap-2">
                 <span className="font-mono">{entry.branch ?? entry.name}</span>
-                {entry.dirty && <span>{t('chat.local.worktree_dirty')}</span>}
+                {entry.missing
+                  ? <span>{t('chat.local.worktree_missing')}</span>
+                  : entry.dirty && <span>{t('chat.local.worktree_dirty')}</span>}
                 <button type="button" disabled={state.status === 'running'}
                   onClick={() => setPendingRemoval(entry)}
                   className="rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
@@ -135,9 +137,11 @@ export function LocalSidePanes({
               {pendingRemoval.branch ?? pendingRemoval.name}
             </div>
             <p className="mt-1 text-muted-foreground">
-              {t(pendingRemoval.dirty
-                ? 'chat.local.worktree_remove_dirty_desc'
-                : 'chat.local.worktree_remove_clean_desc',
+              {t(pendingRemoval.missing
+                ? 'chat.local.worktree_remove_missing_desc'
+                : pendingRemoval.dirty
+                  ? 'chat.local.worktree_remove_dirty_desc'
+                  : 'chat.local.worktree_remove_clean_desc',
               { branch: pendingRemoval.branch ?? pendingRemoval.name })}
             </p>
             {currentWorktreeBranch
