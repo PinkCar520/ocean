@@ -133,23 +133,29 @@ export class AuditService {
     if (this.spaceService) {
       await this.spaceService.requireAccessibleSpace(userId, spaceId);
     }
-    // #3: the reported session must belong to the caller in this space;
-    // a local run also touches updatedAt so the sidebar order follows
-    // local activity (local turns themselves never sync).
+    // #3: a session the Gateway knows must belong to the caller in this
+    // space, and a local run touches its updatedAt so the sidebar order
+    // follows local activity (local turns themselves never sync). A
+    // sessionId the Gateway has never seen is a pure Desktop local
+    // session (history lives in ~/.ocean/sessions and never syncs):
+    // record the audit rows with the id as correlation only, without
+    // touching any session row. AuditLog.sessionId has no FK by design.
     if (input.sessionId) {
       const session = await this.prisma.session.findFirst({
-        where: { id: input.sessionId, userId, spaceId },
-        select: { id: true },
-      });
-      if (!session) {
-        throw new ForbiddenException(
-          'Local run session does not belong to current user',
-        );
-      }
-      await this.prisma.session.update({
         where: { id: input.sessionId },
-        data: { updatedAt: new Date() },
+        select: { id: true, userId: true, spaceId: true },
       });
+      if (session) {
+        if (session.userId !== userId || session.spaceId !== spaceId) {
+          throw new ForbiddenException(
+            'Local run session does not belong to current user',
+          );
+        }
+        await this.prisma.session.update({
+          where: { id: input.sessionId },
+          data: { updatedAt: new Date() },
+        });
+      }
     }
     let recorded = 0;
     for (const event of input.events) {
