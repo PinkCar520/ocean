@@ -2,10 +2,10 @@ import { mkdtemp, mkdir, realpath, rm, writeFile, access } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { normalizeRules } from '@ocean/core/permission-policy';
+import { mergeManagedPermissionSettings, normalizeRules } from '@ocean/core/permission-policy';
 import { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox, shellQuote, wrapWithSandbox } from '@ocean/local-tools/utils/sandbox/sandboxAdapter.js';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
-import { resolveSandboxFilesystemPath } from '@ocean/local-tools/utils/sandbox/sandboxConfig.js';
+import { projectSandboxSettings, resolveSandboxFilesystemPath } from '@ocean/local-tools/utils/sandbox/sandboxConfig.js';
 import { createBashTool } from '@ocean/local-tools/tools/core-tools.js';
 import { createPowerShellTool } from '@ocean/local-tools/tools/powershell.js';
 
@@ -319,4 +319,89 @@ it('projects env passthrough only from user/managed layers, never project settin
     }));
     expect(() => policy.getSandboxPolicy(workspace)).toThrow('Invalid permission settings');
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('keeps user env passthrough under allowManagedDomainsOnly, which restricts domains only', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-env-managed-domains-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    await mkdir(workspace); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { enabled: true, network: { allowedDomains: ['user.example.com'] },
+        env: { passthrough: ['GH_TOKEN'] } },
+    }));
+    const managed = path.join(root, 'managed.json');
+    vi.stubEnv('OCEAN_MANAGED_SETTINGS_PATH', managed);
+    await writeFile(managed, JSON.stringify({
+      sandbox: { enabled: true, network: { allowManagedDomainsOnly: true, allowedDomains: ['managed.example.com'] },
+        env: { passthrough: ['MANAGED_TOOL_HOME'] } },
+    }));
+    const policy = new PermissionPolicy(workspace, home).getSandboxPolicy(workspace);
+    // Domains tighten to managed only; env grants from both trusted
+    // layers survive — the network switch no longer swallows them.
+    expect(policy.config?.network.allowedDomains).toEqual(['managed.example.com']);
+    expect(policy.config?.env?.passthrough).toEqual(['GH_TOKEN', 'MANAGED_TOOL_HOME']);
+    expect(policy.warnings).toBeUndefined();
+  } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
+});
+
+it('drops user env passthrough only under allowManagedPermissionRulesOnly, with a warning', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-env-managed-rules-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    await mkdir(workspace); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { enabled: true, env: { passthrough: ['GH_TOKEN'] } },
+    }));
+    const managed = path.join(root, 'managed.json');
+    vi.stubEnv('OCEAN_MANAGED_SETTINGS_PATH', managed);
+    await writeFile(managed, JSON.stringify({
+      allowManagedPermissionRulesOnly: true,
+      sandbox: { enabled: true, env: { passthrough: ['MANAGED_TOOL_HOME'] } },
+    }));
+    const policy = new PermissionPolicy(workspace, home).getSandboxPolicy(workspace);
+    expect(policy.config?.env?.passthrough).toEqual(['MANAGED_TOOL_HOME']);
+    expect(policy.warnings).toHaveLength(1);
+    expect(policy.warnings?.[0]).toContain('GH_TOKEN');
+    expect(policy.warnings?.[0]).toContain('allowManagedPermissionRulesOnly');
+  } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
+});
+
+it('warns by name when an untrusted layer names env passthrough', () => {
+  const layer = (source: 'project' | 'session' | 'user', names: string[]) => ({
+    settings: { sandbox: { env: { passthrough: names } } }, sourceRoot: '/workspace', source,
+  });
+  const projection = projectSandboxSettings(
+    [layer('project', ['GH_TOKEN']), layer('session', ['SESSION_VAR']), layer('user', ['MY_TOOL_HOME'])],
+    '/workspace', '/home', ['/workspace'], false);
+  expect(projection.envPassthrough).toEqual(['MY_TOOL_HOME']);
+  expect(projection.warnings).toHaveLength(2);
+  expect(projection.warnings.join('\n')).toContain('GH_TOKEN');
+  expect(projection.warnings.join('\n')).toContain('SESSION_VAR');
+  expect(projection.warnings.join('\n')).toContain('only user/managed settings may grant env passthrough');
+});
+
+it('merges managed drop-in sandbox keys and unions env passthrough instead of whole-block override', () => {
+  const merged = mergeManagedPermissionSettings([
+    { sandbox: { enabled: true, env: { passthrough: ['FIRST_VAR'] } } },
+    { sandbox: { network: { allowManagedDomainsOnly: true } } },
+    { sandbox: { env: { passthrough: ['SECOND_VAR', 'FIRST_VAR'] } } },
+  ]);
+  expect(merged.sandbox).toEqual({
+    enabled: true,
+    network: { allowManagedDomainsOnly: true },
+    env: { passthrough: ['FIRST_VAR', 'SECOND_VAR'] },
+  });
+  // No removal form: a later empty list does not clear earlier grants.
+  expect(mergeManagedPermissionSettings([
+    { sandbox: { env: { passthrough: ['FIRST_VAR'] } } },
+    { sandbox: { env: { passthrough: [] } } },
+  ]).sandbox?.env?.passthrough).toEqual(['FIRST_VAR']);
+  // Two managed layers also union at projection time.
+  const projection = projectSandboxSettings([
+    { settings: { sandbox: { env: { passthrough: ['FIRST_VAR'] } } }, sourceRoot: '/workspace', source: 'managed' as const },
+    { settings: { sandbox: { network: { allowManagedDomainsOnly: true } } }, sourceRoot: '/workspace', source: 'managed' as const },
+  ], '/workspace', '/home', ['/workspace'], false);
+  expect(projection.envPassthrough).toEqual(['FIRST_VAR']);
+  expect(projection.warnings).toEqual([]);
 });

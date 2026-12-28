@@ -216,18 +216,57 @@ export function stripWorkspaceEscalation(settings: PermissionSettings): Permissi
   };
 }
 
+export type SandboxSettings = NonNullable<PermissionSettings['sandbox']>;
+
+/** One sandbox merge for every layer combination (managed drop-ins and
+ * the local layer stack): keys merge instead of a later layer's whole
+ * `sandbox` block replacing an earlier one, and `env.passthrough` is
+ * the union of the layers that may grant it, so a drop-in that only
+ * sets network/filesystem keys never silently swallows an earlier
+ * layer's explicit passthrough. `grantEnvPassthrough` is false for
+ * layers that may not authorize host credentials (project/local/
+ * session/command, or user under allowManagedPermissionRulesOnly):
+ * their `env` contributes nothing, earlier grants stay. There is no
+ * removal form: an empty passthrough list does not clear earlier
+ * layers, matching the union projection of allowed/denied domains. */
+export function mergeSandboxSettings(
+  previous: SandboxSettings | undefined,
+  next: SandboxSettings | undefined,
+  grantEnvPassthrough = true,
+): SandboxSettings | undefined {
+  if (!next) return previous;
+  const merged: SandboxSettings = { ...previous, ...next };
+  const passthrough = [...new Set([
+    ...(previous?.env?.passthrough ?? []),
+    ...(grantEnvPassthrough ? next.env?.passthrough ?? [] : []),
+  ])];
+  if (previous?.env || (grantEnvPassthrough && next.env)) {
+    merged.env = { ...previous?.env, ...(grantEnvPassthrough ? next.env : {}), passthrough };
+  } else {
+    delete merged.env;
+  }
+  return merged;
+}
+
 /** Managed-only restrictions are monotonic across Ocean administrator drop-ins.
  * Reference policySettings exclusively supplies rules when this flag is true.
- * Other managed fields retain the existing ordered override semantics.
+ * Other managed fields retain the existing ordered override semantics,
+ * except the per-key merges (autoPolicies, sandbox) above: a later
+ * drop-in overrides the keys it sets, never the whole block.
  */
 export function mergeManagedPermissionSettings(layers: readonly PermissionSettings[]): PermissionSettings {
   const autoPolicies = layers.reduce<AutoPolicies | undefined>(
     (merged, layer) => layer.autoPolicies ? { ...merged, ...layer.autoPolicies } : merged,
     undefined,
   );
+  const sandbox = layers.reduce<SandboxSettings | undefined>(
+    (merged, layer) => mergeSandboxSettings(merged, layer.sandbox),
+    undefined,
+  );
   return {
     ...Object.assign({}, ...layers),
     ...(autoPolicies !== undefined ? { autoPolicies } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {}),
     allowManagedPermissionRulesOnly: layers.some(layer => layer.allowManagedPermissionRulesOnly === true),
   };
 }

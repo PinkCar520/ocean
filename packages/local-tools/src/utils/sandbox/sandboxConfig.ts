@@ -16,6 +16,9 @@ export interface SandboxProjection {
   denyRead: string[];
   denyWrite: string[];
   envPassthrough: string[];
+  /** Explicit settings that were not honored (names only, never
+   * values), so a dropped grant is visible instead of silent. */
+  warnings: string[];
 }
 const unique = (items: string[]) => [...new Set(items)];
 const contains = (root: string, target: string) => {
@@ -81,7 +84,13 @@ function ruleDomain(rule: NormalizedRule): string | undefined {
  * exists, only user/managed settings can authorize network destinations;
  * project/local/session/command settings may tighten but never expand.
  * An administrator's managed-only flag is monotonic across managed files.
- * Read exceptions cannot override a deny in the runtime. */
+ * Read exceptions cannot override a deny in the runtime.
+ * Env passthrough is decoupled from the network switches:
+ * allowManagedDomainsOnly restricts domains only and never drops a
+ * user/managed passthrough grant. The one managed tightening that
+ * drops a user grant is allowManagedPermissionRulesOnly (managed
+ * rules exclusively), and that drop — like an untrusted layer naming
+ * a variable — is reported in `warnings`, never silent. */
 export function projectSandboxSettings(
   layers: readonly SandboxSettingsLayer[], workspace: string, home: string,
   writableRoots: readonly string[], managedRulesOnly: boolean,
@@ -112,7 +121,7 @@ export function projectSandboxSettings(
   });
   const managedDomainsOnly = managedRulesOnly || parsed.some(p => p.layer.source === 'managed' && p.managedDomainsOnly);
   const managedReadOnly = managedRulesOnly || parsed.some(p => p.layer.source === 'managed' && p.managedReadOnly);
-  const output: SandboxProjection = { allowedDomains: [], deniedDomains: [], denyRead: [], denyWrite: [], envPassthrough: [] };
+  const output: SandboxProjection = { allowedDomains: [], deniedDomains: [], denyRead: [], denyWrite: [], envPassthrough: [], warnings: [] };
   for (const { layer, network, filesystem, envPassthrough } of parsed) {
     const trusted = layer.source === 'managed' || layer.source === 'user';
     const canAllowNetwork = trusted && (!managedDomainsOnly || layer.source === 'managed');
@@ -120,11 +129,21 @@ export function projectSandboxSettings(
     const denied = strings(network.deniedDomains, 'deniedDomains').map(domain);
     if (canAllowNetwork) output.allowedDomains.push(...allowed);
     // Env passthrough authorizes a named host credential to enter the
-    // sandbox, so only user/managed layers may grant it (managed-only
-    // when managed rules govern); a project/repository layer naming a
-    // variable is not honored, so a cloned repo cannot self-authorize
-    // exfiltration of the host's GH_TOKEN etc.
-    if (canAllowNetwork) output.envPassthrough.push(...envPassthrough);
+    // sandbox, so only user/managed layers may grant it; a
+    // project/repository layer naming a variable is not honored, so a
+    // cloned repo cannot self-authorize exfiltration of the host's
+    // GH_TOKEN etc. It is not tied to canAllowNetwork:
+    // allowManagedDomainsOnly governs domains, not env. Only
+    // allowManagedPermissionRulesOnly (managedRulesOnly) tightens env
+    // to managed layers, and every non-honored grant warns by name.
+    const canGrantEnv = trusted && (!managedRulesOnly || layer.source === 'managed');
+    if (canGrantEnv) output.envPassthrough.push(...envPassthrough);
+    else if (envPassthrough.length) output.warnings.push(
+      'sandbox.env.passthrough from ' + layer.source + ' settings not honored ('
+      + unique(envPassthrough).sort().join(', ') + '): '
+      + (trusted
+        ? 'managed settings allow only administrator permission rules (allowManagedPermissionRulesOnly)'
+        : 'only user/managed settings may grant env passthrough'));
     output.deniedDomains.push(...denied);
     const rules = normalizeRules(layer.settings, { settingsRoot: layer.sourceRoot, workspaceRoot: workspace, homeRoot: home });
     for (const rule of rules) {
@@ -154,6 +173,7 @@ export function projectSandboxSettings(
     denyRead: unique(output.denyRead),
     denyWrite: unique(output.denyWrite),
     envPassthrough: unique(output.envPassthrough).sort(),
+    warnings: unique(output.warnings),
   };
 }
 
@@ -197,6 +217,8 @@ export interface SandboxPolicy {
   excludedCommands?: readonly string[];
   enabledPlatforms?: readonly SandboxPlatform[];
   config?: SandboxConfig;
+  /** Settings grants that were not honored (see SandboxProjection). */
+  warnings?: readonly string[];
 }
 const READ = ['Read', 'file_read', 'local_file_read', 'NotebookRead'];
 const WRITE = ['Edit', 'Write', 'file_edit', 'file_write', 'local_file_edit', 'file_patch', 'NotebookEdit'];
@@ -215,10 +237,10 @@ export function resolvePathPatternForSandbox(pattern: string, rule: NormalizedRu
   throw new Error('Sandbox requires a rooted permission pattern: ' + pattern);
 }
 
-export function convertToSandboxConfig(
+export function convertToSandboxConfigWithWarnings(
   workspace: string, cwd: string, home: string, roots: readonly string[], rules: readonly NormalizedRule[],
   protectedSettings: readonly string[], layers: readonly SandboxSettingsLayer[] = [], managedRulesOnly = false,
-): SandboxConfig {
+): { config: SandboxConfig; warnings: string[] } {
   const denyRead = ['.ssh', '.aws', '.azure', '.gnupg', '.ocean', '.claude'].map(name => path.join(home, name));
   const denyWrite = [...protectedSettings];
   // The execution cwd is not itself a source of authority. Only the Host's
@@ -251,10 +273,21 @@ export function convertToSandboxConfig(
   }
   const projection = projectSandboxSettings(layers, workspace, home, writable, managedRulesOnly);
   return {
-    network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
-    filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
-    env: { passthrough: projection.envPassthrough },
+    config: {
+      network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
+      filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
+      env: { passthrough: projection.envPassthrough },
+    },
+    warnings: projection.warnings,
   };
+}
+
+export function convertToSandboxConfig(
+  workspace: string, cwd: string, home: string, roots: readonly string[], rules: readonly NormalizedRule[],
+  protectedSettings: readonly string[], layers: readonly SandboxSettingsLayer[] = [], managedRulesOnly = false,
+): SandboxConfig {
+  return convertToSandboxConfigWithWarnings(
+    workspace, cwd, home, roots, rules, protectedSettings, layers, managedRulesOnly).config;
 }
 
 
