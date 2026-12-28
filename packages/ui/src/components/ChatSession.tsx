@@ -758,7 +758,7 @@ export function ChatSession({
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; contentType: string; url: string } | null>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
+  const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished, enabled: !local.isLocal });
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
   // Todo driver (A9): cloud sessions read the server-owned projection
   // (Gateway produces the declaration on plan approval / AGP and derives

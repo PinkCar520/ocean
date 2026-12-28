@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { answerInquiry, createResponseGate, decideApproval, selectPlanReviewMode, interactionPath, latestRunEvent, responseKey, startInteractionRecovery,
   type InteractionApi, type RunApproval, type RunInquiry, type RunInteraction } from './run-interaction';
 
-export function useRunInteractions({ sessionId, leafId, token, isLoading, data, client, onStreamFinished }: {
-  sessionId: string | null; leafId: string | null; token: string | null; isLoading: boolean;
+export function useRunInteractions({ sessionId, leafId, token, isLoading, data, client, onStreamFinished, enabled = true }: {
+  sessionId: string | null; leafId: string | null; token: string | null; isLoading: boolean; enabled?: boolean;
   data: readonly unknown[]; client: InteractionApi; onStreamFinished: (sessionId: string) => Promise<void>;
 }) {
   const path = interactionPath(sessionId, leafId);
@@ -14,7 +14,7 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
   const [, setRevision] = useState(0);
   const changed = useCallback(() => setRevision(n => n + 1), []);
   useEffect(() => {
-    if (!path || !token || !sessionId || isLoading) return;
+    if (!enabled || !path || !token || !sessionId || isLoading) return;
     return startInteractionRecovery(client, path, interaction => {
       if (interaction?.kind === 'inquiry' && interaction.data.interactionMode) {
         const key = responseKey('inquiry',interaction.data.runId,interaction.data.toolCallId);
@@ -23,7 +23,7 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
       }
       setSnapshot({scope,interaction});
     }, () => onStreamFinished(sessionId));
-  }, [path, token, sessionId, isLoading, client, scope, onStreamFinished]);
+  }, [enabled, path, token, sessionId, isLoading, client, scope, onStreamFinished]);
   const restored = snapshot?.scope === scope ? snapshot.interaction : null;
   const pendingApproval = !token ? null : isLoading
     ? latestRunEvent<RunApproval>(data, 'data-run-approval')
