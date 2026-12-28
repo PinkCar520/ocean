@@ -7,6 +7,7 @@ import { LocalTool, LocalToolResponse } from '../base.js';
 import { getGitStateFs, isSafeRefName } from '../../utils/git-fs.js';
 import { SecurityEngine } from '../../utils/security.js';
 import { gitReadArgs } from './gitReadArgs.js';
+import { gitChildEnv } from '../../utils/git-env.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -107,7 +108,7 @@ export class GitTool extends LocalTool<GitParams, any> {
     try {
       const gitArgs = buildGitArgs(params);
       if (params.action === 'worktree_list') {
-        const { stdout } = await execFileAsync('git', gitReadArgs('worktree', ['list', '--porcelain']), { cwd, timeout: 15_000, signal: context?.signal });
+        const { stdout } = await execFileAsync('git', gitReadArgs('worktree', ['list', '--porcelain']), { cwd, timeout: 15_000, signal: context?.signal, env: gitChildEnv() });
         const worktrees = stdout.trim().split(/\n\n/).filter(Boolean).map((entry) => {
           const fields = Object.fromEntries(entry.split('\n').map((line) => {
             const index = line.indexOf(' ');
@@ -137,12 +138,12 @@ export class GitTool extends LocalTool<GitParams, any> {
           await fs.mkdir(path.dirname(target), { recursive: true });
           gitArgs[gitArgs.length - 1] = target;
         }
-        const { stdout, stderr } = await execFileAsync('git', ['worktree', ...gitArgs], { cwd, timeout: 30_000, signal: context?.signal });
+        const { stdout, stderr } = await execFileAsync('git', ['worktree', ...gitArgs], { cwd, timeout: 30_000, signal: context?.signal, env: gitChildEnv() });
         return { success: true, data: { raw: stdout || stderr, path: target }, uiHint: 'git' };
       }
       if (params.action === 'add' || params.action === 'commit') {
         if (!params.paths?.length || !params.expectedHead || !params.expectedHashes) throw new Error('Git mutation requires an explicit reviewed file manifest, expectedHead and expectedHashes');
-        const { stdout: head } = await execFileAsync('git', gitReadArgs('rev-parse', ['HEAD']), { cwd, signal: context?.signal });
+        const { stdout: head } = await execFileAsync('git', gitReadArgs('rev-parse', ['HEAD']), { cwd, signal: context?.signal, env: gitChildEnv() });
         if (head.trim() !== params.expectedHead) throw new Error('HEAD changed since review');
         for (const item of params.paths) {
           if (!item || item === '.' || item.startsWith(':') || path.isAbsolute(item) || item.split(/[\\/]/).some((part) => ['..', '.git', '.ocean'].includes(part))) throw new Error('Git manifest requires explicit repository-relative files');
@@ -169,8 +170,8 @@ export class GitTool extends LocalTool<GitParams, any> {
       if (params.action === 'status') {
         const [state, { stdout: rawStatus }, upstream] = await Promise.all([
           getGitStateFs(cwd),
-          execFileAsync('git', gitReadArgs('status', ['--porcelain=v1', '-z', '--untracked-files=all']), { cwd, timeout: 30_000, maxBuffer: 2 * 1024 * 1024, signal: context?.signal }),
-          execFileAsync('git', gitReadArgs('rev-parse', ['--abbrev-ref', '--symbolic-full-name', '@{upstream}']), { cwd, timeout: 15_000, signal: context?.signal })
+          execFileAsync('git', gitReadArgs('status', ['--porcelain=v1', '-z', '--untracked-files=all']), { cwd, timeout: 30_000, maxBuffer: 2 * 1024 * 1024, signal: context?.signal, env: gitChildEnv() }),
+          execFileAsync('git', gitReadArgs('rev-parse', ['--abbrev-ref', '--symbolic-full-name', '@{upstream}']), { cwd, timeout: 15_000, signal: context?.signal, env: gitChildEnv() })
             .then(({ stdout }) => stdout.trim() || null, (error: { code?: unknown }) => {
               if (context?.signal?.aborted || error.code !== 128) throw error;
               return null;
@@ -216,7 +217,7 @@ export class GitTool extends LocalTool<GitParams, any> {
         cwd,
         timeout: 30_000,
         maxBuffer: 2 * 1024 * 1024,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' },
+        env: gitChildEnv(process.env, { GIT_LITERAL_PATHSPECS: '1' }),
         signal: context?.signal,
       });
       

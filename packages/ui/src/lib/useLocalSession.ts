@@ -12,7 +12,8 @@ import {
   localTurnsToMessages, localUserMessage,
   recordSessionEnvironment, resolveSessionEnvironment,
   deriveLocalTitle, recordLocalTitle, LOCAL_AUDIT_PATH,
-  loadLocalWorktrees, recordLocalWorktree, worktreeMenuVisible,
+  loadLocalBranches, loadLocalWorktrees, recordLocalBranch,
+  recordLocalWorktree, branchPillVisible,
   type LocalChatEvent, type LocalFlowMessage, type LocalRewindList,
   type LocalRewindPreview, type LocalRewindTarget, type LocalRunState,
   type LocalInquiryResponse, type LocalSessionBridge, type LocalTurn,
@@ -64,6 +65,20 @@ export function useLocalSession({
   const [worktree, setWorktree] = useState(false);
   const [worktreeBranch, setWorktreeBranch] = useState<string | undefined>(undefined);
   const [workspaceIsGit, setWorkspaceIsGit] = useState<boolean | null>(null);
+  // "Where to work" branch pick: host branch list for the bound
+  // folder, the checked-out branch, and the branch this session is
+  // based on (draft pick, then the recorded locked pick).
+  const [branches, setBranches] = useState<string[]>([]);
+  const [currentBranch, setCurrentBranch] = useState<string | null>(null);
+  const [selectedBranch, setSelectedBranchState] =
+    useState<string | undefined>(undefined);
+  const branchPickRef = useRef<{ path: string; branch: string } | null>(null);
+  const branchInitKeyRef = useRef<string | null>(null);
+  // The pick is applied by the host on the first successful turn
+  // only; afterwards the agent may branch freely and later turns
+  // must not force the checkout back. A refused first send (dirty
+  // checkout) leaves this false so the retry applies the same pick.
+  const branchAppliedRef = useRef(false);
   const [worktrees, setWorktrees] = useState<LocalWorktreeEntry[]>([]);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [rewindList, setRewindList] = useState<LocalRewindList | null>(null);
@@ -113,38 +128,84 @@ export function useLocalSession({
       setDraftEnvironment('cloud');
       setWorktree(false);
       setWorktreeBranch(undefined);
+      branchPickRef.current = null;
+      branchAppliedRef.current = false;
     }
   }, [sessionId]);
 
-  // Worktree switch gating: real host git detection for the bound
-  // draft folder, prefetched before the environment pick so the row
-  // is there when local opens. Non-git / unbound / undetectable
-  // folders show no switch, and a switch left on by a folder change
+  // Branch pill gating + list: real host git branches for the bound
+  // folder, prefetched before the environment pick so the pill is
+  // there when local opens. Non-git / unbound / undetectable folders
+  // show no pill, and a worktree switch left on by a folder change
   // is turned off here instead of failing at send time.
-  const gitCheckKeyRef = useRef<string | null>(null);
+  const branchFetchKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (sessionId || !bridge?.checkLocalWorkspaceGit || !workspacePath) {
-      gitCheckKeyRef.current = null;
+    if (!bridge?.listLocalBranches || !workspacePath) {
+      branchFetchKeyRef.current = null;
       setWorkspaceIsGit(null);
+      setBranches([]);
+      setCurrentBranch(null);
       if (!sessionId && !workspacePath) setWorktree(false);
       return;
     }
-    // Bridge identity is unstable across renders; detect once per folder.
-    if (gitCheckKeyRef.current === workspacePath) return;
-    gitCheckKeyRef.current = workspacePath;
+    // Bridge identity is unstable across renders; fetch once per folder.
+    if (branchFetchKeyRef.current === workspacePath) return;
+    branchFetchKeyRef.current = workspacePath;
     setWorkspaceIsGit(null);
-    void bridge.checkLocalWorkspaceGit(workspacePath)
+    void bridge.listLocalBranches(workspacePath)
       .then((result) => {
-        if (gitCheckKeyRef.current !== workspacePath) return;
-        setWorkspaceIsGit(result?.git === true);
-        if (result?.git !== true) setWorktree(false);
+        if (branchFetchKeyRef.current !== workspacePath) return;
+        const git = result?.git === true;
+        setWorkspaceIsGit(git);
+        setBranches(git && Array.isArray(result.branches)
+          ? result.branches.filter(branch => typeof branch === 'string')
+          : []);
+        setCurrentBranch(git && typeof result.current === 'string'
+          ? result.current : null);
+        if (!git && !sessionId) setWorktree(false);
       })
       .catch(() => {
-        if (gitCheckKeyRef.current !== workspacePath) return;
+        if (branchFetchKeyRef.current !== workspacePath) return;
         setWorkspaceIsGit(false);
-        setWorktree(false);
+        setBranches([]);
+        setCurrentBranch(null);
+        if (!sessionId) setWorktree(false);
       });
   }, [bridge, sessionId, workspacePath]);
+
+  // Selection follows host truth until the user picks: a draft
+  // defaults to the checked-out branch of the bound folder (a pick
+  // survives folder round-trips), a locked session shows its
+  // recorded pick, falling back to the checked-out branch for
+  // sessions that predate the pick.
+  useEffect(() => {
+    if (workspaceIsGit !== true) {
+      if (!sessionId) setSelectedBranchState(undefined);
+      return;
+    }
+    if (sessionId) {
+      // Initialize once per session+folder, after host truth loads;
+      // a just-created session reads back the pick bindEnvironment
+      // recorded, a reopened one its locked pick.
+      const key = `${sessionId}|${workspacePath ?? ''}`;
+      if (branchInitKeyRef.current === key) return;
+      branchInitKeyRef.current = key;
+      setSelectedBranchState(
+        loadLocalBranches()[sessionId] ?? currentBranch ?? undefined);
+      return;
+    }
+    branchInitKeyRef.current = null;
+    const pick = branchPickRef.current;
+    setSelectedBranchState(
+      pick && pick.path === workspacePath && branches.includes(pick.branch)
+        ? pick.branch
+        : currentBranch ?? undefined);
+  }, [branches, currentBranch, sessionId, workspaceIsGit, workspacePath]);
+
+  const setSelectedBranch = useCallback((branch: string) => {
+    if (workspacePath) branchPickRef.current = { path: workspacePath, branch };
+    setSelectedBranchState(branch);
+  }, [workspacePath]);
 
   // Locked worktree choice restore: the recorded overlay wins; the
   // host lookup backfills sessions created before the overlay (or on
@@ -192,6 +253,7 @@ export function useLocalSession({
     setHistoryTurns([]);
     setHistoryLoadedFor(null);
     turnsRef.current = [];
+    branchAppliedRef.current = false;
     requestRef.current = null;
     runMessageIdRef.current = null;
     if (!bridge?.loadLocalHistory || !sessionId) return;
@@ -204,9 +266,20 @@ export function useLocalSession({
           && typeof turn.content === 'string');
         setHistoryTurns(clean);
         turnsRef.current = clean;
+        // A session with a stored user turn already applied its
+        // branch pick; never force the checkout again on reopen.
+        branchAppliedRef.current =
+          clean.some((turn) => turn.role === 'user');
         setHistoryLoadedFor(sessionId);
       })
-      .catch(() => { if (active) setHistoryLoadedFor(sessionId); });
+      .catch(() => {
+        // Unknown history: do not risk switching the checkout of a
+        // session that may already have run.
+        if (active) {
+          branchAppliedRef.current = true;
+          setHistoryLoadedFor(sessionId);
+        }
+      });
     return () => { active = false; };
     // workspacePath is the binding at open time; rebinding mid-session
     // must not reload (and clobber) the flow.
@@ -290,10 +363,12 @@ export function useLocalSession({
     if (!bridge) return;
     recordSessionEnvironment(id, draftEnvironment);
     setEnvironments((previous) => ({ ...previous, [id]: draftEnvironment }));
-    if (draftEnvironment === 'local' && worktree && workspacePath) {
-      recordLocalWorktree(id);
+    if (draftEnvironment === 'local' && workspacePath) {
+      if (worktree) recordLocalWorktree(id);
+      if (selectedBranch) recordLocalBranch(id, selectedBranch);
     }
-  }, [bridge, draftEnvironment, worktree, workspacePath]);
+    branchPickRef.current = null;
+  }, [bridge, draftEnvironment, selectedBranch, worktree, workspacePath]);
 
   const send = useCallback(async (
     text: string,
@@ -336,6 +411,11 @@ export function useLocalSession({
         modelId: wireModelId(selectedModelId),
         reasoningEffort,
         worktree: worktree && workspacePath ? true : undefined,
+        // First turn only: the host bases the session on this branch
+        // (worktree tip or in-place switch, dirty refuses). Later
+        // turns send nothing so agent-made branches stand.
+        branch: workspacePath && selectedBranch && !branchAppliedRef.current
+          ? selectedBranch : undefined,
         attachments: attachments?.length
           ? attachments.map(({ previewUrl: _preview, ...rest }) => rest)
           : undefined,
@@ -346,7 +426,9 @@ export function useLocalSession({
       });
       // The bridge resolves on the terminal error event too; only a
       // completed turn counts as sent (issue 12).
-      return runErrorRef.current !== requestId;
+      const sent = runErrorRef.current !== requestId;
+      if (sent) branchAppliedRef.current = true;
+      return sent;
     } catch (error) {
       setRunState((previous) => previous.status === 'running'
         ? { ...previous, status: 'error', approvals: [],
@@ -355,7 +437,7 @@ export function useLocalSession({
       return false;
     }
   }, [additionalDirectories, bridge, permissionMode, reasoningEffort, running,
-    selectedModelId, sessionId, workspacePath, worktree]);
+    selectedBranch, selectedModelId, sessionId, workspacePath, worktree]);
 
   // When a run settles, freeze its assistant message into the flow so
   // the next turn starts from a clean run state.
@@ -512,13 +594,22 @@ export function useLocalSession({
     setWorktree,
     /** Branch identifier for the folder control / side pane. */
     worktreeBranch: runState.worktree?.branch ?? worktreeBranch,
-    /** Menu switch row: local draft + bound git folder, pre-first. */
-    worktreeMenuVisible: worktreeMenuVisible({
-      environment: draftEnvironment,
+    /** Branch pill: local + bound git folder, draft or locked. */
+    branchPillVisible: branchPillVisible({
+      environment,
       workspacePath,
       workspaceIsGit,
-      locked: Boolean(sessionId),
     }),
+    branches,
+    currentBranch,
+    selectedBranch,
+    setSelectedBranch,
+    /** Pill label: a locked worktree session shows its own branch;
+     * otherwise the picked (or checked-out) base branch. Undefined
+     * only on a detached HEAD with no pick yet. */
+    branchPillLabel: (worktree
+      ? runState.worktree?.branch ?? worktreeBranch : undefined)
+      ?? selectedBranch ?? currentBranch ?? undefined,
     additionalDirectories,
     setAdditionalDirectories,
     worktrees,

@@ -32,6 +32,17 @@ export interface LocalWorktreeEntry {
   path: string
   branch: string | null
   dirty: boolean
+  /** Directory deleted by hand; cleanup prunes the stale entry. */
+  missing: boolean
+}
+
+export interface LocalBranchList {
+  /** False for non-git folders, empty repositories, detection failures. */
+  git: boolean
+  /** Branch checked out in the workspace; null on a detached HEAD. */
+  current: string | null
+  /** Local branches, current first, the rest in refname order. */
+  branches: string[]
 }
 
 export type LocalChatEvent =
@@ -101,6 +112,8 @@ export interface LocalChatRequest {
   /** Reasoning-effort pick for this turn; absent = host default. */
   reasoningEffort?: 'low' | 'high' | 'max'
   worktree?: boolean
+  /** Branch the session is based on (first turn; host applies it). */
+  branch?: string
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]
   skillName?: string
@@ -297,10 +310,10 @@ export class WorkspaceHost {
     })
   }
 
-  /** Real git detection for the Worktree menu switch (host-side
-   * rev-parse; false for non-git folders and detection failures). */
-  async checkLocalWorktreeGit(workspacePath: string): Promise<{ git: boolean }> {
-    return this.worktreeRequest('local-worktree-git-check', { workspacePath })
+  /** Real local branches for the branch pill (host-side git; git
+   * false for non-git folders and detection failures). */
+  async listLocalBranches(workspacePath: string): Promise<LocalBranchList> {
+    return this.worktreeRequest('local-branches', { workspacePath })
   }
 
   /** The managed worktree bound to one session, when it exists. */
@@ -314,7 +327,7 @@ export class WorkspaceHost {
 
   private worktreeRequest<T>(
     type: 'local-worktrees' | 'local-worktree-remove'
-      | 'local-worktree-git-check' | 'local-session-worktree',
+      | 'local-branches' | 'local-session-worktree',
     fields: {
       workspacePath: string; name?: string;
       commitFirst?: boolean; sessionId?: string
@@ -658,7 +671,7 @@ export class WorkspaceHost {
           }
         } else if ((local.type === 'local-worktrees-result'
             || local.type === 'local-worktree-remove-result'
-            || local.type === 'local-worktree-git-check-result'
+            || local.type === 'local-branches-result'
             || local.type === 'local-session-worktree-result')
             && typeof local.requestId === 'string') {
           const pending = this.pendingWorktrees.get(local.requestId)

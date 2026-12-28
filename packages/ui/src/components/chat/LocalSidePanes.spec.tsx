@@ -46,9 +46,11 @@ describe('LocalSidePanes', () => {
         workspacePath="/tmp/repo"
         worktrees={[
           { name: 'session-a', path: '/tmp/repo/.ocean/worktrees/session-a',
-            branch: 'ocean/session-a', dirty: true },
+            branch: 'ocean/session-a', dirty: true, missing: false },
           { name: 'session-b', path: '/tmp/repo/.ocean/worktrees/session-b',
-            branch: 'ocean/session-b', dirty: false },
+            branch: 'ocean/session-b', dirty: false, missing: false },
+          { name: 'session-c', path: '/tmp/repo/.ocean/worktrees/session-c',
+            branch: 'ocean/session-c', dirty: false, missing: true },
         ]}
         worktreeError={null}
         currentWorktreeBranch="ocean/session-a"
@@ -60,6 +62,8 @@ describe('LocalSidePanes', () => {
     expect(html).toContain('worktree 分支');
     expect(html).toContain('ocean/session-a');
     expect(html).toContain('有未提交改动');
+    // Manually deleted directory: labelled as such, plain cleanup.
+    expect(html).toContain('目录已删除');
     expect(html).toContain('提交并清理');
     expect(html).toContain('>清理<');
     // Dirty entry is actionable now, not a disabled dead end.

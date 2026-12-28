@@ -84,6 +84,18 @@ export interface LocalWorktreeEntry {
   path: string;
   branch: string | null;
   dirty: boolean;
+  /** Directory deleted by hand; only the stale registration
+   * remains. Cleanup prunes that entry, branch retained. */
+  missing: boolean;
+}
+
+/** Host git truth for the branch pill: real local branches of the
+ * bound folder. `git: false` (non-git, empty repo, detection
+ * failure) hides the pill; `current: null` is a detached HEAD. */
+export interface LocalBranchList {
+  git: boolean;
+  current: string | null;
+  branches: string[];
 }
 
 export type LocalClassifierOutcome =
@@ -300,6 +312,10 @@ export interface LocalSessionBridge {
     reasoningEffort?: ReasoningEffort;
     /** Isolate in a managed git worktree; default off. */
     worktree?: boolean;
+    /** Branch the session is based on, first turn only: worktree
+     * starts its session branch at this tip, otherwise the checkout
+     * switches to it (dirty/conflict refuses explicitly). */
+    branch?: string;
     attachments?: LocalAttachmentInput[];
     additionalDirectories?: string[];
     /** Composer skill pick; host activates it on this local turn. */
@@ -381,10 +397,10 @@ export interface LocalSessionBridge {
   ) => Promise<{
     name: string; branch: string | null; committed: boolean; commit?: string;
   }>;
-  /** Real git detection for the Worktree menu switch: host-side
-   * rev-parse, false for non-git folders and detection failures.
-   * Absent on Web / older hosts, where the switch never shows. */
-  checkLocalWorkspaceGit?: (workspacePath: string) => Promise<{ git: boolean }>;
+  /** Real local branches for the branch pill: host-side git, `git:
+   * false` for non-git folders and detection failures. Absent on
+   * Web / older hosts, where the pill never shows. */
+  listLocalBranches?: (workspacePath: string) => Promise<LocalBranchList>;
   /** The managed worktree bound to one session, when it exists;
    * restores locked isolation + branch identifier on reopen. */
   getLocalSessionWorktree?: (
@@ -1099,21 +1115,83 @@ export function recordLocalWorktree(sessionId: string, branch = ''): void {
 }
 
 /**
- * Worktree switch visibility (Anthropic shape): only a local draft
- * bound to a folder the host verified as a git repository, and only
- * before the first message locks the choice. Cloud menus, non-git
- * folders, unbound drafts and detection failures show no row.
+ * Branch pick overlay: sessionId -> branch chosen in "Where to
+ * work" before the first message. Like the worktree overlay it is
+ * recorded when the session is created, so a first send that the
+ * host refuses (dirty checkout, deleted branch) retries with the
+ * same pick after cleanup, and a reopened session's locked pill
+ * shows the branch it was based on. The server row carries no
+ * branch info and local turns never sync.
  */
-export function worktreeMenuVisible(input: {
+export const LOCAL_BRANCH_OVERLAY_KEY = 'ocean_local_branches.v1';
+
+export function parseLocalBranches(
+  raw: string | null,
+): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const entries = Object.entries(parsed).filter(
+      ([id, branch]) => id !== '__proto__' && id !== 'constructor'
+        && id !== 'prototype' && typeof branch === 'string' && branch.length > 0,
+    ) as [string, string][];
+    return Object.fromEntries(entries);
+  } catch {
+    return {};
+  }
+}
+
+export function loadLocalBranches(): Record<string, string> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    return parseLocalBranches(localStorage.getItem(LOCAL_BRANCH_OVERLAY_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function recordLocalBranch(sessionId: string, branch: string): void {
+  if (!branch || sessionId === '__proto__' || sessionId === 'constructor'
+      || sessionId === 'prototype') return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const all = loadLocalBranches();
+    if (all[sessionId] === branch) return;
+    const next = Object.fromEntries(
+      [...Object.entries(all).filter(([id]) => id !== sessionId),
+        [sessionId, branch]],
+    );
+    localStorage.setItem(LOCAL_BRANCH_OVERLAY_KEY, JSON.stringify(next));
+  } catch { /* storage unavailable; the pill falls back to current */ }
+}
+
+/**
+ * Branch pill visibility (design shape): a local session bound to a
+ * folder the host verified as a git repository. The pill stays
+ * after the first message locks the pick (read-only, like the
+ * environment chip); cloud sessions, non-git folders, unbound
+ * drafts and detection failures show no pill. Cloud has no branch
+ * capability here — the same control simply does not render, the
+ * existing local/cloud facet rule.
+ */
+export function branchPillVisible(input: {
   environment: SessionEnvironment;
   workspacePath?: string;
   workspaceIsGit: boolean | null;
-  locked: boolean;
 }): boolean {
-  return !input.locked
-    && input.environment === 'local'
+  return input.environment === 'local'
     && Boolean(input.workspacePath)
     && input.workspaceIsGit === true;
+}
+
+/** Branch search in the picker: case-insensitive substring, host
+ * order preserved (current first). */
+export function filterBranches(
+  branches: readonly string[], query: string,
+): string[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...branches];
+  return branches.filter(branch => branch.toLowerCase().includes(needle));
 }
 
 const DEFAULT_SESSION_TITLES = new Set(['New Chat', '新对话']);

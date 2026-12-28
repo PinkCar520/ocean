@@ -1074,6 +1074,69 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('branch pick bases the run: switch in place, dirty refuses, worktree from tip', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-branch-'));
+    try {
+      const { execFileSync } = await import('node:child_process');
+      const { writeFileSync } = await import('node:fs');
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      writeFileSync(join(workspace, 'file.txt'), 'base\n');
+      writeFileSync(join(workspace, '.gitignore'), '.ocean/\n');
+      git('add', '.');
+      git('commit', '-qm', 'base');
+      const initial = git('branch', '--show-current').trim();
+      git('checkout', '-qb', 'feat/picked');
+      writeFileSync(join(workspace, 'picked.txt'), 'picked\n');
+      git('add', '.');
+      git('commit', '-qm', 'picked');
+      git('checkout', '-q', initial);
+      const runEphemeral = vi.fn(async (options: any) => {
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      // Dirty checkout: the switch refuses explicitly, model never runs.
+      writeFileSync(join(workspace, 'file.txt'), 'dirty\n');
+      const dirtyEvents: DesktopLocalChatEvent[] = [];
+      await expect(runtime.runChat(
+        { prompt: 'edit', workspace, sessionId: 'br-session', branch: 'feat/picked' },
+        event => dirtyEvents.push(event),
+      )).rejects.toThrow(/uncommitted or untracked/);
+      expect(runEphemeral).not.toHaveBeenCalled();
+      expect(dirtyEvents).toContainEqual(expect.objectContaining({
+        type: 'error',
+        message: expect.stringMatching(/uncommitted or untracked/),
+      }));
+      expect(git('branch', '--show-current').trim()).toBe(initial);
+      // Clean retry with the same pick switches and runs there.
+      git('checkout', '--', 'file.txt');
+      await runtime.runChat(
+        { prompt: 'edit', workspace, sessionId: 'br-session', branch: 'feat/picked' },
+        () => {},
+      );
+      expect(runEphemeral).toHaveBeenCalledTimes(1);
+      expect(git('branch', '--show-current').trim()).toBe('feat/picked');
+      // Worktree pick: session branch starts at the picked tip,
+      // main checkout stays where it is.
+      git('checkout', '-q', initial);
+      const wtEvents: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'edit', workspace, sessionId: 'br-wt', worktree: true, branch: 'feat/picked' },
+        event => wtEvents.push(event),
+      );
+      const started = wtEvents.find(event => event.type === 'started') as any;
+      expect(started.worktree.branch).toMatch(/^ocean\/session-/);
+      expect(existsSync(join(started.worktree.path, 'picked.txt'))).toBe(true);
+      expect(git('branch', '--show-current').trim()).toBe(initial);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('local plan review carries plan text and approval mode choice', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     try {
@@ -1436,7 +1499,7 @@ describe('desktop local host approval and branch protocol', () => {
     ]);
   });
 
-  test('worktree git check, session lookup and commit-first removal round-trip', async () => {
+  test('branch list, session lookup and commit-first removal round-trip', async () => {
     const posted: any[] = [];
     const removeWorktree = vi.fn(async () => ({
       name: 'session-x', branch: 'ocean/session-x', committed: true,
@@ -1444,15 +1507,17 @@ describe('desktop local host approval and branch protocol', () => {
     const handle = createDesktopLocalHostHandler({
       createRuntime: async () => { throw new Error('worktree needs no runtime'); },
       post: message => posted.push(message),
-      checkWorktreeGit: async workspacePath => workspacePath === '/tmp/repo',
+      listBranches: async workspacePath => workspacePath === '/tmp/repo'
+        ? { git: true, current: 'main', branches: ['main', 'feat/x'] }
+        : { git: false, current: null, branches: [] },
       getSessionWorktree: async ({ sessionId }) => sessionId === 's1'
         ? { name: 'session-x', path: '/tmp/repo/.ocean/worktrees/session-x',
-            branch: 'ocean/session-x', dirty: true }
+            branch: 'ocean/session-x', dirty: true, missing: false }
         : null,
       removeWorktree,
     });
-    await handle({ type: 'local-worktree-git-check', requestId: 'g1', workspacePath: '/tmp/repo' });
-    await handle({ type: 'local-worktree-git-check', requestId: 'g2', workspacePath: '/tmp/plain' });
+    await handle({ type: 'local-branches', requestId: 'g1', workspacePath: '/tmp/repo' });
+    await handle({ type: 'local-branches', requestId: 'g2', workspacePath: '/tmp/plain' });
     await handle({ type: 'local-session-worktree', requestId: 'w1', workspacePath: '/tmp/repo', sessionId: 's1' });
     await handle({ type: 'local-session-worktree', requestId: 'w2', workspacePath: '/tmp/repo', sessionId: 's2' });
     await handle({
@@ -1468,12 +1533,14 @@ describe('desktop local host approval and branch protocol', () => {
       workspace: '/tmp/repo', name: 'session-x', commitFirst: true,
     });
     expect(posted).toEqual([
-      { type: 'local-worktree-git-check-result', requestId: 'g1', result: { git: true } },
-      { type: 'local-worktree-git-check-result', requestId: 'g2', result: { git: false } },
+      { type: 'local-branches-result', requestId: 'g1',
+        result: { git: true, current: 'main', branches: ['main', 'feat/x'] } },
+      { type: 'local-branches-result', requestId: 'g2',
+        result: { git: false, current: null, branches: [] } },
       {
         type: 'local-session-worktree-result', requestId: 'w1',
         result: { name: 'session-x', path: '/tmp/repo/.ocean/worktrees/session-x',
-          branch: 'ocean/session-x', dirty: true },
+          branch: 'ocean/session-x', dirty: true, missing: false },
       },
       { type: 'local-session-worktree-result', requestId: 'w2', result: null },
       {

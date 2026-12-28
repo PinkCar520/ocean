@@ -1589,11 +1589,20 @@ export function ChatSession({
               if (!sessionId && !incognito) setDraftMemoryOff(!enabled);
             },
           } : undefined}
-          worktreeMenu={localBridge && local.worktreeMenuVisible
-            ? { enabled: local.worktree, onChange: local.setWorktree }
+          branchControl={localBridge && local.branchPillVisible
+            ? {
+                label: local.branchPillLabel,
+                branches: local.branches,
+                selectedBranch: local.selectedBranch,
+                worktreeEnabled: local.worktree,
+                // Editable only before the first message creates the
+                // session; afterwards the pill is a locked identifier.
+                onSelectBranch: !sessionId
+                  ? local.setSelectedBranch : undefined,
+                onWorktreeChange: !sessionId
+                  ? local.setWorktree : undefined,
+              }
             : undefined}
-          worktreeBranch={sessionId && local.isLocal
-            ? local.worktreeBranch : undefined}
         />
         {incognitoActive && (
           <p role="status" className="mx-auto mt-3 w-full max-w-[800px] px-4 pb-4 text-center text-xs text-muted-foreground">

@@ -389,18 +389,20 @@ test('local approval asks forward to the chat listener and answers return to the
       verified: true
     })
 
-    // Worktree git check / session lookup / commit-first removal
+    // Branch list / session lookup / commit-first removal
     // round-trip on the same pending-request channel.
-    const gitPromise = host.checkLocalWorktreeGit('/tmp/repo')
+    const gitPromise = host.listLocalBranches('/tmp/repo')
     let request = child.messages.at(-1)
-    assert.equal(request.type, 'local-worktree-git-check')
+    assert.equal(request.type, 'local-branches')
     assert.equal(request.workspacePath, '/tmp/repo')
     child.emit('message', {
-      type: 'local-worktree-git-check-result',
+      type: 'local-branches-result',
       requestId: request.requestId,
-      result: { git: true }
+      result: { git: true, current: 'main', branches: ['main', 'feat/x'] }
     })
-    assert.deepEqual(await gitPromise, { git: true })
+    assert.deepEqual(await gitPromise, {
+      git: true, current: 'main', branches: ['main', 'feat/x']
+    })
 
     const sessionPromise = host.localSessionWorktree('/tmp/repo', 's1')
     request = child.messages.at(-1)

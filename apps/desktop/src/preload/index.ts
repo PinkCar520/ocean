@@ -20,6 +20,14 @@ export interface LocalWorktreeEntry {
   path: string
   branch: string | null
   dirty: boolean
+  /** Directory deleted by hand; cleanup prunes the stale entry. */
+  missing: boolean
+}
+
+export interface LocalBranchList {
+  git: boolean
+  current: string | null
+  branches: string[]
 }
 
 export type LocalChatEvent =
@@ -87,6 +95,7 @@ export interface LocalChatRequest {
   modelId?: string
   reasoningEffort?: 'low' | 'high' | 'max'
   worktree?: boolean
+  branch?: string
   attachments?: LocalAttachment[]
   additionalDirectories?: string[]
   skillName?: string
@@ -262,8 +271,8 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-worktree-remove', {
       workspacePath, name, commitFirst: options?.commitFirst === true
     }),
-  checkLocalWorkspaceGit: (workspacePath: string): Promise<{ git: boolean }> =>
-    ipcRenderer.invoke('workspace-host-local-worktree-git-check', workspacePath),
+  listLocalBranches: (workspacePath: string): Promise<LocalBranchList> =>
+    ipcRenderer.invoke('workspace-host-local-branches', workspacePath),
   getLocalSessionWorktree: (
     workspacePath: string, sessionId: string
   ): Promise<LocalWorktreeEntry | null> =>

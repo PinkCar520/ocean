@@ -18,6 +18,7 @@ import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
 import { BypassPermissionDialog } from '../BypassPermissionDialog';
 import { EnvironmentMenuSubmenu, EnvironmentSelector, type EnvironmentOption } from './EnvironmentSelector';
+import { BranchSelector, type BranchControl } from './BranchSelector';
 import { beautifyModelName } from '../../lib/chat-utils';
 import { AUTO_MODEL_ID, isAutoModelId } from '../../lib/model-selection';
 import { useProjects } from '../../lib/useProjects';
@@ -123,13 +124,12 @@ interface ChatInputProps {
   /** Cloud folder slot (repository binding chip); local uses the
    *  folder picker instead, so the two never show at once. */
   cloudFolderControl?: React.ReactNode;
-  /** Worktree switch for the environment menu bottom; present only
-   *  for a local draft bound to a host-verified git repository,
-   *  before the first message locks it. Cloud menus carry no row. */
-  worktreeMenu?: { enabled: boolean; onChange: (enabled: boolean) => void };
-  /** Branch of this session's managed worktree, shown beside the
-   *  folder control once locked in (same wording as the side pane). */
-  worktreeBranch?: string;
+  /** Branch pill beside the folder control ("Where to work" pick:
+   *  New worktree switch + branch list); present only for a local
+   *  session bound to a host-verified git repository. Editable
+   *  before the first message, locked identifier afterwards. Cloud
+   *  and non-git folders carry no pill. */
+  branchControl?: BranchControl;
   /** Local host sandbox status (issue 6): on native Windows shell
    * commands have no OS sandbox, shown as a resident warning bar
    * like the bypass bar, before the first message. */
@@ -318,8 +318,7 @@ export const ChatInput = React.memo(({
   hideContextControls = false,
   environmentConnectHint,
   cloudFolderControl,
-  worktreeMenu,
-  worktreeBranch,
+  branchControl,
   localSandbox,
   localFileMentions,
   localSkills,
@@ -1132,7 +1131,8 @@ export const ChatInput = React.memo(({
 
         {/* Context bar (#12): one resident row under the composer.
             Desktop: environment (where it runs) -> folder
-            (workspace) -> permission -> model, environment a single
+            (workspace) -> branch (git folders) -> permission ->
+            model, environment a single
             selector switchable only before the first message, then
             locked. Web: folder -> permission -> model, environment
             not resident (defaults to cloud, "+" menu entry). */}
@@ -1143,8 +1143,7 @@ export const ChatInput = React.memo(({
             <>
               <EnvironmentSelector environment={environment}
                 options={environmentOptions}
-                onChange={onEnvironmentChange}
-                worktree={worktreeMenu} t={t} />
+                onChange={onEnvironmentChange} t={t} />
               <span className="text-muted-foreground/50">/</span>
             </>
           )}
@@ -1178,12 +1177,8 @@ export const ChatInput = React.memo(({
     <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
   )}
 </button>
-              {worktreeBranch && (
-                <span data-worktree-branch
-                  title={`${t('chat.local.worktree_branch')} ${worktreeBranch}`}
-                  className="max-w-40 truncate font-mono text-muted-foreground">
-                  {worktreeBranch}
-                </span>
+              {branchControl && (
+                <BranchSelector control={branchControl} t={t} />
               )}
               {isWorkspacePickerOpen && (
     <PopoverSurface
