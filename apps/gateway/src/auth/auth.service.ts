@@ -18,6 +18,19 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
+  /** Seed spaces every account belongs to (migration seeds the spaces and
+   * backfilled only users existing then; later accounts must be granted
+   * here or space-guarded routes such as GET /api/code/repositories 403). */
+  private async ensureSeedSpaceMemberships(userId: string) {
+    for (const spaceId of ['work', 'code']) {
+      await this.prisma.membership.upsert({
+        where: { spaceId_userId: { spaceId, userId } },
+        create: { spaceId, userId, role: 'owner' },
+        update: {},
+      });
+    }
+  }
+
   /**
    * 注册新用户
    */
@@ -50,12 +63,7 @@ export class AuthService {
       },
     });
 
-    // Phase 5：新用户自动成为默认 Work Space owner（迁移种子只回填迁移时已存在用户）
-    await this.prisma.membership.upsert({
-      where: { spaceId_userId: { spaceId: 'work', userId: user.id } },
-      create: { spaceId: 'work', userId: user.id, role: 'owner' },
-      update: {},
-    });
+    await this.ensureSeedSpaceMemberships(user.id);
 
     return this.login(user, userAgent, ip);
   }
@@ -64,6 +72,9 @@ export class AuthService {
    * 登录验证
    */
   async login(user: any, userAgent?: string, ip?: string) {
+    // Accounts created before a seed space existed (or before this grant)
+    // heal on login instead of staying locked out of space-guarded routes.
+    await this.ensureSeedSpaceMemberships(user.id);
     const sessionId = randomUUID();
     const payload = {
       jti: sessionId,

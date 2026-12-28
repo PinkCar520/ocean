@@ -54,12 +54,15 @@ export class UserService {
       },
     });
 
-    // Phase 5：SSO 用户同样自动成为默认 Work Space owner（幂等）
-    await this.prisma.membership.upsert({
-      where: { spaceId_userId: { spaceId: 'work', userId: user.id } },
-      create: { spaceId: 'work', userId: user.id, role: 'owner' },
-      update: {},
-    });
+    // Seed spaces (work + code): migration backfilled only users existing
+    // then; without the code grant GET /api/code/repositories 403s.
+    for (const spaceId of ['work', 'code']) {
+      await this.prisma.membership.upsert({
+        where: { spaceId_userId: { spaceId, userId: user.id } },
+        create: { spaceId, userId: user.id, role: 'owner' },
+        update: {},
+      });
+    }
 
     return user;
   }
