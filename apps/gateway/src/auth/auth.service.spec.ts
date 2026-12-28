@@ -4,6 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 
 describe('login device sessions', () => {
   const prisma = {
+    membership: { upsert: jest.fn() },
     loginSession: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -23,6 +24,11 @@ describe('login device sessions', () => {
     const secondSession = jwt.verify(second.access_token);
 
     expect(firstSession.jti).not.toBe(secondSession.jti);
+    expect(prisma.membership.upsert).toHaveBeenCalledWith({
+      where: { spaceId_userId: { spaceId: 'code', userId: user.id } },
+      create: { spaceId: 'code', userId: user.id, role: 'owner' },
+      update: {},
+    });
     expect(prisma.loginSession.create).toHaveBeenCalledWith({
       data: {
         id: firstSession.jti,
