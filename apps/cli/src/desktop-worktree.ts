@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  cp, lstat, mkdir, readFile, readdir, realpath, rm, writeFile,
+  cp, lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile,
 } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import * as path from 'node:path';
 import { gitChildEnv } from '@ocean/local-tools/utils/git-env.js';
 
@@ -302,9 +303,14 @@ async function copyWorktreeInclude(root: string, target: string): Promise<void> 
   try {
     // A symlinked listing would let a file outside the repository
     // choose what gets copied in; only a real file counts.
-    const info = await lstat(listingPath);
-    if (info.isSymbolicLink() || !info.isFile()) return;
-    listing = await readFile(listingPath, 'utf8');
+    const handle = await open(listingPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) return;
+      listing = await handle.readFile('utf8');
+    } finally {
+      await handle.close();
+    }
   } catch {
     return;
   }
