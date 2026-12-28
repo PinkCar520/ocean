@@ -55,7 +55,7 @@ describe('todo state machine', () => {
     let snap = stepsFromPlanMarkdown(plan)!;
     snap = applyTodoEvent(snap, { type: 'user_confirmed', eventId: 'e1', stepId: 'step-1', at: 1 });
     const revised = reviseTodoSteps(snap, snap.steps.map(s => ({ ...s, status: 'pending' as const })));
-    expect(revised.revision).toBe(1);
+    expect(revised.revision).toBe(snap.revision + 1);
     expect(revised.steps[0].status).toBe('completed');
   });
 

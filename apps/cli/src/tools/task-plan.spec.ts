@@ -69,6 +69,44 @@ describe('CLI native session todo (one system, evidence gate)', () => {
       .toMatchObject({ error: expect.stringContaining('blocked by') });
   });
 
+  it('start refuses to overwrite an active list; exit then start works', async () => {
+    const tool = createTaskPlanTool({ workspace: os.tmpdir(), getSessionId: () => 'overwrite-session' });
+    await tool.execute({ action: 'start', subjects: ['First list'] });
+    const refused = await tool.execute({ action: 'start', subjects: ['Second list'] });
+    expect(refused).toMatchObject({ error: expect.stringContaining('active todo list') });
+    const listed = await tool.execute({ action: 'list' });
+    assertPlan(listed);
+    expect(listed.tasks.map(t => t.subject)).toEqual(['First list']);
+    await tool.execute({ action: 'exit' });
+    const restarted = await tool.execute({ action: 'start', subjects: ['Second list'] });
+    assertPlan(restarted);
+    expect(restarted.tasks.map(t => t.subject)).toEqual(['Second list']);
+  });
+
+  it('add refuses a closed list instead of reviving it', async () => {
+    const closed = {
+      revision: 3, mode: 'auto' as const,
+      todo: {
+        version: 1 as const, source: 'model' as const, revision: 3,
+        toolCallsSinceUpdate: 0, closed: true,
+        steps: [{ id: 'step-1', title: 'Old step', dependsOn: [], doneWhen: { kind: 'manual' as const }, status: 'completed' as const }],
+      },
+    };
+    const storage = {
+      load: async () => ({ plan: closed }),
+      savePlan: async (_id: string, _ws: string, plan: unknown) => ({ plan }),
+    };
+    const tool = createTaskPlanTool({
+      workspace: os.tmpdir(), getSessionId: () => 'closed-session',
+      storage: storage as never,
+    });
+    const refused = await tool.execute({ action: 'add', subject: 'New step' });
+    expect(refused).toMatchObject({ error: expect.stringContaining('closed') });
+    const listed = await tool.execute({ action: 'list' });
+    assertPlan(listed);
+    expect(listed.tasks.map(t => t.subject)).toEqual(['Old step']);
+  });
+
   it('isolates lists by session and requires valid action fields', async () => {
     const active = { id: 'session-a' };
     const tool = createTaskPlanTool({ workspace: os.tmpdir(), getSessionId: () => active.id });
