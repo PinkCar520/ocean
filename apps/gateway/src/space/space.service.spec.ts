@@ -26,8 +26,9 @@ describe('SpaceService (Phase 5 数据边界)', () => {
       membership: {
         findUnique:
           overrides.membershipFindUnique ??
-          jest.fn().mockResolvedValue({ id: 'm1' }),
+          jest.fn().mockResolvedValue({ id: 'm1', status: 'active' }),
         create: jest.fn().mockResolvedValue({ id: 'm2' }),
+        update: jest.fn().mockResolvedValue({ id: 'm1', status: 'revoked' }),
       },
     };
     return new SpaceService(prisma as never);
@@ -117,6 +118,48 @@ describe('SpaceService (Phase 5 数据边界)', () => {
     const list = await svc.listSpaces('u1');
     expect(list).toHaveLength(1);
     expect(list[0].id).toBe('work');
+  });
+
+  it('assertAccess：revoked Membership 抛 Forbidden（撤销不因登录复活）', async () => {
+    const svc = create({
+      membershipFindUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'm1', status: 'revoked' }),
+    });
+    await expect(svc.assertAccess('u1', 'code')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('ensureMembershipIfMissing：revoked 行不复活、不新建', async () => {
+    const svc = create({
+      membershipFindUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'm1', status: 'revoked' }),
+    });
+    await svc.ensureMembershipIfMissing('u1', 'code');
+    expect((svc as any).prisma.membership.create).not.toHaveBeenCalled();
+  });
+
+  it('revokeMembership：保留行标记 revoked；restoreMembership 翻回 active', async () => {
+    const svc = create({});
+    await svc.revokeMembership('u1', 'code');
+    expect((svc as any).prisma.membership.update).toHaveBeenCalledWith({
+      where: { spaceId_userId: { spaceId: 'code', userId: 'u1' } },
+      data: { status: 'revoked', revokedAt: expect.any(Date) },
+      select: { id: true, status: true },
+    });
+    const svc2 = create({
+      membershipFindUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'm1', status: 'revoked' }),
+    });
+    await svc2.restoreMembership('u1', 'code');
+    expect((svc2 as any).prisma.membership.update).toHaveBeenCalledWith({
+      where: { spaceId_userId: { spaceId: 'code', userId: 'u1' } },
+      data: { status: 'active', revokedAt: null },
+      select: { id: true, status: true },
+    });
   });
 
   it('lifeSpaceIdFor：每用户一个 Life Space，id 人工可读', () => {

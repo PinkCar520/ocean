@@ -80,7 +80,7 @@ function fakePrisma() {
     membership: {
       findUnique: jest.fn(async ({ where }: any) =>
         where.spaceId_userId.userId === 'owner-1' && where.spaceId_userId.spaceId === 'work'
-          ? { id: 'm1' } : null),
+          ? { id: 'm1', status: 'active' } : null),
     },
     $transaction: jest.fn(async (fn: any) => fn({
       ...prisma,

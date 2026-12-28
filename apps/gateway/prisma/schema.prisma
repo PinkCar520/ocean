@@ -97,6 +97,10 @@ model Membership {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   role      String   @default("member") // 'owner' | 'admin' | 'member'
+  // 'active' | 'revoked'：撤销保留行（tombstone），登录/SSO 不得复活；
+  // 恢复须管理员显式翻回 active（OpenAI 自动建号不复活已移除成员口径）。
+  status    String   @default("active")
+  revokedAt DateTime?
   createdAt DateTime @default(now())
 
   @@unique([spaceId, userId])

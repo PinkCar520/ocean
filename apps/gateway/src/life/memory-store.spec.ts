@@ -21,7 +21,7 @@ function fakePrisma() {
       findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, type: 'life' })),
     },
     membership: {
-      findUnique: jest.fn(async () => ({ id: 'membership-1' })),
+      findUnique: jest.fn(async () => ({ id: 'membership-1', status: 'active' })),
       create: jest.fn(async () => ({})),
     },
     userPreference: {

@@ -199,9 +199,11 @@ export class AttachmentService {
   private async requireMembership(spaceId: string, userId: string): Promise<void> {
     const membership = await this.prisma.membership.findUnique({
       where: { spaceId_userId: { spaceId, userId } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    if (!membership) throw new NotFoundException('Attachment not found');
+    if (!membership || membership.status !== 'active') {
+      throw new NotFoundException('Attachment not found');
+    }
   }
 }
 

@@ -72,9 +72,9 @@ export class RunScheduleService {
       const schedule = await tx.runSchedule.findUniqueOrThrow({ where: { id } });
       const membership = await tx.membership.findUnique({
         where: { spaceId_userId: { spaceId: schedule.spaceId, userId: schedule.userId } },
-        select: { space: { select: { id: true, type: true } } },
+        select: { status: true, space: { select: { id: true, type: true } } },
       });
-      if (!membership) {
+      if (!membership || membership.status !== 'active') {
         await tx.runSchedule.update({ where: { id }, data: { active: false, nextRunAt: null } });
         return;
       }

@@ -220,7 +220,7 @@ export class AuditService {
       spaces = [opts.spaceId];
     } else {
       const memberships = await this.prisma.membership.findMany({
-        where: { userId },
+        where: { userId, status: 'active' },
         select: { spaceId: true },
       });
       spaces = memberships.map((m) => m.spaceId);

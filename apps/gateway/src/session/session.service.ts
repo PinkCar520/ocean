@@ -58,7 +58,7 @@ export class SessionService {
         ? {
             in: (
               await this.prisma.membership.findMany({
-                where: { userId },
+                where: { userId, status: 'active' },
                 select: { spaceId: true },
               })
             ).map((membership) => membership.spaceId),

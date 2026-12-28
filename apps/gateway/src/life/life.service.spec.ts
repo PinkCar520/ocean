@@ -42,7 +42,7 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
         findUnique: jest.fn().mockResolvedValue({ id: 'life-u1', type: 'life' }),
       },
       membership: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1', status: 'active' }),
       },
       userPreference: {
         findUnique: jest.fn().mockResolvedValue({

@@ -50,9 +50,9 @@ export class SpaceService {
   async assertAccess(userId: string, spaceId: string): Promise<void> {
     const membership = await this.prisma.membership.findUnique({
       where: { spaceId_userId: { spaceId, userId } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    if (!membership) {
+    if (!membership || membership.status !== 'active') {
       throw new ForbiddenException(
         `User ${userId} has no access to space ${spaceId}`,
       );
@@ -75,7 +75,7 @@ export class SpaceService {
    */
   async listGrants(userId: string) {
     const spaces = await this.prisma.membership.findMany({
-      where: { userId },
+      where: { userId, status: 'active' },
       select: { spaceId: true },
     });
     const ids = spaces.map((m) => m.spaceId);
@@ -213,14 +213,14 @@ export class SpaceService {
   /** 用户可见的 Space 列表（有 Membership 的 Space）。 */
   async listSpaces(userId: string) {
     return this.prisma.space.findMany({
-      where: { memberships: { some: { userId } } },
+      where: { memberships: { some: { userId, status: 'active' } } },
       select: {
         id: true,
         slug: true,
         name: true,
         type: true,
         icon: true,
-        memberships: { where: { userId }, select: { role: true } },
+        memberships: { where: { userId, status: 'active' }, select: { role: true } },
       },
       orderBy: { createdAt: 'asc' },
     });
@@ -233,11 +233,54 @@ export class SpaceService {
   ) {
     const existing = await this.prisma.membership.findUnique({
       where: { spaceId_userId: { spaceId, userId } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
+    // A revoked row is a tombstone: never resurrect it here. Restoring is
+    // an explicit admin action (restoreMembership).
     if (!existing) {
       await this.prisma.membership.create({ data: { spaceId, userId, role } });
     }
+  }
+
+  /**
+   * 撤销成员资格：保留行并标记 revoked（不删行）。登录/SSO/ensure 路径
+   * 都不会复活 revoked 行；恢复须 restoreMembership 显式操作。
+   */
+  async revokeMembership(userId: string, spaceId: string) {
+    const existing = await this.prisma.membership.findUnique({
+      where: { spaceId_userId: { spaceId, userId } },
+      select: { id: true, status: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(
+        `User ${userId} has no membership in space ${spaceId}`,
+      );
+    }
+    if (existing.status === 'revoked') return existing;
+    return this.prisma.membership.update({
+      where: { spaceId_userId: { spaceId, userId } },
+      data: { status: 'revoked', revokedAt: new Date() },
+      select: { id: true, status: true },
+    });
+  }
+
+  /** 恢复被撤销的成员资格（管理员显式动作，同一行翻回 active）。 */
+  async restoreMembership(userId: string, spaceId: string) {
+    const existing = await this.prisma.membership.findUnique({
+      where: { spaceId_userId: { spaceId, userId } },
+      select: { id: true, status: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(
+        `User ${userId} has no membership in space ${spaceId}`,
+      );
+    }
+    if (existing.status === 'active') return existing;
+    return this.prisma.membership.update({
+      where: { spaceId_userId: { spaceId, userId } },
+      data: { status: 'active', revokedAt: null },
+      select: { id: true, status: true },
+    });
   }
 
   /** 幂等确保用户对 space 有访问（IM/CLI 等非登录渠道首次进入时调用）。 */

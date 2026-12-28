@@ -85,7 +85,7 @@ describe('code read tools against a real git repository', () => {
       },
       session: { findFirst: jest.fn().mockResolvedValue(sessionRow()) },
       membership: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1', status: 'active' }),
       },
       codeDiff: {
         create: jest.fn().mockResolvedValue({ id: 'diff-1' }),
