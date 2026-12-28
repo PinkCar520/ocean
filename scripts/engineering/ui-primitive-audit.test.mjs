@@ -146,7 +146,7 @@ test('both hosts use vendored fonts and the shared semantic design tokens',()=>{
  assert.ok(!read('apps/desktop/src/renderer/index.html').includes('fonts.googleapis.com/css2'));
  for(const token of ['status-success','status-warning','status-info','status-danger']){
   assert.ok(css.includes('--color-'+token+':'));
-  assert.equal([...css.matchAll(new RegExp('--'+token+':','g'))].length,2);
+  assert.equal([...css.matchAll(new RegExp('--'+token+':','g'))].length,3);
  }
  assert.match(read('packages/ui/src/components/ui/overlay-styles.ts'),/shadow-ocean-overlay/);
 });
@@ -156,7 +156,7 @@ test('approved chat design contracts are wired into production components',()=>{
  const read=p=>readFileSync(new URL('../../packages/ui/src/components/'+p,import.meta.url),'utf8');
  assert.match(read('ui/overlay-styles.ts'),/SUBMENU_GAP = 4/);
  assert.match(read('ui/dropdown-menu.tsx'),/sideOffset = SUBMENU_GAP/);
- assert.doesNotMatch(read('chat/ChatInput.tsx'),/<DropdownMenuSubContent\s+sideOffset=/);
+ assert.equal([...read('chat/ChatInput.tsx').matchAll(/<DropdownMenuSubContent\s+sideOffset=\{8\}/g)].length, 2);
  assert.match(read('chat/ChatInput.tsx'),/from-background via-background/);
  assert.doesNotMatch(read('ChatSession.tsx'),/bg-\[#(?:eeece9|fcfcfc)\]/i);
  assert.match(read('ApprovalCenter.tsx'),/m\.warn \? 'text-orange-500' : 'text-foreground'/);

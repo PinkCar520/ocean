@@ -1,5 +1,7 @@
 'use client';
 
+import { contextTriggerClass } from './contextTriggerStyles';
+
 import React from 'react';
 import { Check, ChevronDown, Cloud, Laptop, Lock } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -63,7 +65,7 @@ function EnvironmentOptionItems({ environment, options, onChange, t }: {
           <DropdownMenuItem key={`${option.environment}-${option.hostName ?? index}`}
             disabled={disabled}
             className={cn(
-              'min-h-0 items-center gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted',
+              'min-h-0 items-center gap-2 px-3 py-1.5 hover:bg-context-hover focus:bg-context-hover dark:hover:bg-muted dark:focus:bg-muted',
               disabled && 'opacity-50',
             )}
             onSelect={() => onChange(option.environment)}>
@@ -164,7 +166,7 @@ export function EnvironmentSelector({ environment, options, onChange, worktree, 
         <button type="button" data-environment-selector
           aria-label={ariaLabel}
           title={t(`chat.local.environment.${environment}_desc`)}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground transition-colors hover:bg-muted/80">
+          className={cn(contextTriggerClass, "text-foreground")}>
           <CurrentIcon className="h-3.5 w-3.5" />
           {currentLabel}
           <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />

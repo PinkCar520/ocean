@@ -26,20 +26,10 @@ interface NodeTelemetry {
 interface WorkspaceState {
   activeProject: ProjectInfo | null;
   node: NodeTelemetry;
-  suggestedActions: string[];
   isLoading: boolean;
   refresh: () => Promise<void>;
   setActiveProjectId: (id: string | null) => void;
 }
-
-const DOMAIN_ACTIONS: Record<ProjectCategory, string[]> = {
-  Engineering: ['分析当前项目', '梳理核心业务逻辑', '检查近期变更', '规划下一步工作'],
-  Finance: ['本月账单汇总', '异常开支核查', '生成审计报告'],
-  Legal: ['合规风险扫描', '提取核心条款', '对比历史版本', '起草法律意见'],
-  HR: ['简历批量筛选', '面试入职编排', '考勤算薪校验', '组织架构分析'],
-  Operations: ['业务指标监控', '流程瓶颈分析', '分销渠道核对', '工单自动化'],
-  Default: ['检查状态', '执行审计', '生成报表'],
-};
 
 const WorkspaceContext = createContext<WorkspaceState | undefined>(undefined);
 
@@ -100,8 +90,6 @@ export function WorkspaceProvider({
     cpuUsage: 0,
     ramUsage: 0,
   });
-
-  const suggestedActions = DOMAIN_ACTIONS[activeProject?.category || 'Default'];
 
   // 1. 获取项目详情
   const fetchProjectDetails = useCallback(async (id: string) => {
@@ -174,7 +162,6 @@ export function WorkspaceProvider({
     <WorkspaceContext.Provider value={{ 
       activeProject, 
       node, 
-      suggestedActions,
       isLoading, 
       refresh,
       setActiveProjectId 

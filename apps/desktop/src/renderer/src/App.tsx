@@ -687,7 +687,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
       />
       {/* 2. 主区域 (Fluid Workspace) */}
       <main className={cn(
-        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden transition-all duration-300",
+        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden transition-[margin-left] duration-300",
         isSidebarCollapsed ? "md:ml-0" : "md:ml-64"
       )}>
         {/* Mobile Header */}

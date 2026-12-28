@@ -1,5 +1,7 @@
 'use client';
 
+import { contextTriggerClass } from './contextTriggerStyles';
+
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
   AlertTriangle, ChevronDown, Cloud, GitBranch, Laptop, Loader2,
@@ -22,9 +24,9 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 type Panel = 'menu' | 'picker' | 'branch';
 
 const chipClass =
-  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60';
+  cn(contextTriggerClass, 'text-[11px] disabled:cursor-not-allowed disabled:opacity-60');
 const menuItemClass =
-  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50';
+  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-foreground/5 disabled:cursor-not-allowed disabled:opacity-50';
 
 /** Pure chip face; the container below owns transport and popover state. */
 export function WorkspaceBindingChipView({ display, t, disabled, title, onClick }: {

@@ -89,6 +89,7 @@
     "settings": "Settings"
   },
   "chat": {
+    "welcome_prompt": "What can I help you with today?",
     "add_context": "Add context",
     "permission_mode": {
       "manual": "Manual",
@@ -497,6 +498,7 @@
     "memory_toggle_desc": "Whether this chat reads and writes life memory",
     "memory_off": "Memory is off for this chat",
     "memory_locked": "Locked after the first message",
+    "incognito_title": "Incognito chat",
     "incognito_enter": "Start incognito chat",
     "incognito_exit": "Exit incognito chat (this conversation is not kept)",
     "incognito": "Incognito",
@@ -1166,6 +1168,18 @@
     "branch_status": "Status"
   },
   "approval_center": {
+    "bypass_dialog_title": "Enable bypass permissions?",
+    "bypass_dialog_description": "Ocean will skip individual approvals and execute actions within its existing access.",
+    "bypass_dialog_files": "Files and folders",
+    "bypass_dialog_files_desc": "Read, create or modify workspace files",
+    "bypass_dialog_commands": "Terminal commands",
+    "bypass_dialog_commands_desc": "Run commands permitted by the environment",
+    "bypass_dialog_network": "Network and connected apps",
+    "bypass_dialog_network_desc": "Access the network or use authorized tools",
+    "bypass_dialog_risk": "This can cause data loss or exposure. Use only in an isolated environment with trusted tasks.",
+    "bypass_dialog_acknowledge": "I understand the risks and want to continue",
+    "bypass_dialog_cancel": "Cancel",
+    "bypass_dialog_confirm": "Enable bypass",
     "tab_approvals": "Approvals",
     "tab_policy": "Policy",
     "empty_approvals": "No pending approvals",

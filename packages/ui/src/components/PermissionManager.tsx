@@ -9,6 +9,7 @@ import {
 import { cn } from '../lib/utils';
 import { api } from '../lib/api-client';
 import { Input } from './ui/input';
+import { BypassPermissionDialog } from './BypassPermissionDialog';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select';
 
 // ──────────────────────────────────────────────
@@ -95,6 +96,7 @@ export function PermissionManager({ token, onModeSaved }: {
 }) {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
+  const [bypassConfirmationOpen, setBypassConfirmationOpen] = useState(false);
   // Raw user layer as stored (unknown fields preserved on save), the
   // optimistic-concurrency version, and the read-only effective view
   // (user layer under administrator managed settings).
@@ -273,6 +275,9 @@ export function PermissionManager({ token, onModeSaved }: {
 
   return (
     <div className="space-y-8">
+      <BypassPermissionDialog open={bypassConfirmationOpen}
+        onOpenChange={setBypassConfirmationOpen}
+        onConfirm={() => setSettings(current => ({ ...current, mode: 'bypass' }))} />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -324,7 +329,13 @@ export function PermissionManager({ token, onModeSaved }: {
               <button
                 key={mode}
                 aria-pressed={isActive}
-                onClick={() => setSettings({ ...settings, mode })}
+                onClick={() => {
+                  if (mode === 'bypass' && !isActive) {
+                    setBypassConfirmationOpen(true);
+                  } else {
+                    setSettings({ ...settings, mode });
+                  }
+                }}
                 className={cn(
                   'p-3 rounded-xl border text-left transition-colors',
                   isActive
