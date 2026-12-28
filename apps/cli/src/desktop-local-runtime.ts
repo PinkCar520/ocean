@@ -9,6 +9,8 @@ import {
   createInteractiveAskUserQuestionTool,
   createInteractivePlanModeTools,
   isPlanModeTool,
+  memorySensitiveTopicGuidance,
+  MEMORY_HARD_BLOCK_GUIDANCE,
   parseModelRoutingConfig,
   preciseAllowRulePattern,
   isArgsHashRulePattern,
@@ -152,6 +154,10 @@ export type DesktopLocalChatEvent =
       permissionMode?: PermissionMode;
       /** Present when the run is isolated in a managed git worktree. */
       worktree?: DesktopWorktreeInfo;
+      /** Subagent definition load failure: delegate_task is absent
+       * from tools and this carries the diagnostic cause (also shown
+       * as a warning and kept in the run audit). Never silent. */
+      delegationError?: string;
     }
   | { type: 'text'; delta: string }
   | {
@@ -257,6 +263,9 @@ export interface DesktopLocalRuntimeStatus {
   /** Tool subset a workspace-bound run registers. */
   tools: string[];
   sandbox: DesktopSandboxStatus;
+  /** Subagent definition load failure for the default workspace:
+   * delegate_task is absent from tools, cause kept here. */
+  delegationError?: string;
   error?: string;
 }
 
@@ -295,6 +304,14 @@ export interface DesktopLocalRuntime {
   workspaceTrust(
     workspacePath: string, confirm?: boolean,
   ): Promise<{ trusted: boolean; path: string }>;
+  /** Sensitive-topic memory opt-in as local turns see it (user/managed
+   * settings layers, default off). The Memory settings switch is one
+   * control for cloud and local: Desktop mirrors the cloud preference
+   * into ~/.ocean/settings.json through setMemorySensitiveTopics. */
+  getMemorySensitiveTopics(): Promise<{ enabled: boolean }>;
+  /** Write the opt-in to the user settings layer; returns the
+   * effective value so a managed override is never silent. */
+  setMemorySensitiveTopics(enabled: boolean): Promise<{ enabled: boolean }>;
   runChat(
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
@@ -353,6 +370,7 @@ function workspaceSystemPrompt(
   // callable this run (tool in surface and not denied by policy);
   // recalled notes above stay read-only context either way.
   memoryWriteGuidance = true,
+  memorySensitiveTopicsEnabled = false,
 ): string {
   return [
     'You are Ocean, running locally in Ocean Desktop with local tools.',
@@ -369,7 +387,9 @@ function workspaceSystemPrompt(
         : `Shell commands run without an OS sandbox (${sandbox.reason ?? 'sandbox unavailable'}).`,
     'Tool calls may require user approval or classifier review; a denial is final for that call.',
     ...(memoryWriteGuidance
-      ? ['Project memory: when you learn a durable project fact or user preference worth keeping across sessions, save it with the project_memory tool without being asked; when the user asks to remember or forget something, use project_memory in this turn. Never store credentials, sensitive personal topics (health, religion, politics, race/ethnicity, sexual orientation), or other sensitive content.']
+      ? ['Project memory: when you learn a durable project fact or user preference worth keeping across sessions, save it with the project_memory tool without being asked; when the user asks to remember or forget something, use project_memory in this turn. '
+        + memorySensitiveTopicGuidance(memorySensitiveTopicsEnabled)
+        + ' ' + MEMORY_HARD_BLOCK_GUIDANCE]
       : []),
     // Recalled notes sit at the tail of the system prompt, after the
     // stable prefix (prefix-cache discipline), same as the CLI.
@@ -578,9 +598,19 @@ export async function createDesktopLocalRuntime(
   // subagent definitions exist (reference: Claude Code's Agent tool
   // is a named tool in the tool list); mirror that exact gate so
   // status/started tool surfaces show the capability when present.
-  const delegationAvailable = (workspace: string): boolean => {
-    try { return loadSubagents(workspace).length > 0; }
-    catch { return false; }
+  // A load failure is never a silent "unavailable": the cause rides
+  // status.delegationError, the started event + a UI warning, and
+  // the run audit, with delegate_task absent from every surface.
+  const delegationStatus = (
+    workspace: string,
+  ): { available: boolean; error?: string } => {
+    try { return { available: loadSubagents(workspace).length > 0 }; }
+    catch (error) {
+      return {
+        available: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   };
 
   return {
@@ -600,12 +630,14 @@ export async function createDesktopLocalRuntime(
     },
     status() {
       const tier = priceTier();
+      const delegation = delegationStatus(defaultWorkspace);
       const shared = {
         priceTier: tier,
         classifier: classifierStatus(),
         tools: [...DESKTOP_LOCAL_TOOL_NAMES, 'EnterPlanMode', 'ExitPlanMode', AskUserQuestionTool.name,
-          ...(delegationAvailable(defaultWorkspace) ? ['delegate_task'] : [])],
+          ...(delegation.available ? ['delegate_task'] : [])],
         sandbox: statusSandbox(),
+        ...(delegation.error ? { delegationError: delegation.error } : {}),
       };
       try {
         return { model: resolveModel(), ...shared };
@@ -682,6 +714,16 @@ export async function createDesktopLocalRuntime(
       // it here keeps one trust store shared with the CLI.
       await ensureWorkspaceTrust(workspacePath, async () => true, home);
       return { trusted: true, path: workspacePath };
+    },
+    async getMemorySensitiveTopics() {
+      // Same policy construction as status/rewind settings reads: the
+      // opt-in lives in the user layer, workspace layers are stripped.
+      const policy = new PermissionPolicy(defaultWorkspace, deps.home);
+      return { enabled: policy.getMemorySensitiveTopicsEnabled() };
+    },
+    async setMemorySensitiveTopics(enabled) {
+      const policy = new PermissionPolicy(defaultWorkspace, deps.home);
+      return { enabled: await policy.setMemorySensitiveTopicsEnabled(enabled) };
     },
     async runChat(input, onEvent, signal) {
       const emit = (event: DesktopLocalChatEvent) => {
@@ -839,29 +881,56 @@ export async function createDesktopLocalRuntime(
                 const result = await exitPlan.execute(toolInput, call);
                 // Apply the approval card's execution-mode choice only
                 // after the transition settles (version checks above).
-                if (pendingPlanMode && result && typeof result === 'object'
-                    && 'data' in result) {
+                const chosenMode = pendingPlanMode;
+                pendingPlanMode = undefined;
+                if (chosenMode) {
+                  const data = result && typeof result === 'object'
+                      && 'data' in result
+                      && result.data && typeof result.data === 'object'
+                    ? result.data as Record<string, unknown>
+                    : undefined;
+                  if (!data) {
+                    // Never silent: the exit did not settle (no data),
+                    // so the chosen execution mode was not applied.
+                    // Warn in the flow, tell the model in the result,
+                    // and keep the previous permission mode in force.
+                    const detail = result && typeof result === 'object'
+                        && typeof (result as { error?: unknown }).error === 'string'
+                      ? ` (${(result as { error: string }).error})` : '';
+                    const message = 'Plan exit did not complete'
+                      + `${detail}, so switching to ${chosenMode} mode `
+                      + 'was not applied. The previous permission mode '
+                      + 'remains in effect.';
+                    emit({ type: 'warning', message });
+                    if (result && typeof result === 'object') {
+                      const record = result as Record<string, unknown>;
+                      record.warning = message;
+                      if (typeof record.error === 'string') {
+                        record.error = `${record.error}\n${message}`;
+                      }
+                      return record;
+                    }
+                    return { error: message, warning: message };
+                  }
                   try {
                     policy.applySessionUpdates([{
-                      type: 'setMode', mode: pendingPlanMode, destination: 'session',
+                      type: 'setMode', mode: chosenMode, destination: 'session',
                     }]);
                   } catch (error) {
                     // Never silent: the plan exited but the chosen
                     // execution mode did not apply. Warn the user in
                     // the flow and tell the model in the tool result;
                     // the current mode stays in force.
-                    const message = `Plan approved, but switching to ${pendingPlanMode} mode failed: `
+                    const message = `Plan approved, but switching to ${chosenMode} mode failed: `
                       + (error instanceof Error ? error.message : String(error))
                       + '. The previous permission mode remains in effect.';
                     emit({ type: 'warning', message });
-                    const data = (result as { data: Record<string, unknown> }).data;
                     data.warning = message;
                     if (typeof data.message === 'string') {
                       data.message = `${data.message}\n${message}`;
                     }
                   }
                 }
-                pendingPlanMode = undefined;
                 return result;
               },
             },
@@ -1009,9 +1078,25 @@ export async function createDesktopLocalRuntime(
                   : []),
                 ...(skills.length ? [buildCatalogXml(skills).trimEnd()] : []),
               ].join('\n')
-            : workspaceSystemPrompt(workspace, sandbox, sessionAdditionalDirectories, projectMemory, skills, memoryWriteGuidance);
+            : workspaceSystemPrompt(workspace, sandbox, sessionAdditionalDirectories, projectMemory, skills, memoryWriteGuidance, policy.getMemorySensitiveTopicsEnabled());
         }
 
+        // One delegation verdict for the started surface, the UI
+        // warning, the audit record and the Core runtime gate below:
+        // a load failure removes delegate_task everywhere and says
+        // why, instead of the runtime re-loading and failing the run
+        // (or silently degrading) after started claimed a surface.
+        const delegation: { available: boolean; error?: string } =
+          !restrictedTools && toolWorkspace !== undefined
+            ? delegationStatus(workspace)
+            : { available: false };
+        if (delegation.error) {
+          emit({
+            type: 'warning',
+            message: 'Subagent definitions could not be loaded, so '
+              + `delegate_task is unavailable this turn: ${delegation.error}`,
+          });
+        }
         emit({
           type: 'started',
           model,
@@ -1021,14 +1106,14 @@ export async function createDesktopLocalRuntime(
             ...Object.keys(tools),
             // Registered inside the Core runtime when definitions
             // exist; list it so UI/audit see the capability surface.
-            ...(!restrictedTools && toolWorkspace !== undefined
-              && !('delegate_task' in tools)
-              && delegationAvailable(workspace)
+            ...(!('delegate_task' in tools) && delegation.available
               ? ['delegate_task'] : []),
           ],
           sandbox,
           ...(permissionMode ? { permissionMode } : {}),
           ...(worktree ? { worktree } : {}),
+          ...(delegation.error
+            ? { delegationError: delegation.error } : {}),
         });
         const toolPaths = new Map<string, string>();
         const storedTurns = await loadLocalHistory(sessionStore, sessionId, sessionWorkspace);
@@ -1106,7 +1191,14 @@ export async function createDesktopLocalRuntime(
           ...(toolWorkspace !== undefined
             ? restrictedTools
               ? { skills }
-              : { skills, delegation: {}, agentMcpHost }
+              : {
+                  skills,
+                  // Load failure already warned above; do not hand
+                  // the Core runtime a delegation gate that re-loads
+                  // and throws mid-run.
+                  ...(delegation.error ? {} : { delegation: {} }),
+                  agentMcpHost,
+                }
             : {}),
           completion: {
             verify: async (_messages, text) => text.trim() ? ['Local chat reply verified'] : [],
@@ -1159,6 +1251,23 @@ export async function createDesktopLocalRuntime(
                   error: 'Checkpoint could not be recorded: '
                     + (error instanceof Error ? error.message : String(error)),
                 })));
+            }
+            // Sensitive-topic memory save: visible in the flow, same
+            // notice as the cloud data-memory chunk. No content echoed.
+            const memoryResult = (record as {
+              saved?: unknown; sensitiveTopic?: unknown;
+              data?: { saved?: unknown; sensitiveTopic?: unknown };
+            } | null);
+            if (name === 'project_memory'
+                && (memoryResult?.saved === true
+                  || memoryResult?.data?.saved === true)
+                && (memoryResult?.sensitiveTopic === true
+                  || memoryResult?.data?.sensitiveTopic === true)) {
+              emit({
+                type: 'warning',
+                message: 'Saved a sensitive-topic memory. '
+                  + 'View or delete it in Settings - Memory.',
+              });
             }
             emit({
               type: 'tool',
@@ -1232,6 +1341,12 @@ export type DesktopLocalHostMessage =
   | {
       type: 'local-workspace-trust';
       requestId: string; workspacePath: string; confirm?: boolean;
+    }
+  | {
+      /** Absent enabled reads the local opt-in; a boolean writes the
+       * user settings layer and reports the effective value back. */
+      type: 'local-memory-sensitive-topics';
+      requestId: string; enabled?: boolean;
     }
   | { type: 'local-chat-cancel'; requestId: string }
   | { type: 'local-worktrees'; requestId: string; workspacePath: string }
@@ -1344,7 +1459,8 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-worktree-git-check' || type === 'local-session-worktree'
     || type === 'local-history'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
-    || type === 'local-rewind-apply' || type === 'local-workspace-trust';
+    || type === 'local-rewind-apply' || type === 'local-workspace-trust'
+    || type === 'local-memory-sensitive-topics';
 }
 
 export function createDesktopLocalHostHandler(deps: {
@@ -1597,6 +1713,32 @@ export function createDesktopLocalHostHandler(deps: {
         deps.post({
           type: 'local-skills-result', requestId,
           error: error instanceof Error ? error.message : 'Local skills unavailable.',
+        });
+      }
+      return true;
+    }
+    if (message.type === 'local-memory-sensitive-topics') {
+      const { enabled } = data as { enabled?: unknown };
+      if (enabled !== undefined && typeof enabled !== 'boolean') {
+        deps.post({
+          type: 'local-memory-sensitive-topics-result', requestId,
+          error: 'Invalid local memory settings request.',
+        });
+        return true;
+      }
+      try {
+        const local = await runtime();
+        const result = enabled === undefined
+          ? await local.getMemorySensitiveTopics()
+          : await local.setMemorySensitiveTopics(enabled);
+        deps.post({
+          type: 'local-memory-sensitive-topics-result', requestId, result,
+        });
+      } catch (error) {
+        deps.post({
+          type: 'local-memory-sensitive-topics-result', requestId,
+          error: error instanceof Error
+            ? error.message : 'Local memory settings unavailable.',
         });
       }
       return true;

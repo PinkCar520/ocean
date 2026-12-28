@@ -3,9 +3,11 @@ import {
   forgetMemory,
   memoryGloballyEnabled,
   memoryInjectionBlock,
+  memorySettings,
   resetMemories,
   saveMemory,
   setMemoryGloballyEnabled,
+  setMemorySettings,
   updateMemory,
 } from './memory-store';
 
@@ -105,6 +107,50 @@ describe('memory-store (A5)', () => {
     // Tags pass the same sensitive guard as content.
     await expect(saveMemory(prisma, 'u1', {
       content: '普通事实', tags: ['bearer abcdefghijklmnop1234'],
+    })).rejects.toBeInstanceOf(MemoryRejectedError);
+  });
+
+  it('sensitive-topic switch: marked save refused by default, stored when on', async () => {
+    const { prisma, memories } = fakePrisma();
+    // Defaults: global on, sensitive topics off.
+    await expect(memorySettings(prisma, 'u1')).resolves.toEqual({
+      memoryEnabled: true,
+      memorySensitiveTopicsEnabled: false,
+    });
+    // Ordinary topic facts save unmarked (no topic wordlist).
+    for (const content of [
+      '用户是家族企业创始人',
+      '用户支持党建模块的开发',
+      'I have a meeting tomorrow',
+    ]) {
+      await expect(saveMemory(prisma, 'u1', { content })).resolves.toMatchObject({
+        deduplicated: false,
+      });
+    }
+    // Model-marked sensitive save is refused while the switch is off.
+    await expect(saveMemory(prisma, 'u1', {
+      content: '用户患有糖尿病', sensitiveTopic: true,
+    })).rejects.toThrow(/sensitive-topic memory is off/);
+    expect(memories.some((row) => row.content.includes('糖尿病'))).toBe(false);
+    // Guidance states the off state to the model.
+    expect(await memoryInjectionBlock(prisma, 'u1')).toContain('OFF');
+    // Switch on: marked save stores, guidance states the on state.
+    await expect(setMemorySettings(prisma, 'u1', {
+      memorySensitiveTopicsEnabled: true,
+    })).resolves.toEqual({
+      memoryEnabled: true,
+      memorySensitiveTopicsEnabled: true,
+    });
+    await expect(saveMemory(prisma, 'u1', {
+      content: '用户患有糖尿病', sensitiveTopic: true,
+    })).resolves.toMatchObject({ deduplicated: false });
+    expect(await memoryInjectionBlock(prisma, 'u1')).toContain('ON');
+    // Hard floor still refuses with the switch on, tags included.
+    await expect(saveMemory(prisma, 'u1', {
+      content: '身份证 110101199001011234', sensitiveTopic: true,
+    })).rejects.toThrow(/never saved to memory/);
+    await expect(saveMemory(prisma, 'u1', {
+      content: '普通事实', tags: ['password: hunter2'], sensitiveTopic: true,
     })).rejects.toBeInstanceOf(MemoryRejectedError);
   });
 

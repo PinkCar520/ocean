@@ -1,7 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Brain, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../../lib/api-client';
+import {
+  LocalMemorySyncError,
+  saveMemorySensitiveTopics,
+  syncLocalMemorySensitiveTopics,
+  type LocalMemorySensitiveTopicsBridge,
+} from '../../../lib/local-session';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 
@@ -15,30 +21,66 @@ interface LifeMemory {
 
 /**
  * Memory management (A5): global switch (pause = neither read nor
- * write, stored memories kept), list / add / edit / delete, and reset
- * (delete all). Same store the model writes via the memory tool.
+ * write, stored memories kept), sensitive-topic switch (default off;
+ * model-marked sensitive saves store only when on, with a visible
+ * notice — same form locally and in the cloud, never a composer
+ * control), list / add / edit / delete, and reset (delete all).
+ * Same store the model writes via the memory tool.
+ *
+ * The sensitive-topic switch displays the cloud preference, the one
+ * fact source. On Desktop (localMemorySettings present) the local
+ * user settings layer local turns read is mirrored to that value on
+ * load and on every flip, so the same switch governs both sides;
+ * on Web it writes the cloud preference only. A mirror that cannot
+ * take effect (host down, managed override) is shown as an error,
+ * never a silent divergence.
  */
-export function MemoryTab() {
+export function MemoryTab({
+  localMemorySettings,
+}: {
+  localMemorySettings?: LocalMemorySensitiveTopicsBridge;
+}) {
   const { t } = useTranslation();
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [sensitiveTopics, setSensitiveTopics] = useState<boolean | null>(null);
   const [memories, setMemories] = useState<LifeMemory[]>([]);
   const [draft, setDraft] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Callers rebuild the bridge object per render; keep load stable so
+  // the tab does not refetch/reconcile on every parent render.
+  const localMemorySettingsRef = useRef(localMemorySettings);
+  localMemorySettingsRef.current = localMemorySettings;
 
   const load = useCallback(async () => {
+    let cloudSensitiveTopics: boolean;
     try {
       const [settings, list] = await Promise.all([
         api.get<any>('/api/life/memory-settings'),
         api.get<any>('/api/life/memories'),
       ]);
+      cloudSensitiveTopics =
+        settings?.data?.memorySensitiveTopicsEnabled === true;
       setEnabled(settings?.data?.memoryEnabled !== false);
+      setSensitiveTopics(cloudSensitiveTopics);
       setMemories(Array.isArray(list?.data) ? list.data : []);
       setError(null);
     } catch {
       setError(t('user_center.memory.load_failed'));
+      return;
+    }
+    // Desktop: reconcile the local mirror to the displayed value
+    // (changed on Web or hand-edited in settings.json) instead of
+    // leaving local turns on a different rule than the switch shows.
+    const bridge = localMemorySettingsRef.current;
+    if (bridge) {
+      try {
+        await syncLocalMemorySensitiveTopics(bridge, cloudSensitiveTopics);
+      } catch {
+        setError(t('user_center.memory.local_sync_failed'));
+      }
     }
   }, [t]);
 
@@ -54,6 +96,34 @@ export function MemoryTab() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const toggleSensitiveTopics = async (next: boolean) => {
+    const previous = sensitiveTopics === true;
+    setSensitiveTopics(next);
+    setBusy(true);
+    let failure: unknown;
+    try {
+      await saveMemorySensitiveTopics({
+        bridge: localMemorySettingsRef.current,
+        next,
+        previous,
+        saveCloud: (value) => api.put('/api/life/memory-settings', {
+          memorySensitiveTopicsEnabled: value,
+        }),
+      });
+    } catch (err) {
+      failure = err;
+    }
+    // Reload restores the displayed value from the cloud fact source
+    // (and re-reconciles the local mirror) after either outcome.
+    await load();
+    if (failure) {
+      setError(failure instanceof LocalMemorySyncError
+        ? t('user_center.memory.local_sync_failed')
+        : t('user_center.memory.save_failed'));
+    }
+    setBusy(false);
   };
 
   return (
@@ -88,6 +158,29 @@ export function MemoryTab() {
             }}
           />
           {enabled ? t('user_center.memory.on') : t('user_center.memory.off')}
+        </label>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div className="min-w-[180px] flex-1 space-y-1">
+          <span className="block text-sm font-medium text-foreground">
+            {t('user_center.memory.sensitive_topics')}
+          </span>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t('user_center.memory.sensitive_topics_desc')}
+          </p>
+        </div>
+        <label className="ml-auto flex items-center gap-2 text-sm text-foreground">
+          <input
+            type="checkbox"
+            data-memory-sensitive-topics
+            checked={sensitiveTopics === true}
+            disabled={sensitiveTopics === null || busy}
+            onChange={(event) => {
+              void toggleSensitiveTopics(event.target.checked);
+            }}
+          />
+          {sensitiveTopics ? t('user_center.memory.on') : t('user_center.memory.off')}
         </label>
       </div>
 

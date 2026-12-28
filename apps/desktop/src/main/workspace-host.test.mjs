@@ -157,6 +157,7 @@ test('local chat forwards to the host process and streams events back', async ()
       /not running/
     )
     assert.throws(() => host.localStatus(), /not running/)
+    assert.throws(() => host.localMemorySensitiveTopics(true), /not running/)
 
     host.login('alice')
     for (let attempt = 0; attempt < 100 && host.status().health !== 'online'; attempt++) {
@@ -234,6 +235,30 @@ test('local chat forwards to the host process and streams events back', async ()
     assert.deepEqual(await skillsPromise, [
       { name: 'review', description: 'Review code', source: 'project' }
     ])
+
+    // Memory sensitive-topic switch: read and write round-trip, and a
+    // host-side failure rejects instead of resolving a guessed value.
+    const memoryRead = host.localMemorySensitiveTopics()
+    const memoryReadRequest = child.messages.at(-1)
+    assert.equal(memoryReadRequest.type, 'local-memory-sensitive-topics')
+    assert.equal('enabled' in memoryReadRequest, false)
+    child.emit('message', {
+      type: 'local-memory-sensitive-topics-result',
+      requestId: memoryReadRequest.requestId,
+      result: { enabled: false }
+    })
+    assert.deepEqual(await memoryRead, { enabled: false })
+
+    const memoryWrite = host.localMemorySensitiveTopics(true)
+    const memoryWriteRequest = child.messages.at(-1)
+    assert.equal(memoryWriteRequest.type, 'local-memory-sensitive-topics')
+    assert.equal(memoryWriteRequest.enabled, true)
+    child.emit('message', {
+      type: 'local-memory-sensitive-topics-result',
+      requestId: memoryWriteRequest.requestId,
+      error: 'Memory settings are managed; the local switch is read-only.'
+    })
+    await assert.rejects(memoryWrite, /managed/)
 
     const cancelled = []
     const cancelChat = host.localChat(

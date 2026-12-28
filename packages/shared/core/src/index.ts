@@ -61,7 +61,14 @@ export type {
   ClassifierBreakerStore,
 } from './auto-classifier.js';
 export { SessionPermissionGrants, canonicalPermissionInput } from './session-permission-grants.js';
-export { sensitiveMemoryReason } from './sensitive-memory.js';
+export {
+  hardBlockedMemoryReason,
+  memorySensitiveTopicGuidance,
+  MEMORY_SENSITIVE_TOPIC_MARKING_GUIDANCE,
+  MEMORY_HARD_BLOCK_GUIDANCE,
+  SENSITIVE_TOPIC_MEMORY_REFUSAL,
+  SENSITIVE_TOPIC_MEMORY_SAVED_NOTICE,
+} from './sensitive-memory.js';
 
 export interface BugDetail {
   id: string;

@@ -119,6 +119,7 @@ export interface LocalRuntimeStatus {
   classifier: { wired: true; triggered: boolean }
   tools: string[]
   sandbox: LocalSandboxStatus
+  delegationError?: string
   error?: string
 }
 
@@ -208,6 +209,10 @@ export class WorkspaceHost {
   }>()
   private pendingSkills = new Map<string, {
     resolve: (result: LocalSkillInfo[]) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingMemorySensitive = new Map<string, {
+    resolve: (result: { enabled: boolean }) => void
     reject: (error: Error) => void
   }>()
 
@@ -398,6 +403,27 @@ export class WorkspaceHost {
     })
   }
 
+  /**
+   * Sensitive-topic memory opt-in in the local user settings layer
+   * (~/.ocean/settings.json), as local turns read it. Absent enabled
+   * reads; a boolean writes and resolves with the effective value,
+   * so a managed override surfaces instead of diverging silently
+   * from the Memory settings switch.
+   */
+  localMemorySensitiveTopics(enabled?: boolean): Promise<{ enabled: boolean }> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before changing local memory settings.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<{ enabled: boolean }>((resolve, reject) => {
+      this.pendingMemorySensitive.set(requestId, { resolve, reject })
+      child.postMessage({
+        type: 'local-memory-sensitive-topics', requestId,
+        ...(enabled !== undefined ? { enabled } : {})
+      })
+    })
+  }
+
   /** Stored local turns for reopening a session; local-only. */
   localHistory(
     sessionId: string, workspace?: string
@@ -455,6 +481,10 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingSkills]) {
       this.pendingSkills.delete(requestId)
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingMemorySensitive]) {
+      this.pendingMemorySensitive.delete(requestId)
       pending.reject(new Error(message))
     }
   }
@@ -663,6 +693,17 @@ export class WorkspaceHost {
             this.pendingSkills.delete(local.requestId)
             if (Array.isArray(local.result)) pending.resolve(local.result as LocalSkillInfo[])
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local skills unavailable.'))
+          }
+        } else if (local.type === 'local-memory-sensitive-topics-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingMemorySensitive.get(local.requestId)
+          if (pending) {
+            this.pendingMemorySensitive.delete(local.requestId)
+            const result = local.result as { enabled?: unknown } | undefined
+            if (result && typeof result.enabled === 'boolean') {
+              pending.resolve({ enabled: result.enabled })
+            } else {
+              pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local memory settings unavailable.'))
+            }
           }
         } else if (local.type === 'local-status-result' && typeof local.requestId === 'string') {
           const pending = this.pendingStatus.get(local.requestId)

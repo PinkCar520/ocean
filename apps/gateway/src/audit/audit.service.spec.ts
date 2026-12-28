@@ -161,7 +161,8 @@ describe('AuditService escalation records (unified entry phase one)', () => {
       sessionId: 's1', runId: 'local-1',
       events: [
         { kind: 'run-started', model: 'deepseek-flash', priceTier: 'offPeak',
-          permissionMode: 'auto', sandboxAvailable: true, toolCount: 11 },
+          permissionMode: 'auto', sandboxAvailable: true, toolCount: 11,
+          delegateTask: false, delegationError: 'ENOTDIR: not a directory' },
         { kind: 'classifier', toolName: 'bash', outcome: 'allow', reason: 'ok',
           latencyMs: 10, stage: 1, paused: false, consecutiveBlocks: 0, totalBlocks: 0 },
         { kind: 'tool', toolName: 'bash', ok: true },
@@ -174,6 +175,9 @@ describe('AuditService escalation records (unified entry phase one)', () => {
       'local.run', 'conversation.escalation', 'permission.auto_classifier',
       'local.tool_execution', 'local.approval', 'local.run',
     ]);
+    expect(rows[0].inputJson).toMatchObject({
+      delegateTask: false, delegationError: 'ENOTDIR: not a directory',
+    });
     expect(rows[2].inputJson).toMatchObject({ outcome: 'allow', source: 'desktop-local' });
     expect(rows.every((r) => r.sessionId === 's1' && r.runId === 'local-1')).toBe(true);
     // #3: ownership checked and updatedAt touched for sidebar ordering.

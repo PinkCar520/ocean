@@ -432,6 +432,41 @@ describe('CLI permission policy', () => {
     expect(stored.mode).toBe('auto');
   });
 
+  it('writes the sensitive-topic memory opt-in to the user layer only', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(home, '.ocean'));
+    const userFile = path.join(home, '.ocean', 'settings.json');
+    await writeFile(userFile, JSON.stringify({ mode: 'manual', deny: ['Bash(rm:*)'] }));
+    // A workspace layer cannot opt the user in, before or after.
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'),
+      JSON.stringify({ memorySensitiveTopicsEnabled: true }));
+
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.getMemorySensitiveTopicsEnabled()).toBe(false);
+
+    await expect(policy.setMemorySensitiveTopicsEnabled(true)).resolves.toBe(true);
+    expect(policy.getMemorySensitiveTopicsEnabled()).toBe(true);
+    expect(new PermissionPolicy(workspace, home)
+      .getMemorySensitiveTopicsEnabled()).toBe(true);
+    const stored = JSON.parse(await readFile(userFile, 'utf8'));
+    expect(stored).toMatchObject({
+      mode: 'manual', deny: ['Bash(rm:*)'], memorySensitiveTopicsEnabled: true,
+    });
+
+    await expect(policy.setMemorySensitiveTopicsEnabled(false)).resolves.toBe(false);
+    expect(new PermissionPolicy(workspace, home)
+      .getMemorySensitiveTopicsEnabled()).toBe(false);
+    expect(JSON.parse(await readFile(userFile, 'utf8'))
+      .memorySensitiveTopicsEnabled).toBe(false);
+
+    // An invalid user settings file is never silently overwritten.
+    await writeFile(userFile, '{broken json');
+    await expect(new PermissionPolicy(workspace, home)
+      .setMemorySensitiveTopicsEnabled(true)).rejects.toThrow();
+    expect(await readFile(userFile, 'utf8')).toBe('{broken json');
+  });
+
   it('applies MCP server permissions and fails closed on malformed or symlinked settings', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));

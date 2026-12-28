@@ -100,6 +100,9 @@ export type LocalChatEvent =
       sandbox: LocalSandboxStatus;
       permissionMode?: 'manual' | 'auto' | 'bypass';
       worktree?: LocalWorktreeInfo;
+      /** Subagent load failure: delegate_task absent, cause kept for
+       * the warning row and the run audit. Never silent. */
+      delegationError?: string;
     }
   | { type: 'text'; delta: string }
   | {
@@ -185,6 +188,103 @@ export interface LocalSkillInfo {
   source?: 'plugin' | 'user' | 'project';
 }
 
+/**
+ * Local side of the Memory settings sensitive-topic switch. The
+ * switch is one control with one displayed value — the cloud
+ * preference — on Web and Desktop alike; Desktop additionally
+ * mirrors that value into the local user settings layer
+ * (~/.ocean/settings.json) that local turns read, so flipping the
+ * switch governs local and cloud turns identically. Absent on Web,
+ * where the switch writes the cloud preference only.
+ */
+export interface LocalMemorySensitiveTopicsBridge {
+  /** Effective local opt-in (user/managed layers, default off). */
+  getLocalMemorySensitiveTopics: () => Promise<{ enabled: boolean }>;
+  /** Write the user layer; resolves with the effective value, which
+   * differs from the request only when a managed layer overrides. */
+  setLocalMemorySensitiveTopics: (
+    enabled: boolean,
+  ) => Promise<{ enabled: boolean }>;
+}
+
+/** Local mirror could not be brought in line with the switch value
+ * (host unavailable, settings invalid, or managed override). The
+ * caller surfaces this; the switch never silently governs only one
+ * side. */
+export class LocalMemorySyncError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LocalMemorySyncError';
+  }
+}
+
+async function writeLocalMemorySensitiveTopics(
+  bridge: LocalMemorySensitiveTopicsBridge, enabled: boolean,
+): Promise<void> {
+  let written: { enabled: boolean };
+  try {
+    written = await bridge.setLocalMemorySensitiveTopics(enabled);
+  } catch (error) {
+    throw new LocalMemorySyncError(
+      error instanceof Error ? error.message : 'Local memory settings unavailable.');
+  }
+  if (written.enabled !== enabled) {
+    throw new LocalMemorySyncError(
+      'Local memory settings are overridden by a managed policy.');
+  }
+}
+
+/**
+ * Bring the local mirror in line with the displayed (cloud) switch
+ * value when the Memory tab loads on Desktop: a value changed on
+ * Web, or hand-edited in settings.json, reconciles to what the
+ * switch shows instead of leaving local turns on a different rule.
+ * No write when already in line.
+ */
+export async function syncLocalMemorySensitiveTopics(
+  bridge: LocalMemorySensitiveTopicsBridge, enabled: boolean,
+): Promise<void> {
+  let current: { enabled: boolean };
+  try {
+    current = await bridge.getLocalMemorySensitiveTopics();
+  } catch (error) {
+    throw new LocalMemorySyncError(
+      error instanceof Error ? error.message : 'Local memory settings unavailable.');
+  }
+  if (current.enabled !== enabled) {
+    await writeLocalMemorySensitiveTopics(bridge, enabled);
+  }
+}
+
+/**
+ * Flip the sensitive-topic switch. Web (no bridge): cloud only.
+ * Desktop: local mirror first and verified effective, then cloud —
+ * if the local write cannot take effect the cloud preference is
+ * left untouched, and if the cloud save fails the local mirror is
+ * rolled back, so the two sides never silently diverge.
+ */
+export async function saveMemorySensitiveTopics(input: {
+  bridge?: LocalMemorySensitiveTopicsBridge;
+  next: boolean;
+  previous: boolean;
+  saveCloud: (next: boolean) => Promise<unknown>;
+}): Promise<void> {
+  const { bridge, next, previous, saveCloud } = input;
+  if (!bridge) {
+    await saveCloud(next);
+    return;
+  }
+  await writeLocalMemorySensitiveTopics(bridge, next);
+  try {
+    await saveCloud(next);
+  } catch (error) {
+    // Best-effort rollback; the next Memory tab load reconciles the
+    // mirror to the displayed cloud value either way.
+    await bridge.setLocalMemorySensitiveTopics(previous).catch(() => undefined);
+    throw error;
+  }
+}
+
 export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
@@ -228,7 +328,17 @@ export interface LocalSessionBridge {
   ) => () => void;
   /** Host sandbox status before the first turn (issue 6: the Windows
    * no-sandbox bar must be visible before any shell command runs). */
-  getLocalRuntimeStatus?: () => Promise<{ sandbox: LocalSandboxStatus }>;
+  getLocalRuntimeStatus?: () => Promise<{
+    sandbox: LocalSandboxStatus;
+    tools?: string[];
+    delegationError?: string;
+  }>;
+  /** Memory settings switch, local mirror (see
+   * LocalMemorySensitiveTopicsBridge); absent on older hosts. */
+  getLocalMemorySensitiveTopics?:
+    LocalMemorySensitiveTopicsBridge['getLocalMemorySensitiveTopics'];
+  setLocalMemorySensitiveTopics?:
+    LocalMemorySensitiveTopicsBridge['setLocalMemorySensitiveTopics'];
   /** Stored local turns for a session (~/.ocean/sessions); never synced. */
   loadLocalHistory?: (
     sessionId: string, workspace?: string,
@@ -515,6 +625,8 @@ export function localAuditEvent(event: LocalChatEvent): LocalAuditEvent | undefi
       priceTier: event.priceTier, permissionMode: event.permissionMode,
       sandboxAvailable: event.sandbox.available, toolCount: event.tools.length,
       delegateTask: event.tools.includes('delegate_task'),
+      ...(event.delegationError
+        ? { delegationError: event.delegationError.slice(0, 500) } : {}),
       worktree: event.worktree !== undefined };
   }
   if (event.type === 'tool' && event.phase === 'result') {

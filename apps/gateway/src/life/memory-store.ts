@@ -1,5 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
-import { sensitiveMemoryReason } from '@ocean/core';
+import {
+  hardBlockedMemoryReason,
+  memorySensitiveTopicGuidance,
+  MEMORY_HARD_BLOCK_GUIDANCE,
+  SENSITIVE_TOPIC_MEMORY_REFUSAL,
+} from '@ocean/core';
 import { SpaceService } from '../space/space.service';
 
 /**
@@ -40,16 +45,59 @@ function lifeSpaceId(userId: string): string {
   return SpaceService.lifeSpaceIdFor(userId);
 }
 
+export interface MemorySettings {
+  /** Global switch: off = neither read nor write, stored kept. */
+  memoryEnabled: boolean;
+  /** Sensitive-topic opt-in (default off): model-marked sensitive
+   * saves store only when this is on. Same switch, same form as the
+   * local memory setting. */
+  memorySensitiveTopicsEnabled: boolean;
+}
+
+/** Both memory switches in one read; absent row means the defaults. */
+export async function memorySettings(
+  prisma: PrismaClient,
+  userId: string,
+): Promise<MemorySettings> {
+  const preference = await prisma.userPreference.findUnique({
+    where: { userId },
+    select: { memoryEnabled: true, memorySensitiveTopicsEnabled: true },
+  });
+  return {
+    memoryEnabled: preference?.memoryEnabled ?? true,
+    memorySensitiveTopicsEnabled:
+      preference?.memorySensitiveTopicsEnabled ?? false,
+  };
+}
+
 /** Global switch: absent preference row means the default (on). */
 export async function memoryGloballyEnabled(
   prisma: PrismaClient,
   userId: string,
 ): Promise<boolean> {
-  const preference = await prisma.userPreference.findUnique({
+  return (await memorySettings(prisma, userId)).memoryEnabled;
+}
+
+export async function setMemorySettings(
+  prisma: PrismaClient,
+  userId: string,
+  patch: Partial<MemorySettings>,
+): Promise<MemorySettings> {
+  const preference = await prisma.userPreference.upsert({
     where: { userId },
-    select: { memoryEnabled: true },
+    create: {
+      userId,
+      memoryEnabled: patch.memoryEnabled ?? true,
+      memorySensitiveTopicsEnabled:
+        patch.memorySensitiveTopicsEnabled ?? false,
+    },
+    update: patch,
+    select: { memoryEnabled: true, memorySensitiveTopicsEnabled: true },
   });
-  return preference?.memoryEnabled ?? true;
+  return {
+    memoryEnabled: preference.memoryEnabled,
+    memorySensitiveTopicsEnabled: preference.memorySensitiveTopicsEnabled,
+  };
 }
 
 export async function setMemoryGloballyEnabled(
@@ -57,13 +105,8 @@ export async function setMemoryGloballyEnabled(
   userId: string,
   enabled: boolean,
 ): Promise<boolean> {
-  const preference = await prisma.userPreference.upsert({
-    where: { userId },
-    create: { userId, memoryEnabled: enabled },
-    update: { memoryEnabled: enabled },
-    select: { memoryEnabled: true },
-  });
-  return preference.memoryEnabled;
+  return (await setMemorySettings(prisma, userId, { memoryEnabled: enabled }))
+    .memoryEnabled;
 }
 
 export async function listMemories(prisma: PrismaClient, userId: string) {
@@ -83,10 +126,10 @@ function validateContent(content: unknown): string {
       `Memory content exceeds ${MAX_MEMORY_CONTENT_CHARS} characters; store a shorter fact.`,
     );
   }
-  const sensitive = sensitiveMemoryReason(trimmed);
-  if (sensitive) {
+  const hardBlocked = hardBlockedMemoryReason(trimmed);
+  if (hardBlocked) {
     throw new MemoryRejectedError(
-      `Refused to store memory: it appears to contain ${sensitive}. Sensitive content is never saved to memory.`,
+      `Refused to store memory: it appears to contain ${hardBlocked}. This is never saved to memory, even with sensitive-topic memory on; tell the user it was not stored.`,
     );
   }
   return trimmed;
@@ -105,12 +148,12 @@ function validateTags(tags: unknown): string[] {
     .map((tag) => tag.trim().slice(0, 64))
     .slice(0, 8);
   // Tags are stored and recalled with the memory, so they pass the
-  // same sensitive-content guard as the content itself.
+  // same hard-block guard as the content itself.
   for (const tag of cleaned) {
-    const sensitive = sensitiveMemoryReason(tag);
-    if (sensitive) {
+    const hardBlocked = hardBlockedMemoryReason(tag);
+    if (hardBlocked) {
       throw new MemoryRejectedError(
-        `Refused to store memory: a tag appears to contain ${sensitive}. Sensitive content is never saved to memory.`,
+        `Refused to store memory: a tag appears to contain ${hardBlocked}. This is never saved to memory, even with sensitive-topic memory on; tell the user it was not stored.`,
       );
     }
   }
@@ -120,9 +163,24 @@ function validateTags(tags: unknown): string[] {
 export async function saveMemory(
   prisma: PrismaClient,
   userId: string,
-  input: { content: string; tags?: string[]; type?: string },
+  input: {
+    content: string;
+    tags?: string[];
+    type?: string;
+    /** Model-marked sensitive personal topic; stored only when the
+     * user's sensitive-topic switch is on. Absent for the user's own
+     * manual add in settings, which is explicit consent. */
+    sensitiveTopic?: boolean;
+  },
 ) {
   const content = validateContent(input.content);
+  const tags = validateTags(input.tags);
+  if (input.sensitiveTopic) {
+    const settings = await memorySettings(prisma, userId);
+    if (!settings.memorySensitiveTopicsEnabled) {
+      throw new MemoryRejectedError(SENSITIVE_TOPIC_MEMORY_REFUSAL);
+    }
+  }
   const spaceId = lifeSpaceId(userId);
   await new SpaceService(prisma).ensureLifeSpace(userId);
   const existing = await prisma.lifeMemory.findFirst({
@@ -138,7 +196,7 @@ export async function saveMemory(
   const memory = await prisma.lifeMemory.create({
     data: {
       content,
-      tags: validateTags(input.tags),
+      tags,
       type: validateType(input.type),
       spaceId,
     },
@@ -221,10 +279,14 @@ const MEMORY_HEADER = [
 
 /** Write guidance: only injected when the memory tool's save/forget
  * actions are actually in this run's tool surface (issue 5). */
-const MEMORY_WRITE_GUIDANCE = [
-  'During the conversation, when you learn a durable fact worth keeping across sessions (a preference, a decision, a stable personal or project fact), save it with the memory tool without being asked. When the user explicitly asks you to remember or forget something, use the memory tool in this turn.',
-  'Never store sensitive content: credentials, account or identity numbers, financial details, verification codes, or sensitive personal topics (health, religion, politics, race or ethnicity, sexual orientation). Keep each memory one short fact; do not save transient task state.',
-].join('\n');
+function memoryWriteGuidance(sensitiveTopicsEnabled: boolean): string {
+  return [
+    'During the conversation, when you learn a durable fact worth keeping across sessions (a preference, a decision, a stable personal or project fact), save it with the memory tool without being asked. When the user explicitly asks you to remember or forget something, use the memory tool in this turn.',
+    memorySensitiveTopicGuidance(sensitiveTopicsEnabled),
+    MEMORY_HARD_BLOCK_GUIDANCE,
+    'Keep each memory one short fact; do not save transient task state.',
+  ].join('\n');
+}
 
 /**
  * Which memory-tool actions the model can actually call this run.
@@ -249,7 +311,11 @@ export async function memoryInjectionBlock(
   userId: string,
   access: MemoryToolAccess = { read: true, write: true },
 ): Promise<string | undefined> {
-  if (!(await memoryGloballyEnabled(prisma, userId))) return undefined;
+  const settings = await memorySettings(prisma, userId);
+  if (!settings.memoryEnabled) return undefined;
+  const writeGuidance = memoryWriteGuidance(
+    settings.memorySensitiveTopicsEnabled,
+  );
   const memories = await prisma.lifeMemory.findMany({
     where: { spaceId: lifeSpaceId(userId) },
     orderBy: { updatedAt: 'desc' },
@@ -260,7 +326,7 @@ export async function memoryInjectionBlock(
     // Nothing to recall and no write tool to point at: inject nothing
     // rather than guidance for a tool this run does not have.
     if (!access.write) return undefined;
-    return `${MEMORY_HEADER}\n${MEMORY_WRITE_GUIDANCE}\nNo memories saved yet.`;
+    return `${MEMORY_HEADER}\n${writeGuidance}\nNo memories saved yet.`;
   }
   const lines: string[] = [];
   let used = 0;
@@ -273,7 +339,7 @@ export async function memoryInjectionBlock(
   const omitted = memories.length - lines.length;
   return [
     MEMORY_HEADER,
-    ...(access.write ? [MEMORY_WRITE_GUIDANCE] : []),
+    ...(access.write ? [writeGuidance] : []),
     'Recalled memories (newest first):',
     ...lines,
     ...(omitted > 0

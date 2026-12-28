@@ -8,6 +8,11 @@ import {
   memoryGloballyEnabled,
   saveMemory,
 } from '../life/memory-store';
+import {
+  MEMORY_SENSITIVE_TOPIC_MARKING_GUIDANCE,
+  MEMORY_HARD_BLOCK_GUIDANCE,
+  SENSITIVE_TOPIC_MEMORY_SAVED_NOTICE,
+} from '@ocean/core';
 import { TerminalToolError, Tool } from './tool.types';
 
 const schema = z.discriminatedUnion('action', [
@@ -17,6 +22,9 @@ const schema = z.discriminatedUnion('action', [
     content: z.string().trim().min(1).max(MAX_MEMORY_CONTENT_CHARS),
     type: z.enum(['note', 'reminder', 'preference', 'diary']).optional(),
     tags: z.array(z.string().trim().min(1).max(64)).max(8).optional(),
+    // Model judgment, host-enforced: mark sensitive personal topics;
+    // the user's switch decides whether they store.
+    sensitiveTopic: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('forget'),
@@ -34,8 +42,13 @@ const schema = z.discriminatedUnion('action', [
 export function createMemoryTool(prisma: PrismaClient): Tool {
   return {
     name: 'memory',
+    // The switch state itself rides the injection guidance (it can
+    // change mid-session); the description states the marking duty
+    // and the hard floor, which never change.
     description:
-      'Long-term memory of this user across sessions. action "save": store one short durable fact (preference, decision, stable personal/project fact) — do this proactively when you learn such a fact, and whenever the user asks you to remember something. action "forget": delete memories by id or by text query when the user asks to forget. action "list": show all saved memories. Never save credentials, account/identity numbers, financial details, verification codes, or sensitive personal topics (health, religion, politics, race/ethnicity, sexual orientation); sensitive content is refused.',
+      'Long-term memory of this user across sessions. action "save": store one short durable fact (preference, decision, stable personal/project fact) — do this proactively when you learn such a fact, and whenever the user asks you to remember something. action "forget": delete memories by id or by text query when the user asks to forget. action "list": show all saved memories. '
+      + MEMORY_SENSITIVE_TOPIC_MARKING_GUIDANCE
+      + ' ' + MEMORY_HARD_BLOCK_GUIDANCE,
     inputSchema: schema,
     effect: 'idempotent-write',
     async execute(input, ctx) {
@@ -69,7 +82,17 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
         }
         if (args.action === 'save') {
           const { memory, deduplicated } = await saveMemory(prisma, ctx.userId, args);
-          return { saved: true, id: memory.id, deduplicated };
+          return {
+            saved: true,
+            id: memory.id,
+            deduplicated,
+            ...(args.sensitiveTopic
+              ? {
+                  sensitiveTopic: true,
+                  notice: SENSITIVE_TOPIC_MEMORY_SAVED_NOTICE,
+                }
+              : {}),
+          };
         }
         const result = await forgetMemory(prisma, ctx.userId, args);
         return { forgotten: result.deleted, ids: result.ids };

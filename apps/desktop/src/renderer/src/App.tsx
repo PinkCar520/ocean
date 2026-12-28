@@ -119,6 +119,7 @@ interface LocalRuntimeStatus {
   classifier: { wired: true; triggered: boolean };
   tools: string[];
   sandbox: LocalSandboxStatus;
+  delegationError?: string;
   error?: string;
 }
 
@@ -189,6 +190,8 @@ function getWorkspaceHostBridge() {
         sessionId: string, workspace?: string
       ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
       getLocalRuntimeStatus?: () => Promise<LocalRuntimeStatus>;
+      getLocalMemorySensitiveTopics?: LocalSessionBridge['getLocalMemorySensitiveTopics'];
+      setLocalMemorySensitiveTopics?: LocalSessionBridge['setLocalMemorySensitiveTopics'];
       respondLocalApproval?: (
         requestId: string,
         approvalId: string,
@@ -743,6 +746,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                     ? {
                         localChat: bridge.localChat,
                         getLocalRuntimeStatus: bridge.getLocalRuntimeStatus,
+                        getLocalMemorySensitiveTopics:
+                          bridge.getLocalMemorySensitiveTopics,
+                        setLocalMemorySensitiveTopics:
+                          bridge.setLocalMemorySensitiveTopics,
                         cancelLocalChat: bridge.cancelLocalChat,
                         loadLocalHistory: bridge.loadLocalHistory,
                         respondLocalApproval: bridge.respondLocalApproval,
@@ -846,6 +853,20 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           navigate('/');
         }}
         onPermissionModeSaved={setDefaultPermissionMode}
+        localMemorySettings={(() => {
+          // Same switch, local side: mirror the cloud preference
+          // into ~/.ocean/settings.json so local turns follow it.
+          const bridge = getWorkspaceHostBridge();
+          return bridge?.getLocalMemorySensitiveTopics
+            && bridge.setLocalMemorySensitiveTopics
+            ? {
+                getLocalMemorySensitiveTopics:
+                  bridge.getLocalMemorySensitiveTopics,
+                setLocalMemorySensitiveTopics:
+                  bridge.setLocalMemorySensitiveTopics,
+              }
+            : undefined;
+        })()}
       />
     </div>
   );
