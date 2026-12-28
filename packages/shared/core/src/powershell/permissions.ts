@@ -133,7 +133,9 @@ export type EvaluatePathRule = (operation: 'read' | 'write', path: string) => { 
 export function powerShellFallbackPathCandidates(command: string): string[] {
   const candidates = new Set<string>();
   const add = (raw: string) => {
-    let value = raw.trim().replace(/^[([{]+/, '').replace(/[)\]};,]+$/, '');
+    let value = raw.trim();
+    while (value && '([{'.includes(value[0])) value = value.slice(1);
+    while (value && ')]};,'.includes(value[value.length - 1])) value = value.slice(0, -1);
     value = value.replace(/^FileSystem::/i, '');
     if (!value || value.startsWith('$') || PS_TOKENIZER_DASH_CHARS.has(value[0] ?? '')) return;
     candidates.add(value);
