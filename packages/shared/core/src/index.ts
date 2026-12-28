@@ -15,6 +15,7 @@ export {
   parsePermissionSettings,
   getManagedPermissionPaths,
   mergeManagedPermissionSettings,
+  mergeSandboxSettings,
   stripWorkspaceEscalation,
   permissionHookVerdict,
   isReadOnlyTool,

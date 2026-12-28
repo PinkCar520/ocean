@@ -9,6 +9,7 @@ import {
   parsePermissionSettings,
   getManagedPermissionPaths,
   mergeManagedPermissionSettings,
+  mergeSandboxSettings,
   stripWorkspaceEscalation,
   normalizeRules,
   uniquePermissionRuleIds,
@@ -33,7 +34,7 @@ import { recordDiagnosticEvent } from '../host.js';
 import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from '@ocean/core/file-system';
 import { projectMemoryFilePath } from './project-context.js';
-import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, getSandboxFailIfUnavailable, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { convertToSandboxConfigWithWarnings, getEnabledSandboxPlatforms, getSandboxExcludedCommands, getSandboxFailIfUnavailable, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { permissionRuleValueFromString, permissionRuleValueToString, planningTransitionBlock } from '@ocean/core';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory, transitionSessionPlanMode } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
@@ -84,6 +85,9 @@ export class PermissionPolicy {
   private static revision = 0;
   private cached?: ResolvedPolicy;
   private readonly classifierSession = new AutoClassifierSession();
+  /** Last sandbox warning set audited, so repeated policy reads for
+   * one command do not spam the diagnostic log. */
+  private lastSandboxWarnings?: string;
 
   constructor(
     private readonly workspacePath: string,
@@ -227,11 +231,23 @@ export class PermissionPolicy {
     const workspace = fs.realpathSync(this.workspacePath), executionCwd = fs.realpathSync(cwd);
     const roots = [...(resolved.additionalWorkingDirectories?.keys() ?? [])];
     const worktreeProtection = getWorktreeSandboxProtectedPaths([workspace, executionCwd, ...roots]);
-    return { enabled: true, failIfUnavailable, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), excludedCommands: getSandboxExcludedCommands(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
+    const { config, warnings } = convertToSandboxConfigWithWarnings(
       workspace, executionCwd, fs.realpathSync(this.homePath),
       roots, resolved.rules, [...(resolved.sandboxProtectedSettings ?? []), ...worktreeProtection],
       resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,
-    ) };
+    );
+    // A dropped passthrough grant is explicit: carried on the policy
+    // for the host to surface and audited once per distinct set.
+    const warningKey = warnings.join('\n');
+    if (warningKey !== this.lastSandboxWarnings) {
+      this.lastSandboxWarnings = warningKey;
+      if (warnings.length) {
+        try { recordDiagnosticEvent('sandbox_env_passthrough_dropped', { warnings: warningKey }); }
+        catch { /* diagnostics cannot change authorization */ }
+      }
+    }
+    return { enabled: true, failIfUnavailable, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), excludedCommands: getSandboxExcludedCommands(resolved.sandboxLayers ?? []), config,
+      ...(warnings.length ? { warnings } : {}) };
   }
 
   /** Evaluate explicit backing-file restrictions without default file asks. */
@@ -733,7 +749,13 @@ export class PermissionPolicy {
       for (const [directory, value] of session.additionalWorkingDirectories) additionalWorkingDirectories.set(directory, value);
     }
     let settings: PermissionSettings = { ...DEFAULT_SETTINGS };
-    for (const { settings: layer } of layers) {
+    for (const { settings: layer, source } of layers) {
+      // Sandbox keys merge per layer (env passthrough unions) instead
+      // of a later layer's whole block replacing an earlier grant;
+      // only user/managed layers may grant passthrough, and a user
+      // grant does not survive allowManagedPermissionRulesOnly.
+      const sandbox = mergeSandboxSettings(settings.sandbox, layer.sandbox,
+        source === 'managed' || (source === 'user' && !managed.allowManagedPermissionRulesOnly));
       settings = {
         ...settings,
         ...layer,
@@ -741,6 +763,7 @@ export class PermissionPolicy {
         mcp: {
           servers: { ...(settings.mcp?.servers ?? {}), ...(layer.mcp?.servers ?? {}) },
         },
+        ...(sandbox !== undefined ? { sandbox } : {}),
       };
     }
     settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode ?? 'auto';

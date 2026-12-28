@@ -2,7 +2,7 @@ import { runSandboxedCommand } from '@ocean/sandbox';
 import { observeShellProgress, type ShellProgressListener } from '../../tools/shellProgress.js';
 import type { SandboxPolicy } from './sandboxConfig.js';
 import { shouldUseSandbox } from './shouldUseSandbox.js';
-export { convertToSandboxConfig, convertToSandboxRuntimeConfig, resolvePathPatternForSandbox } from './sandboxConfig.js';
+export { convertToSandboxConfig, convertToSandboxConfigWithWarnings, convertToSandboxRuntimeConfig, resolvePathPatternForSandbox } from './sandboxConfig.js';
 export type { SandboxConfig, SandboxPolicy, SandboxRuntimeConfig } from './sandboxConfig.js';
 
 export function isSandboxingEnabled(policy: SandboxPolicy): boolean {
