@@ -1000,6 +1000,9 @@ importers:
         specifier: ^6.3.7
         version: 6.3.7
     devDependencies:
+      '@types/node':
+        specifier: ^24.13.1
+        version: 24.13.1
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.4

@@ -27,7 +27,7 @@
     "audit:source": "node scripts/engineering/source-intelligence.mjs",
     "audit:reference": "node scripts/engineering/reference-dependencies.mjs",
     "audit:reference:types": "tsc -p migration/capabilities/reference-recovery/tsconfig.json",
-    "audit:test": "node --test scripts/engineering/source-intelligence.test.mjs scripts/engineering/ui-primitive-audit.test.mjs scripts/engineering/reference-dependencies.test.mjs",
+    "audit:test": "node --test scripts/engineering/source-intelligence.test.mjs scripts/engineering/ui-primitive-audit.test.mjs scripts/engineering/reference-dependencies.test.mjs scripts/engineering/browser/visual-compare.test.mjs",
     "audit:dead": "knip --reporter json --no-exit-code",
     "audit:duplicates": "jscpd apps packages agents scripts --config .jscpd.json",
     "audit:graph": "node scripts/engineering/toolchain.mjs graph",
@@ -39,6 +39,7 @@
     "audit:verify": "node scripts/engineering/verification.mjs",
     "audit:ui": "node scripts/engineering/ui-primitive-audit.mjs",
     "audit:ui:browser": "node scripts/engineering/browser/run.mjs",
+    "audit:ui:visual-compare": "node scripts/engineering/browser/visual-compare.mjs",
     "elevenlabs:check": "node scripts/engineering/elevenlabs.mjs check",
     "elevenlabs:skills": "node scripts/engineering/elevenlabs.mjs skills",
     "elevenlabs:help": "node scripts/engineering/elevenlabs.mjs help"

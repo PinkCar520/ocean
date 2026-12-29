@@ -54,12 +54,16 @@ test('does not count pure symbol-identical reexports as duplicate implementation
 test('hosts import the canonical shared theme without redeclaring product tokens',()=>{
  const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
  const shared=read('packages/ui/src/styles/index.css');
+ const tokens=read('packages/ui/src/styles/tokens.css');
  const web=read('apps/web/src/index.css');
  const desktop=read('apps/desktop/src/renderer/src/index.css');
  assert.match(web,/@import "@ocean\/ui\/styles";/);
  assert.match(desktop,/@import "@ocean\/ui\/styles\/index\.css";/);
+ assert.match(shared,/@import "\.\/tokens\.css";/);
  const declarations=css=>new Set(Array.from(css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/(--[\w-]+)\s*:/g),match=>match[1]));
- const sharedTokens=declarations(shared);
+ // Token values live in tokens.css; index.css only bridges them into
+ // Tailwind. Hosts must redeclare neither side.
+ const sharedTokens=new Set([...declarations(shared),...declarations(tokens)]);
  assert.ok(sharedTokens.size>=30,'canonical shared stylesheet must contain the theme tokens');
  for(const [host,css] of [['Web',web],['Desktop',desktop]]){
   assert.doesNotMatch(css,/@theme\s*\{/);
@@ -69,6 +73,9 @@ test('hosts import the canonical shared theme without redeclaring product tokens
  }
  assert.ok(sharedTokens.has('--color-on-primary'));
  assert.ok(sharedTokens.has('--font-display'));
+ assert.ok(declarations(tokens).has('--background'));
+ assert.ok(declarations(tokens).has('--ocean-shadow-overlay'));
+ assert.ok(!declarations(shared).has('--ocean-shadow-overlay'));
  assert.ok(sharedTokens.has('--animate-cursor-blink'));
  assert.match(shared,/@theme\s*\{/);
  assert.match(shared,/@custom-variant\s+dark\s*\(&:where\(\.dark,\s*\.dark\s*\*\)\);/);
@@ -135,6 +142,7 @@ test('project entry points share the host destination and keep the selected proj
 test('both hosts use vendored fonts and the shared semantic design tokens',()=>{
  const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
  const css=read('packages/ui/src/styles/index.css');
+ const tokens=read('packages/ui/src/styles/tokens.css');
  const fonts=[['Inter','047c92f6e2212473dc436020afed689527076d44'],['Manrope','75274da58537d6123b14f2cd0c355ad4681fc2b3']];
  for(const [name,sha] of fonts){
   const data=readFileSync(new URL('../../packages/ui/src/styles/fonts/'+name+'.ttf',import.meta.url));
@@ -146,7 +154,8 @@ test('both hosts use vendored fonts and the shared semantic design tokens',()=>{
  assert.ok(!read('apps/desktop/src/renderer/index.html').includes('fonts.googleapis.com/css2'));
  for(const token of ['status-success','status-warning','status-info','status-danger']){
   assert.ok(css.includes('--color-'+token+':'));
-  assert.equal([...css.matchAll(new RegExp('--'+token+':','g'))].length,3);
+  // Light + dark definitions in tokens.css, incognito restore in index.css.
+  assert.equal([...(tokens+css).matchAll(new RegExp('--'+token+':','g'))].length,3);
  }
  assert.match(read('packages/ui/src/components/ui/overlay-styles.ts'),/shadow-ocean-overlay/);
 });
