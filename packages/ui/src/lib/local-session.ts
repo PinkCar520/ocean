@@ -627,6 +627,8 @@ export function diffCardFromStructuredDiff(
         header: '',
         lines: rows.map((row) => ({
           lineNumber: row.newLine ?? row.oldLine ?? 0,
+          ...(row.oldLine !== undefined ? { oldLineNumber: row.oldLine } : {}),
+          ...(row.newLine !== undefined ? { newLineNumber: row.newLine } : {}),
           type: row.kind,
           content: row.text,
         })),

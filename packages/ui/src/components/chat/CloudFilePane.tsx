@@ -16,6 +16,7 @@ export interface CloudFilePaneProps {
   sessionId: string;
   apiGet: <T>(url: string) => Promise<T>;
   onAskModify?: (path: string) => void;
+  openRequest?: { path: string; nonce: number } | null;
   t: Translate;
 }
 
@@ -24,7 +25,7 @@ export interface CloudFilePaneProps {
  * (A7 Web): same FilePane as Desktop local, loader backed by the
  * Gateway bound-workspace reader (code.read binding resolution).
  */
-export function CloudFilePane({ sessionId, apiGet, onAskModify, t }: CloudFilePaneProps) {
+export function CloudFilePane({ sessionId, apiGet, onAskModify, openRequest, t }: CloudFilePaneProps) {
   const loader = useMemo<FilePaneLoader>(() => {
     const unwrap = async <T,>(url: string): Promise<T> => {
       const payload = await apiGet<ApiEnvelope<T>>(url);
@@ -47,9 +48,9 @@ export function CloudFilePane({ sessionId, apiGet, onAskModify, t }: CloudFilePa
   }, [sessionId, apiGet, t]);
 
   return (
-    <section data-cloud-file-pane className="border-t border-border/60 p-3">
-      <div className="text-xs font-medium">{t('chat.local.panes.cloud_files')}</div>
-      <FilePane loader={loader} onAskModify={onAskModify} t={t} />
+    <section data-cloud-file-pane className="h-full min-h-0">
+      <FilePane loader={loader} onAskModify={onAskModify}
+        openRequest={openRequest} t={t} />
     </section>
   );
 }

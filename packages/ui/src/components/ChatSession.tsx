@@ -44,7 +44,7 @@ import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { WorkspaceTabs, WorkspaceTabEmptyState } from './chat/WorkspaceTabs';
 import { ActivityPanel } from './chat/ActivityPanel';
-import { DiffCard } from './chat/DiffCard';
+import { ChangesPane } from './chat/ChangesPane';
 import { TerminalPane } from './chat/TerminalPane';
 import { FilePane, type FilePaneLoader } from './chat/FilePane';
 import {
@@ -477,36 +477,45 @@ export function ChatSession({
     && bindingInit.binding
     && bindingInit.binding.environment === 'cloud'
     && !('stale' in bindingInit.binding);
+  const [fileOpenRequest, setFileOpenRequest] = useState<{
+    path: string; nonce: number;
+  } | null>(null);
+  const fileOpenNonceRef = useRef(0);
   const renderWorkspaceTab = (kind: WorkspaceTabKind) => {
     switch (kind) {
-      case 'changes': {
-        const cards = local.runState.tools.filter((tool) => tool.card);
-        return cards.length > 0 ? (
-          <div className="space-y-2">
-            {cards.map((tool) => (
-              <DiffCard
-                key={tool.toolCallId}
-                card={tool.card!}
-                t={t}
-                onRevert={tool.checkpointId && rewindAvailable
-                  ? () => openRewind({ checkpointId: tool.checkpointId! })
-                  : undefined}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="text-xs text-muted-foreground">
-            {t('chat.local.panes.empty_diff')}
-          </div>
+      case 'changes':
+        return (
+          <ChangesPane
+            entries={local.runState.tools
+              .filter((tool) => tool.card)
+              .map((tool) => ({
+                id: tool.toolCallId,
+                card: tool.card!,
+                checkpointId: tool.checkpointId,
+              }))}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            rewindAvailable={rewindAvailable}
+            onRewind={(checkpointId) => openRewind({ checkpointId })}
+            onOpenFile={(path) => {
+              fileOpenNonceRef.current += 1;
+              setFileOpenRequest({ path, nonce: fileOpenNonceRef.current });
+              openWorkspaceTabKind('files');
+            }}
+            onSendComment={(text) => {
+              setLocalInput((prev: string) => prev ? `${prev}\n${text}` : text);
+              textAreaRef.current?.focus();
+            }}
+            t={t}
+          />
         );
-      }
       case 'files':
         return local.isLocal ? (
           <FilePane loader={localFileLoader}
-            permissionMode={permissionMode} t={t} />
+            permissionMode={permissionMode} openRequest={fileOpenRequest} t={t} />
         ) : cloudFilesBound ? (
           <CloudFilePane sessionId={sessionId!}
             apiGet={host.transport.api.get} t={t}
+            openRequest={fileOpenRequest}
             onAskModify={(path) => {
               setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
               textAreaRef.current?.focus();
@@ -524,7 +533,6 @@ export function ChatSession({
         return <WorkspaceTabEmptyState kind={kind} t={t} />;
     }
   };
-
   // ── 标准 UI message data parts 中的 Artifact 去重渲染 ──
   const artifacts = useMemo(() => {
     if (!data || !Array.isArray(data)) return [];

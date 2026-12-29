@@ -97,22 +97,28 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
   }, [bridge, input]);
 
   if (!available) {
-    return <div className="mt-1 text-xs text-muted-foreground">
-      {t('chat.local.panes.terminal_unavailable')}
-    </div>;
+    return (
+      <div data-terminal-unavailable className="text-xs text-muted-foreground">
+        <p>{t('chat.local.panes.terminal_unavailable')}</p>
+        <p className="mt-1">{t('chat.local.panes.terminal_cloud_alternative')}</p>
+      </div>
+    );
   }
 
   return (
-    <div className="mt-1">
-      <div className="text-xs text-muted-foreground">
-        {t('chat.local.panes.terminal_no_pty')}
-      </div>
+    <div data-terminal-pane
+      className="flex h-full min-h-0 flex-col rounded-xl border border-border bg-card p-3 font-mono text-xs text-foreground">
       {!running && !confirming && (
-        <button type="button"
-          onClick={() => (permissionMode === 'manual' ? setConfirming(true) : void start(false))}
-          className="mt-1 rounded-md border px-2 py-0.5 text-xs hover:bg-muted">
-          {t('chat.local.panes.terminal_start')}
-        </button>
+        <div>
+          <button type="button"
+            onClick={() => (permissionMode === 'manual' ? setConfirming(true) : void start(false))}
+            className="rounded-full bg-muted px-3 py-1 text-xs hover:bg-muted/70">
+            {t('chat.local.panes.terminal_start')}
+          </button>
+          <p className="mt-2 font-sans text-[11px] text-muted-foreground">
+            {t('chat.local.panes.terminal_no_pty')}
+          </p>
+        </div>
       )}
       {confirming && (
         <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
@@ -129,17 +135,19 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
       )}
       {(output || running) && (
         <pre ref={preRef} data-terminal-output
-          className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs">
+          className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all leading-5">
           {output}
         </pre>
       )}
       {running && (
-        <div className="mt-1 flex items-center gap-1">
+        <div className="mt-1 flex items-center gap-1 border-t border-border/60 pt-2">
+          <span aria-hidden="true" data-terminal-prompt
+            className="shrink-0 select-none font-semibold text-primary">❯</span>
           <input value={input} onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') void sendLine(); }}
             placeholder={t('chat.local.panes.terminal_input')}
             aria-label={t('chat.local.panes.terminal_input')}
-            className="min-w-0 flex-1 rounded-md border bg-background px-2 py-0.5 font-mono text-xs" />
+            className="min-w-0 flex-1 bg-transparent px-1 py-0.5 font-mono text-xs outline-none" />
           <button type="button"
             onClick={() => idRef.current && void bridge?.interruptLocalTerminal?.(idRef.current)}
             className="rounded-md border px-2 py-0.5 text-xs hover:bg-muted">

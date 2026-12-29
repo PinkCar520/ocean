@@ -311,6 +311,27 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
   **未定**，Desktop 先行时在实现说明里写清分面差异，
   不静默只做一面。
 
+Changes / Files / Terminal 页签形态（第 2 批）：
+
+- Changes：对比范围只列数据能支撑的范围（本会话全部改动 /
+  单张改动卡）；working tree 实时对比未接入，范围项禁用并
+  明示。文件列表（名/路径/+− 计数）可显隐、位置上方/左侧；
+  逐文件 diff 双行号、增删色、语法高亮、文件头折叠、状态
+  字母（A/M/D/R）、viewed 圆圈；… 菜单 Go to file、Show
+  file list、File list position、Find in changes、
+  Collapse/Expand all、Side by side、Word wrap、
+  Hide whitespace 均真生效，Reload 与外部打开无链路，禁用
+  并明示原因。行内评论只存本会话本地并明示，可发到输入框；
+  Rewind 接本地 checkpoint。
+- Files：文件打开为文件页签（灰底圆角 pill），预览/源码
+  切换，Markdown 渲染预览；文件树可显隐、位置上方/左侧；
+  … 菜单 Go to file or search、Show file tree、
+  File tree position、Collapse all folders、Word wrap、
+  Auto save、Tab size 均真生效；只读面与手动档的 Auto save
+  禁用并明示原因。
+- Terminal：浅色底黑字等宽、无标题行、提示符、真 shell；
+  云端无本地终端时明示并给替代说明，不假装。
+
 ### 5.3 胶囊（capsule）归属
 
 现行胶囊是消息流内联件：`CapsuleAnchor`

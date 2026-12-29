@@ -43,6 +43,20 @@
       "file": "composer-bottom-row.png",
       "status": "current",
       "spec": "DESIGN.md §2.3"
+    },
+    {
+      "id": "files-tab",
+      "name": "Files 页签",
+      "file": "files-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "terminal-tab",
+      "name": "Terminal 页签",
+      "file": "terminal-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
     }
   ]
 }
