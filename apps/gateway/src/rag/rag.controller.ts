@@ -66,15 +66,21 @@ export class RAGController {
     const limit = typeof body?.limit === 'number'
       ? Math.max(1, Math.min(20, Math.trunc(body.limit)))
       : 5;
+    // Identity comes from the authenticated user or, absent that,
+    // unconditionally from host-credential verification below.
     let workId: string | undefined = req.user?.workId;
-    if (!workId && hostId && authorization?.startsWith('Bearer ') && this.hosts) {
-      const host = await this.hosts.authenticate(
-        hostId,
-        authorization.slice('Bearer '.length),
-      );
-      workId = host?.workId ?? undefined;
+    if (!workId) {
+      const credential = authorization?.startsWith('Bearer ')
+        ? authorization.slice('Bearer '.length)
+        : '';
+      const host = hostId && this.hosts
+        ? await this.hosts.authenticate(hostId, credential)
+        : null;
+      if (!host) {
+        throw new UnauthorizedException('knowledge search requires authentication');
+      }
+      workId = host.workId;
     }
-    if (!workId) throw new UnauthorizedException('knowledge search requires authentication');
     const results = await this.ragService.searchSimilarity(query, limit, workId);
     return {
       success: true,
