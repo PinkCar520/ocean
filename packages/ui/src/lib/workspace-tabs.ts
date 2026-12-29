@@ -131,3 +131,64 @@ export function matchWorkspaceShortcut(
   if (key === ';') return { type: 'open-tab', kind: 'side-chat' };
   return null;
 }
+
+/** Right-sidebar width: default 600px, user-draggable from the left
+ *  edge, never wider than 60% of the window. The collapse toggle
+ *  lives in the session header and never moves; the width persists
+ *  across collapse/expand and reloads. */
+export const WORKSPACE_WIDTH_DEFAULT = 600;
+export const WORKSPACE_WIDTH_MIN = 260;
+export const WORKSPACE_WIDTH_MAX = 960;
+export const WORKSPACE_WIDTH_MAX_VIEWPORT_RATIO = 0.6;
+export const WORKSPACE_WIDTH_STORAGE_KEY = 'ocean.workspace-width';
+
+/** Effective upper bound for a window width (60% of the window). */
+export function workspaceWidthMax(viewportWidth?: number): number {
+  if (!viewportWidth || !Number.isFinite(viewportWidth)) {
+    return WORKSPACE_WIDTH_MAX;
+  }
+  return Math.min(WORKSPACE_WIDTH_MAX,
+    Math.floor(viewportWidth * WORKSPACE_WIDTH_MAX_VIEWPORT_RATIO));
+}
+
+export function clampWorkspaceWidth(
+  width: number, viewportWidth?: number,
+): number {
+  const max = workspaceWidthMax(viewportWidth);
+  const min = Math.min(WORKSPACE_WIDTH_MIN, max);
+  if (!Number.isFinite(width)) return Math.min(WORKSPACE_WIDTH_DEFAULT, max);
+  return Math.min(max, Math.max(min, Math.round(width)));
+}
+
+/** Dragging the left edge left widens the sidebar. */
+export function workspaceWidthFromDrag(
+  startWidth: number, startX: number, clientX: number,
+  viewportWidth?: number,
+): number {
+  return clampWorkspaceWidth(startWidth + (startX - clientX), viewportWidth);
+}
+
+export function loadWorkspaceWidth(
+  storage: Pick<Storage, 'getItem'> | undefined, viewportWidth?: number,
+): number {
+  try {
+    const raw = storage?.getItem(WORKSPACE_WIDTH_STORAGE_KEY);
+    return raw
+      ? clampWorkspaceWidth(Number(raw), viewportWidth)
+      : clampWorkspaceWidth(WORKSPACE_WIDTH_DEFAULT, viewportWidth);
+  } catch {
+    return clampWorkspaceWidth(WORKSPACE_WIDTH_DEFAULT, viewportWidth);
+  }
+}
+
+export function saveWorkspaceWidth(
+  storage: Pick<Storage, 'setItem'> | undefined, width: number,
+  viewportWidth?: number,
+): void {
+  try {
+    storage?.setItem(WORKSPACE_WIDTH_STORAGE_KEY,
+      String(clampWorkspaceWidth(width, viewportWidth)));
+  } catch {
+    // Storage unavailable (private mode): width still holds in state.
+  }
+}

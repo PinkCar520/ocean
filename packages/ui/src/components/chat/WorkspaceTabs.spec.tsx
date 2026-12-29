@@ -32,6 +32,19 @@ describe('WorkspaceTabs entry list', () => {
     expect(html).not.toContain('全屏');
   });
 
+  it('left-edge resize handle with width bounds, default 600', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs renderContent={() => null} t={t} />,
+    );
+    expect(html).toContain('data-workspace-resize-handle');
+    expect(html).toContain('cursor-col-resize');
+    expect(html).toContain('调整右侧栏宽度');
+    expect(html).toContain('data-workspace-width="600"');
+    expect(html).toContain('aria-valuemin="260"');
+    expect(html).toContain('aria-valuemax="960"');
+    expect(html).toContain('width:600px');
+  });
+
   it('hides the changes count when there are no changes', () => {
     const html = renderToStaticMarkup(
       <WorkspaceTabs changesCount={0} renderContent={() => null} t={t} />,

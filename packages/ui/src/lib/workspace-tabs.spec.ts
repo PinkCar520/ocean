@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   closeOtherWorkspaceTabs, closeWorkspaceTab, closeWorkspaceTabsToRight,
   initialWorkspaceTabsState, matchWorkspaceShortcut, moveWorkspaceTab,
-  openWorkspaceTab, WORKSPACE_ENTRY_ORDER, WORKSPACE_PLUS_ORDER,
-  WORKSPACE_TAB_SHORTCUTS,
+  clampWorkspaceWidth, loadWorkspaceWidth, openWorkspaceTab,
+  saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
+  WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
+  WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN, workspaceWidthMax,
 } from './workspace-tabs';
 
 describe('workspace tabs state', () => {
@@ -74,5 +76,46 @@ describe('matchWorkspaceShortcut', () => {
     expect(matchWorkspaceShortcut({ ...base, key: 'j', isComposing: true })).toBeNull();
     // ⌘F stays conversation find; only ⇧⌘F opens Files.
     expect(matchWorkspaceShortcut({ ...base, key: 'f' })).toBeNull();
+  });
+});
+
+describe('workspace width', () => {
+  it('defaults to 600 and clamps to min/max bounds', () => {
+    expect(WORKSPACE_WIDTH_DEFAULT).toBe(600);
+    expect(WORKSPACE_WIDTH_MIN).toBe(260);
+    expect(WORKSPACE_WIDTH_MAX).toBe(960);
+    expect(clampWorkspaceWidth(100)).toBe(WORKSPACE_WIDTH_MIN);
+    expect(clampWorkspaceWidth(2000)).toBe(WORKSPACE_WIDTH_MAX);
+    expect(clampWorkspaceWidth(600)).toBe(600);
+    expect(clampWorkspaceWidth(Number.NaN)).toBe(WORKSPACE_WIDTH_DEFAULT);
+  });
+
+  it('never exceeds 60% of the window', () => {
+    expect(workspaceWidthMax(1000)).toBe(600);
+    expect(workspaceWidthMax(2000)).toBe(960);
+    expect(clampWorkspaceWidth(900, 1000)).toBe(600);
+    expect(clampWorkspaceWidth(600, 800)).toBe(480);
+    expect(loadWorkspaceWidth(undefined, 800)).toBe(480);
+  });
+
+  it('dragging the left edge left widens, right narrows, clamped', () => {
+    expect(workspaceWidthFromDrag(600, 1000, 900)).toBe(700);
+    expect(workspaceWidthFromDrag(600, 1000, 1400)).toBe(260);
+    expect(workspaceWidthFromDrag(900, 1000, 0)).toBe(960);
+    expect(workspaceWidthFromDrag(600, 1000, 0, 1200)).toBe(720);
+  });
+
+  it('persists and reloads the user width', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    };
+    expect(loadWorkspaceWidth(storage)).toBe(WORKSPACE_WIDTH_DEFAULT);
+    saveWorkspaceWidth(storage, 480);
+    expect(loadWorkspaceWidth(storage)).toBe(480);
+    saveWorkspaceWidth(storage, 9999);
+    expect(loadWorkspaceWidth(storage)).toBe(WORKSPACE_WIDTH_MAX);
+    expect(loadWorkspaceWidth(undefined)).toBe(WORKSPACE_WIDTH_DEFAULT);
   });
 });
