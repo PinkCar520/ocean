@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import type { ReasoningEffort, WorkspaceSnapshot } from '@ocean/contracts';
@@ -525,6 +524,19 @@ export function ChatSession({
           />
         );
       case 'files':
+        // Attachment/skill preview lives in the Files tab (the legacy
+        // aside column is gone); closing it returns to the file tree.
+        if (previewAttachment) {
+          return (
+            <div data-attachment-preview
+              className="flex h-full min-h-0 flex-col">
+              <SkillPreviewPanel
+                attachment={previewAttachment}
+                onClose={() => setPreviewAttachment(null)}
+              />
+            </div>
+          );
+        }
         return local.isLocal ? (
           <FilePane loader={localFileLoader}
             permissionMode={permissionMode} openRequest={fileOpenRequest} t={t} />
@@ -976,6 +988,10 @@ export function ChatSession({
     setWorkspaceTabRequest({ kind, nonce: workspaceTabNonceRef.current });
     setIsRightSidebarOpen(true);
   }, []);
+  // Picking an attachment preview opens the Files tab that hosts it.
+  useEffect(() => {
+    if (previewAttachment) openWorkspaceTabKind('files');
+  }, [previewAttachment, openWorkspaceTabKind]);
   // "Move to new window" lands here with ?workspaceTab=<kind>.
   useEffect(() => {
     try {
@@ -1219,9 +1235,8 @@ export function ChatSession({
     })
     : null;
 
-  // The workspace tab bar expands on toggle click only; the hover
-  // preview belonged to the legacy aside and no longer opens a column.
-  const rightSidebarPreview = useSidebarPreview(false);
+  // The workspace tab bar expands on toggle click only; the legacy
+  // aside hover preview is deleted with the old column.
   const showHeader = Boolean(sessionId || messages.length > 0 || status === 'submitted');
   // Ghost entry (Anthropic shape): new chats outside a project only;
   // inside a project there is no ghost and memory is turned off from
@@ -1362,7 +1377,7 @@ export function ChatSession({
           <span>{t('chat.incognito_title')}</span>
         </div>
       )}
-      {ghostVisible && !previewAttachment && !activeCapsule && (
+      {ghostVisible && !activeCapsule && (
         <div className={cn(UI_LAYER.navigation, "absolute right-[84px] titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
@@ -1399,7 +1414,7 @@ export function ChatSession({
       )}
       {/* Activity panel entry: fixed slot left of the sidebar toggle;
           the popover anchors below this icon. */}
-      {(!incognitoActive && !previewAttachment && !activeCapsule) && (
+      {(!incognitoActive && !activeCapsule) && (
         <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <ActivityPanel
             open={activityPanelOpen}
@@ -1480,23 +1495,20 @@ export function ChatSession({
         </div>
       )}
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
-      {(!incognitoActive && !previewAttachment && !activeCapsule) && (
+      {(!incognitoActive && !activeCapsule) && (
         <div className={cn(UI_LAYER.navigation, "absolute right-3 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
-                onPointerEnter={rightSidebarPreview.begin}
-                onPointerLeave={rightSidebarPreview.leave}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  rightSidebarPreview.reset();
                   setIsRightSidebarOpen(previous => !previous);
                 }}
                 style={{ WebkitAppRegion: 'no-drag' } as any}
                 aria-label={t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}
               >
-                <SidebarToggleIcon side="right" expanded={isRightSidebarOpen || rightSidebarPreview.open} />
+                <SidebarToggleIcon side="right" expanded={isRightSidebarOpen} />
               </HeaderIconButton>
             </TooltipTrigger>
             <TooltipContent variant="inverse" side="bottom">{t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}</TooltipContent>
@@ -1543,17 +1555,6 @@ export function ChatSession({
             isEmptyConversation ? "mt-auto shrink-0" : "min-h-0 flex-1 overflow-y-auto py-4"
           )}
         >
-          {/* 右侧栏关闭按钮 */}
-          {previewAttachment && (
-            <button
-              onClick={() => setPreviewAttachment(null)}
-              className="absolute right-4 top-4 z-30 p-2 rounded-lg bg-card/80 backdrop-blur-sm border border-border/60 text-muted-foreground hover:text-primary hover:bg-card hover:border-primary/30 transition-all shadow-sm"
-              title="关闭预览"
-            >
-              <CloseIcon className="w-4 h-4" />
-            </button>
-          )}
-
           <div data-conversation-content className="max-w-[800px] mx-auto space-y-8">
 
             <AnimatePresence mode="popLayout" initial={false}>
@@ -2067,12 +2068,13 @@ export function ChatSession({
         onConfirm={() => void confirmRewind()}
       />
 
-      {/* Workspace tab bar (DESIGN.md §5.2) replaces the legacy side
-          panes / aside column; the legacy aside below now only hosts
-          the capsule and attachment preview, never alongside it. */}
+      {/* Workspace tab bar (DESIGN.md §5.2); the legacy side panes /
+          aside column are deleted. Attachment preview is hosted by
+          the Files tab; only the capsule panel below remains a
+          separate surface (its home is still undecided, §5.3). */}
       {!incognitoActive && (
         <WorkspaceTabs
-          open={isRightSidebarOpen && !previewAttachment && !activeCapsule}
+          open={isRightSidebarOpen && !activeCapsule}
           changesCount={changesCount}
           changesAdditions={changesTotals.additions}
           changesDeletions={changesTotals.deletions}
@@ -2082,22 +2084,13 @@ export function ChatSession({
         />
       )}
 
-      {/* Sidebar Right (Capsule Panel + Preview + Meta) */}
-      {!incognitoActive && (previewAttachment || activeCapsule) && <aside onPointerEnter={rightSidebarPreview.keep} onPointerLeave={rightSidebarPreview.leave} className={cn(
-        "absolute right-0 top-0 bottom-0 z-40 border-l border-border bg-background lg:bg-background/80 backdrop-blur-md flex-col h-full overflow-hidden transition-all duration-300",
-        (previewAttachment || activeCapsule)
-          ? "lg:relative translate-x-0 flex w-full lg:w-[560px] opacity-100"
-          : isRightSidebarOpen
-            ? "lg:relative hidden lg:flex w-80 opacity-100"
-            : cn(
-                "flex w-80 max-w-full",
-                rightSidebarPreview.open
-                  ? "translate-x-0 opacity-100 shadow-xl"
-                  : "translate-x-full opacity-0 pointer-events-none invisible",
-              )
-      )}>
-        {activeCapsule ? (
-          /* ── Capsule Panel ── */
+      {/* Capsule panel: message-flow capsule anchor is unchanged and
+          its expanded surface stays separate until §5.3 is decided;
+          it is not the legacy aside (no meta/preview column). */}
+      {!incognitoActive && activeCapsule && (
+        <aside data-capsule-panel
+          className="absolute bottom-0 right-0 top-0 z-40 flex h-full w-full flex-col overflow-hidden border-l border-border bg-background lg:relative lg:w-[560px]">
+          {/* ── Capsule Panel ── */}
           <motion.div
             {...(reducedMotion
               ? { initial: false, animate: { x: 0, opacity: 1 } }
@@ -2192,18 +2185,8 @@ export function ChatSession({
               )}
             </div>
           </motion.div>
-        ) : previewAttachment ? (
-          <SkillPreviewPanel
-            attachment={previewAttachment}
-            onClose={() => setPreviewAttachment(null)}
-          />
-        ) : (
-          <div className="flex flex-col h-full overflow-y-auto custom-scrollbar relative">
-            <div className="h-14 border-b border-border/60 shrink-0 w-full" />
-
-          </div>
-        )}
-      </aside>}
+        </aside>
+      )}
     </motion.div>
   );
   return (

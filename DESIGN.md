@@ -83,9 +83,9 @@ layers:
 
 - 本文件规定令牌、组件归属、弹窗与右侧形态、预览标注层与验收
   规则；预览原型与产品实现都以它为准。
-- 规格与现行实现不一致处分开标注：§5 右侧双面形态是目标规格，
-  现行右侧仍是 `LocalSidePanes`（本地 toggle 堆叠）与旧 aside
-  并存，待迁移（见 §5、§8）。
+- §5 右侧双面形态已迁移落地：旧 `LocalSidePanes` 与旧 aside
+  栏已删除，附件预览进 Files 页签；胶囊展开面仍独立保留，
+  归属未定（见 §5.3、§8）。
 
 ## 2. 设计令牌
 
@@ -257,7 +257,8 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
 - 会话组件（`components/chat/`）：ChatInput、ChatMessage(List)、
   ConversationHeader、EnvironmentSelector、BranchSelector、
   WorkspaceBindingChip、TodoBar、TokenUsageIndicators、
-  LocalSidePanes、FilePane/CloudFilePane、TerminalPane、DiffCard、
+  ActivityPanel、WorkspaceTabs、ChangesPane、FilePane/CloudFilePane、
+  TerminalPane、SideChatPane、BrowserPane、SimulatorPane、DiffCard、
   RewindDialog、EmptyState、HeaderIconButton 等。
 
 清单以目录为准（`packages/ui/src/components/`），本节只定分组与
@@ -265,11 +266,12 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
 审批卡、计划批准、权限档位、todo 条、环境选择是宿主拥有的系统
 组件，生成式 UI 不得伪造系统卡。
 
-## 5. 右侧双面形态（目标规格，待迁移）
+## 5. 右侧双面形态（已定版，已迁移）
 
 右侧由两个面组成，互不替代：活动面板弹窗管「这个会话的状态与
-动作」，工作区页签栏管「打开的工作面」。现行实现尚未迁移
-（§1），迁移时逐条对照本节验收。
+动作」，工作区页签栏管「打开的工作面」。旧 `LocalSidePanes`
+与旧 aside 栏已删除；附件/技能预览由 Files 页签承载。胶囊
+展开面仍是独立面，归属未定（§5.3），不并入双面。
 
 ### 5.1 活动面板弹窗
 
@@ -295,7 +297,8 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
   **无全屏按钮**，不提供展开/退出全屏交互。
 - 栏宽：默认 600px 固定值，可左右拖拽调宽，
   范围 420–900px 且不超过窗口宽度的 60%；
-  拖拽手柄在栏左边缘，拖动中主内容区同步让位，
+  拖拽手柄在栏左边缘（9px 热区、悬浮/聚焦显 2px 线），
+  拖动中主内容区同步让位，
   展开/收起按钮位置固定不动；记住上次宽度，
   收起再展开与重启后沿用，双击手柄恢复默认宽，
   方向键可微调。
@@ -312,16 +315,19 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
 
 - 页签行为：多页签并存；每个页签可关闭；可新增（从默认入口
   列表选）；可挪位（拖动重排）。
-- 默认展开还是收起、收起后是否保留图标轨：**未定**。
+- 默认收起（沿用现行）：收起后不保留图标轨，只留顶栏
+  展开/收起按钮，位置固定。
 - 快捷键在 Web 面是否同样生效（浏览器占用冲突如何处理）：
   **未定**，Desktop 先行时在实现说明里写清分面差异，
   不静默只做一面。
 
 Changes / Files / Terminal 页签形态（第 2 批）：
 
-- Changes：对比范围只列数据能支撑的范围（本会话全部改动 /
-  单张改动卡）；working tree 实时对比未接入，范围项禁用并
-  明示。文件列表（名/路径/+− 计数）可显隐、位置上方/左侧；
+- Changes：对比范围是 range button + 菜单（非原生 select），
+  只列数据能支撑的范围（本会话全部改动 / 单张改动卡）；
+  working tree 实时对比未接入，范围项禁用并明示。文件列表
+  （名/路径/+− 计数）可显隐、位置上方/左侧（… 菜单里
+  File list position 子菜单选）；
   逐文件 diff 双行号、增删色、语法高亮、文件头折叠、状态
   字母（A/M/D/R）、viewed 圆圈；… 菜单 Go to file、Show
   file list、File list position、Find in changes、
@@ -330,12 +336,15 @@ Changes / Files / Terminal 页签形态（第 2 批）：
   并明示原因。行内评论只存本会话本地并明示，可发到输入框；
   Rewind 接本地 checkpoint。
 - Files：文件打开为文件页签（灰底圆角 pill），预览/源码
-  切换，Markdown 渲染预览；文件树可显隐、位置上方/左侧；
+  切换，Markdown 渲染预览；附件/技能预览也在本页签打开，
+  关闭后回到文件树；文件树可显隐、位置上方/左侧（… 菜单里
+  File tree position 子菜单选）；
   … 菜单 Go to file or search、Show file tree、
   File tree position、Collapse all folders、Word wrap、
   Auto save、Tab size 均真生效；只读面与手动档的 Auto save
   禁用并明示原因。
 - Terminal：浅色底黑字等宽、无标题行、提示符、真 shell；
+  中断/停止是悬浮/聚焦才显的幽灵文字动作，不占常驻控件行；
   云端无本地终端时明示并给替代说明，不假装。
 
 Side chat / Browser / iOS Simulator 页签形态（第 3 批）：
@@ -424,8 +433,7 @@ Side chat / Browser / iOS Simulator 页签形态（第 3 批）：
    本身（§3 差距）。
 3. Ocean 专属间距刻度是否单独立令牌（§2.3）。
 4. 活动面板各段空态/隐藏规则（§5.1）。
-5. 工作区页签栏默认展开/收起、收起形态（§5.2）。
-6. 页签快捷键在 Web 面的生效方式；iOS Simulator 是否给
+5. 页签快捷键在 Web 面的生效方式；iOS Simulator 是否给
    快捷键（§5.2）。
 
 未定项定版后回写本文件对应章节并从本节删除，不另建规格文件。

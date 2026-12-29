@@ -211,14 +211,19 @@ export function FilePane({
       checked: showTree, onSelect: () => setShowTree((value) => !value),
     },
     {
-      id: 'tree-top', label: t('chat.files.menu_tree_top'),
-      checked: treePosition === 'top',
-      onSelect: () => { setTreePosition('top'); setShowTree(true); },
-    },
-    {
-      id: 'tree-left', label: t('chat.files.menu_tree_left'),
-      checked: treePosition === 'left',
-      onSelect: () => { setTreePosition('left'); setShowTree(true); },
+      id: 'tree-position', label: t('chat.files.menu_tree_position'),
+      children: [
+        {
+          id: 'tree-top', label: t('chat.files.menu_tree_top'),
+          checked: treePosition === 'top',
+          onSelect: () => { setTreePosition('top'); setShowTree(true); },
+        },
+        {
+          id: 'tree-left', label: t('chat.files.menu_tree_left'),
+          checked: treePosition === 'left',
+          onSelect: () => { setTreePosition('left'); setShowTree(true); },
+        },
+      ],
     },
     {
       id: 'collapse-folders', label: t('chat.files.menu_collapse_folders'),

@@ -135,11 +135,11 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
         <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
           <span>{t('chat.local.panes.terminal_confirm')}</span>
           <button type="button" onClick={() => void start(true)}
-            className="rounded-md border px-2 py-0.5 hover:bg-muted">
+            className="rounded-full bg-muted px-2.5 py-0.5 hover:bg-muted/70">
             {t('chat.local.panes.confirm')}
           </button>
           <button type="button" onClick={() => setConfirming(false)}
-            className="rounded-md border px-2 py-0.5 hover:bg-muted">
+            className="rounded-full px-2.5 py-0.5 text-muted-foreground hover:bg-muted">
             {t('chat.local.panes.cancel')}
           </button>
         </div>
@@ -151,7 +151,7 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
         </pre>
       )}
       {running && (
-        <div className="mt-1 flex items-center gap-1 border-t border-border/60 pt-2">
+        <div className="group mt-1 flex items-center gap-1 pt-1">
           <span aria-hidden="true" data-terminal-prompt
             className="shrink-0 select-none">
             {workspacePath?.split('/').filter(Boolean).pop() ?? ''} %
@@ -163,12 +163,12 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
             className="min-w-0 flex-1 bg-transparent px-1 py-0.5 font-mono text-xs outline-none" />
           <button type="button"
             onClick={() => idRef.current && void bridge?.interruptLocalTerminal?.(idRef.current)}
-            className="rounded-md border px-2 py-0.5 text-xs hover:bg-muted">
+            className="shrink-0 rounded-md px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100">
             {t('chat.local.panes.terminal_interrupt')}
           </button>
           <button type="button"
             onClick={() => idRef.current && void bridge?.killLocalTerminal?.(idRef.current)}
-            className="rounded-md border px-2 py-0.5 text-xs hover:bg-muted">
+            className="shrink-0 rounded-md px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100">
             {t('chat.local.panes.terminal_stop')}
           </button>
         </div>

@@ -252,7 +252,11 @@ export function WorkspaceTabs({
             event.preventDefault(); applyWidth(width - 16);
           }
         }}
-        className="absolute inset-y-0 left-0 z-10 w-1.5 -translate-x-1/2 cursor-col-resize touch-none hover:bg-primary/30 focus:bg-primary/30 focus:outline-none" />
+        className="group absolute inset-y-0 left-0 z-10 w-[9px] -translate-x-1/2 cursor-col-resize touch-none focus:outline-none">
+        {/* 9px hot zone, 2px visible line on hover/focus. */}
+        <span aria-hidden="true"
+          className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-transparent group-hover:bg-primary/40 group-focus:bg-primary/40" />
+      </div>
       {state.tabs.length === 0 ? (
         <div data-workspace-entry-list
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">

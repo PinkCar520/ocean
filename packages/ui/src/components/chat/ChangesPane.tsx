@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check, ChevronDown, ChevronRight, Circle, ExternalLink, FileSymlink,
   History, MessageSquarePlus, Search, X,
@@ -18,6 +18,10 @@ import {
   type NumberedDiffLine,
 } from '../../lib/changes-pane';
 import { PaneMenu, type PaneMenuItem } from './PaneMenu';
+import { UI_LAYER } from '../ui/layers';
+import {
+  CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
+} from '../ui/overlay-styles';
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -90,6 +94,7 @@ export function ChangesPane({
   const [scope, setScope] = useState<ChangesScope>('all');
   const [showList, setShowList] = useState(true);
   const [listPosition, setListPosition] = useState<'top' | 'left'>('top');
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [goToOpen, setGoToOpen] = useState(false);
@@ -105,6 +110,23 @@ export function ChangesPane({
     byLine: {}, draftKey: null, draft: '',
   });
   const fileRefs = useRef(new Map<string, HTMLElement>());
+  const scopeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!scopeOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node
+        && !scopeRef.current?.contains(event.target)) setScopeOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setScopeOpen(false);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [scopeOpen]);
 
   const files = useMemo(
     () => aggregateChangesFiles(entries, scope), [entries, scope]);
@@ -147,14 +169,21 @@ export function ChangesPane({
       checked: showList, onSelect: () => setShowList((value) => !value),
     },
     {
-      id: 'file-list-top', label: t('chat.changes.menu_file_list_top'),
-      checked: listPosition === 'top',
-      onSelect: () => { setListPosition('top'); setShowList(true); },
-    },
-    {
-      id: 'file-list-left', label: t('chat.changes.menu_file_list_left'),
-      checked: listPosition === 'left',
-      onSelect: () => { setListPosition('left'); setShowList(true); },
+      id: 'file-list-position',
+      label: t('chat.changes.menu_file_list_position'),
+      children: [
+        {
+          id: 'file-list-top', label: t('chat.changes.menu_file_list_top'),
+          checked: listPosition === 'top',
+          onSelect: () => { setListPosition('top'); setShowList(true); },
+        },
+        {
+          id: 'file-list-left',
+          label: t('chat.changes.menu_file_list_left'),
+          checked: listPosition === 'left',
+          onSelect: () => { setListPosition('left'); setShowList(true); },
+        },
+      ],
     },
     {
       id: 'find', label: t('chat.changes.menu_find'), separatorBefore: true,
@@ -234,22 +263,69 @@ export function ChangesPane({
   return (
     <div data-changes-pane className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-[46px] shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
-        <label className="min-w-0 flex-1">
-          <span className="sr-only">{t('chat.changes.scope')}</span>
-          <select data-changes-scope value={scope}
-            onChange={(event) => setScope(event.target.value)}
-            className="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1.5 text-xs">
-            <option value="all">{t('chat.changes.scope_all')}</option>
-            {entries.map((entry, index) => (
-              <option key={entry.id} value={entry.id}>
-                {changesScopeLabel(entry, index)}
-              </option>
-            ))}
-            <option value="working-tree" disabled>
-              {t('chat.changes.scope_working_tree')}
-            </option>
-          </select>
-        </label>
+        {/* Compare range is a button + menu (preview form), never a
+            native select. */}
+        <div ref={scopeRef} className="relative min-w-0 flex-1">
+          <button type="button" data-changes-scope
+            aria-haspopup="menu" aria-expanded={scopeOpen}
+            aria-label={t('chat.changes.scope')}
+            onClick={() => setScopeOpen((value) => !value)}
+            className="flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/70">
+            <span className="min-w-0 truncate">
+              {scope === 'all'
+                ? t('chat.changes.scope_all')
+                : changesScopeLabel(
+                  entries.find((entry) => entry.id === scope)
+                    ?? entries[0],
+                  Math.max(0, entries.findIndex(
+                    (entry) => entry.id === scope)))}
+            </span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+          {scopeOpen && (
+            <div role="menu" data-changes-scope-menu
+              className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
+                'absolute left-0 top-full mt-1 w-72 border p-1.5')}>
+              {[
+                { id: 'all', label: t('chat.changes.scope_all') },
+                ...entries.map((entry, index) => ({
+                  id: entry.id,
+                  label: changesScopeLabel(entry, index),
+                })),
+              ].map((option) => (
+                <button key={option.id} type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={scope === option.id}
+                  data-changes-scope-option={option.id}
+                  onClick={() => {
+                    setScope(option.id); setScopeOpen(false);
+                  }}
+                  className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+                    'flex w-full items-center text-left text-foreground')}>
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    {scope === option.id && <Check className="size-3.5" />}
+                  </span>
+                  <span className="min-w-0 truncate">{option.label}</span>
+                </button>
+              ))}
+              <button type="button" role="menuitemcheckbox"
+                aria-checked={false} disabled
+                data-changes-scope-option="working-tree"
+                className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+                  'flex w-full items-center text-left text-foreground disabled:cursor-not-allowed disabled:opacity-50')}>
+                <span className="size-4 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate">
+                    {t('chat.changes.scope_working_tree')}
+                  </span>
+                  <span className="block text-[11px] leading-snug text-muted-foreground">
+                    {t('chat.changes.working_tree_unavailable')}
+                  </span>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
         <span className="shrink-0 font-mono text-[11px] tabular-nums">
           <span className="text-status-success">+{totals.additions}</span>{' '}
           <span className="text-status-danger">−{totals.deletions}</span>
