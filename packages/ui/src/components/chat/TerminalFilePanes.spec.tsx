@@ -42,6 +42,8 @@ describe('A7 terminal/file panes', () => {
       <TerminalPane permissionMode="auto" t={t} />,
     );
     expect(html).toContain('终端需要 Desktop');
+    expect(html).toContain('云端会话没有本地终端');
+    expect(html).toContain('data-terminal-unavailable');
     expect(html).not.toContain('启动终端');
   });
 
@@ -55,7 +57,8 @@ describe('A7 terminal/file panes', () => {
     const html = renderToStaticMarkup(
       <CloudFilePane sessionId="s1" apiGet={async <T,>() => ({}) as T} t={t} />,
     );
-    expect(html).toContain('绑定工作区文件');
     expect(html).toContain('data-cloud-file-pane');
+    expect(html).toContain('data-file-pane');
+    expect(html).toContain('未打开文件');
   });
 });

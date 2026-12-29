@@ -194,7 +194,7 @@ export function WorkspaceTabs({
                     setContextMenu({ kind, x: event.clientX, y: event.clientY });
                   }}
                   className={cn(
-                    'group flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-sm',
+                    'group flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-sm',
                     active
                       ? 'bg-muted text-foreground'
                       : 'text-muted-foreground hover:bg-muted/60')}>
@@ -239,10 +239,16 @@ export function WorkspaceTabs({
             )}
           </div>
           </div>
-          <div role="tabpanel" data-workspace-tab-panel={state.active ?? undefined}
-            className="min-h-0 flex-1 overflow-y-auto p-3">
-            {state.active && renderContent(state.active)}
-          </div>
+          {/* Every open tab stays mounted (hidden when inactive) so a
+              running terminal and open file tabs survive tab switches. */}
+          {state.tabs.map((kind) => (
+            <div key={kind} role="tabpanel" data-workspace-tab-panel={kind}
+              hidden={state.active !== kind}
+              className={cn('min-h-0 flex-1 flex-col overflow-hidden p-3',
+                state.active === kind ? 'flex' : 'hidden')}>
+              {renderContent(kind)}
+            </div>
+          ))}
         </>
       )}
       {contextMenu && (

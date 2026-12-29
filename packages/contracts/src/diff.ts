@@ -9,6 +9,10 @@ import { z } from 'zod';
 export const diffLineSchema = z
   .object({
     lineNumber: z.number().int().min(0),
+    // 双行号：知道两侧行号的生产者填写（云端 patch 解析、本地
+    // structured diff）；缺省时 UI 按 hunk 头推导。
+    oldLineNumber: z.number().int().min(0).optional(),
+    newLineNumber: z.number().int().min(0).optional(),
     type: z.enum(['context', 'addition', 'deletion']),
     content: z.string().max(100_000),
   })
