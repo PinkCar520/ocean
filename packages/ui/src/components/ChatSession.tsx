@@ -703,13 +703,12 @@ export function ChatSession({
         ? localInput : t('chat.local.attachments_only_prompt');
       if ((!localInput.trim() && attachments.length === 0)
           || local.running) return;
-      if (isKnowledgeMode
-          || selectedSkill?.name === 'clear'
+      if (selectedSkill?.name === 'clear'
           || selectedSkill?.name === 'prompt') {
-        // Knowledge base stays cloud-only and /clear//prompt have no
-        // local execution: never silently drop them, keep the chip
-        // and explain instead of sending. Skills and web search run
-        // locally for real (activate_skill / web tools).
+        // /clear//prompt have no local execution: never silently drop
+        // them, keep the chip and explain instead of sending. Skills,
+        // web search and knowledge (rag_search via Gateway) run
+        // locally for real.
         globalToast(t('chat.local.slash_unavailable'));
         return;
       }
@@ -730,7 +729,7 @@ export function ChatSession({
       const sent = await local.send(
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
-        { skillName, webSearch: isSearchMode });
+        { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode });
       // Issue 12: a failed local send keeps the skill chip selection
       // (same as cloud) so resending needs no re-pick; a newer pick
       // made during the run wins.
@@ -892,7 +891,7 @@ export function ChatSession({
     // Issue 12: local regenerate/retry/edit resend on the Desktop
     // runtime carrying the original skillName (same form as cloud).
     localSend: local.isLocal
-      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode })
+      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode })
       : undefined,
   });
 
@@ -1785,7 +1784,7 @@ export function ChatSession({
                           )}
                         onMessage={(content) => {
                           const text = typeof content === 'string' ? content : JSON.stringify(content);
-                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode });
+                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode });
                           else sendMessage({ content: text, role: 'user' });
                         }}
                         onContextUpdate={(content) => {
@@ -1810,7 +1809,7 @@ export function ChatSession({
                             `[界面上下文更新]\n${typeof e.content === 'string' ? e.content : JSON.stringify(e.content)}`;
                         },
                         onMessage: (e) => {
-                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode });
+                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode });
                           else sendMessage({ content: e.content, role: 'user' });
                         },
                       });

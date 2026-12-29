@@ -84,6 +84,14 @@ export const SYSTEM_GROUP_TOOL_NAMES = [
  */
 export const MEMORY_GROUP_TOOL_NAMES = ['memory'] as const;
 
+/**
+ * 知识库检索工具（18A）：与记忆同级随天花板放行，但只在知识开关
+ * 显式开时进工具面（缺省关，产品 UI 恒传布尔）。检索是工具调用
+ * ，不再回合前注入；搜索开关只管 web 工具，
+ * 两开关语义分离。
+ */
+export const KNOWLEDGE_GROUP_TOOL_NAMES = ['rag_search'] as const;
+
 /** device 组：经 device RPC 到 Desktop host 的本地文件面。 */
 export const DEVICE_GROUP_TOOL_NAMES = [
   'NotebookRead',
@@ -134,6 +142,7 @@ export const DECLARED_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...CODE_CLOUD_TOOL_NAMES,
   ...CODE_LOCAL_TOOL_NAMES,
   ...MEMORY_GROUP_TOOL_NAMES,
+  ...KNOWLEDGE_GROUP_TOOL_NAMES,
 ]);
 
 /**
@@ -196,6 +205,9 @@ export interface ResolveContextToolNamesInput {
    * web.get/web_search 不进工具面；开/缺省保留（缺省为 API 调用方
    * 未表态，产品 UI 恒传布尔）。 */
   search?: boolean;
+  /** Composer 知识库开关（与本地同一口径）：显式开 ⇒ rag_search
+   * 进工具面；关/缺省不进，显式 toolNames 也不能加回来。 */
+  knowledge?: boolean;
 }
 
 /** 联网开关管辖的 web 工具（本地对应 web_fetch/web_search）。 */
@@ -229,6 +241,13 @@ export function resolveContextToolNames(
   // 联网开关显式关：web 工具从天花板剔除，显式 toolNames 也不能
   // 把它加回来（与本地 webSearch=false 删 web_fetch/web_search
   // 同一口径）；只选技能的回合不会静默保留 web 面。
+  const knowledge = input.knowledge === true
+    ? KNOWLEDGE_GROUP_TOOL_NAMES.filter(
+        (name) =>
+          input.productCeiling === undefined ||
+          input.productCeiling.includes(name),
+      )
+    : [];
   const webGatedGroup = input.search === false
     ? group.filter(
         (name) => !(WEB_TOOL_NAMES as readonly string[]).includes(name),
@@ -240,6 +259,7 @@ export function resolveContextToolNames(
       : webGatedGroup.filter((name) => input.productCeiling!.includes(name))),
     ...system,
     ...memory,
+    ...knowledge,
   ];
   if (input.explicitToolNames === undefined) return ceiling;
   const allowed = new Set(ceiling);

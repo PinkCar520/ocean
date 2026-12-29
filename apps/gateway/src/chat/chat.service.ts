@@ -48,7 +48,8 @@ function buildRunPrompt(
   // the tool surface (off removes web tools) and the local prompt.
   if (ctx.search === true) flags.push('search: on');
   else if (ctx.search === false) flags.push('search: off');
-  if (ctx.knowledge) flags.push('knowledge: on');
+  // Knowledge is a tool now (rag_search in the tool surface when the
+  // toggle is on), not a prompt text marker.
   if (modelId) flags.push(`model: ${modelId}`);
   if (flags.length) parts.push(`[context] ${flags.join(' | ')}`);
   return parts.join('\n');

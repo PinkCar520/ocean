@@ -104,8 +104,8 @@ interface ChatInputProps {
   composerDisabled?: boolean;
   /** Placeholder shown while disabled; defaults to the CLI-sync text. */
   composerDisabledPlaceholder?: string;
-  /** Local environment: skills/search run locally; knowledge stays
-   *  cloud-only and shows the unavailable reason. */
+  /** Local environment: skills/search/knowledge all run locally
+   *  (knowledge via rag_search through the Gateway). */
   localEnvironment?: boolean;
   /** Execution environment (#12): where the session runs. The folder
    *  beside it is the workspace; the two concepts stay separate. */
@@ -535,15 +535,16 @@ export const ChatInput = React.memo(({
           const q = query.toLowerCase();
           if (live.current.localEnvironment) {
             // Local @: workspace files (host reads them confined at
-            // send time) plus the same Web Search entry and skill
-            // entries as cloud. Knowledge mentions stay unavailable
-            // locally (knowledge base is cloud-only for now).
+            // send time) plus the same Web Search, knowledge and
+            // skill entries as cloud (18A: rag_search runs locally
+            // through the Gateway).
             const files = (live.current.localFileMentions ?? [])
               .filter(o => o.label.toLowerCase().includes(q))
               .slice(0, 30)
               .map(o => ({ ...o, icon: FileText, type: 'file' }));
             const search = MENTION_OPTIONS
-              .filter(o => o.type === 'search' && o.label.toLowerCase().includes(q));
+              .filter(o => (o.type === 'search' || o.type === 'knowledge')
+                && o.label.toLowerCase().includes(q));
             const skills = live.current.menuSkills
               .filter(skill => skill.name.toLowerCase().includes(q))
               .map(skill => ({
@@ -594,9 +595,7 @@ export const ChatInput = React.memo(({
         }
       });
       current.onMentionFilesChange?.(fileMentions);
-      // Web search works in both environments; knowledge stays
-      // cloud-only, so a knowledge mention carried into a local
-      // draft still surfaces at send time instead of dropping.
+      // Web search and knowledge work in both environments.
       // A mention only toggles the state it set: typing must not
       // clear a menu toggle the user switched on.
       if (hasSearch && !mentionSearchRef.current) {
@@ -1025,11 +1024,10 @@ export const ChatInput = React.memo(({
                     </div>
                     {isSearchMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
-                  <DropdownMenuItem disabled={composerDisabled || localEnvironment} onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
+                  <DropdownMenuItem disabled={composerDisabled} onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Database className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium text-foreground">{t('chat.menu_knowledge')}</span>
-                      {localEnvironment && <span className="text-xs text-muted-foreground">{t('chat.local.unavailable')}</span>}
                     </div>
                     {isKnowledgeMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>

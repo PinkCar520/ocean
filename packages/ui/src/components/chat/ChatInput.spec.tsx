@@ -162,7 +162,7 @@ describe('ChatInput skills menu source (local/cloud one menu)', () => {
     expect(composerSkillCards(true, cloud, undefined)).toEqual([]);
   });
 
-  it('knowledge stays the only local-unavailable menu copy', () => {
+  it('local slash-unavailable copy does not blame skills/search/knowledge', () => {
     for (const locale of [zh, en] as any[]) {
       expect(locale.chat.local.unavailable).toBeTruthy();
       expect(locale.chat.local.slash_unavailable).not.toMatch(/skill|技能/i);
