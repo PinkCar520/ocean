@@ -93,6 +93,9 @@ export function LocalSidePanes({
           {state.sandbox && !state.sandbox.available && (
             <span className="text-xs text-status-warning">{t('chat.local.no_sandbox')}</span>
           )}
+          {(state.sandbox?.warnings ?? []).map((warning) => (
+            <span key={warning} role="alert" data-sandbox-env-warning className="text-xs text-status-warning">{warning}</span>
+          ))}
         </div>
         <div className="mt-2 flex flex-wrap gap-1" role="group"
           aria-label={t('chat.local.panes.label')}>
