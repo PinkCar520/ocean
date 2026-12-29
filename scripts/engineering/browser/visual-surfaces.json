@@ -6,21 +6,28 @@
       "id": "activity-panel-popover",
       "name": "活动面板弹窗",
       "file": "activity-panel-popover.png",
-      "status": "target-not-migrated",
+      "status": "current",
       "spec": "DESIGN.md §5.1"
     },
     {
       "id": "workspace-entry-list",
       "name": "工作区入口列表",
       "file": "workspace-entry-list.png",
-      "status": "target-not-migrated",
+      "status": "current",
       "spec": "DESIGN.md §5.2"
     },
     {
       "id": "changes-tab",
       "name": "Changes 页签",
       "file": "changes-tab.png",
-      "status": "target-not-migrated",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "workspace-tabs",
+      "name": "工作区多页签",
+      "file": "workspace-tabs.png",
+      "status": "current",
       "spec": "DESIGN.md §5.2"
     },
     {

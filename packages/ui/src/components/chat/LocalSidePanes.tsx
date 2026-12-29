@@ -4,6 +4,7 @@ import type { LocalRunState, LocalSessionBridge, LocalWorktreeEntry } from '../.
 import { TerminalPane } from './TerminalPane';
 import { FilePane, type FilePaneLoader } from './FilePane';
 import { DiffCard } from './DiffCard';
+import { WorktreeCleanup } from './WorktreeCleanup';
 import {
   DEFAULT_PANEL_LAYOUT, loadPanelLayout, movePane,
   savePanelLayout, SIDE_PANE_IDS, togglePane,
@@ -45,9 +46,6 @@ export function LocalSidePanes({
 }: LocalSidePanesProps) {
   const [layout, setLayout] = useState<PanelLayout>(DEFAULT_PANEL_LAYOUT);
   const [dragPane, setDragPane] = useState<SidePaneId | null>(null);
-  const [pendingRemoval, setPendingRemoval] =
-    useState<LocalWorktreeEntry | null>(null);
-  const [removalBusy, setRemovalBusy] = useState(false);
 
   useEffect(() => { setLayout(loadPanelLayout()); }, []);
   const updateLayout = useCallback((next: PanelLayout) => {
@@ -111,77 +109,16 @@ export function LocalSidePanes({
           ))}
         </div>
 
-        {worktrees.length > 0 && (
-          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-            {worktrees.map((entry) => (
-              <li key={entry.name} className="flex items-center gap-2">
-                <span className="font-mono">{entry.branch ?? entry.name}</span>
-                {entry.missing
-                  ? <span>{t('chat.local.worktree_missing')}</span>
-                  : entry.dirty && <span>{t('chat.local.worktree_dirty')}</span>}
-                <button type="button" disabled={state.status === 'running'}
-                  onClick={() => setPendingRemoval(entry)}
-                  className="rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
-                  {t(entry.dirty
-                    ? 'chat.local.worktree_commit_remove'
-                    : 'chat.local.worktree_remove')}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {pendingRemoval && (
-          <div role="alertdialog"
-            aria-label={t(pendingRemoval.dirty
-              ? 'chat.local.worktree_commit_remove'
-              : 'chat.local.worktree_remove')}
-            className="mt-2 rounded-md border p-2 text-xs">
-            <div className="font-mono">
-              {pendingRemoval.branch ?? pendingRemoval.name}
-            </div>
-            <p className="mt-1 text-muted-foreground">
-              {t(pendingRemoval.missing
-                ? 'chat.local.worktree_remove_missing_desc'
-                : pendingRemoval.dirty
-                  ? 'chat.local.worktree_remove_dirty_desc'
-                  : 'chat.local.worktree_remove_clean_desc',
-              { branch: pendingRemoval.branch ?? pendingRemoval.name })}
-            </p>
-            {currentWorktreeBranch
-              && pendingRemoval.branch === currentWorktreeBranch && (
-              <p className="mt-1 text-muted-foreground">
-                {t('chat.local.worktree_remove_recreate_desc')}
-              </p>
-            )}
-            <div className="mt-2 flex gap-2">
-              <button type="button" disabled={removalBusy}
-                onClick={() => setPendingRemoval(null)}
-                className="rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
-                {t('common.cancel')}
-              </button>
-              <button type="button"
-                disabled={removalBusy || state.status === 'running'}
-                onClick={() => {
-                  setRemovalBusy(true);
-                  void onRemoveWorktree(
-                    pendingRemoval.name, pendingRemoval.dirty)
-                    .then((removed) => {
-                      setRemovalBusy(false);
-                      if (removed) setPendingRemoval(null);
-                    })
-                    .catch(() => setRemovalBusy(false));
-                }}
-                className="rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
-                {t(pendingRemoval.dirty
-                  ? 'chat.local.worktree_commit_remove'
-                  : 'chat.local.worktree_remove')}
-              </button>
-            </div>
-          </div>
-        )}
-        {worktreeError && (
-          <div className="mt-2 text-xs text-status-warning">{worktreeError}</div>
-        )}
+        <div className="mt-2">
+          <WorktreeCleanup
+            worktrees={worktrees}
+            worktreeError={worktreeError}
+            currentWorktreeBranch={currentWorktreeBranch}
+            running={state.status === 'running'}
+            onRemoveWorktree={onRemoveWorktree}
+            t={t}
+          />
+        </div>
 
         <div className="mt-2 flex flex-col">
           <div className="min-w-0 text-xs text-muted-foreground">
