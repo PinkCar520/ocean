@@ -89,57 +89,73 @@ layers:
 
 ## 2. 设计令牌
 
-唯一令牌来源是 `packages/ui/src/styles/index.css`（`@ocean/ui` 的
-`./styles` 导出，见 `packages/ui/package.json` exports）。
+唯一令牌来源是 `packages/ui/src/styles/tokens.css`（`@ocean/ui` 的
+`./styles/tokens.css` 导出，见 `packages/ui/package.json` exports）：
+它只含令牌定义，预览原型与产品实现引用同一份变量。
+`packages/ui/src/styles/index.css`（`./styles` 导出）`@import` 它，
+只做 Tailwind `@theme` 主题桥（`--color-*`/`--shadow-*`/`--font-*`
+引用令牌变量）与无痕逻辑，不再定义令牌值。
 Web 与 Desktop 共用同一份；宿主各自只负责把系统偏好解析为根节点
 `.dark` 类（`index.css:22-24` 注释与 `@custom-variant dark`）。
-新颜色/圆角/阴影先加进这份文件再使用，不在组件里写裸值；
-确需裸值时在代码注释里说明原因。
+新颜色/圆角/阴影先加进 `tokens.css` 再使用，不在组件里写裸值；
+确需裸值时在代码注释里说明原因。本文件 frontmatter 的核心颜色/
+圆角/阴影/字体值与 `tokens.css` 由
+`packages/ui/src/styles/design-tokens.spec.ts` 守卫比对，
+改一处必须同步另一处。
 
 ### 2.1 颜色
 
-浅色 `:root` 定义于 `index.css:229-269`，深色 `:root.dark` 定义于
-`index.css:306-345`；Tailwind 主题桥（`--color-*`）在
-`index.css:25-121`。核心值（HSL 三元组，引用时用 `hsl(var(--x))`）：
+浅色 `:root` 定义于 `tokens.css:25-131`，深色定义于
+`tokens.css:133-176`（选择器为 `:root.dark` 与无痕面组合，见下）；
+Tailwind 主题桥（`--color-*`）在 `index.css:25-162`。
+核心值（HSL 三元组，引用时用 `hsl(var(--x))`）：
 
-| 令牌 | 浅色 | 深色 | 来源行（浅/深） |
+| 令牌 | 浅色 | 深色 | 来源行（`tokens.css` 浅/深） |
 | --- | --- | --- | --- |
-| `--background` | `20 40% 98%`（#fcf9f8） | `60 2% 12%`（#1f1f1e） | 229 / 306 |
-| `--foreground` | `0 2% 11%`（#1c1b1b） | `0 0% 98%` | 230 / 307 |
-| `--card` | `0 0% 100%` | `60 2% 16%`（#2a2a29） | 232 / 309 |
-| `--popover` | `0 0% 100%` | `60 2% 16%` | 235 / 312 |
-| `--primary` | `20 86% 50%`（#EC5B14） | `20 86% 50%` | 238 / 315 |
-| `--secondary` | `18 100% 90%`（#ffdbce） | `60 2% 22%` | 241 / 318 |
-| `--muted` | `22 17% 96%`（#F6F3F2） | `60 2% 22%` | 244 / 321 |
-| `--muted-foreground` | `24 5% 43%`（#716B67） | `60 2% 70%` | 245 / 322 |
-| `--accent` | `20 17% 96%` | `60 2% 22%` | 247 / 324 |
-| `--destructive` | `0 84.2% 60.2%` | `0 62.8% 30.6%` | 250 / 327 |
-| `--border` / `--input` | `20 13% 90%`（#E8E4E2） | `60 2% 28%` | 253-254 / 330-331 |
-| `--ring` | `20 86% 50%` | `20 86% 50%` | 255 / 332 |
-| `--sidebar` | `22 17% 96%`（#F6F3F2） | `60 2% 9%`（#171716） | 269 / 345 |
-| `--permission-warning` | `#9a3412` | `#fdba74` | 259 / 336 |
+| `--background` | `20 40% 98%`（#fcf9f8） | `60 2% 12%`（#1f1f1e） | 27 / 136 |
+| `--foreground` | `0 2% 11%`（#1c1b1b） | `0 0% 98%` | 28 / 137 |
+| `--card` | `0 0% 100%` | `60 2% 16%`（#2a2a29） | 30 / 139 |
+| `--popover` | `0 0% 100%` | `60 2% 16%` | 33 / 142 |
+| `--primary` | `20 86% 50%`（#EC5B14） | `20 86% 50%` | 36 / 145 |
+| `--secondary` | `18 100% 90%`（#ffdbce） | `60 2% 22%` | 39 / 148 |
+| `--muted` | `22 17% 96%`（#F6F3F2） | `60 2% 22%` | 42 / 151 |
+| `--muted-foreground` | `24 5% 43%`（#716B67） | `60 2% 70%` | 43 / 152 |
+| `--accent` | `20 17% 96%` | `60 2% 22%` | 45 / 154 |
+| `--destructive` | `0 84.2% 60.2%` | `0 62.8% 30.6%` | 48 / 157 |
+| `--border` / `--input` | `20 13% 90%`（#E8E4E2） | `60 2% 28%` | 51-52 / 160-161 |
+| `--ring` | `20 86% 50%` | `20 86% 50%` | 53 / 162 |
+| `--sidebar` | `22 17% 96%`（#F6F3F2） | `60 2% 9%`（#171716） | 67 / 175 |
+| `--permission-warning` | `#9a3412` | `#fdba74` | 57 / 166 |
 
 状态色（success/warning/info/danger、thinking、category、
-plan-premium）在 `index.css:256-267`（浅）与 `333-344`（深）以
-Tailwind 调色板别名定义；终端/代码/diff/品牌渐变等专用色在主题桥
-`index.css:73-122`。无痕（incognito）覆盖在 `index.css:413-421`，
-其会话面保留正常主题的逻辑在 `index.css:349-411`，改色时不要绕过。
+plan-premium）在 `tokens.css:55-64`（浅）与 `164-173`（深）以
+Tailwind 调色板别名定义（别名引用宿主 Tailwind 主题的
+`--color-*` 调色板变量）；终端/代码/diff/品牌渐变等专用色原始值
+在 `tokens.css:70-121`（如 `--terminal-surface`），主题桥在
+`index.css:71-122` 把它们桥为 `--color-*`。
+无痕（incognito）面与深色共用同一组令牌（`tokens.css:133-135`
+组合选择器）；`--ocean-normal-*` 镜像在 `index.css:165-228`，
+`--color-*` 别名重解析在 `index.css:230-264`，会话面保留正常
+主题的恢复逻辑在 `index.css:266-328`，无痕覆盖在
+`index.css:330-339`，改色时不要绕过。
 
 ### 2.2 字体
 
-- `--font-sans: "Inter", sans-serif`、`--font-display: "Manrope",
-  sans-serif`（`index.css:156-157`）；两款可变字体自带于
-  `packages/ui/src/styles/fonts/`（`index.css:3-18` 的 `@font-face`）。
+- 字体族令牌 `--ocean-font-sans: "Inter", sans-serif`、
+  `--ocean-font-display: "Manrope", sans-serif`
+  （`tokens.css:129-130`），主题桥为 `--font-sans`/`--font-display`
+  （`index.css:157-158`）；两款可变字体自带于
+  `packages/ui/src/styles/fonts/`（`index.css:4-18` 的 `@font-face`）。
 - 正文 `font-sans`、标题 `font-display tracking-tight`
-  （`index.css:428-434`）。
+  （`index.css:346-352`）。
 - 弹窗标题 `text-[15px] font-medium leading-snug`
   （`packages/ui/src/components/ui/overlay-styles.ts:4`
   `OVERLAY_TITLE`）；菜单行 `text-sm`（同文件 `:5`）。
 
 ### 2.3 间距
 
-- 现行实现没有 Ocean 专属间距令牌（`index.css` 无 `--spacing*`
-  定义）：间距走 Tailwind CSS v4 默认刻度（0.25rem 基数；
+- 现行实现没有 Ocean 专属间距令牌（`tokens.css`/`index.css` 无
+  `--spacing*` 定义）：间距走 Tailwind CSS v4 默认刻度（0.25rem 基数；
   `apps/web/package.json:53`、`apps/desktop/package.json:59`
   均为 `tailwindcss ^4.3.5`）。
 - 已成惯例的锚点值：权限弹窗内边距 `p-4`（16px，
@@ -154,8 +170,9 @@ Tailwind 调色板别名定义；终端/代码/diff/品牌渐变等专用色在�
 
 ### 2.4 圆角
 
-- `--radius: 0.5rem`（8px，`index.css:268`）；
-  `--radius-lg/md/sm` = 8/6/4px（`index.css:127-129`）。
+- `--radius: 0.5rem`（8px，`tokens.css:66`）；
+  `--radius-lg/md/sm` = 8/6/4px，由主题桥从 `--radius` 派生
+  （`index.css:128-130`）。
 - 控件圆角 `CONTROL_RADIUS = rounded-lg`（8px，
   `overlay-styles.ts:12`，Button 引用见 `button.tsx:6,10`）。
 - 菜单行 `rounded-xl`（12px，`overlay-styles.ts:3`）。
@@ -163,11 +180,12 @@ Tailwind 调色板别名定义；终端/代码/diff/品牌渐变等专用色在�
 
 ### 2.5 阴影
 
-定义于 `index.css:123-125`，只用这三档，不叠多层：
+原始值定义于 `tokens.css:124-126`，主题桥为 `--shadow-ocean-*`
+（`index.css:124-126`）；只用这三档，不叠多层：
 
-- `--shadow-ocean-overlay: 0 10px 30px rgba(0,0,0,0.1)`——弹窗单层阴影。
-- `--shadow-ocean-toast: 0 4px 24px rgba(0,0,0,0.06)`——toast。
-- `--shadow-ocean-focus: 0 0 15px rgba(236,91,20,0.15)`——聚焦光晕。
+- `--ocean-shadow-overlay: 0 10px 30px rgba(0,0,0,0.1)`——弹窗单层阴影。
+- `--ocean-shadow-toast: 0 4px 24px rgba(0,0,0,0.06)`——toast。
+- `--ocean-shadow-focus: 0 0 15px rgba(236,91,20,0.15)`——聚焦光晕。
 
 ### 2.6 层级
 
@@ -203,7 +221,7 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
 - **差距（未定）**：现行卡面是 `bg-card` 不透明底，blur 在其上
   不产生半透效果；带透明度的现成类只有 `.glass-morphism`
   （`bg-card/80 backdrop-blur-xl border border-border/40`，
-  `index.css:437-438`），但它不是弹窗基准、圆角也未定。
+  `index.css:355-357`），但它不是弹窗基准、圆角也未定。
   卡面透明度 alpha 取多少、是否改 `CHAT_OVERLAY_SURFACE`
   本身，**未定**；定版前实现与预览都不得
   自选 alpha 值冒充基准，预览里标注此差距。
@@ -312,8 +330,10 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
   打开标注不得改变产品 UI 的布局与尺寸。
 - 现状图跟进最新 `main`：每次更新注明基线 SHA；已解决项删
   描述只留存档计数，未解决项编号稳定、不静默重排。
-- 预览与实现共用本文件令牌：预览里出现的颜色/圆角/阴影
-  必须能指回 §2 的令牌，新增视觉值先改本文件再进预览。
+- 预览与实现共用同一份令牌：预览直接引用
+  `@ocean/ui/styles/tokens.css`（§2）的变量，不复制数值；
+  预览里出现的颜色/圆角/阴影必须能指回 §2 的令牌，
+  新增视觉值先改 `tokens.css` 与本文件再进预览。
 
 ## 7. 验收两点
 
@@ -324,7 +344,14 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
 2. **实现真实路径 + 视觉对照**：实现交付前从新会话草稿走
    完整真实路径（选非默认文件夹和分支、发送、看结果与报错），
    悬浮/焦点交互在 Electron 里跑；同时与定版预览逐项视觉
-   对照（控件、空态、多余行、弹窗形态）。组件/运行时测试与
+   对照（控件、空态、多余行、弹窗形态）：定版预览截图与实现
+   截图按面清单 `scripts/engineering/browser/visual-surfaces.json`
+   同名放入两个目录，跑
+   `node scripts/engineering/browser/visual-compare.mjs
+   --baseline <预览截图目录> --candidate <实现截图目录>
+   --out <偏差清单.json>` 生成逐面偏差清单（尺寸/像素差异率/
+   平均色差，阈值可配；目标面实现未迁移时以缺失项列出）。
+   组件/运行时测试与
    PR 轻型 CI 绿不等于验收通过；真机（Electron/Windows）
    未验证时明说未验证。
 
