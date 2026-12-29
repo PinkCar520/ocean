@@ -14,8 +14,8 @@ import {
   loadWorkspaceWidth, moveWorkspaceTab, openWorkspaceTab,
   saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_PLUS_ORDER, WORKSPACE_PLUS_SEPARATOR_KIND,
-  WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT, WORKSPACE_WIDTH_MAX,
-  WORKSPACE_WIDTH_MIN,
+  WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT, WORKSPACE_WIDTH_MIN,
+  workspaceWidthMax,
   type WorkspaceTabKind, type WorkspaceTabsState,
 } from '../../lib/workspace-tabs';
 
@@ -76,16 +76,29 @@ export function WorkspaceTabs({
   } | null>(null);
   const [dragKind, setDragKind] = useState<WorkspaceTabKind | null>(null);
   // User width survives collapse/expand (state) and reloads (storage).
+  const viewportWidth = () => (typeof window === 'undefined'
+    ? undefined : window.innerWidth);
   const [width, setWidth] = useState<number>(() => loadWorkspaceWidth(
-    typeof window === 'undefined' ? undefined : window.localStorage));
+    typeof window === 'undefined' ? undefined : window.localStorage,
+    viewportWidth()));
   const widthDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const applyWidth = (next: number) => {
-    const clamped = clampWorkspaceWidth(next);
+    const clamped = clampWorkspaceWidth(next, viewportWidth());
     setWidth(clamped);
     saveWorkspaceWidth(
-      typeof window === 'undefined' ? undefined : window.localStorage, clamped);
+      typeof window === 'undefined' ? undefined : window.localStorage,
+      clamped, viewportWidth());
   };
+
+  // Window shrink re-clamps to 60% without losing the stored width
+  // beyond the bound.
+  useEffect(() => {
+    const onResize = () => setWidth((prev) =>
+      clampWorkspaceWidth(prev, viewportWidth()));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -94,7 +107,7 @@ export function WorkspaceTabs({
       const drag = widthDragRef.current;
       if (drag) {
         applyWidth(workspaceWidthFromDrag(
-          drag.startWidth, drag.startX, moveEvent.clientX));
+          drag.startWidth, drag.startX, moveEvent.clientX, viewportWidth()));
       }
     };
     const up = () => {
@@ -206,7 +219,7 @@ export function WorkspaceTabs({
       <div role="separator" aria-orientation="vertical"
         aria-label={t('chat.workspace_tabs.resize')}
         aria-valuenow={width} aria-valuemin={WORKSPACE_WIDTH_MIN}
-        aria-valuemax={WORKSPACE_WIDTH_MAX}
+        aria-valuemax={workspaceWidthMax(viewportWidth())}
         tabIndex={0} data-workspace-resize-handle
         onPointerDown={onResizePointerDown}
         onDoubleClick={() => applyWidth(WORKSPACE_WIDTH_DEFAULT)}

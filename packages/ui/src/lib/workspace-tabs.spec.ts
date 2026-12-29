@@ -5,7 +5,7 @@ import {
   clampWorkspaceWidth, loadWorkspaceWidth, openWorkspaceTab,
   saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
-  WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN,
+  WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN, workspaceWidthMax,
 } from './workspace-tabs';
 
 describe('workspace tabs state', () => {
@@ -80,20 +80,29 @@ describe('matchWorkspaceShortcut', () => {
 });
 
 describe('workspace width', () => {
-  it('clamps to the min/max bounds', () => {
+  it('defaults to 600 and clamps to min/max bounds', () => {
+    expect(WORKSPACE_WIDTH_DEFAULT).toBe(600);
+    expect(WORKSPACE_WIDTH_MIN).toBe(260);
+    expect(WORKSPACE_WIDTH_MAX).toBe(960);
     expect(clampWorkspaceWidth(100)).toBe(WORKSPACE_WIDTH_MIN);
     expect(clampWorkspaceWidth(2000)).toBe(WORKSPACE_WIDTH_MAX);
-    expect(clampWorkspaceWidth(400)).toBe(400);
+    expect(clampWorkspaceWidth(600)).toBe(600);
     expect(clampWorkspaceWidth(Number.NaN)).toBe(WORKSPACE_WIDTH_DEFAULT);
-    expect(WORKSPACE_WIDTH_DEFAULT).toBe(320);
-    expect(WORKSPACE_WIDTH_MIN).toBe(260);
-    expect(WORKSPACE_WIDTH_MAX).toBe(720);
+  });
+
+  it('never exceeds 60% of the window', () => {
+    expect(workspaceWidthMax(1000)).toBe(600);
+    expect(workspaceWidthMax(2000)).toBe(960);
+    expect(clampWorkspaceWidth(900, 1000)).toBe(600);
+    expect(clampWorkspaceWidth(600, 800)).toBe(480);
+    expect(loadWorkspaceWidth(undefined, 800)).toBe(480);
   });
 
   it('dragging the left edge left widens, right narrows, clamped', () => {
-    expect(workspaceWidthFromDrag(320, 1000, 900)).toBe(420);
-    expect(workspaceWidthFromDrag(320, 1000, 1100)).toBe(260);
-    expect(workspaceWidthFromDrag(700, 1000, 0)).toBe(720);
+    expect(workspaceWidthFromDrag(600, 1000, 900)).toBe(700);
+    expect(workspaceWidthFromDrag(600, 1000, 1400)).toBe(260);
+    expect(workspaceWidthFromDrag(900, 1000, 0)).toBe(960);
+    expect(workspaceWidthFromDrag(600, 1000, 0, 1200)).toBe(720);
   });
 
   it('persists and reloads the user width', () => {
