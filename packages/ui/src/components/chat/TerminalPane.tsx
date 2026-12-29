@@ -66,6 +66,7 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
     if (idRef.current) void bridgeRef.current?.killLocalTerminal?.(idRef.current);
   }, []);
 
+  const startedRef = useRef(false);
   const start = useCallback(async (confirmed: boolean) => {
     if (!bridge?.startLocalTerminal || !workspacePath) return;
     setConfirming(false);
@@ -96,9 +97,19 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
     }
   }, [bridge, input]);
 
+  // Preview form: the terminal is already running when the tab
+  // opens. Manual tier still asks first; auto/bypass start at once.
+  useEffect(() => {
+    if (!available || startedRef.current || permissionMode === 'manual') {
+      return;
+    }
+    startedRef.current = true;
+    void start(false);
+  }, [available, permissionMode, start]);
+
   if (!available) {
     return (
-      <div data-terminal-unavailable className="text-xs text-muted-foreground">
+      <div data-terminal-unavailable className="px-5 py-5 text-sm leading-relaxed text-muted-foreground">
         <p>{t('chat.local.panes.terminal_unavailable')}</p>
         <p className="mt-1">{t('chat.local.panes.terminal_cloud_alternative')}</p>
       </div>
@@ -107,7 +118,7 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
 
   return (
     <div data-terminal-pane
-      className="flex h-full min-h-0 flex-col rounded-xl border border-border bg-card p-3 font-mono text-xs text-foreground">
+      className="flex h-full min-h-0 flex-col bg-card px-4 py-3.5 font-mono text-[13px] leading-[1.75] text-foreground">
       {!running && !confirming && (
         <div>
           <button type="button"
@@ -142,7 +153,9 @@ export function TerminalPane({ bridge, workspacePath, permissionMode, t }: Termi
       {running && (
         <div className="mt-1 flex items-center gap-1 border-t border-border/60 pt-2">
           <span aria-hidden="true" data-terminal-prompt
-            className="shrink-0 select-none font-semibold text-primary">❯</span>
+            className="shrink-0 select-none">
+            {workspacePath?.split('/').filter(Boolean).pop() ?? ''} %
+          </span>
           <input value={input} onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') void sendLine(); }}
             placeholder={t('chat.local.panes.terminal_input')}

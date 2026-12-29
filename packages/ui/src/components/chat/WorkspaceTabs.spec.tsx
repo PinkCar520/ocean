@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { WorkspaceTabs, WorkspaceTabEmptyState } from './WorkspaceTabs';
+import { WorkspaceTabs } from './WorkspaceTabs';
 import { ActivityPanel } from './ActivityPanel';
 import zh from '../../locales/zh.json';
 
@@ -15,7 +15,7 @@ const t = (key: string, options?: Record<string, unknown>) => {
 describe('WorkspaceTabs entry list', () => {
   it('shows the six entries in order with shortcuts and changes count', () => {
     const html = renderToStaticMarkup(
-      <WorkspaceTabs changesCount={3} renderContent={() => null} t={t} />,
+      <WorkspaceTabs changesCount={3} changesAdditions={17} changesDeletions={2} renderContent={() => null} t={t} />,
     );
     const order = ['changes', 'browser', 'files', 'terminal', 'side-chat', 'ios-simulator']
       .map((kind) => html.indexOf(`data-workspace-entry="${kind}"`));
@@ -25,7 +25,8 @@ describe('WorkspaceTabs entry list', () => {
       expect(html).toContain(shortcut);
     }
     expect(html).toContain('data-changes-count');
-    expect(html).toContain('>3<');
+    expect(html).toContain('+17');
+    expect(html).toContain('−2');
     // Vertically centered as one group; no fullscreen affordance.
     expect(html).toContain('justify-center');
     expect(html.toLowerCase()).not.toContain('fullscreen');
@@ -40,8 +41,8 @@ describe('WorkspaceTabs entry list', () => {
     expect(html).toContain('cursor-col-resize');
     expect(html).toContain('调整右侧栏宽度');
     expect(html).toContain('data-workspace-width="600"');
-    expect(html).toContain('aria-valuemin="260"');
-    expect(html).toContain('aria-valuemax="960"');
+    expect(html).toContain('aria-valuemin="420"');
+    expect(html).toContain('aria-valuemax="900"');
     expect(html).toContain('width:600px');
   });
 
@@ -52,17 +53,6 @@ describe('WorkspaceTabs entry list', () => {
     expect(html).not.toContain('data-changes-count');
   });
 
-  it('shell tabs render an explicit empty state, no fake controls', () => {
-    for (const kind of ['browser', 'side-chat', 'ios-simulator'] as const) {
-      const html = renderToStaticMarkup(
-        <WorkspaceTabEmptyState kind={kind} t={t} />,
-      );
-      expect(html).toContain(`data-workspace-tab-empty="${kind}"`);
-      expect(html).toContain('尚未接入');
-      expect(html).not.toContain('<button');
-      expect(html).not.toContain('<input');
-    }
-  });
 });
 
 describe('ActivityPanel', () => {
@@ -82,11 +72,10 @@ describe('ActivityPanel', () => {
     expect(html).toContain('data-activity-panel');
     expect(html.indexOf('环境')).toBeLessThan(html.indexOf('/tmp/repo'));
     expect(html).toContain('main');
-    expect(html).toContain('2 个文件有改动');
+    expect(html).toContain('repo · main');
     // Create PR is visibly unavailable without a real path.
     expect(html).toContain('data-activity-create-pr');
     expect(html).toContain('disabled=""');
-    expect(html).toContain('创建 PR 尚未接入');
     // No-data sections are hidden, not placeholder rows.
     expect(html).not.toContain('连接器');
     expect(html).not.toContain('来源文件');
@@ -99,8 +88,8 @@ describe('ActivityPanel', () => {
     const html = renderToStaticMarkup(
       <ActivityPanel
         {...baseProps}
-        connectors={['GitHub']}
-        sources={['src/index.ts']}
+        connectors={[{ id: 'gh', name: 'GitHub', status: 'online', enabled: true }]}
+        sources={[{ name: 'src/index.ts', kind: 'tool' }]}
         contextUsage={{
           context: { promptTokens: 10, estimatedTokens: 500, contextWindow: 1000 },
           totals: {
@@ -113,7 +102,8 @@ describe('ActivityPanel', () => {
       />,
     );
     expect(html).toContain('连接器');
-    expect(html).toContain('GitHub');
+    expect(html).toContain('连接器');
+    expect(html).toContain('0 to reconnect');
     expect(html).toContain('来源文件');
     expect(html).toContain('src/index.ts');
     expect(html).toContain('已用 50%');

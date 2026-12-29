@@ -133,12 +133,12 @@ export function matchWorkspaceShortcut(
 }
 
 /** Right-sidebar width: default 600px, user-draggable from the left
- *  edge, never wider than 60% of the window. The collapse toggle
+ *  edge, 420–900px and never wider than 60% of the window. The collapse toggle
  *  lives in the session header and never moves; the width persists
  *  across collapse/expand and reloads. */
 export const WORKSPACE_WIDTH_DEFAULT = 600;
-export const WORKSPACE_WIDTH_MIN = 260;
-export const WORKSPACE_WIDTH_MAX = 960;
+export const WORKSPACE_WIDTH_MIN = 420;
+export const WORKSPACE_WIDTH_MAX = 900;
 export const WORKSPACE_WIDTH_MAX_VIEWPORT_RATIO = 0.6;
 export const WORKSPACE_WIDTH_STORAGE_KEY = 'ocean.workspace-width';
 

@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, type IpcMainInvokeEvent } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, session, type IpcMainInvokeEvent } from 'electron'
 import { isAbsolute, join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
@@ -6,6 +6,9 @@ import {
   TerminalManager, listWorkspaceDir, readWorkspaceFile, writeWorkspaceFile,
   type PermissionMode
 } from './terminal-file'
+import {
+  DevServerManager, SimulatorManager, createPr, prStatus
+} from './workspace-surfaces'
 import * as fs from 'fs'
 import * as os from 'os'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -32,6 +35,9 @@ function createWindow(): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
+      // Browser tab preview: guest pages run isolated (no Node) and
+      // the pane can capture a real screenshot of the dev server.
+      webviewTag: true,
       webSecurity: false // Disable CORS to allow fetch from file:// protocol
     }
   })
@@ -427,8 +433,148 @@ function createWindow(): void {
     })
   })
 
+  // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
+  // real host probes and owned processes (workspace-surfaces.ts).
+  // Manual tier requires the UI confirmation flag for starting a dev
+  // server and for creating a PR, same as the terminal surface.
+  const devServers = new DevServerManager()
+  const simulator = new SimulatorManager()
+  const devRequest = (request: unknown) => {
+    const req = request as {
+      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown
+    } | null
+    if (!req || !validWorkspace(req.workspace)
+        || !validMode(req.permissionMode)
+        || (req.confirmed !== undefined
+          && typeof req.confirmed !== 'boolean')) {
+      throw new Error('Invalid dev server request.')
+    }
+    return {
+      workspace: req.workspace, permissionMode: req.permissionMode,
+      confirmed: req.confirmed
+    }
+  }
+  const udidRequest = (value: unknown): string => {
+    if (typeof value !== 'string' || value.length > 64) {
+      throw new Error('Invalid simulator request.')
+    }
+    return value
+  }
+  ipcMain.handle('local-dev-server-info', (event, workspace: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted dev server request.')
+    if (!validWorkspace(workspace)) {
+      throw new Error('Invalid dev server request.')
+    }
+    return devServers.info(workspace)
+  })
+  ipcMain.handle('local-dev-server-start', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted dev server request.')
+    return devServers.start(devRequest(request))
+  })
+  ipcMain.handle('local-dev-server-stop', (event, workspace: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted dev server request.')
+    if (!validWorkspace(workspace)) {
+      throw new Error('Invalid dev server request.')
+    }
+    return devServers.stop(workspace)
+  })
+  ipcMain.handle('local-dev-server-restart', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted dev server request.')
+    return devServers.restart(devRequest(request))
+  })
+  ipcMain.handle('local-simulator-info', (event) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.info()
+  })
+  ipcMain.handle('local-simulator-boot', (event, udid: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.boot(udidRequest(udid))
+  })
+  ipcMain.handle('local-simulator-shutdown', (event, udid: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.shutdown(udidRequest(udid))
+  })
+  ipcMain.handle('local-simulator-open-app', (event) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.openApp()
+  })
+  ipcMain.handle('local-simulator-screenshot', (event, udid: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.screenshot(udidRequest(udid))
+  })
+  ipcMain.handle('local-simulator-record-start', (event, udid: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.startRecording(udidRequest(udid))
+  })
+  ipcMain.handle('local-simulator-record-stop', (event) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.stopRecording()
+  })
+  ipcMain.handle('local-simulator-erase', (event, udid: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.erase(udidRequest(udid))
+  })
+  ipcMain.handle('local-simulator-pbpaste', (event, udid: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    return simulator.pasteboardGet(udidRequest(udid))
+  })
+  ipcMain.handle('local-simulator-pbcopy', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    const req = request as { udid?: unknown; text?: unknown } | null
+    if (!req || typeof req.text !== 'string' || req.text.length > 100_000) {
+      throw new Error('Invalid simulator request.')
+    }
+    return simulator.pasteboardSet(udidRequest(req.udid), req.text)
+  })
+  ipcMain.handle('local-browser-clear-data', async (event) => {
+    if (!trusted(event)) throw new Error('Untrusted browser request.')
+    const guest = session.fromPartition('persist:ocean-browser')
+    await guest.clearStorageData()
+    await guest.clearCache()
+  })
+  ipcMain.handle('local-open-xcode', async (event) => {
+    if (!trusted(event)) throw new Error('Untrusted simulator request.')
+    if (process.platform !== 'darwin') {
+      throw new Error('Xcode requires macOS.')
+    }
+    const { execFile } = await import('node:child_process')
+    await new Promise<void>((resolve, reject) => {
+      execFile('open', ['-a', 'Xcode'], (error) =>
+        error ? reject(error) : resolve())
+    })
+  })
+  ipcMain.handle('local-pr-status', (event, workspace: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted PR request.')
+    if (!validWorkspace(workspace)) throw new Error('Invalid PR request.')
+    return prStatus(workspace)
+  })
+  ipcMain.handle('local-pr-create', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted PR request.')
+    const req = request as {
+      workspace?: unknown; title?: unknown; body?: unknown
+      draft?: unknown; permissionMode?: unknown; confirmed?: unknown
+    } | null
+    if (!req || !validWorkspace(req.workspace)
+        || typeof req.title !== 'string' || req.title.length > 300
+        || (req.body !== undefined
+          && (typeof req.body !== 'string' || req.body.length > 20_000))
+        || (req.draft !== undefined && typeof req.draft !== 'boolean')
+        || !validMode(req.permissionMode)
+        || (req.confirmed !== undefined
+          && typeof req.confirmed !== 'boolean')) {
+      throw new Error('Invalid PR request.')
+    }
+    return createPr({
+      workspace: req.workspace, title: req.title, body: req.body,
+      draft: req.draft, permissionMode: req.permissionMode,
+      confirmed: req.confirmed
+    })
+  })
+
   mainWindow.webContents.on('render-process-gone', () => {
     terminals.disposeAll()
+    devServers.disposeAll()
+    simulator.disposeAll()
     void workspaceHost.stop()
   })
   mainWindow.webContents.on('did-start-navigation', (details) => {
@@ -436,6 +582,8 @@ function createWindow(): void {
   })
   mainWindow.on('closed', () => {
     terminals.disposeAll()
+    devServers.disposeAll()
+    simulator.disposeAll()
     void workspaceHost.stop()
     ipcMain.removeHandler('workspace-host-session')
     ipcMain.removeHandler('workspace-host-info')
@@ -461,6 +609,24 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-list')
     ipcMain.removeHandler('local-file-read')
     ipcMain.removeHandler('local-file-write')
+    ipcMain.removeHandler('local-dev-server-info')
+    ipcMain.removeHandler('local-dev-server-start')
+    ipcMain.removeHandler('local-dev-server-stop')
+    ipcMain.removeHandler('local-dev-server-restart')
+    ipcMain.removeHandler('local-simulator-info')
+    ipcMain.removeHandler('local-simulator-boot')
+    ipcMain.removeHandler('local-simulator-shutdown')
+    ipcMain.removeHandler('local-simulator-open-app')
+    ipcMain.removeHandler('local-simulator-screenshot')
+    ipcMain.removeHandler('local-simulator-record-start')
+    ipcMain.removeHandler('local-simulator-record-stop')
+    ipcMain.removeHandler('local-simulator-erase')
+    ipcMain.removeHandler('local-simulator-pbpaste')
+    ipcMain.removeHandler('local-simulator-pbcopy')
+    ipcMain.removeHandler('local-browser-clear-data')
+    ipcMain.removeHandler('local-open-xcode')
+    ipcMain.removeHandler('local-pr-status')
+    ipcMain.removeHandler('local-pr-create')
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {

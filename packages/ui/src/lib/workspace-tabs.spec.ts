@@ -82,8 +82,8 @@ describe('matchWorkspaceShortcut', () => {
 describe('workspace width', () => {
   it('defaults to 600 and clamps to min/max bounds', () => {
     expect(WORKSPACE_WIDTH_DEFAULT).toBe(600);
-    expect(WORKSPACE_WIDTH_MIN).toBe(260);
-    expect(WORKSPACE_WIDTH_MAX).toBe(960);
+    expect(WORKSPACE_WIDTH_MIN).toBe(420);
+    expect(WORKSPACE_WIDTH_MAX).toBe(900);
     expect(clampWorkspaceWidth(100)).toBe(WORKSPACE_WIDTH_MIN);
     expect(clampWorkspaceWidth(2000)).toBe(WORKSPACE_WIDTH_MAX);
     expect(clampWorkspaceWidth(600)).toBe(600);
@@ -92,7 +92,7 @@ describe('workspace width', () => {
 
   it('never exceeds 60% of the window', () => {
     expect(workspaceWidthMax(1000)).toBe(600);
-    expect(workspaceWidthMax(2000)).toBe(960);
+    expect(workspaceWidthMax(2000)).toBe(900);
     expect(clampWorkspaceWidth(900, 1000)).toBe(600);
     expect(clampWorkspaceWidth(600, 800)).toBe(480);
     expect(loadWorkspaceWidth(undefined, 800)).toBe(480);
@@ -100,8 +100,8 @@ describe('workspace width', () => {
 
   it('dragging the left edge left widens, right narrows, clamped', () => {
     expect(workspaceWidthFromDrag(600, 1000, 900)).toBe(700);
-    expect(workspaceWidthFromDrag(600, 1000, 1400)).toBe(260);
-    expect(workspaceWidthFromDrag(900, 1000, 0)).toBe(960);
+    expect(workspaceWidthFromDrag(600, 1000, 1400)).toBe(420);
+    expect(workspaceWidthFromDrag(900, 1000, 0)).toBe(900);
     expect(workspaceWidthFromDrag(600, 1000, 0, 1200)).toBe(720);
   });
 

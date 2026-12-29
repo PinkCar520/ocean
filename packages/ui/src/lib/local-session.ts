@@ -418,6 +418,100 @@ export interface LocalSessionBridge {
   getLocalSessionWorktree?: (
     workspacePath: string, sessionId: string,
   ) => Promise<LocalWorktreeEntry | null>;
+  /** Browser tab dev server (host probe + owned process); absent on
+   * Web / older hosts, where the tab says so instead of pretending. */
+  getLocalDevServer?: (workspace: string) => Promise<LocalDevServerInfo>;
+  startLocalDevServer?: (request: {
+    workspace: string;
+    permissionMode: 'manual' | 'auto' | 'bypass';
+    confirmed?: boolean;
+  }) => Promise<LocalDevServerInfo>;
+  stopLocalDevServer?: (workspace: string) => Promise<LocalDevServerInfo>;
+  restartLocalDevServer?: (request: {
+    workspace: string;
+    permissionMode: 'manual' | 'auto' | 'bypass';
+    confirmed?: boolean;
+  }) => Promise<LocalDevServerInfo>;
+  /** iOS Simulator tab (`xcrun simctl` on the host); absent on Web /
+   * older hosts. Non-macOS hosts report the reason, never a fake
+   * embedded simulator. */
+  getLocalSimulator?: () => Promise<LocalSimulatorInfo>;
+  bootLocalSimulator?: (udid: string) => Promise<LocalSimulatorInfo>;
+  shutdownLocalSimulator?: (udid: string) => Promise<LocalSimulatorInfo>;
+  openLocalSimulatorApp?: () => Promise<void>;
+  screenshotLocalSimulator?: (udid: string) => Promise<{ dataUrl: string }>;
+  startLocalSimulatorRecording?: (udid: string) => Promise<{ path: string }>;
+  stopLocalSimulatorRecording?: () => Promise<{ path: string }>;
+  eraseLocalSimulator?: (udid: string) => Promise<LocalSimulatorInfo>;
+  getLocalSimulatorPasteboard?: (udid: string) => Promise<{ text: string }>;
+  setLocalSimulatorPasteboard?: (udid: string, text: string) => Promise<void>;
+  /** Activity panel Create PR: host git remote + the user's own `gh`
+   * login. Status names the missing link instead of a dead button. */
+  /** Browser tab guest session (persist:ocean-browser partition). */
+  clearLocalBrowserData?: () => Promise<void>;
+  openLocalXcode?: () => Promise<void>;
+  getLocalPrStatus?: (workspace: string) => Promise<LocalPrStatus>;
+  createLocalPr?: (request: {
+    workspace: string;
+    title: string;
+    body?: string;
+    draft?: boolean;
+    permissionMode: 'manual' | 'auto' | 'bypass';
+    confirmed?: boolean;
+  }) => Promise<{ url: string; existing: boolean }>;
+}
+
+export interface LocalDevServerCandidate {
+  port: number;
+  url: string;
+  source: 'config' | 'probe';
+  reachable: boolean;
+}
+
+export interface LocalDevServerInfo {
+  workspace: string;
+  script: string | null;
+  command: string | null;
+  candidates: LocalDevServerCandidate[];
+  running: {
+    pid: number;
+    script: string;
+    command: string;
+    url: string | null;
+    startedAt: number;
+    outputTail: string;
+  } | null;
+}
+
+export interface LocalSimulatorDevice {
+  udid: string;
+  name: string;
+  state: string;
+  runtime: string;
+  isAvailable: boolean;
+}
+
+export interface LocalSimulatorInfo {
+  platform: string;
+  available: boolean;
+  reason?: 'not-macos' | 'xcode-missing' | 'simctl-failed';
+  detail?: string;
+  xcodeVersion?: string;
+  devices: LocalSimulatorDevice[];
+}
+
+export interface LocalPrStatus {
+  available: boolean;
+  reason?:
+    | 'not-git' | 'no-remote' | 'detached-head' | 'gh-missing'
+    | 'gh-unauthenticated' | 'dirty' | 'default-branch';
+  branch: string | null;
+  defaultBranch: string | null;
+  remote: string | null;
+  dirtyCount: number;
+  ghAvailable: boolean;
+  ghAuthenticated: boolean;
+  existingPrUrl: string | null;
 }
 
 export interface LocalToolActivity {

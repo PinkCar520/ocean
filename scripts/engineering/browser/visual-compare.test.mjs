@@ -179,11 +179,12 @@ test('surface manifest maps the migrated right-sidebar surfaces', () => {
   const manifest = JSON.parse(readFileSync(
     fileURLToPath(new URL('./visual-surfaces.json', import.meta.url)), 'utf8'));
   const byId = new Map(manifest.surfaces.map((surface) => [surface.id, surface]));
-  // Right-sidebar migration batches 1-2: these surfaces are implemented,
+  // Right-sidebar migration batches 1-3: these surfaces are implemented,
   // so a missing candidate screenshot is a deviation, not a target.
   for (const id of [
     'activity-panel-popover', 'workspace-entry-list',
     'changes-tab', 'workspace-tabs', 'files-tab', 'terminal-tab',
+    'side-chat-tab', 'browser-tab', 'ios-simulator-tab',
   ]) {
     assert.equal(byId.get(id)?.status, 'current', id);
     assert.equal(byId.get(id)?.file, `${id}.png`, id);

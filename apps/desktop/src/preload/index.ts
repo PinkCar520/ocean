@@ -317,6 +317,52 @@ const api = {
     confirmed?: boolean; expectedMtimeMs?: number
   }): Promise<{ path: string; sizeBytes: number; mtimeMs: number }> =>
     ipcRenderer.invoke('local-file-write', request),
+  // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
+  // real host probes and processes (workspace-surfaces.ts in main).
+  getLocalDevServer: (workspace: string): Promise<unknown> =>
+    ipcRenderer.invoke('local-dev-server-info', workspace),
+  startLocalDevServer: (request: {
+    workspace: string
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<unknown> => ipcRenderer.invoke('local-dev-server-start', request),
+  stopLocalDevServer: (workspace: string): Promise<unknown> =>
+    ipcRenderer.invoke('local-dev-server-stop', workspace),
+  restartLocalDevServer: (request: {
+    workspace: string
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<unknown> =>
+    ipcRenderer.invoke('local-dev-server-restart', request),
+  getLocalSimulator: (): Promise<unknown> =>
+    ipcRenderer.invoke('local-simulator-info'),
+  bootLocalSimulator: (udid: string): Promise<unknown> =>
+    ipcRenderer.invoke('local-simulator-boot', udid),
+  shutdownLocalSimulator: (udid: string): Promise<unknown> =>
+    ipcRenderer.invoke('local-simulator-shutdown', udid),
+  openLocalSimulatorApp: (): Promise<void> =>
+    ipcRenderer.invoke('local-simulator-open-app'),
+  screenshotLocalSimulator: (udid: string): Promise<{ dataUrl: string }> =>
+    ipcRenderer.invoke('local-simulator-screenshot', udid),
+  startLocalSimulatorRecording: (udid: string): Promise<{ path: string }> =>
+    ipcRenderer.invoke('local-simulator-record-start', udid),
+  stopLocalSimulatorRecording: (): Promise<{ path: string }> =>
+    ipcRenderer.invoke('local-simulator-record-stop'),
+  eraseLocalSimulator: (udid: string): Promise<unknown> =>
+    ipcRenderer.invoke('local-simulator-erase', udid),
+  getLocalSimulatorPasteboard: (udid: string): Promise<{ text: string }> =>
+    ipcRenderer.invoke('local-simulator-pbpaste', udid),
+  setLocalSimulatorPasteboard: (udid: string, text: string): Promise<void> =>
+    ipcRenderer.invoke('local-simulator-pbcopy', { udid, text }),
+  clearLocalBrowserData: (): Promise<void> =>
+    ipcRenderer.invoke('local-browser-clear-data'),
+  openLocalXcode: (): Promise<void> =>
+    ipcRenderer.invoke('local-open-xcode'),
+  getLocalPrStatus: (workspace: string): Promise<unknown> =>
+    ipcRenderer.invoke('local-pr-status', workspace),
+  createLocalPr: (request: {
+    workspace: string; title: string; body?: string; draft?: boolean
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<{ url: string; existing: boolean }> =>
+    ipcRenderer.invoke('local-pr-create', request),
   onLocalChatEvent: (
     listener: (payload: { requestId: string; event: LocalChatEvent }) => void
   ): (() => void) => {

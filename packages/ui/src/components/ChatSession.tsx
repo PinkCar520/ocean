@@ -42,10 +42,18 @@ import { callMcpAppTool } from '../lib/mcp-app-api';
 import { cardActionToEvent, dispatchUiAction } from '../lib/ui-action';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
-import { WorkspaceTabs, WorkspaceTabEmptyState } from './chat/WorkspaceTabs';
+import { WorkspaceTabs } from './chat/WorkspaceTabs';
 import { ActivityPanel } from './chat/ActivityPanel';
 import { ChangesPane } from './chat/ChangesPane';
 import { TerminalPane } from './chat/TerminalPane';
+import { SideChatPane } from './chat/SideChatPane';
+import { BrowserPane } from './chat/BrowserPane';
+import { SimulatorPane } from './chat/SimulatorPane';
+import {
+  deriveSources, estimateContextTokens, parseConnectors,
+  type ConnectorStatus, type SideChat,
+} from '../lib/activity-data';
+import type { LocalPrStatus } from '../lib/local-session';
 import { FilePane, type FilePaneLoader } from './chat/FilePane';
 import {
   matchWorkspaceShortcut, type WorkspaceTabKind,
@@ -449,13 +457,21 @@ export function ChatSession({
     () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
   const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
   // Changes count: distinct files across this session's diff cards.
-  const changesCount = useMemo(() => {
+  const changesTotals = useMemo(() => {
     const paths = new Set<string>();
+    let additions = 0;
+    let deletions = 0;
     for (const tool of local.runState.tools) {
-      for (const file of tool.card?.files ?? []) paths.add(file.path);
+      for (const file of tool.card?.files ?? []) {
+        if (paths.has(file.path)) continue;
+        paths.add(file.path);
+        additions += file.additions ?? 0;
+        deletions += file.deletions ?? 0;
+      }
     }
-    return paths.size;
+    return { count: paths.size, additions, deletions };
   }, [local.runState.tools]);
+  const changesCount = changesTotals.count;
   const listLocalFiles = localBridge?.listLocalFiles;
   const readLocalFile = localBridge?.readLocalFile;
   const writeLocalFile = localBridge?.writeLocalFile;
@@ -529,8 +545,57 @@ export function ChatSession({
             workspacePath={local.isLocal ? localWorkspacePath : undefined}
             permissionMode={permissionMode} t={t} />
         );
+      case 'side-chat':
+        return (
+          <SideChatPane
+            chats={sideChats}
+            activeId={activeSideChatId}
+            onChatsChange={setSideChats}
+            onActiveChange={setActiveSideChatId}
+            isLocal={local.isLocal}
+            bridge={localBridge}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            permissionMode={permissionMode}
+            selectedModelId={selectedModelId}
+            reasoningEffort={reasoningEffort}
+            token={token}
+            transport={host.transport}
+            spaceId={spaceId}
+            search={isSearchMode}
+            knowledge={isKnowledgeMode}
+            localSkills={local.isLocal ? localSkills : undefined}
+            onManagePlugins={onMainTabChange
+              ? () => onMainTabChange('library') : undefined}
+            readOnly={composerReadOnly}
+            t={t}
+          />
+        );
+      case 'browser':
+        return (
+          <BrowserPane bridge={localBridge}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            isLocal={local.isLocal}
+            permissionMode={permissionMode}
+            changesCount={changesCount}
+            onOpenConfigFile={() => {
+              fileOpenNonceRef.current += 1;
+              setFileOpenRequest({
+                path: '.ocean/launch.json',
+                nonce: fileOpenNonceRef.current,
+              });
+              openWorkspaceTabKind('files');
+            }}
+            onPickElement={(html) => {
+              setLocalInput((prev: string) => prev
+                ? `${prev}\n${html}` : html);
+              textAreaRef.current?.focus();
+            }}
+            t={t} />
+        );
+      case 'ios-simulator':
+        return <SimulatorPane bridge={localBridge} t={t} />;
       default:
-        return <WorkspaceTabEmptyState kind={kind} t={t} />;
+        return null;
     }
   };
   // ── 标准 UI message data parts 中的 Artifact 去重渲染 ──
@@ -911,6 +976,112 @@ export function ChatSession({
     setWorkspaceTabRequest({ kind, nonce: workspaceTabNonceRef.current });
     setIsRightSidebarOpen(true);
   }, []);
+  // "Move to new window" lands here with ?workspaceTab=<kind>.
+  useEffect(() => {
+    try {
+      const kind = new URLSearchParams(window.location.search)
+        .get('workspaceTab');
+      if (kind && ['changes', 'browser', 'files', 'terminal',
+        'side-chat', 'ios-simulator'].includes(kind)) {
+        openWorkspaceTabKind(kind as WorkspaceTabKind);
+      }
+    } catch { /* no window in some hosts */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Side chats live here so the activity panel lists the same chats
+  // the Side chat tab shows; they never enter the main session.
+  const [sideChats, setSideChats] = useState<SideChat[]>([]);
+  const [activeSideChatId, setActiveSideChatId] = useState<string | null>(
+    null);
+  // Activity panel data: Gateway MCP connector status and, for local
+  // sessions, the host git/gh Create PR chain. Fetched on panel open
+  // so the status is current, not a mount-time snapshot.
+  const [connectors, setConnectors] = useState<ConnectorStatus[]>([]);
+  const [connectorsError, setConnectorsError] = useState(false);
+  const [prStatus, setPrStatus] = useState<LocalPrStatus | null>(null);
+  const [prBusy, setPrBusy] = useState(false);
+  const [prError, setPrError] = useState<string | null>(null);
+  const [prResult, setPrResult] = useState<{
+    url: string; existing: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!activityPanelOpen) return;
+    let live = true;
+    void host.transport.api.get<unknown>('/api/mcp-servers')
+      .then((payload) => {
+        if (!live) return;
+        setConnectors(parseConnectors(payload));
+        setConnectorsError(false);
+      })
+      .catch(() => { if (live) setConnectorsError(true); });
+    if (local.isLocal && localWorkspacePath
+        && localBridge?.getLocalPrStatus) {
+      void localBridge.getLocalPrStatus(localWorkspacePath)
+        .then((status) => { if (live) setPrStatus(status); })
+        .catch(() => { if (live) setPrStatus(null); });
+    } else {
+      setPrStatus(null);
+    }
+    return () => { live = false; };
+    // localBridge identity is unstable across renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activityPanelOpen, host, local.isLocal, localWorkspacePath]);
+  const createPrFromPanel = useCallback(async (input: {
+    title: string; body: string; draft: boolean;
+  }) => {
+    if (!localBridge?.createLocalPr || !localWorkspacePath || prBusy) return;
+    setPrBusy(true);
+    setPrError(null);
+    try {
+      const result = await localBridge.createLocalPr({
+        workspace: localWorkspacePath,
+        title: input.title,
+        body: input.body,
+        draft: input.draft,
+        permissionMode: permissionMode as 'manual' | 'auto' | 'bypass',
+        confirmed: permissionMode === 'manual',
+      });
+      setPrResult(result);
+    } catch (error) {
+      setPrError(t('chat.activity.create_pr_failed', {
+        message: error instanceof Error ? error.message : String(error),
+      }));
+    } finally {
+      setPrBusy(false);
+    }
+  }, [localBridge, localWorkspacePath, permissionMode, prBusy, t]);
+  const prevChangesCountRef = useRef(0);
+  useEffect(() => {
+    const prev = prevChangesCountRef.current;
+    prevChangesCountRef.current = changesCount;
+    if (changesCount <= prev || prev === 0) return;
+    try {
+      if (window.localStorage.getItem('ocean.browser.auto-open') === '0') {
+        return;
+      }
+    } catch { /* default on */ }
+    openWorkspaceTabKind('browser');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changesCount]);
+  const activitySources = useMemo(
+    () => deriveSources(messages, local.runState.tools),
+    [messages, local.runState.tools]);
+  // Context usage: measured Gateway usage when present; local turns
+  // fall back to a labeled char-based estimate.
+  const localContextEstimate = local.isLocal && messages.length > 0
+    && !tokenUsage?.context
+    ? {
+        context: {
+          promptTokens: 0,
+          estimatedTokens: estimateContextTokens(messages),
+          contextWindow: null,
+        },
+        totals: {
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
+          cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0,
+        },
+      }
+    : null;
   // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind on the
   // Desktop/local surface only: on Web the same chords collide with
   // browser shortcuts and Web behavior is undecided, so Web keeps the
@@ -1241,8 +1412,56 @@ export function ChatSession({
             modelLabel={local.isLocal && local.runState.model
               ? `${local.runState.model.id} · ${t(`chat.local.price_tier.${local.runState.priceTier ?? 'offPeak'}`)}${local.runState.permissionMode ? ` · ${local.runState.permissionMode}` : ''}`
               : undefined}
+            connectors={connectors}
+            connectorsError={connectorsError}
+            onReconnectConnector={(id) => {
+              void host.transport.api.post(
+                `/api/mcp/servers/${encodeURIComponent(id)}/reconnect`, {})
+                .then(() => host.transport.api.get<unknown>(
+                  '/api/mcp-servers'))
+                .then((payload) => setConnectors(parseConnectors(payload)))
+                .catch(() => setConnectorsError(true));
+            }}
             changesCount={changesCount}
-            contextUsage={tokenUsage}
+            changesAdditions={changesTotals.additions}
+            changesDeletions={changesTotals.deletions}
+            onBranchClick={() => {
+              document.querySelector<HTMLElement>('[data-branch-pill]')
+                ?.click();
+            }}
+            onOpenSource={(name) => {
+              fileOpenNonceRef.current += 1;
+              setFileOpenRequest({
+                path: name, nonce: fileOpenNonceRef.current,
+              });
+              openWorkspaceTabKind('files');
+            }}
+            onAddSourceFiles={addFiles}
+            prStatus={prStatus}
+            prUnavailableReason={!local.isLocal
+              ? t('chat.activity.create_pr_reason_cloud')
+              : !localBridge?.createLocalPr
+                ? t('chat.activity.create_pr_reason_unavailable')
+                : undefined}
+            prBusy={prBusy}
+            prError={prError}
+            prResult={prResult}
+            permissionMode={permissionMode}
+            onCreatePr={(input) => void createPrFromPanel(input)}
+            sideChats={sideChats
+              .filter((chat) => chat.messages.length > 0)
+              .map((chat) => ({
+                id: chat.id,
+                title: chat.title || t('chat.side_chat.untitled'),
+              }))}
+            onOpenSideChat={(id) => {
+              setActiveSideChatId(id);
+              openWorkspaceTabKind('side-chat');
+            }}
+            sources={activitySources}
+            contextUsage={tokenUsage?.context
+              ? tokenUsage : localContextEstimate}
+            contextEstimate={Boolean(localContextEstimate)}
             worktrees={local.isLocal ? local.worktrees : []}
             worktreeError={local.isLocal ? local.worktreeError : null}
             currentWorktreeBranch={local.worktreeBranch}
@@ -1855,6 +2074,8 @@ export function ChatSession({
         <WorkspaceTabs
           open={isRightSidebarOpen && !previewAttachment && !activeCapsule}
           changesCount={changesCount}
+          changesAdditions={changesTotals.additions}
+          changesDeletions={changesTotals.deletions}
           openRequest={workspaceTabRequest}
           renderContent={renderWorkspaceTab}
           t={t}
