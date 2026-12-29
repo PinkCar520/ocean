@@ -27,7 +27,7 @@ const entries: ChangesCardEntry[] = [{
 }];
 
 describe('ChangesPane', () => {
-  it('renders scope select, file list, A marker, dual numbers, viewed circle', () => {
+  it('renders scope range button, file list, A marker, dual numbers, viewed circle', () => {
     const html = renderToStaticMarkup(
       <ChangesPane entries={entries} workspacePath="/repo"
         rewindAvailable onRewind={() => undefined}
@@ -35,8 +35,9 @@ describe('ChangesPane', () => {
     );
     expect(html).toContain('data-changes-pane');
     expect(html).toContain('data-changes-scope');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).not.toContain('<select');
     expect(html).toContain('本会话全部改动');
-    expect(html).toContain('Working tree（不可用）');
     expect(html).toContain('data-changes-file-list');
     expect(html).toContain('new.ts');
     expect(html).toContain('src');

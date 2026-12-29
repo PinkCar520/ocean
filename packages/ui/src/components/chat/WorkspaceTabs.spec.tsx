@@ -44,6 +44,9 @@ describe('WorkspaceTabs entry list', () => {
     expect(html).toContain('aria-valuemin="420"');
     expect(html).toContain('aria-valuemax="900"');
     expect(html).toContain('width:600px');
+    // 9px hot zone with a 2px visible line.
+    expect(html).toContain('w-[9px]');
+    expect(html).toContain('w-[2px]');
   });
 
   it('hides the changes count when there are no changes', () => {
