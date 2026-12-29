@@ -5,7 +5,6 @@ import {
   Delete,
   Get,
   Headers,
-  Optional,
   Param,
   Post,
   Query,
@@ -21,7 +20,7 @@ import { IS_PUBLIC_KEY } from '../auth/sso.guard';
 export class RAGController {
   constructor(
     private readonly ragService: RAGService,
-    @Optional() private readonly hosts?: WorkspaceHostService,
+    private readonly hosts: WorkspaceHostService,
   ) {}
 
   @Get('documents')
@@ -73,9 +72,7 @@ export class RAGController {
       const credential = authorization?.startsWith('Bearer ')
         ? authorization.slice('Bearer '.length)
         : '';
-      const host = hostId && this.hosts
-        ? await this.hosts.authenticate(hostId, credential)
-        : null;
+      const host = await this.hosts.authenticate(hostId, credential);
       if (!host) {
         throw new UnauthorizedException('knowledge search requires authentication');
       }
