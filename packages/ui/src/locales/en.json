@@ -234,6 +234,38 @@
       "review_mode": "Compliance Review",
       "strict": "Strict Mode"
     },
+    "workspace_tabs": {
+      "label": "Workspace",
+      "changes": "Changes",
+      "browser": "Browser",
+      "files": "Files",
+      "terminal": "Terminal",
+      "side_chat": "Side chat",
+      "ios_simulator": "iOS Simulator",
+      "new_tab": "New tab",
+      "close_tab": "Close tab {{name}}",
+      "menu_close": "Close tab",
+      "menu_close_others": "Close other tabs",
+      "menu_close_right": "Close tabs to the right",
+      "empty_browser": "The browser tab is not connected yet; nothing to browse.",
+      "empty_side_chat": "Side chat is not connected yet; no side conversations.",
+      "empty_ios_simulator": "The iOS Simulator is not connected yet; no simulator to run."
+    },
+    "activity": {
+      "title": "Activity",
+      "environment": "Environment",
+      "connectors": "Connectors",
+      "changes": "Changes",
+      "changes_count": "{{count}} changed files",
+      "create_pr": "Create PR",
+      "create_pr_unavailable": "Create PR is not connected yet and is unavailable.",
+      "side_chats": "Side chats",
+      "sources": "Sources",
+      "worktree_cleanup": "Worktree cleanup",
+      "warnings": "Warnings",
+      "context_percent": "{{percent}}% used",
+      "context_tokens": "~{{count}} tokens"
+    },
     "weekly_insight": {
       "title": "Weekly Insight",
       "content": "New California labor laws will take effect on January 1, 2025.",

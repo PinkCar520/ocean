@@ -174,3 +174,20 @@ test('CLI writes the JSON deviation report and exits non-zero on deviation', (t)
   ], { encoding: 'utf8' });
   assert.equal(noFail.status, 0);
 });
+
+test('surface manifest maps the migrated right-sidebar surfaces', () => {
+  const manifest = JSON.parse(readFileSync(
+    fileURLToPath(new URL('./visual-surfaces.json', import.meta.url)), 'utf8'));
+  const byId = new Map(manifest.surfaces.map((surface) => [surface.id, surface]));
+  // Right-sidebar migration batch 1: these surfaces are implemented,
+  // so a missing candidate screenshot is a deviation, not a target.
+  for (const id of [
+    'activity-panel-popover', 'workspace-entry-list',
+    'changes-tab', 'workspace-tabs',
+  ]) {
+    assert.equal(byId.get(id)?.status, 'current', id);
+    assert.equal(byId.get(id)?.file, `${id}.png`, id);
+  }
+  const files = manifest.surfaces.map((surface) => surface.file);
+  assert.equal(new Set(files).size, files.length, 'surface files are unique');
+});
