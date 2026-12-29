@@ -116,7 +116,8 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
     const y = (event.clientY - rect.top) / rect.height * canvas.height;
     const context = canvas.getContext('2d');
     if (!context) return;
-    context.strokeStyle = '#e5484d';
+    context.strokeStyle = getComputedStyle(document.documentElement)
+      .getPropertyValue('--status-danger').trim() || 'red';
     context.lineWidth = Math.max(3, canvas.width / 200);
     context.lineCap = 'round';
     if (drawingRef.current) {
@@ -435,9 +436,9 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
         ) : (
           <div data-simulator-phone
             style={{ transform: `scale(${zoom})` }}
-            className="w-[248px] shrink-0 rounded-[44px] border-[3px] border-neutral-800 bg-white px-5 pb-5 pt-3.5 text-center text-neutral-900 shadow-xl">
-            <div className="mx-auto mb-6 h-5 w-[74px] rounded-full bg-neutral-900" />
-            <span className="inline-flex size-[58px] items-center justify-center rounded-2xl bg-neutral-900 text-white">
+            className="w-[248px] shrink-0 rounded-[44px] border-[3px] border-foreground bg-card px-5 pb-5 pt-3.5 text-center text-foreground shadow-xl">
+            <div className="mx-auto mb-6 h-5 w-[74px] rounded-full bg-foreground" />
+            <span className="inline-flex size-[58px] items-center justify-center rounded-2xl bg-foreground text-background">
               <Smartphone className="size-6" />
             </span>
             <h3 className="mb-2 mt-4 text-[19px] font-semibold">
@@ -445,19 +446,19 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
                 ? device.name
                 : t('chat.simulator.install_title')}
             </h3>
-            <p className="mb-3.5 text-xs leading-relaxed text-neutral-500">
+            <p className="mb-3.5 text-xs leading-relaxed text-muted-foreground">
               {info?.available && device
                 ? `${device.runtime} · ${device.state}`
                 : t('chat.simulator.install_body')}
             </p>
             {info?.xcodeVersion && (
-              <span className="inline-flex rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">
+              <span className="inline-flex rounded-full bg-status-success/15 px-3 py-1 text-xs font-bold text-status-success">
                 {t('chat.simulator.xcode_installed', {
                   version: info.xcodeVersion,
                 })}
               </span>
             )}
-            <p className="mb-2.5 mt-10 text-[9.5px] leading-relaxed text-neutral-400">
+            <p className="mb-2.5 mt-10 text-[9.5px] leading-relaxed text-muted-foreground">
               Xcode is a trademark of Apple Inc.,<br />
               registered in the U.S. and other countries.
             </p>
@@ -466,7 +467,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
               onClick={() => void act(async () => {
                 await bridge?.openLocalXcode?.();
               })}
-              className="min-h-11 w-full rounded-full bg-neutral-900 py-3 text-[13.5px] font-bold text-white disabled:opacity-40">
+              className="min-h-11 w-full rounded-full bg-foreground py-3 text-[13.5px] font-bold text-background disabled:opacity-40">
               {t('chat.simulator.open_xcode')}
             </button>
           </div>
