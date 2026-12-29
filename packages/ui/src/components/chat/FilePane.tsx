@@ -295,7 +295,7 @@ export function FilePane({
 
   return (
     <div data-file-pane className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex min-h-[46px] shrink-0 items-center gap-1 border-b border-border/60 px-3 py-2">
         <div role="tablist" aria-label={t('chat.files.tabs_label')}
           className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((tab) => {
@@ -332,7 +332,7 @@ export function FilePane({
           dataAttr="data-files-menu" />
       </div>
       {searchOpen && (
-        <div className="mt-2 shrink-0 rounded-lg border border-border p-2">
+        <div className="mx-3 mt-2 shrink-0 rounded-lg border border-border p-2">
           <div className="flex items-center gap-1">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input autoFocus value={searchQuery}
@@ -375,7 +375,7 @@ export function FilePane({
           )}
         </div>
       )}
-      <div className={cn('mt-2 flex min-h-0 flex-1 gap-2',
+      <div className={cn('flex min-h-0 flex-1 gap-2 px-3 pb-3 pt-2',
         treePosition === 'left' ? 'flex-row' : 'flex-col')}>
         {tree}
         <div className="min-h-0 min-w-0 flex-1 overflow-auto">

@@ -231,6 +231,24 @@ function getWorkspaceHostBridge() {
       readLocalFile?: LocalSessionBridge['readLocalFile'];
       writeLocalFile?: LocalSessionBridge['writeLocalFile'];
       checkLocalWorkspaceTrust?: LocalSessionBridge['checkLocalWorkspaceTrust'];
+      getLocalDevServer?: LocalSessionBridge['getLocalDevServer'];
+      startLocalDevServer?: LocalSessionBridge['startLocalDevServer'];
+      stopLocalDevServer?: LocalSessionBridge['stopLocalDevServer'];
+      restartLocalDevServer?: LocalSessionBridge['restartLocalDevServer'];
+      getLocalSimulator?: LocalSessionBridge['getLocalSimulator'];
+      bootLocalSimulator?: LocalSessionBridge['bootLocalSimulator'];
+      shutdownLocalSimulator?: LocalSessionBridge['shutdownLocalSimulator'];
+      openLocalSimulatorApp?: LocalSessionBridge['openLocalSimulatorApp'];
+      screenshotLocalSimulator?: LocalSessionBridge['screenshotLocalSimulator'];
+      startLocalSimulatorRecording?: LocalSessionBridge['startLocalSimulatorRecording'];
+      stopLocalSimulatorRecording?: LocalSessionBridge['stopLocalSimulatorRecording'];
+      eraseLocalSimulator?: LocalSessionBridge['eraseLocalSimulator'];
+      getLocalSimulatorPasteboard?: LocalSessionBridge['getLocalSimulatorPasteboard'];
+      setLocalSimulatorPasteboard?: LocalSessionBridge['setLocalSimulatorPasteboard'];
+      clearLocalBrowserData?: LocalSessionBridge['clearLocalBrowserData'];
+      openLocalXcode?: LocalSessionBridge['openLocalXcode'];
+      getLocalPrStatus?: LocalSessionBridge['getLocalPrStatus'];
+      createLocalPr?: LocalSessionBridge['createLocalPr'];
       openFolderPicker?: () => Promise<{
         success: boolean; path?: string; canceled?: boolean;
       }>;
@@ -588,6 +606,25 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           writeLocalFile: bridge.writeLocalFile,
           checkLocalWorkspaceTrust:
             bridge.checkLocalWorkspaceTrust,
+          getLocalDevServer: bridge.getLocalDevServer,
+          startLocalDevServer: bridge.startLocalDevServer,
+          stopLocalDevServer: bridge.stopLocalDevServer,
+          restartLocalDevServer: bridge.restartLocalDevServer,
+          getLocalSimulator: bridge.getLocalSimulator,
+          bootLocalSimulator: bridge.bootLocalSimulator,
+          shutdownLocalSimulator: bridge.shutdownLocalSimulator,
+          openLocalSimulatorApp: bridge.openLocalSimulatorApp,
+          screenshotLocalSimulator: bridge.screenshotLocalSimulator,
+          startLocalSimulatorRecording:
+            bridge.startLocalSimulatorRecording,
+          stopLocalSimulatorRecording: bridge.stopLocalSimulatorRecording,
+          eraseLocalSimulator: bridge.eraseLocalSimulator,
+          getLocalSimulatorPasteboard: bridge.getLocalSimulatorPasteboard,
+          setLocalSimulatorPasteboard: bridge.setLocalSimulatorPasteboard,
+          clearLocalBrowserData: bridge.clearLocalBrowserData,
+          openLocalXcode: bridge.openLocalXcode,
+          getLocalPrStatus: bridge.getLocalPrStatus,
+          createLocalPr: bridge.createLocalPr,
           listLocalSkills: bridge.listLocalSkills,
           pickLocalFolder: bridge.openFolderPicker
             ? async () => {

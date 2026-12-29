@@ -233,7 +233,7 @@ export function ChangesPane({
 
   return (
     <div data-changes-pane className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-h-[46px] shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
         <label className="min-w-0 flex-1">
           <span className="sr-only">{t('chat.changes.scope')}</span>
           <select data-changes-scope value={scope}
@@ -257,11 +257,11 @@ export function ChangesPane({
         <PaneMenu label={t('chat.changes.menu')} items={menuItems}
           dataAttr="data-changes-menu" />
       </div>
-      <p className="mt-1 shrink-0 text-[11px] text-muted-foreground">
+      <p className="shrink-0 px-3 pt-1.5 text-[11px] text-muted-foreground">
         {t('chat.changes.working_tree_unavailable')}
       </p>
       {goToOpen && (
-        <div className="mt-2 shrink-0 rounded-lg border border-border p-2">
+        <div className="mx-3 mt-2 shrink-0 rounded-lg border border-border p-2">
           <div className="flex items-center gap-1">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input autoFocus value={goToQuery}
@@ -292,7 +292,7 @@ export function ChangesPane({
         </div>
       )}
       {findOpen && (
-        <div className="mt-2 flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1.5">
+        <div className="mx-3 mt-2 flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input autoFocus value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -309,7 +309,7 @@ export function ChangesPane({
           </button>
         </div>
       )}
-      <div className={cn('mt-2 flex min-h-0 flex-1 gap-2',
+      <div className={cn('flex min-h-0 flex-1 gap-2 px-3 pb-3 pt-2',
         listPosition === 'left' ? 'flex-row' : 'flex-col')}>
         {fileList}
         <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-auto">

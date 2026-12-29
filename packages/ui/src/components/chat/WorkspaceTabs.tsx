@@ -38,6 +38,9 @@ export interface WorkspaceTabsProps {
   open?: boolean;
   /** File count shown on the Changes entry / tab; hidden when zero. */
   changesCount?: number;
+  /** +/- line counts shown next to Changes, preview form. */
+  changesAdditions?: number;
+  changesDeletions?: number;
   /** External open request (shortcut, activity panel). The nonce makes
    *  repeat requests for the same kind focus the tab again. */
   openRequest?: { kind: WorkspaceTabKind; nonce: number } | null;
@@ -66,7 +69,8 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
  * fullscreen button.
  */
 export function WorkspaceTabs({
-  open = true, changesCount = 0, openRequest, renderContent, t,
+  open = true, changesCount = 0, changesAdditions = 0,
+  changesDeletions = 0, openRequest, renderContent, t,
 }: WorkspaceTabsProps) {
   const [state, setState] = useState<WorkspaceTabsState>(
     initialWorkspaceTabsState);
@@ -75,6 +79,14 @@ export function WorkspaceTabs({
     kind: WorkspaceTabKind; x: number; y: number;
   } | null>(null);
   const [dragKind, setDragKind] = useState<WorkspaceTabKind | null>(null);
+  const [dock, setDock] = useState<'left' | 'top' | 'bottom' | 'right'>(
+    'right');
+  const [findFor, setFindFor] = useState<WorkspaceTabKind | null>(null);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCount, setFindCount] = useState<number | null>(null);
+  const [reloadNonces, setReloadNonces] = useState<
+    Partial<Record<WorkspaceTabKind, number>>>({});
+  const [moveSubOpen, setMoveSubOpen] = useState(false);
   // User width survives collapse/expand (state) and reloads (storage).
   const viewportWidth = () => (typeof window === 'undefined'
     ? undefined : window.innerWidth);
@@ -163,14 +175,14 @@ export function WorkspaceTabs({
     return (
       <button key={kind} type="button" data-workspace-entry={kind}
         onClick={() => setState((prev) => openWorkspaceTab(prev, kind))}
-        className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-          'flex w-full items-center text-left text-foreground')}>
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
+        className="flex min-h-10 w-[min(340px,100%)] items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-sm text-foreground hover:bg-muted">
+        <Icon className="size-[18px] shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{label(kind)}</span>
         {kind === 'changes' && changesCount > 0 && (
           <span data-changes-count
-            className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-            {changesCount}
+            className="shrink-0 font-mono text-xs tabular-nums">
+            <span className="text-status-success">+{changesAdditions}</span>{' '}
+            <span className="text-status-danger">−{changesDeletions}</span>
           </span>
         )}
         <ShortcutLabel kind={kind} />
@@ -211,9 +223,19 @@ export function WorkspaceTabs({
   return (
     <aside ref={rootRef} data-workspace-tabs aria-hidden={!open}
       data-workspace-width={width}
-      style={open ? { width } : undefined}
-      className={cn('relative h-full shrink-0 flex-col border-l border-border bg-background',
-        open ? 'hidden lg:flex' : 'hidden')}>
+      style={open && (dock === 'left' || dock === 'right')
+        ? { width } : undefined}
+      data-workspace-dock={dock}
+      className={cn('flex-col bg-background',
+        open ? 'hidden lg:flex' : 'hidden',
+        dock === 'right'
+          && 'relative h-full shrink-0 border-l border-border/60',
+        dock === 'left'
+          && 'relative order-first h-full shrink-0 border-r border-border/60',
+        dock === 'top'
+          && 'absolute inset-x-0 top-14 z-40 h-[360px] border-b border-border shadow-xl',
+        dock === 'bottom'
+          && 'absolute inset-x-0 bottom-0 z-40 h-[360px] border-t border-border shadow-xl')}>
       {/* Left-edge drag handle: resize only, the header collapse
           toggle stays fixed. Double-click resets the default width. */}
       <div role="separator" aria-orientation="vertical"
@@ -231,17 +253,16 @@ export function WorkspaceTabs({
           }
         }}
         className="absolute inset-y-0 left-0 z-10 w-1.5 -translate-x-1/2 cursor-col-resize touch-none hover:bg-primary/30 focus:bg-primary/30 focus:outline-none" />
-      {/* Header spacer keeps the tab bar below the session header row;
-          the collapse toggle stays in the header, unmoved. */}
-      <div className="h-14 shrink-0 border-b border-border/60" />
       {state.tabs.length === 0 ? (
         <div data-workspace-entry-list
-          className="flex min-h-0 flex-1 flex-col justify-center px-3">
+          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">
           {WORKSPACE_ENTRY_ORDER.map(entryRow)}
         </div>
       ) : (
         <>
-          <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1.5">
+          {/* Tab bar is the top row (preview form); right padding
+              reserves the fixed header collapse toggle. */}
+          <div className="flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-2 pl-2.5 pr-14">
           <div role="tablist" aria-label={t('chat.workspace_tabs.label')}
             className="flex min-w-0 items-center gap-1 overflow-x-auto">
             {state.tabs.map((kind) => {
@@ -263,7 +284,7 @@ export function WorkspaceTabs({
                     setContextMenu({ kind, x: event.clientX, y: event.clientY });
                   }}
                   className={cn(
-                    'group flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-sm',
+                    'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl py-1 pl-3 pr-2 text-[13px] font-medium',
                     active
                       ? 'bg-muted text-foreground'
                       : 'text-muted-foreground hover:bg-muted/60')}>
@@ -275,8 +296,13 @@ export function WorkspaceTabs({
                     <span className="max-w-24 truncate">{label(kind)}</span>
                     {kind === 'changes' && changesCount > 0 && (
                       <span data-changes-count
-                        className="rounded-full bg-background px-1.5 text-[11px] tabular-nums text-muted-foreground">
-                        {changesCount}
+                        className="font-mono text-[11px] tabular-nums">
+                        <span className="text-status-success">
+                          +{changesAdditions}
+                        </span>{' '}
+                        <span className="text-status-danger">
+                          −{changesDeletions}
+                        </span>
                       </span>
                     )}
                   </button>
@@ -308,12 +334,46 @@ export function WorkspaceTabs({
             )}
           </div>
           </div>
+          {findFor && findFor === state.active && (
+            <div data-workspace-find
+              className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-3 py-2 text-xs">
+              <input autoFocus value={findQuery}
+                onChange={(event) => {
+                  const query = event.target.value;
+                  setFindQuery(query);
+                  const panel = rootRef.current?.querySelector(
+                    `[data-workspace-tab-panel="${findFor}"]`);
+                  const text = panel?.textContent ?? '';
+                  setFindCount(query
+                    ? text.split(query).length - 1 : null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') setFindFor(null);
+                }}
+                placeholder={t('chat.workspace_tabs.find_placeholder')}
+                aria-label={t('chat.workspace_tabs.find_placeholder')}
+                className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none" />
+              {findCount !== null && (
+                <span className="shrink-0 text-muted-foreground">
+                  {t('chat.workspace_tabs.find_count', {
+                    count: findCount,
+                  })}
+                </span>
+              )}
+              <button type="button" onClick={() => setFindFor(null)}
+                aria-label={t('chat.workspace_tabs.menu_close')}
+                className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
           {/* Every open tab stays mounted (hidden when inactive) so a
               running terminal and open file tabs survive tab switches. */}
           {state.tabs.map((kind) => (
-            <div key={kind} role="tabpanel" data-workspace-tab-panel={kind}
+            <div key={`${kind}-${reloadNonces[kind] ?? 0}`}
+              role="tabpanel" data-workspace-tab-panel={kind}
               hidden={state.active !== kind}
-              className={cn('min-h-0 flex-1 flex-col overflow-hidden p-3',
+              className={cn('min-h-0 flex-1 flex-col overflow-hidden',
                 state.active === kind ? 'flex' : 'hidden')}>
               {renderContent(kind)}
             </div>
@@ -333,25 +393,49 @@ export function WorkspaceTabs({
           {contextItem('close-right', t('chat.workspace_tabs.menu_close_right'),
             () => setState((prev) => closeWorkspaceTabsToRight(prev, contextMenu.kind)),
             state.tabs.indexOf(contextMenu.kind) === state.tabs.length - 1)}
+          <div role="separator" className="my-1 border-t border-border" />
+          {contextItem('find',
+            `${t('chat.workspace_tabs.menu_find')}  ⌘F`,
+            () => {
+              setState((prev) => ({ ...prev, active: contextMenu.kind }));
+              setFindFor(contextMenu.kind);
+              setFindQuery('');
+              setFindCount(null);
+            })}
+          {contextItem('reload', t('chat.workspace_tabs.menu_reload'),
+            () => setReloadNonces((prev) => ({
+              ...prev,
+              [contextMenu.kind]: (prev[contextMenu.kind] ?? 0) + 1,
+            })),
+            contextMenu.kind === 'terminal'
+              || contextMenu.kind === 'side-chat')}
+          <div role="separator" className="my-1 border-t border-border" />
+          <button type="button" role="menuitem"
+            data-workspace-tab-menu="move-to"
+            onClick={() => setMoveSubOpen((value) => !value)}
+            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+              'flex w-full items-center text-left text-foreground')}>
+            <span className="flex-1">
+              {t('chat.workspace_tabs.menu_move_to')}
+            </span>
+            <span aria-hidden="true">›</span>
+          </button>
+          {moveSubOpen && (['left', 'top', 'bottom', 'right'] as const)
+            .map((position) => contextItem(
+              `dock-${position}`,
+              `${dock === position ? '✓ ' : ''}${t(
+                `chat.workspace_tabs.dock_${position}`)}`,
+              () => setDock(position)))}
+          {contextItem('move-new-window',
+            t('chat.workspace_tabs.menu_move_new_window'),
+            () => {
+              const url = new URL(window.location.href);
+              url.searchParams.set('workspaceTab', contextMenu.kind);
+              window.open(url.href, '_blank', 'noopener');
+            })}
         </div>
       )}
     </aside>
   );
 }
 
-/** Explicit empty state for tab kinds whose real surface lands in a
- *  later batch — no placeholder controls. */
-export function WorkspaceTabEmptyState({ kind, t }: {
-  kind: WorkspaceTabKind; t: Translate;
-}) {
-  const Icon = WORKSPACE_TAB_ICONS[kind];
-  return (
-    <div data-workspace-tab-empty={kind}
-      className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
-      <Icon className="size-6 text-muted-foreground" />
-      <p className="text-sm text-muted-foreground">
-        {t(`chat.workspace_tabs.empty_${kind.replace('-', '_')}`)}
-      </p>
-    </div>
-  );
-}

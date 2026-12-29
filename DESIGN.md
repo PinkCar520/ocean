@@ -338,6 +338,38 @@ Changes / Files / Terminal 页签形态（第 2 批）：
 - Terminal：浅色底黑字等宽、无标题行、提示符、真 shell；
   云端无本地终端时明示并给替代说明，不假装。
 
+Side chat / Browser / iOS Simulator 页签形态（第 3 批）：
+
+- Side chat：独立快速提问不进主会话（云端走无会话 incognito
+  链路、本地走 bridge 独立 requestId 无 sessionId）；消息列表、
+  输入框（语音输入同主输入框链路）、「+」菜单 Add files or
+  photos / Add folder（本地真加附加目录，云端明示）/ Slash
+  commands（技能真选）/ Plugins（联网/知识库开关真生效，
+  管理跳技能库）；侧边聊天列表接活动面板段。
+- Browser：本地 dev server 预览（探测 package.json 脚本与配置
+  端口、localhost 端口探活、启动/停止/重启真进程；Desktop
+  webview 预览可截图，Web iframe 截图明示不可用）；工具栏
+  后退/前进/元素选择/刷新/地址；… 菜单 Save screenshot、
+  Open HTML file、Edit configuration、Auto-open/Auto-verify、
+  允许站点、Keep cookies、Clear browsing data、缩放与预览
+  宽度均真生效或明示；云端明示无本地 dev server 并可预览
+  已部署网址。
+- iOS Simulator：Edit/Device/View 菜单、设备选择器、缩放、
+  手机框安装引导（真探测 Xcode/simctl 可用性，Open Xcode）；
+  工具栏 Home/旋转 simctl 无接口禁用并明示，截图/录制/
+  标注（截图标注保存）真生效；非 macOS/未安装明示引导，
+  不假装嵌入。
+- 活动面板剩余段：Connectors 状态（Gateway MCP 列表、
+  折叠行待重连计数、重连真调用）、来源文件（附件+工具
+  引用，点击打开 Files 页签，添加走附件链路）、上下文用量
+  （实测优先，本地估算明示）、Create PR 真实链路（本地
+  git 远程 + gh 登录，脏工作区/默认分支/gh 缺失逐项明示，
+  云端明示无链路）。
+- 页签右键菜单：Close / Close others / Close to the right /
+  Find ⌘F / Reload（终端与侧聊禁用明示）/ Move to
+  Left/Top/Bottom/Right / Move to new window；栏宽默认
+  600px、420–900px 且不超过窗口 60%。
+
 ### 5.3 胶囊（capsule）归属
 
 现行胶囊是消息流内联件：`CapsuleAnchor`
