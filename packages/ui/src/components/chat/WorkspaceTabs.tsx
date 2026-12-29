@@ -9,10 +9,13 @@ import {
   CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
 } from '../ui/overlay-styles';
 import {
-  closeOtherWorkspaceTabs, closeWorkspaceTab, closeWorkspaceTabsToRight,
-  initialWorkspaceTabsState, moveWorkspaceTab, openWorkspaceTab,
-  WORKSPACE_ENTRY_ORDER, WORKSPACE_PLUS_ORDER,
-  WORKSPACE_PLUS_SEPARATOR_KIND, WORKSPACE_TAB_SHORTCUTS,
+  clampWorkspaceWidth, closeOtherWorkspaceTabs, closeWorkspaceTab,
+  closeWorkspaceTabsToRight, initialWorkspaceTabsState,
+  loadWorkspaceWidth, moveWorkspaceTab, openWorkspaceTab,
+  saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
+  WORKSPACE_PLUS_ORDER, WORKSPACE_PLUS_SEPARATOR_KIND,
+  WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT, WORKSPACE_WIDTH_MAX,
+  WORKSPACE_WIDTH_MIN,
   type WorkspaceTabKind, type WorkspaceTabsState,
 } from '../../lib/workspace-tabs';
 
@@ -72,6 +75,40 @@ export function WorkspaceTabs({
     kind: WorkspaceTabKind; x: number; y: number;
   } | null>(null);
   const [dragKind, setDragKind] = useState<WorkspaceTabKind | null>(null);
+  // User width survives collapse/expand (state) and reloads (storage).
+  const [width, setWidth] = useState<number>(() => loadWorkspaceWidth(
+    typeof window === 'undefined' ? undefined : window.localStorage));
+  const widthDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  const applyWidth = (next: number) => {
+    const clamped = clampWorkspaceWidth(next);
+    setWidth(clamped);
+    saveWorkspaceWidth(
+      typeof window === 'undefined' ? undefined : window.localStorage, clamped);
+  };
+
+  const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    widthDragRef.current = { startX: event.clientX, startWidth: width };
+    const move = (moveEvent: PointerEvent) => {
+      const drag = widthDragRef.current;
+      if (drag) {
+        applyWidth(workspaceWidthFromDrag(
+          drag.startWidth, drag.startX, moveEvent.clientX));
+      }
+    };
+    const up = () => {
+      widthDragRef.current = null;
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  };
   const rootRef = useRef<HTMLElement>(null);
   const handledNonceRef = useRef<number | null>(null);
 
@@ -160,8 +197,27 @@ export function WorkspaceTabs({
 
   return (
     <aside ref={rootRef} data-workspace-tabs aria-hidden={!open}
-      className={cn('relative h-full w-80 shrink-0 flex-col border-l border-border bg-background',
+      data-workspace-width={width}
+      style={open ? { width } : undefined}
+      className={cn('relative h-full shrink-0 flex-col border-l border-border bg-background',
         open ? 'hidden lg:flex' : 'hidden')}>
+      {/* Left-edge drag handle: resize only, the header collapse
+          toggle stays fixed. Double-click resets the default width. */}
+      <div role="separator" aria-orientation="vertical"
+        aria-label={t('chat.workspace_tabs.resize')}
+        aria-valuenow={width} aria-valuemin={WORKSPACE_WIDTH_MIN}
+        aria-valuemax={WORKSPACE_WIDTH_MAX}
+        tabIndex={0} data-workspace-resize-handle
+        onPointerDown={onResizePointerDown}
+        onDoubleClick={() => applyWidth(WORKSPACE_WIDTH_DEFAULT)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault(); applyWidth(width + 16);
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault(); applyWidth(width - 16);
+          }
+        }}
+        className="absolute inset-y-0 left-0 z-10 w-1.5 -translate-x-1/2 cursor-col-resize touch-none hover:bg-primary/30 focus:bg-primary/30 focus:outline-none" />
       {/* Header spacer keeps the tab bar below the session header row;
           the collapse toggle stays in the header, unmoved. */}
       <div className="h-14 shrink-0 border-b border-border/60" />

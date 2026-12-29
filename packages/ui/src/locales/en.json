@@ -243,6 +243,7 @@
       "side_chat": "Side chat",
       "ios_simulator": "iOS Simulator",
       "new_tab": "New tab",
+      "resize": "Resize right sidebar",
       "close_tab": "Close tab {{name}}",
       "menu_close": "Close tab",
       "menu_close_others": "Close other tabs",

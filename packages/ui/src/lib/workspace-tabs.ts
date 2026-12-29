@@ -131,3 +131,46 @@ export function matchWorkspaceShortcut(
   if (key === ';') return { type: 'open-tab', kind: 'side-chat' };
   return null;
 }
+
+/** Right-sidebar width: user-draggable from the left edge. The
+ *  collapse toggle lives in the session header and never moves;
+ *  collapse/expand keeps the user's width. */
+export const WORKSPACE_WIDTH_DEFAULT = 320;
+export const WORKSPACE_WIDTH_MIN = 260;
+export const WORKSPACE_WIDTH_MAX = 720;
+export const WORKSPACE_WIDTH_STORAGE_KEY = 'ocean.workspace-width';
+
+export function clampWorkspaceWidth(width: number): number {
+  if (!Number.isFinite(width)) return WORKSPACE_WIDTH_DEFAULT;
+  return Math.min(WORKSPACE_WIDTH_MAX,
+    Math.max(WORKSPACE_WIDTH_MIN, Math.round(width)));
+}
+
+/** Dragging the left edge left widens the sidebar. */
+export function workspaceWidthFromDrag(
+  startWidth: number, startX: number, clientX: number,
+): number {
+  return clampWorkspaceWidth(startWidth + (startX - clientX));
+}
+
+export function loadWorkspaceWidth(
+  storage: Pick<Storage, 'getItem'> | undefined,
+): number {
+  try {
+    const raw = storage?.getItem(WORKSPACE_WIDTH_STORAGE_KEY);
+    return raw ? clampWorkspaceWidth(Number(raw)) : WORKSPACE_WIDTH_DEFAULT;
+  } catch {
+    return WORKSPACE_WIDTH_DEFAULT;
+  }
+}
+
+export function saveWorkspaceWidth(
+  storage: Pick<Storage, 'setItem'> | undefined, width: number,
+): void {
+  try {
+    storage?.setItem(WORKSPACE_WIDTH_STORAGE_KEY,
+      String(clampWorkspaceWidth(width)));
+  } catch {
+    // Storage unavailable (private mode): width still holds in state.
+  }
+}

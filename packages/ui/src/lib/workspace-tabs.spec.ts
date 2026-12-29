@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   closeOtherWorkspaceTabs, closeWorkspaceTab, closeWorkspaceTabsToRight,
   initialWorkspaceTabsState, matchWorkspaceShortcut, moveWorkspaceTab,
-  openWorkspaceTab, WORKSPACE_ENTRY_ORDER, WORKSPACE_PLUS_ORDER,
-  WORKSPACE_TAB_SHORTCUTS,
+  clampWorkspaceWidth, loadWorkspaceWidth, openWorkspaceTab,
+  saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
+  WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
+  WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN,
 } from './workspace-tabs';
 
 describe('workspace tabs state', () => {
@@ -74,5 +76,37 @@ describe('matchWorkspaceShortcut', () => {
     expect(matchWorkspaceShortcut({ ...base, key: 'j', isComposing: true })).toBeNull();
     // ⌘F stays conversation find; only ⇧⌘F opens Files.
     expect(matchWorkspaceShortcut({ ...base, key: 'f' })).toBeNull();
+  });
+});
+
+describe('workspace width', () => {
+  it('clamps to the min/max bounds', () => {
+    expect(clampWorkspaceWidth(100)).toBe(WORKSPACE_WIDTH_MIN);
+    expect(clampWorkspaceWidth(2000)).toBe(WORKSPACE_WIDTH_MAX);
+    expect(clampWorkspaceWidth(400)).toBe(400);
+    expect(clampWorkspaceWidth(Number.NaN)).toBe(WORKSPACE_WIDTH_DEFAULT);
+    expect(WORKSPACE_WIDTH_DEFAULT).toBe(320);
+    expect(WORKSPACE_WIDTH_MIN).toBe(260);
+    expect(WORKSPACE_WIDTH_MAX).toBe(720);
+  });
+
+  it('dragging the left edge left widens, right narrows, clamped', () => {
+    expect(workspaceWidthFromDrag(320, 1000, 900)).toBe(420);
+    expect(workspaceWidthFromDrag(320, 1000, 1100)).toBe(260);
+    expect(workspaceWidthFromDrag(700, 1000, 0)).toBe(720);
+  });
+
+  it('persists and reloads the user width', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    };
+    expect(loadWorkspaceWidth(storage)).toBe(WORKSPACE_WIDTH_DEFAULT);
+    saveWorkspaceWidth(storage, 480);
+    expect(loadWorkspaceWidth(storage)).toBe(480);
+    saveWorkspaceWidth(storage, 9999);
+    expect(loadWorkspaceWidth(storage)).toBe(WORKSPACE_WIDTH_MAX);
+    expect(loadWorkspaceWidth(undefined)).toBe(WORKSPACE_WIDTH_DEFAULT);
   });
 });
