@@ -161,6 +161,34 @@ describe('resolveContextToolNames (判定点优先级)', () => {
     }
   });
 
+  it('knowledge toggle gates rag_search only; search toggle does not (18A)', () => {
+    expect(
+      resolveContextToolNames({ binding: null, autoEscalation: true, knowledge: true }),
+    ).toContain('rag_search');
+    for (const knowledge of [false, undefined] as const) {
+      expect(
+        resolveContextToolNames({ binding: null, autoEscalation: true, knowledge }),
+      ).not.toContain('rag_search');
+    }
+    // Explicit toolNames cannot re-add it while the toggle is off.
+    expect(
+      resolveContextToolNames({
+        binding: null, autoEscalation: true, knowledge: false,
+        explicitToolNames: ['rag_search', 'echo'],
+      }),
+    ).toEqual(['echo']);
+    // Search on alone never grants knowledge retrieval (semantic split).
+    expect(
+      resolveContextToolNames({ binding: null, autoEscalation: true, search: true }),
+    ).not.toContain('rag_search');
+    // Pure chat with knowledge on still retrieves.
+    expect(
+      resolveContextToolNames({
+        binding: null, autoEscalation: false, memoryEnabled: false, knowledge: true,
+      }),
+    ).toEqual(['rag_search']);
+  });
+
   it('memory tool rides the ceiling in pure chat, gated by memoryEnabled only', () => {
     // 总开关关（纯聊天）仍可记住/忘掉：记忆不是 work 升级。
     expect(
@@ -210,6 +238,7 @@ describe('registry group declarations', () => {
       { request: jest.fn() } as never,
       new GatewayCheckpointService(fakePrisma, {}),
       fakePrisma,
+      { searchSimilarity: jest.fn() } as never,
     );
     for (const tool of createMcpResourceTools({} as never)) {
       registry.register(tool);

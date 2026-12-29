@@ -118,6 +118,7 @@ export interface LocalChatRequest {
   additionalDirectories?: string[]
   skillName?: string
   webSearch?: boolean
+  knowledge?: boolean
 }
 
 export interface LocalSkillInfo {

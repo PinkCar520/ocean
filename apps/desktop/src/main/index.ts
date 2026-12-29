@@ -114,6 +114,7 @@ function createWindow(): void {
         (chat.skillName !== undefined && (typeof chat.skillName !== 'string' || !chat.skillName ||
           chat.skillName.length > 128 || /[\s/]/.test(chat.skillName))) ||
         (chat.webSearch !== undefined && typeof chat.webSearch !== 'boolean') ||
+        (chat.knowledge !== undefined && typeof chat.knowledge !== 'boolean') ||
         (chat.history !== undefined && (!Array.isArray(chat.history) || chat.history.length > 200 ||
           chat.history.some((message) => !message ||
             (message.role !== 'user' && message.role !== 'assistant') ||
@@ -136,7 +137,8 @@ function createWindow(): void {
         attachments: chat.attachments,
         additionalDirectories: chat.additionalDirectories,
         skillName: chat.skillName,
-        webSearch: chat.webSearch
+        webSearch: chat.webSearch,
+        knowledge: chat.knowledge
       },
       (chatEvent) => {
         if (!mainWindow.isDestroyed()) {

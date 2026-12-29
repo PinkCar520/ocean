@@ -186,6 +186,7 @@ function getWorkspaceHostBridge() {
         additionalDirectories?: string[];
         skillName?: string;
         webSearch?: boolean;
+        knowledge?: boolean;
       }) => Promise<void>;
       listLocalSkills?: LocalSessionBridge['listLocalSkills'];
       cancelLocalChat?: (requestId: string) => Promise<void>;
