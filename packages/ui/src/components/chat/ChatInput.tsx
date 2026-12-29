@@ -143,6 +143,7 @@ interface ChatInputProps {
     platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown';
     available: boolean;
     reason?: string;
+    warnings?: string[];
   };
   /** Entry 7: @ workspace-file options in local sessions. id is the
    *  host reference "<rootIndex>:<relative path>". */
@@ -721,6 +722,11 @@ export const ChatInput = React.memo(({
       isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
     )}>
       <div className="max-w-[800px] mx-auto relative">
+        {(localSandbox?.warnings ?? []).map((warning) => (
+          <div key={warning} role="alert" data-sandbox-env-warning className="mb-2 flex items-center gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-1.5 text-[12px] font-bold text-status-warning">
+            {warning}
+          </div>
+        ))}
         {localSandbox?.platform === 'windows' && !localSandbox.available && (
           <div role="alert" data-windows-no-sandbox className="mb-2 flex items-center gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-1.5 text-[12px] font-bold text-status-warning">
             {t(localSandbox.enabled

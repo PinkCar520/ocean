@@ -70,6 +70,10 @@ export interface DesktopSandboxStatus {
   available: boolean;
   /** Why the sandbox is not wrapping shell commands, when it is not. */
   reason?: string;
+  /** Non-fatal sandbox policy warnings for the UI (e.g. an explicit env
+   * passthrough grant dropped by managed-only rules). Names only, never
+   * values. Shown in-turn like Claude's sandbox-unavailable warning. */
+  warnings?: string[];
 }
 
 /**
@@ -116,11 +120,14 @@ export function desktopSandboxStatus(
 ): DesktopSandboxStatus {
   try {
     const sandbox = policy.getSandboxPolicy(workspace);
-    return resolveDesktopSandboxStatus({
+    const status = resolveDesktopSandboxStatus({
       enabled: sandbox.enabled,
       platform,
       enabledPlatforms: sandbox.enabledPlatforms,
     });
+    return sandbox.warnings?.length
+      ? { ...status, warnings: [...sandbox.warnings] }
+      : status;
   } catch (error) {
     // Invalid settings deny shell execution in the tools themselves;
     // status reporting must not crash the run before that happens.

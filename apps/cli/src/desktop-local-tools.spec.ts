@@ -155,6 +155,18 @@ describe('desktop sandbox status', () => {
   });
 });
 
+describe('desktop sandbox env warnings reach the UI status', () => {
+  test('dropped passthrough warning is carried by name only', () => {
+    const warning = 'sandbox.env.passthrough from user settings not honored (GH_TOKEN): managed settings allow only administrator permission rules (allowManagedPermissionRulesOnly)';
+    const policy = {
+      getSandboxPolicy: () => ({ enabled: true, warnings: [warning] }),
+    };
+    const status = desktopSandboxStatus(policy as never, '/tmp', { platform: 'linux' });
+    expect(status.warnings).toEqual([warning]);
+    expect(status.warnings?.join(' ')).not.toContain('=');
+  });
+});
+
 describe('desktop local branch query', () => {
   test('reports the real branch of a git workspace as verified', async () => {
     const workspace = tempWorkspace();

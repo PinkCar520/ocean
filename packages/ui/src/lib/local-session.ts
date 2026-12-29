@@ -70,6 +70,8 @@ export interface LocalSandboxStatus {
   platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown';
   available: boolean;
   reason?: string;
+  /** Non-fatal sandbox policy warnings (names only, never values). */
+  warnings?: string[];
 }
 
 export interface LocalWorktreeInfo {
