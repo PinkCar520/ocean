@@ -238,6 +238,8 @@ function getWorkspaceHostBridge() {
       readLocalFile?: LocalSessionBridge['readLocalFile'];
       writeLocalFile?: LocalSessionBridge['writeLocalFile'];
       openLocalFileExternal?: LocalSessionBridge['openLocalFileExternal'];
+      listLocalExternalEditors?: LocalSessionBridge['listLocalExternalEditors'];
+      openLocalFileInEditor?: LocalSessionBridge['openLocalFileInEditor'];
       revealLocalFile?: LocalSessionBridge['revealLocalFile'];
       checkLocalWorkspaceTrust?: LocalSessionBridge['checkLocalWorkspaceTrust'];
       getLocalDevServer?: LocalSessionBridge['getLocalDevServer'];
@@ -620,6 +622,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           readLocalFile: bridge.readLocalFile,
           writeLocalFile: bridge.writeLocalFile,
           openLocalFileExternal: bridge.openLocalFileExternal,
+          listLocalExternalEditors: bridge.listLocalExternalEditors,
+          openLocalFileInEditor: bridge.openLocalFileInEditor,
           revealLocalFile: bridge.revealLocalFile,
           checkLocalWorkspaceTrust:
             bridge.checkLocalWorkspaceTrust,
@@ -792,10 +796,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         onLogout={handleLogout}
         token={token}
       />
+      {/* Reserve the fixed navigation's space in the app layout. */}
+      <div aria-hidden="true" className={cn(
+        "hidden shrink-0 transition-[width] duration-300 md:block",
+        isSidebarCollapsed ? "w-0" : "w-64",
+      )} />
       {/* 2. 主区域 (Fluid Workspace) */}
       <main className={cn(
-        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden transition-[margin-left] duration-300",
-        isSidebarCollapsed ? "md:ml-0" : "md:ml-64"
+        "flex min-w-0 flex-1 flex-col relative h-screen overflow-hidden"
       )}>
         {/* Mobile Header */}
         <div className="md:hidden flex items-center justify-between p-3 border-b border-border bg-card shrink-0 z-30">

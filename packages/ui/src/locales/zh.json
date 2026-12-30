@@ -369,6 +369,7 @@
       "open": "打开",
       "open_menu": "打开方式",
       "open_external": "在外部编辑器打开",
+      "open_default": "用默认应用打开",
       "reveal_in_folder": "在文件管理器中显示",
       "copy_path": "复制路径",
       "copy_relative_path": "复制相对路径",

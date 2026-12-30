@@ -337,7 +337,7 @@ export function BrowserPane({
             if (useWebview) webviewRef.current?.goBack();
             else iframeRef.current?.contentWindow?.history.back();
           }}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
           <ArrowLeft className="size-4" />
         </button>
         <button type="button" aria-label={t('chat.browser_tab.forward')}
@@ -345,14 +345,14 @@ export function BrowserPane({
             if (useWebview) webviewRef.current?.goForward();
             else iframeRef.current?.contentWindow?.history.forward();
           }}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
           <ArrowRight className="size-4" />
         </button>
         <button type="button" aria-label={t('chat.browser_tab.pick_element')}
           title={t('chat.browser_tab.pick_element')}
           disabled={!useWebview || !url}
           onClick={() => void pickElement()}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">
+          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40">
           <MousePointer2 className="size-4" />
         </button>
         <button type="button" aria-label={t('chat.browser_tab.reload')}
@@ -360,7 +360,7 @@ export function BrowserPane({
             if (useWebview) webviewRef.current?.reload();
             else setReloadNonce((nonce) => nonce + 1);
           }}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
           <RotateCw className="size-4" />
         </button>
         <input value={urlInput}
@@ -370,7 +370,7 @@ export function BrowserPane({
           aria-label={t('chat.browser_tab.url_placeholder')}
           className="min-w-0 flex-1 rounded-lg border border-border bg-transparent px-2.5 py-1.5 font-mono text-xs outline-none" />
         <button type="button" onClick={go}
-          className="shrink-0 rounded-lg bg-muted px-3 py-1.5 text-sm hover:bg-muted/70">
+          className="shrink-0 rounded-lg bg-muted px-3 py-1.5 text-sm hover:bg-foreground/5">
           {t('chat.browser_tab.go')}
         </button>
         <PaneMenu label={t('chat.browser_tab.menu')}
@@ -501,11 +501,11 @@ export function BrowserPane({
           className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 text-xs">
           <span>{t('chat.browser_tab.edit_configuration_confirm')}</span>
           <button type="button" onClick={editConfiguration}
-            className="rounded-lg bg-muted px-2.5 py-1 text-xs hover:bg-muted/70">
+            className="rounded-lg bg-muted px-2.5 py-1 text-xs hover:bg-foreground/5">
             {t('chat.browser_tab.confirm')}
           </button>
           <button type="button" onClick={() => setConfirming(null)}
-            className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">
+            className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-foreground/5">
             {t('chat.browser_tab.cancel')}
           </button>
         </div>
@@ -597,7 +597,7 @@ export function BrowserPane({
             {!running && (
               <button type="button" disabled={busy || !info?.script}
                 onClick={() => void devAction('start')}
-                className="rounded-lg bg-muted px-3 py-1 text-sm hover:bg-muted/70 disabled:opacity-40">
+                className="rounded-lg bg-muted px-3 py-1 text-sm hover:bg-foreground/5 disabled:opacity-40">
                 {t('chat.browser_tab.dev_start')}
               </button>
             )}
@@ -605,12 +605,12 @@ export function BrowserPane({
               <>
                 <button type="button" disabled={busy || Boolean(info?.configError)}
                   onClick={() => void devAction('restart')}
-                  className="rounded-lg bg-muted px-3 py-1 text-sm hover:bg-muted/70 disabled:opacity-40">
+                  className="rounded-lg bg-muted px-3 py-1 text-sm hover:bg-foreground/5 disabled:opacity-40">
                   {t('chat.browser_tab.dev_restart')}
                 </button>
                 <button type="button" disabled={busy}
                   onClick={() => void devAction('stop')}
-                  className="rounded-lg border border-border px-3 py-1 text-sm hover:bg-muted disabled:opacity-40">
+                  className="rounded-lg border border-border px-3 py-1 text-sm hover:bg-foreground/5 disabled:opacity-40">
                   {t('chat.browser_tab.dev_stop')}
                 </button>
               </>
@@ -622,11 +622,11 @@ export function BrowserPane({
                 </span>
                 <button type="button" disabled={busy}
                   onClick={() => void devAction(confirming)}
-                  className="rounded-lg bg-muted px-2.5 py-1 text-xs hover:bg-muted/70">
+                  className="rounded-lg bg-muted px-2.5 py-1 text-xs hover:bg-foreground/5">
                   {t('chat.browser_tab.confirm')}
                 </button>
                 <button type="button" onClick={() => setConfirming(null)}
-                  className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">
+                  className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-foreground/5">
                   {t('chat.browser_tab.cancel')}
                 </button>
               </>
@@ -652,7 +652,7 @@ export function BrowserPane({
                   <button type="button"
                     disabled={!candidate.reachable}
                     onClick={() => navigate(candidate.url)}
-                    className="shrink-0 rounded-md border border-border px-2 py-0.5 hover:bg-muted disabled:opacity-40">
+                    className="shrink-0 rounded-md border border-border px-2 py-0.5 hover:bg-foreground/5 disabled:opacity-40">
                     {t('chat.browser_tab.preview_candidate', {
                       url: candidate.url,
                     })}

@@ -167,7 +167,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
     <button key={id} type="button" data-simulator-tool={id}
       disabled={disabled || busy} onClick={onClick}
       aria-label={label} title={title ?? label}
-      className="flex h-[34px] w-[38px] items-center justify-center rounded-[9px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">
+      className="flex h-[34px] w-[38px] items-center justify-center rounded-[9px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40">
       {icon}
     </button>
   );
@@ -229,7 +229,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
               aria-haspopup="menu" aria-expanded={openMenu === id}
               onClick={() => setOpenMenu(
                 openMenu === id ? null : id)}
-              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[13px] font-semibold hover:bg-muted">
+              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[13px] font-semibold hover:bg-foreground/5">
               {label}
               <ChevronDown className="size-3.5 text-muted-foreground" />
             </button>
@@ -254,7 +254,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
         <button type="button" aria-label="zoom out"
           onClick={() => setZoom((value) =>
             Math.max(0.6, Math.round((value - 0.1) * 10) / 10))}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted">
+          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5">
           <Search className="size-4" />
         </button>
         <span className="text-xs tabular-nums text-muted-foreground">
@@ -263,7 +263,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
         <button type="button" aria-label="zoom in"
           onClick={() => setZoom((value) =>
             Math.min(1.2, Math.round((value + 0.1) * 10) / 10))}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted">
+          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5">
           <Search className="size-4" />
         </button>
       </div>
@@ -280,11 +280,11 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
                 if (next) setInfo(next);
               });
             }}
-            className="rounded-lg bg-muted px-3 py-1 text-xs hover:bg-muted/70">
+            className="rounded-lg bg-muted px-3 py-1 text-xs hover:bg-foreground/5">
             {t('chat.simulator.erase')}
           </button>
           <button type="button" onClick={() => setEraseConfirming(false)}
-            className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-muted">
+            className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-foreground/5">
             {t('chat.browser_tab.cancel')}
           </button>
         </div>
@@ -306,7 +306,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
         <button type="button" onClick={() => void refresh()}
           aria-label={t('chat.simulator.refresh')}
           title={t('chat.simulator.refresh')}
-          className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+          className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
           <RefreshCw className="size-4" />
         </button>
       </div>
@@ -418,7 +418,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
                   {t('chat.simulator.annotate_hint')}
                 </span>
                 <button type="button" onClick={saveAnnotated}
-                  className="rounded-lg bg-muted px-3 py-1 text-xs hover:bg-muted/70">
+                  className="rounded-lg bg-muted px-3 py-1 text-xs hover:bg-foreground/5">
                   {t('chat.simulator.save_annotated')}
                 </button>
                 <button type="button"
@@ -427,7 +427,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
                     canvas?.getContext('2d')
                       ?.clearRect(0, 0, canvas.width, canvas.height);
                   }}
-                  className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-muted">
+                  className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-foreground/5">
                   {t('chat.simulator.clear_annotation')}
                 </button>
               </div>

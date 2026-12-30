@@ -92,6 +92,7 @@ const initialState = (): TerminalSessionState => ({
 
 export class TerminalSessionStore {
   private readonly entries = new Map<string, Entry>();
+  private readonly exitListeners = new Set<(key: string) => void>();
   private unsubscribeBridge: (() => void) | null = null;
   private bridgeForEvents: LocalSessionBridge | null = null;
 
@@ -142,6 +143,15 @@ export class TerminalSessionStore {
 
   state(key: string): TerminalSessionState | null {
     return this.entries.get(key)?.state ?? null;
+  }
+
+  /** Observe natural shell exits even when the terminal pane is unmounted. */
+  onExit(key: string, listener: () => void): () => void {
+    const receive = (exitedKey: string) => { if (exitedKey === key) listener(); };
+    this.exitListeners.add(receive);
+    const state = this.state(key);
+    if (state?.status === 'exited' && !state.signal) listener();
+    return () => { this.exitListeners.delete(receive); };
   }
 
   subscribe(key: string, listener: Listener): () => void {
@@ -292,10 +302,10 @@ export class TerminalSessionStore {
   private adoptSnapshot(entry: Entry, snapshot: LocalTerminalSnapshot): void {
     if (snapshot.generation) entry.generation = snapshot.generation;
     entry.state = {
-      status: snapshot.status,
+      status: snapshot.status === 'exited' && snapshot.signal ? 'error' : snapshot.status,
       buffer: trimBuffer(snapshot.buffer),
       exitCode: snapshot.exitCode, signal: snapshot.signal,
-      error: null, shell: snapshot.shell, cwd: snapshot.cwd,
+      error: snapshot.signal, shell: snapshot.shell, cwd: snapshot.cwd,
     };
     this.emit(entry, null);
   }
@@ -393,11 +403,15 @@ export class TerminalSessionStore {
         const line = `\r\n[${entry.formatExit(
           String(event.exitCode ?? event.signal ?? '?'))}]\r\n`;
         entry.state = {
-          ...entry.state, status: 'exited',
+          ...entry.state, status: event.signal ? 'error' : 'exited',
           exitCode: event.exitCode, signal: event.signal,
+          error: event.signal ? event.signal : null,
           buffer: trimBuffer(entry.state.buffer + line),
         };
         this.emit(entry, line);
+        if (!event.signal) {
+          for (const listener of [...this.exitListeners]) listener(entry.key);
+        }
       } else {
         entry.state = {
           ...entry.state, status: 'error', error: event.message,

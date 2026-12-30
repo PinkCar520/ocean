@@ -373,6 +373,7 @@
       "open": "Open",
       "open_menu": "Open options",
       "open_external": "Open in external editor",
+      "open_default": "Open with default application",
       "reveal_in_folder": "Show in file manager",
       "copy_path": "Copy path",
       "copy_relative_path": "Copy relative path",

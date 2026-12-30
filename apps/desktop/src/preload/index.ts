@@ -369,6 +369,10 @@ const api = {
     ipcRenderer.invoke('local-file-write', request),
   openLocalFileExternal: (workspace: string, path: string): Promise<void> =>
     ipcRenderer.invoke('local-file-open-external', { workspace, path }),
+  listLocalExternalEditors: (): Promise<Array<{ id: 'vscode' | 'cursor' | 'zed'; name: string }>> =>
+    ipcRenderer.invoke('local-file-list-editors'),
+  openLocalFileInEditor: (workspace: string, path: string, editor: 'vscode' | 'cursor' | 'zed'): Promise<void> =>
+    ipcRenderer.invoke('local-file-open-editor', { workspace, path, editor }),
   revealLocalFile: (workspace: string, path: string): Promise<void> =>
     ipcRenderer.invoke('local-file-reveal', { workspace, path }),
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:

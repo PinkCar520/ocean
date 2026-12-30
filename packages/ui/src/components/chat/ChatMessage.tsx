@@ -172,7 +172,7 @@ export const ChatMessage = React.memo(({
                   <button
                     key={aidx}
                     onClick={() => setPreviewAttachment(isActive ? null : { name: at.name, contentType: at.contentType || at.type || '', url: displayUrl })}
-                    className={cn("flex items-center gap-2 px-3 py-1.5 rounded-xl border max-w-[200px] transition-all", isActive ? 'bg-primary/10 border-primary/40 text-primary' : 'bg-muted border-border/60 hover:border-primary/30 hover:bg-primary/5')}
+                    className={cn("flex items-center gap-2 px-3 py-1.5 rounded-xl border max-w-[200px] transition-all", isActive ? 'bg-primary/10 border-primary/40 text-primary' : 'bg-muted border-border/60 hover:bg-muted')}
                   >
                     {isImage && displayUrl ? <div className="w-6 h-6 rounded-md bg-card border border-border overflow-hidden flex items-center justify-center shrink-0"><img src={displayUrl} alt={at.name} className="w-full h-full object-cover" /></div> : <FileText className="w-4 h-4 shrink-0" />}
                     <span className="text-[11px] font-bold truncate" title={at.name}>{at.name}</span>
@@ -275,7 +275,7 @@ export const ChatMessage = React.memo(({
                             <React.Fragment key={i}>
                                   <Tooltip delayDuration={0}>
                                     <TooltipTrigger asChild>
-                                      <div className="inline-flex items-center px-2 py-[3px] rounded-md bg-status-info-tint/10 text-status-info font-mono text-[13px] font-medium hover:bg-status-info-tint/20 transition-colors select-none outline-none mr-2 cursor-pointer shrink-0 pointer-events-auto">
+                                      <div className="inline-flex items-center px-2 py-[3px] rounded-md bg-status-info-tint/10 text-status-info font-mono text-[13px] font-medium hover:bg-muted transition-colors select-none outline-none mr-2 cursor-pointer shrink-0 pointer-events-auto">
                                         /{resolvedSkill.name}
                                       </div>
                                     </TooltipTrigger>

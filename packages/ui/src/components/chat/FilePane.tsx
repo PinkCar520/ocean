@@ -7,9 +7,9 @@ import {
   ChevronDown, ChevronRight, Database, File,
   FileArchive, FileAudio, FileCode2, FileCog, FileImage,
   FileLock2, FileSpreadsheet, FileSymlink, FileTerminal, FileText,
-  FileVideo, Folder, FolderGit2, FolderOpen, GitCompareArrows,
-  KeyRound, LoaderCircle,
-  Package, Palette, Presentation, RefreshCw, Search, X,
+  FileVideo, Folder, FolderGit2, FolderOpen, FolderTree, GitCompareArrows,
+  Code, Eye, KeyRound, LoaderCircle,
+  Package, Palette, Presentation, RotateCw, Search, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import {
@@ -28,6 +28,7 @@ import {
 } from '../../lib/files-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceEntry, LocalWorkspaceFileContent,
+  LocalExternalEditor, LocalExternalEditorId,
 } from '../../lib/local-session';
 import { useShiki } from '../../lib/shiki';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -94,6 +95,8 @@ export interface FilePaneProps {
    *  surface has no local capability (cloud, Web): the menu items
    *  stay visible, disabled with the reason stated. */
   onOpenExternal?: (path: string) => Promise<void>;
+  externalEditors?: LocalExternalEditor[];
+  onOpenEditor?: (path: string, editor: LocalExternalEditorId) => Promise<void>;
   onRevealInFolder?: (path: string) => Promise<void>;
   /** Line-range reference into the conversation composer. The text
    *  lands in the input and is sent with the message. */
@@ -424,7 +427,7 @@ export function FilePane({
   loader, loaderKey, surface = 'local', emptyReason, permissionMode = 'auto',
   onAskModify, openRequest, attachment, onCloseAttachment, onSaveSkill,
   embeddedTabs = false, onTabsChange, tabCommand, fileChanges,
-  workspacePath, onOpenExternal, onRevealInFolder, onReferenceLines, t,
+  workspacePath, onOpenExternal, externalEditors = [], onOpenEditor, onRevealInFolder, onReferenceLines, t,
 }: FilePaneProps) {
   const [dirs, setDirs] = useState<Record<string, LocalWorkspaceEntry[]>>({});
   const [truncatedDirs, setTruncatedDirs] = useState<Record<string, boolean>>({});
@@ -453,6 +456,7 @@ export function FilePane({
   // Code does not wrap by default; the … menu toggle opts in.
   const [wrap, setWrap] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshAnimation, setRefreshAnimation] = useState(0);
   // Directory picked from the breadcrumb: highlighted in the tree
   // until another row is chosen. Not a filter; the tree stays whole.
   const [selectedDir, setSelectedDir] = useState<string | null>(null);
@@ -898,10 +902,8 @@ export function FilePane({
       const loaded = Object.keys(dirsRef.current);
       await Promise.all(loaded.map((dir) => loadDir(dir)));
       if (!loaded.includes('')) await loadDir('');
-      const keptDirty: string[] = [];
       for (const tab of tabs) {
         if (isDirty(tab)) {
-          keptDirty.push(baseName(tab.file.path));
           continue;
         }
         try {
@@ -910,19 +912,12 @@ export function FilePane({
             item.file.path === tab.file.path && !isDirty(item)
               ? { ...item, file, draft: file.content, saved: false }
               : item)));
-        } catch {
-          keptDirty.push(baseName(tab.file.path));
-        }
+        } catch { /* Keep the existing file when a reread fails. */ }
       }
-      setNotice(keptDirty.length > 0
-        ? t('chat.files.refresh_kept_dirty', {
-            names: keptDirty.join(', '),
-          })
-        : t('chat.files.refreshed'));
     } finally {
       setRefreshing(false);
     }
-  }, [loader, refreshing, loadDir, tabs, isDirty, t]);
+  }, [loader, refreshing, loadDir, tabs, isDirty]);
 
   // Breadcrumb level click: reveal that directory in the tree
   // (expand its chain, highlight the row, scroll it into view).
@@ -984,9 +979,20 @@ export function FilePane({
       ? t('chat.files.open_unavailable_cloud')
       : t('chat.files.open_unavailable_local');
     return [
+      ...externalEditors.map((editor): PaneMenuItem => ({
+        id: `editor-${editor.id}`,
+        label: editor.name,
+        disabled: !onOpenEditor,
+        onSelect: () => {
+          void onOpenEditor?.(path, editor.id).catch((err: unknown) => {
+            setError(err instanceof Error ? err.message : String(err));
+          });
+        },
+      })),
       {
         id: 'open-external',
-        label: t('chat.files.open_external'),
+        label: t('chat.files.open_default'),
+        separatorBefore: externalEditors.length > 0,
         disabled: !onOpenExternal,
         reason: unavailableReason,
         onSelect: () => {
@@ -1098,7 +1104,7 @@ export function FilePane({
           style={{ paddingLeft: depth * 14 + 8 }}>
           <span className="min-w-0 truncate">{dirErrors[path]}</span>
           <button type="button" onClick={() => void loadDir(path)}
-            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted">
+            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-foreground/5">
             {t('chat.files.retry')}
           </button>
         </div>
@@ -1168,13 +1174,13 @@ export function FilePane({
                 style={{ paddingLeft: depth * 14 + 4 }}
                 className={cn(
                   'flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-[13px] leading-5',
-                  'hover:bg-muted/70 disabled:opacity-50',
+                  'hover:bg-foreground/5 disabled:opacity-50',
                   // Selected row (the open file's row, or the
                   // breadcrumb-picked directory) is unmistakable.
                   isActive
-                    && 'bg-primary/15 font-medium text-foreground',
+                    && 'bg-foreground/10 font-medium text-foreground',
                   !isActive && selectedDir === entry.path
-                    && 'bg-muted font-medium text-foreground',
+                    && 'bg-foreground/10 font-medium text-foreground',
                   !isActive && selectedDir !== entry.path
                     && 'text-foreground/85',
                   dot && 'opacity-70',
@@ -1286,23 +1292,18 @@ export function FilePane({
                 clearTreeFilter();
                 treeFilterInputRef.current?.focus();
               }}
-              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
               <X className="size-3.5" />
             </button>
           )}
         </div>
         <button type="button" data-file-tree-refresh
           aria-label={t('chat.files.refresh')}
-          title={t('chat.files.refresh')}
           disabled={refreshing}
-          onClick={() => void refreshTree()}
+          onClick={() => { setRefreshAnimation(value => value + 1); void refreshTree(); }}
           className="shrink-0 rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
-          <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
+          <RotateCw key={refreshAnimation} className={cn('size-3.5', refreshAnimation > 0 && 'animate-[spin_450ms_ease-in-out_1]')} />
         </button>
-        {embeddedTabs && (
-          <PaneMenu label={t('chat.files.menu')} items={menuItems}
-            dataAttr="data-files-menu" />
-        )}
         </div>
       )}
       <div ref={treeRef} data-file-tree
@@ -1320,7 +1321,7 @@ export function FilePane({
             <p className="text-foreground">{emptyReasonText(rootError.reason)}</p>
             <p className="break-all text-muted-foreground">{rootError.message}</p>
             <button type="button" onClick={() => void loadDir('')}
-              className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
+              className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-foreground/5">
               {t('chat.files.retry')}
             </button>
           </div>
@@ -1358,7 +1359,7 @@ export function FilePane({
                 <p>{t('chat.files.tree_filter_incomplete')}</p>
               )}
               <button type="button" onClick={clearTreeFilter}
-                className="rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground hover:bg-muted">
+                className="rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground hover:bg-foreground/5">
                 {t('chat.files.tree_filter_clear')}
               </button>
             </div>
@@ -1386,6 +1387,161 @@ export function FilePane({
   const setTabPatch = (path: string, patch: Partial<OpenFileTab>) => {
     setTabs((prev) => prev.map((tab) => tab.file.path === path
       ? { ...tab, ...patch } : tab));
+  };
+
+  const fileTreeButton = (
+    <button type="button" data-file-tree-toggle aria-pressed={showTree}
+      aria-label={t('chat.files.menu_show_tree')}
+      title={t('chat.files.menu_show_tree')}
+      onClick={() => setShowTree(value => !value)}
+      className={cn('flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
+        showTree && 'bg-card text-foreground')}>
+      <FolderTree className="size-4" />
+    </button>
+  );
+  const fileMenu = (
+    <PaneMenu label={t('chat.files.menu')} items={menuItems}
+      dataAttr="data-files-menu"
+      triggerClassName="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/5 hover:text-foreground" />
+  );
+
+  const renderFileToolbar = (tab: OpenFileTab) => {
+    const { file } = tab;
+    const previewKind = filePreviewKind(file.path, file.binary);
+    const dirty = isDirty(tab);
+    return (
+        <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          {/* Breadcrumb pills: every level is clickable — a directory
+              level reveals/highlights it in the tree, the file level
+              is the current file. */}
+          <nav aria-label={t('chat.files.breadcrumb_label')}
+            data-file-breadcrumb
+            className="flex min-w-0 flex-wrap items-center gap-0.5">
+            {breadcrumbSegments(file.path, rootLabel).map((segment) => (
+              <span key={segment.path || '__root__'}
+                className="flex items-center gap-0.5">
+                <button type="button"
+                  data-breadcrumb={segment.path}
+                  aria-current={segment.isFile ? 'page' : undefined}
+                  title={segment.isFile
+                    ? file.path
+                    : segment.path || (workspacePath ?? rootLabel)}
+                  onClick={() => {
+                    if (segment.isFile) {
+                      setSelectedDir(null);
+                      revealPathRef.current = file.path;
+                      void revealAncestors(file.path);
+                    } else {
+                      pickBreadcrumbDir(segment.path);
+                    }
+                  }}
+                  className={cn(
+                    'flex max-w-40 items-center gap-1 truncate rounded-full px-3 py-1.5',
+                    segment.isFile
+                      ? 'bg-muted font-medium text-foreground'
+                      : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+                  )}>
+                  {segment.isFile && (
+                    <FileKindIcon
+                      kind={fileIconKind(baseName(file.path))}
+                      name={baseName(file.path)} />
+                  )}
+                  <span className="truncate">{segment.label}</span>
+                </button>
+                {!segment.isFile && (
+                  <ChevronRight aria-hidden
+                    className="size-3 shrink-0 text-muted-foreground/60" />
+                )}
+              </span>
+            ))}
+          </nav>
+          {!loader?.write && (
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+              {t('chat.local.panes.file_readonly')}
+            </span>
+          )}
+          {dirty && (
+            <span className="text-xs text-status-warning">
+              {t('chat.files.dirty')}
+            </span>
+          )}
+          {file.truncated && (
+            <span className="text-xs text-status-warning">
+              {t('chat.local.panes.file_truncated')}
+            </span>
+          )}
+          {tab.saved && !dirty && (
+            <span className="text-xs text-muted-foreground">
+              {t('chat.local.panes.file_saved')}
+            </span>
+          )}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {fileTreeButton}
+            {dirty && loader?.write
+              && !(autoSave && autoSaveAvailable) && (
+              <button type="button"
+                onClick={() => (permissionMode === 'manual'
+                  ? setConfirmingSavePath(file.path)
+                  : void saveTab(file.path, false))}
+                className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-foreground/5">
+                {t('chat.local.panes.file_save')}
+              </button>
+            )}
+            {!loader?.write && onAskModify && !file.binary && (
+              <button type="button" onClick={() => onAskModify(file.path)}
+                className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-foreground/5">
+                {t('chat.cloud.ask_modify')}
+              </button>
+            )}
+            <button type="button" data-file-show-changes
+              aria-pressed={tab.showChanges}
+              title={t('chat.files.show_changes_hint')}
+              onClick={() => setTabPatch(file.path, {
+                showChanges: !tab.showChanges,
+              })}
+              className={cn(
+                'flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs',
+                tab.showChanges
+                  ? 'border-transparent bg-muted font-medium text-foreground'
+                  : 'border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+              )}>
+              <GitCompareArrows className="size-3.5" aria-hidden />
+              {t('chat.files.show_changes')}
+            </button>
+            <PaneMenu label={t('chat.files.open_menu')}
+              items={openMenuItems(file.path)}
+              dataAttr="data-file-open-menu"
+              trigger={(
+                <span className="flex items-center gap-0.5">
+                  {t('chat.files.open')}
+                  <ChevronDown className="size-3" aria-hidden />
+                </span>
+              )}
+              triggerClassName="flex items-center rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground" />
+            {previewKind !== 'binary' && !tab.showChanges && (
+              <span className="flex overflow-hidden rounded-full border border-border"
+                role="group" aria-label={t('chat.files.tabs_label')}>
+                {(['preview', 'source'] as const).map((mode) => (
+                  <button key={mode} type="button"
+                    aria-pressed={tab.mode === mode}
+                    aria-label={t(`chat.files.mode_${mode}`)}
+                    title={t(`chat.files.mode_${mode}`)}
+                    data-file-mode={mode}
+                    onClick={() => setTabPatch(file.path, { mode })}
+                    className={cn('flex items-center justify-center px-2.5 py-1.5',
+                      tab.mode === mode
+                        ? 'bg-card font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-foreground/5')}>
+                    {mode === 'preview' ? <Eye className="size-3.5" /> : <Code className="size-3.5" />}
+                  </button>
+                ))}
+              </span>
+            )}
+            {fileMenu}
+          </span>
+        </div>
+
+    );
   };
 
   const renderTabPanel = (tab: OpenFileTab) => {
@@ -1416,147 +1572,17 @@ export function FilePane({
         hidden={activeId !== file.path}
         className={cn('min-h-0 flex-1 flex-col',
           activeId === file.path ? 'flex' : 'hidden')}>
-        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 pb-1.5 text-xs">
-          {/* Breadcrumb pills: every level is clickable — a directory
-              level reveals/highlights it in the tree, the file level
-              is the current file. */}
-          <nav aria-label={t('chat.files.breadcrumb_label')}
-            data-file-breadcrumb
-            className="flex min-w-0 flex-wrap items-center gap-0.5">
-            {breadcrumbSegments(file.path, rootLabel).map((segment) => (
-              <span key={segment.path || '__root__'}
-                className="flex items-center gap-0.5">
-                <button type="button"
-                  data-breadcrumb={segment.path}
-                  aria-current={segment.isFile ? 'page' : undefined}
-                  title={segment.isFile
-                    ? file.path
-                    : segment.path || (workspacePath ?? rootLabel)}
-                  onClick={() => {
-                    if (segment.isFile) {
-                      setSelectedDir(null);
-                      revealPathRef.current = file.path;
-                      void revealAncestors(file.path);
-                    } else {
-                      pickBreadcrumbDir(segment.path);
-                    }
-                  }}
-                  className={cn(
-                    'flex max-w-40 items-center gap-1 truncate rounded-full px-2 py-0.5',
-                    segment.isFile
-                      ? 'bg-muted font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
-                  )}>
-                  {segment.isFile && (
-                    <FileKindIcon
-                      kind={fileIconKind(baseName(file.path))}
-                      name={baseName(file.path)} />
-                  )}
-                  <span className="truncate">{segment.label}</span>
-                </button>
-                {!segment.isFile && (
-                  <ChevronRight aria-hidden
-                    className="size-3 shrink-0 text-muted-foreground/60" />
-                )}
-              </span>
-            ))}
-          </nav>
-          {!loader?.write && (
-            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-              {t('chat.local.panes.file_readonly')}
-            </span>
-          )}
-          {dirty && (
-            <span className="text-[11px] text-status-warning">
-              {t('chat.files.dirty')}
-            </span>
-          )}
-          {file.truncated && (
-            <span className="text-[11px] text-status-warning">
-              {t('chat.local.panes.file_truncated')}
-            </span>
-          )}
-          {tab.saved && !dirty && (
-            <span className="text-[11px] text-muted-foreground">
-              {t('chat.local.panes.file_saved')}
-            </span>
-          )}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            {dirty && loader?.write
-              && !(autoSave && autoSaveAvailable) && (
-              <button type="button"
-                onClick={() => (permissionMode === 'manual'
-                  ? setConfirmingSavePath(file.path)
-                  : void saveTab(file.path, false))}
-                className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
-                {t('chat.local.panes.file_save')}
-              </button>
-            )}
-            {!loader?.write && onAskModify && !file.binary && (
-              <button type="button" onClick={() => onAskModify(file.path)}
-                className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
-                {t('chat.cloud.ask_modify')}
-              </button>
-            )}
-            <button type="button" data-file-show-changes
-              aria-pressed={tab.showChanges}
-              title={t('chat.files.show_changes_hint')}
-              onClick={() => setTabPatch(file.path, {
-                showChanges: !tab.showChanges,
-              })}
-              className={cn(
-                'flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
-                tab.showChanges
-                  ? 'border-transparent bg-muted font-medium text-foreground'
-                  : 'border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-              )}>
-              <GitCompareArrows className="size-3.5" aria-hidden />
-              {t('chat.files.show_changes')}
-            </button>
-            <PaneMenu label={t('chat.files.open_menu')}
-              items={openMenuItems(file.path)}
-              dataAttr="data-file-open-menu"
-              trigger={(
-                <span className="flex items-center gap-0.5">
-                  {t('chat.files.open')}
-                  <ChevronDown className="size-3" aria-hidden />
-                </span>
-              )}
-              triggerClassName="flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground" />
-            {previewKind !== 'binary' && !tab.showChanges && (
-              <span className="flex overflow-hidden rounded-full border border-border"
-                role="group" aria-label={t('chat.files.tabs_label')}>
-                {(['preview', 'source'] as const).map((mode) => (
-                  <button key={mode} type="button"
-                    aria-pressed={tab.mode === mode}
-                    data-file-mode={mode}
-                    onClick={() => setTabPatch(file.path, { mode })}
-                    className={cn('px-2 py-0.5 text-[11px]',
-                      tab.mode === mode
-                        ? 'bg-muted font-medium text-foreground'
-                        : 'text-muted-foreground hover:bg-muted/60')}>
-                    {t(`chat.files.mode_${mode}`)}
-                  </button>
-                ))}
-              </span>
-            )}
-            {embeddedTabs && !showTree && (
-              <PaneMenu label={t('chat.files.menu')} items={menuItems}
-                dataAttr="data-files-menu" />
-            )}
-          </span>
-        </div>
 
         {confirmingSavePath === file.path && (
           <div className="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 text-xs">
             <span>{t('chat.local.panes.file_save_confirm', { path: file.path })}</span>
             <button type="button"
               onClick={() => void saveTab(file.path, true)}
-              className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">
+              className="rounded-md border border-border px-2 py-0.5 hover:bg-foreground/5">
               {t('chat.local.panes.confirm')}
             </button>
             <button type="button" onClick={() => setConfirmingSavePath(null)}
-              className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">
+              className="rounded-md border border-border px-2 py-0.5 hover:bg-foreground/5">
               {t('chat.local.panes.cancel')}
             </button>
           </div>
@@ -1569,15 +1595,15 @@ export function FilePane({
               onClick={() => void saveTab(file.path, true).then((ok) => {
                 if (ok) closeTabNow(file.path);
               })}
-              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5">
               {t('chat.files.close_save')}
             </button>
             <button type="button" onClick={() => closeTabNow(file.path)}
-              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5">
               {t('chat.files.close_discard')}
             </button>
             <button type="button" onClick={() => setConfirmClosePath(null)}
-              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5">
               {t('chat.local.panes.cancel')}
             </button>
           </div>
@@ -1771,10 +1797,10 @@ export function FilePane({
             return (
               <div key={tab.file.path}
                 className={cn(
-                  'group flex shrink-0 items-center gap-1 rounded-full py-1 pl-2 pr-1 text-xs',
+                  'group flex shrink-0 items-center gap-1 rounded-full border py-1 pl-2 pr-1 text-xs',
                   isActive
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60',
+                    ? 'border-border/50 bg-card text-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-foreground/5',
                 )}>
                 <FileKindIcon kind={fileIconKind(title.name)} name={title.name} />
                 <button type="button" role="tab" aria-selected={isActive}
@@ -1800,7 +1826,7 @@ export function FilePane({
                 <button type="button"
                   aria-label={t('chat.files.close_tab', { name: title.name })}
                   onClick={() => requestCloseTab(tab.file.path)}
-                  className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
                   <X className="size-3" />
                 </button>
               </div>
@@ -1808,10 +1834,10 @@ export function FilePane({
           })}
           {showAttachment && attachment && (
             <div className={cn(
-              'group flex shrink-0 items-center gap-1 rounded-full py-1 pl-2 pr-1 text-xs',
+              'group flex shrink-0 items-center gap-1 rounded-full border py-1 pl-2 pr-1 text-xs',
               activeId === ATTACHMENT_TAB_ID
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60',
+                ? 'border-border/50 bg-card text-foreground'
+                : 'border-transparent text-muted-foreground hover:bg-foreground/5',
             )}>
               <FileKindIcon kind={attachment.contentType?.startsWith('image/')
                 ? 'image'
@@ -1830,7 +1856,7 @@ export function FilePane({
                   name: attachment.name || t('chat.files.attachment_tab'),
                 })}
                 onClick={closeAttachmentTab}
-                className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                className="rounded-full p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
                 <X className="size-3" />
               </button>
             </div>
@@ -1841,8 +1867,6 @@ export function FilePane({
             </span>
           )}
         </div>
-        <PaneMenu label={t('chat.files.menu')} items={menuItems}
-          dataAttr="data-files-menu" />
       </div>
       )}
 
@@ -1856,11 +1880,17 @@ export function FilePane({
           <span className="min-w-0 flex-1 truncate">{notice}</span>
           <button type="button" aria-label={t('chat.changes.close')}
             onClick={() => setNotice(null)}
-            className="rounded p-0.5 hover:bg-muted">
+            className="rounded p-0.5 hover:bg-foreground/5">
             <X className="size-3" />
           </button>
         </div>
       )}
+
+      <div className="flex min-h-[46px] shrink-0 items-center border-b border-border/60 px-3 py-1">
+        {activeTab ? renderFileToolbar(activeTab) : (
+          <div className="flex w-full items-center justify-end gap-1.5">{fileTreeButton}{fileMenu}</div>
+        )}
+      </div>
 
       <div className="flex min-h-0 flex-1 flex-row gap-2 px-3 pb-3 pt-2">
         {tree}
@@ -1878,7 +1908,7 @@ export function FilePane({
           )}
           {!activeTab && activeId !== ATTACHMENT_TAB_ID && (
             <div data-files-no-open
-              className="flex min-h-0 flex-1 flex-col items-start justify-center gap-1 px-2 text-xs text-muted-foreground">
+              className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-2 text-center text-xs text-muted-foreground">
               <p className="text-sm text-foreground">
                 {t('chat.files.no_open_file')}
               </p>

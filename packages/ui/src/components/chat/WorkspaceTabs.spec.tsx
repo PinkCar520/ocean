@@ -28,11 +28,9 @@ describe('WorkspaceTabs entry list', () => {
     expect(html).toContain('data-changes-count');
     expect(html).toContain('+17');
     expect(html).toContain('−2');
-    // Vertically centered as one group; fullscreen button on the
-    // entry-list top row (2026-12-30: fullscreen exists).
+    // The entry list is centered; fullscreen is owned by the session header.
     expect(html).toContain('justify-center');
-    expect(html).toContain('data-workspace-fullscreen-button');
-    expect(html).toContain('全屏展开右侧栏');
+    expect(html).not.toContain('data-workspace-fullscreen-button');
   });
 
   it('left-edge resize handle with width bounds, default 600', () => {
@@ -269,12 +267,10 @@ describe('WorkspaceTabs draft entry set (§5.2)', () => {
 });
 
 describe('WorkspaceTabs fullscreen and file tabs', () => {
-  it('fullscreen button renders on the entry list', () => {
+  it('keeps the fullscreen control outside the workspace content', () => {
     const html = renderToStaticMarkup(
       <WorkspaceTabs renderContent={() => null} t={t} />,
     );
-    expect(html).toContain('data-workspace-fullscreen-button');
-    expect(html).toContain('aria-pressed="false"');
-    expect(html).toContain('全屏展开右侧栏');
+    expect(html).not.toContain('data-workspace-fullscreen-button');
   });
 });

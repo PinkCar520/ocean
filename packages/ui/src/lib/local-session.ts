@@ -2,6 +2,9 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import type { DiffCardData } from './diff-card';
 import type { UIInquiryStep } from '../types/ui-protocol';
 
+export type LocalExternalEditorId = 'vscode' | 'cursor' | 'zed';
+export interface LocalExternalEditor { id: LocalExternalEditorId; name: string }
+
 /** AskUserQuestion answer payload, as the host receipt validates it. */
 export type LocalInquiryResponse =
   | { status: 'answered'; answers: Record<string, string | string[]> }
@@ -444,6 +447,8 @@ export interface LocalSessionBridge {
    *  editor association); host confines the path to the workspace.
    *  Absent on Web/cloud, where the Files open menu says so. */
   openLocalFileExternal?: (workspace: string, path: string) => Promise<void>;
+  listLocalExternalEditors?: () => Promise<LocalExternalEditor[]>;
+  openLocalFileInEditor?: (workspace: string, path: string, editor: LocalExternalEditorId) => Promise<void>;
   /** Reveal a workspace file in the OS file manager. */
   revealLocalFile?: (workspace: string, path: string) => Promise<void>;
   writeLocalFile?: (request: {

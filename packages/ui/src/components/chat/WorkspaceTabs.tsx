@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  FileDiff, FolderOpen, Globe, Maximize2, MessagesSquare, Minimize2,
+  FileDiff, FolderOpen, Globe, MessagesSquare,
   Plus, Smartphone, Terminal, X,
 } from 'lucide-react';
 import { FileKindIcon, type FileTabSummary } from './FilePane';
@@ -8,7 +8,7 @@ import { fileIconKind } from '../../lib/files-pane';
 import { cn } from '../../lib/utils';
 import { UI_LAYER } from '../ui/layers';
 import {
-  CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
+  CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
 } from '../ui/overlay-styles';
 import {
   clampWorkspaceWidth, closeOtherWorkspaceTabs, closeWorkspaceTab,
@@ -20,6 +20,8 @@ import {
   workspaceWidthMax,
   type WorkspaceTab, type WorkspaceTabKind, type WorkspaceTabsState,
 } from '../../lib/workspace-tabs';
+
+const WORKSPACE_MENU_ROW = "rounded-xl transition-colors hover:bg-foreground/5 focus:bg-foreground/5 data-[state=open]:bg-foreground/5";
 
 type Translate = (key: string, options?: any) => string;
 
@@ -35,6 +37,9 @@ export const WORKSPACE_TAB_ICONS: Record<
 };
 
 export interface WorkspaceTabsProps {
+  fullscreen?: boolean;
+  titlebarInset?: 'desktop' | 'sidebar';
+  onFullscreenChange?: (fullscreen: boolean) => void;
   /** Collapsed keeps the column mounted (tab state and a running
    *  terminal survive collapse/expand); it just takes no space. */
   open?: boolean;
@@ -115,7 +120,7 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
  * expands this column over the whole window and Esc exits.
  */
 export function WorkspaceTabs({
-  open = true, changesCount = 0, changesAdditions = 0,
+  open = true, fullscreen = false, titlebarInset, onFullscreenChange, changesCount = 0, changesAdditions = 0,
   changesDeletions = 0, openRequest, findRequest, closeRequest,
   availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
   emptyGuide, onNewSideChat, sideChatTitles, renderContent,
@@ -136,17 +141,15 @@ export function WorkspaceTabs({
     if (closed.length) onCloseTabs?.(closed);
   };
   const [plusOpen, setPlusOpen] = useState(false);
+  const plusRef = useRef<HTMLDivElement>(null);
+  const contextRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<{
     tab: WorkspaceTab; x: number; y: number;
   } | null>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dragFileTabId, setDragFileTabId] = useState<string | null>(null);
-  // Fullscreen: the column covers the window; width/dock state is
+  // Fullscreen: the column covers the session area; width/dock state is
   // untouched underneath, so exiting restores the exact prior layout.
-  const [fullscreen, setFullscreen] = useState(false);
-  useEffect(() => {
-    if (!open) setFullscreen(false);
-  }, [open]);
   const [dock, setDock] = useState<'left' | 'top' | 'bottom' | 'right'>(
     'right');
   const [findFor, setFindFor] = useState<string | null>(null);
@@ -162,12 +165,12 @@ export function WorkspaceTabs({
       // handlers); only a bare Esc exits fullscreen.
       if (event.key === 'Escape' && !plusOpen && !contextMenu
         && !findFor) {
-        setFullscreen(false);
+        onFullscreenChange?.(false);
       }
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [fullscreen, plusOpen, contextMenu, findFor]);
+  }, [fullscreen, plusOpen, contextMenu, findFor, onFullscreenChange]);
 
   // User width survives collapse/expand (state) and reloads (storage).
   const viewportWidth = () => (typeof window === 'undefined'
@@ -175,8 +178,11 @@ export function WorkspaceTabs({
   // Server and first client render must agree: stored width and the
   // viewport-derived maximum load after mount, never during render.
   const [viewport, setViewport] = useState<number | undefined>(undefined);
-  const [width, setWidth] = useState<number>(() =>
+  const [availableWidth, setAvailableWidth] = useState<number | undefined>(undefined);
+  const [preferredWidth, setWidth] = useState<number>(() =>
     loadWorkspaceWidth(undefined, undefined));
+  const width = clampWorkspaceWidth(preferredWidth, viewport, availableWidth);
+  const rootRef = useRef<HTMLElement>(null);
   useEffect(() => {
     setViewport(window.innerWidth);
     setWidth(loadWorkspaceWidth(window.localStorage, window.innerWidth));
@@ -184,22 +190,30 @@ export function WorkspaceTabs({
   const widthDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const applyWidth = (next: number) => {
-    const clamped = clampWorkspaceWidth(next, viewportWidth());
+    const clamped = clampWorkspaceWidth(next, viewportWidth(), availableWidth);
     setWidth(clamped);
     saveWorkspaceWidth(
       typeof window === 'undefined' ? undefined : window.localStorage,
       clamped, viewportWidth());
   };
 
-  // Window shrink re-clamps to 60% without losing the stored width
-  // beyond the bound.
+  // The session container already excludes the navigation sidebar.
+  // Observe it so toggling navigation also updates the width limit.
   useEffect(() => {
     const onResize = () => {
       setViewport(window.innerWidth);
-      setWidth((prev) => clampWorkspaceWidth(prev, viewportWidth()));
+      setAvailableWidth(rootRef.current?.parentElement?.clientWidth);
     };
+    onResize();
+    const parent = rootRef.current?.parentElement;
+    const observer = parent && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(onResize) : undefined;
+    if (parent) observer?.observe(parent);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -224,7 +238,6 @@ export function WorkspaceTabs({
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', up);
   };
-  const rootRef = useRef<HTMLElement>(null);
   const handledNonceRef = useRef<number | null>(null);
 
   // A kind that leaves the entry set (draft environment switch,
@@ -291,10 +304,9 @@ export function WorkspaceTabs({
   useEffect(() => {
     if (!plusOpen && !contextMenu) return;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node
-        && !rootRef.current?.contains(event.target)) {
-        setPlusOpen(false);
-        setContextMenu(null);
+      if (event.target instanceof Node) {
+        if (!plusRef.current?.contains(event.target)) setPlusOpen(false);
+        if (!contextRef.current?.contains(event.target)) setContextMenu(null);
       }
     };
     const escape = (event: KeyboardEvent) => {
@@ -303,10 +315,10 @@ export function WorkspaceTabs({
         setContextMenu(null);
       }
     };
-    document.addEventListener('pointerdown', outside);
+    document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape);
     return () => {
-      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape);
     };
   }, [plusOpen, contextMenu]);
@@ -332,7 +344,7 @@ export function WorkspaceTabs({
     return (
       <button key={kind} type="button" data-workspace-entry={kind}
         onClick={() => openKind(kind)}
-        className="flex min-h-10 w-[min(340px,100%)] items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-sm text-foreground hover:bg-muted">
+        className="flex min-h-10 w-[min(340px,100%)] items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-foreground/5 focus-visible:bg-foreground/5">
         <Icon className="size-[18px] shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{label(kind)}</span>
         {kind === 'changes' && changesCount > 0 && (
@@ -356,7 +368,7 @@ export function WorkspaceTabs({
           setPlusOpen(false);
           openKind(kind);
         }}
-        className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+        className={cn(WORKSPACE_MENU_ROW, OVERLAY_MENU_ROW,
           'flex w-full items-center text-left text-foreground')}>
         <Icon className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{label(kind)}</span>
@@ -371,26 +383,9 @@ export function WorkspaceTabs({
     <button key={action} type="button" role="menuitem"
       data-workspace-tab-menu={action} disabled={disabled}
       onClick={() => { setContextMenu(null); run(); }}
-      className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+      className={cn(WORKSPACE_MENU_ROW, OVERLAY_MENU_ROW,
         'flex w-full items-center text-left text-foreground disabled:opacity-50')}>
       {text}
-    </button>
-  );
-
-  const fullscreenButton = (
-    <button type="button" data-workspace-fullscreen-button
-      aria-pressed={fullscreen}
-      aria-label={t(fullscreen
-        ? 'chat.workspace_tabs.fullscreen_exit'
-        : 'chat.workspace_tabs.fullscreen_enter')}
-      title={t(fullscreen
-        ? 'chat.workspace_tabs.fullscreen_exit'
-        : 'chat.workspace_tabs.fullscreen_enter')}
-      onClick={() => setFullscreen((value) => !value)}
-      className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-      {fullscreen
-        ? <Minimize2 className="size-4" />
-        : <Maximize2 className="size-4" />}
     </button>
   );
 
@@ -404,7 +399,7 @@ export function WorkspaceTabs({
       className={cn('flex-col bg-background',
         open ? 'hidden lg:flex' : 'hidden',
         fullscreen
-          ? 'fixed inset-0 z-[190] h-full w-full'
+          ? 'relative z-[210] min-h-0 min-w-0 flex-1'
           : cn(
             dock === 'right'
               && 'relative h-full shrink-0 border-l border-border/60',
@@ -421,8 +416,8 @@ export function WorkspaceTabs({
       {!fullscreen && (
       <div role="separator" aria-orientation="vertical"
         aria-label={t('chat.workspace_tabs.resize')}
-        aria-valuenow={width} aria-valuemin={WORKSPACE_WIDTH_MIN}
-        aria-valuemax={workspaceWidthMax(viewport)}
+        aria-valuenow={width} aria-valuemin={Math.min(WORKSPACE_WIDTH_MIN, workspaceWidthMax(viewport, availableWidth))}
+        aria-valuemax={workspaceWidthMax(viewport, availableWidth)}
         tabIndex={0} data-workspace-resize-handle
         onPointerDown={onResizePointerDown}
         onDoubleClick={() => applyWidth(WORKSPACE_WIDTH_DEFAULT)}
@@ -441,9 +436,6 @@ export function WorkspaceTabs({
       )}
       {state.tabs.length === 0 ? (
         <>
-          <div className="titlebar-no-drag pointer-events-auto relative z-[201] flex min-h-14 shrink-0 items-center justify-end py-2 pl-2.5 pr-14">
-            {fullscreenButton}
-          </div>
           {availableKinds.length === 0 ? (
           <div data-workspace-entry-guide
             className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-[22px]">
@@ -469,7 +461,9 @@ export function WorkspaceTabs({
               are swallowed by window dragging. The zones stop
               before the reserved toggle slot, so the toggle stays
               reachable. */}
-          <div className="flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-2 pl-2.5 pr-14">
+          <div className={cn("pointer-events-none flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-2 pl-2.5 pr-14",
+            (fullscreen || dock === 'left') && titlebarInset === 'desktop' && 'pl-[130px]',
+            (fullscreen || dock === 'left') && titlebarInset === 'sidebar' && 'pl-14')}>
           <div role="tablist" aria-label={t('chat.workspace_tabs.label')}
             className="titlebar-no-drag pointer-events-auto relative z-[201] flex min-w-0 items-center gap-1 overflow-x-auto">
             {state.tabs.map((tab) => {
@@ -577,10 +571,10 @@ export function WorkspaceTabs({
                     setContextMenu({ tab, x: event.clientX, y: event.clientY });
                   }}
                   className={cn(
-                    'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-full py-1 pl-3 pr-2 text-[13px] font-medium',
+                    'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border py-1 pl-3 pr-2 text-[13px] font-medium',
                     active
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/60')}>
+                      ? 'border-border/50 bg-card text-foreground'
+                      : 'border-transparent text-muted-foreground hover:bg-foreground/5')}>
                   <button type="button" role="tab" aria-selected={active}
                     data-workspace-tab={kind}
                     data-workspace-tab-id={tab.id}
@@ -604,18 +598,18 @@ export function WorkspaceTabs({
                   <button type="button"
                     aria-label={t('chat.workspace_tabs.close_tab', { name: tabLabel(tab) })}
                     onClick={() => closeTabs((prev) => closeWorkspaceTab(prev, tab.id))}
-                    className="rounded-md p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                    className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
                     <X className="size-3.5" />
                   </button>
                 </div>
               );
             })}
           </div>
-          <div className="titlebar-no-drag pointer-events-auto relative z-[201] shrink-0">
+          <div ref={plusRef} className="titlebar-no-drag pointer-events-auto relative z-[201] shrink-0">
             <button type="button" aria-haspopup="menu" aria-expanded={plusOpen}
               aria-label={t('chat.workspace_tabs.new_tab')}
               onClick={() => { setContextMenu(null); setPlusOpen((open) => !open); }}
-              className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+              className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
               <Plus className="size-4" />
             </button>
             {plusOpen && (
@@ -631,9 +625,6 @@ export function WorkspaceTabs({
                 )}
               </div>
             )}
-          </div>
-          <div className="titlebar-no-drag pointer-events-auto relative z-[201] shrink-0">
-            {fullscreenButton}
           </div>
           </div>
           {findFor && findFor === state.active && (
@@ -664,7 +655,7 @@ export function WorkspaceTabs({
               )}
               <button type="button" onClick={() => setFindFor(null)}
                 aria-label={t('chat.workspace_tabs.menu_close')}
-                className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted">
+                className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5">
                 <X className="size-3.5" />
               </button>
             </div>
@@ -683,7 +674,7 @@ export function WorkspaceTabs({
         </>
       )}
       {contextMenu && (
-        <div role="menu" data-workspace-tab-context-menu
+        <div ref={contextRef} role="menu" data-workspace-tab-context-menu
           style={{ left: Math.min(contextMenu.x, Math.max(0, (typeof window === 'undefined' ? contextMenu.x + 240 : window.innerWidth - 240))), top: contextMenu.y }}
           className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
             'fixed w-56 border p-1.5')}>
@@ -715,7 +706,7 @@ export function WorkspaceTabs({
           <button type="button" role="menuitem"
             data-workspace-tab-menu="move-to"
             onClick={() => setMoveSubOpen((value) => !value)}
-            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+            className={cn(WORKSPACE_MENU_ROW, OVERLAY_MENU_ROW,
               'flex w-full items-center text-left text-foreground')}>
             <span className="flex-1">
               {t('chat.workspace_tabs.menu_move_to')}

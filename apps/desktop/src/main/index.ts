@@ -7,6 +7,7 @@ import {
   resolveWorkspacePath, type PermissionMode
 } from './terminal-file'
 import { loadNodePtyFactory } from './terminal-pty'
+import { listExternalEditors, openInExternalEditor } from './external-editors'
 import {
   DevServerManager, SimulatorManager, createPr, prStatus
 } from './workspace-surfaces'
@@ -518,6 +519,15 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted file request.')
     shell.showItemInFolder(fileActionRequest(request))
   })
+  ipcMain.handle('local-file-list-editors', (event) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    return listExternalEditors()
+  })
+  ipcMain.handle('local-file-open-editor', async (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const req = request as { editor?: unknown } | null
+    await openInExternalEditor(req?.editor, fileActionRequest(request))
+  })
 
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
   // real host probes and owned processes (workspace-surfaces.ts).
@@ -708,6 +718,8 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-write')
     ipcMain.removeHandler('local-file-open-external')
     ipcMain.removeHandler('local-file-reveal')
+    ipcMain.removeHandler('local-file-list-editors')
+    ipcMain.removeHandler('local-file-open-editor')
     ipcMain.removeHandler('local-dev-server-info')
     ipcMain.removeHandler('local-dev-server-start')
     ipcMain.removeHandler('local-dev-server-stop')
