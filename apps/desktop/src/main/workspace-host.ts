@@ -104,6 +104,8 @@ export interface LocalChatRequest {
   prompt: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   sessionId?: string
+  /** Side chat ownership: main session id for a side chat turn. */
+  parentSessionId?: string
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
@@ -119,6 +121,15 @@ export interface LocalChatRequest {
   skillName?: string
   webSearch?: boolean
   knowledge?: boolean
+}
+
+export interface LocalSideChat {
+  id: string
+  title: string
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  additionalDirectories: string[]
+  createdAt: string
+  updatedAt: string
 }
 
 export interface LocalSkillInfo {
@@ -223,6 +234,10 @@ export class WorkspaceHost {
   }>()
   private pendingSkills = new Map<string, {
     resolve: (result: LocalSkillInfo[]) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingSideChats = new Map<string, {
+    resolve: (result: never) => void
     reject: (error: Error) => void
   }>()
   private pendingMemorySensitive = new Map<string, {
@@ -461,6 +476,44 @@ export class WorkspaceHost {
     })
   }
 
+  /** Persisted side chats owned by one main session (DESIGN.md §5.2). */
+  localSideChats(parentSessionId: string): Promise<LocalSideChat[]> {
+    return this.sideChatRequest('local-side-chats', { parentSessionId })
+  }
+
+  deleteLocalSideChat(id: string, parentSessionId: string): Promise<boolean> {
+    return this.sideChatRequest('local-side-chat-delete', { id, parentSessionId })
+  }
+
+  clearLocalSideChat(id: string, parentSessionId: string): Promise<boolean> {
+    return this.sideChatRequest('local-side-chat-clear', { id, parentSessionId })
+  }
+
+  updateLocalSideChatDirectories(
+    id: string, parentSessionId: string, directories: string[]
+  ): Promise<boolean> {
+    return this.sideChatRequest('local-side-chat-directories', {
+      id, parentSessionId, directories
+    })
+  }
+
+  private sideChatRequest<T>(
+    type: 'local-side-chats' | 'local-side-chat-delete'
+      | 'local-side-chat-clear' | 'local-side-chat-directories',
+    fields: { id?: string; parentSessionId: string; directories?: string[] }
+  ): Promise<T> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before managing side chats.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<T>((resolve, reject) => {
+      this.pendingSideChats.set(requestId, {
+        resolve: resolve as (result: never) => void, reject
+      })
+      child.postMessage({ type, requestId, ...fields })
+    })
+  }
+
   localStatus(): Promise<LocalRuntimeStatus> {
     const child = this.child
     if (!child) throw new Error('Workspace Host is not running; sign in before querying the local runtime.')
@@ -509,6 +562,10 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingMemorySensitive]) {
       this.pendingMemorySensitive.delete(requestId)
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingSideChats]) {
+      this.pendingSideChats.delete(requestId)
       pending.reject(new Error(message))
     }
   }
@@ -697,6 +754,17 @@ export class WorkspaceHost {
           if (pending) {
             this.pendingHistory.delete(local.requestId)
             pending.resolve(Array.isArray(local.turns) ? local.turns : [])
+          }
+        } else if ((local.type === 'local-side-chats-result'
+            || local.type === 'local-side-chat-delete-result'
+            || local.type === 'local-side-chat-clear-result'
+            || local.type === 'local-side-chat-directories-result')
+            && typeof local.requestId === 'string') {
+          const pending = this.pendingSideChats.get(local.requestId)
+          if (pending) {
+            this.pendingSideChats.delete(local.requestId)
+            if (local.result !== undefined) pending.resolve(local.result as never)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Side chat request failed.'))
           }
         } else if (local.type === 'local-rewind-result' && typeof local.requestId === 'string') {
           const pending = this.pendingRewind.get(local.requestId)

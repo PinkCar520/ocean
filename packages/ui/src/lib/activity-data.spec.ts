@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  deriveSources, estimateContextTokens, normalizePreviewUrl,
-  parseConnectors, parseSideChatChunk, sideChatTitle,
+  deriveSources, estimateContextTokens, findEmptySideChatDraft,
+  newSideChatDraft, normalizePreviewUrl, parseConnectors,
+  parseSideChatChunk, sideChatMessagesFromStored, sideChatTitle,
 } from './activity-data';
 
 describe('activity panel data', () => {
@@ -60,6 +61,62 @@ describe('activity panel data', () => {
     expect(parseSideChatChunk('data: [DONE]')).toEqual({});
     expect(parseSideChatChunk(': keepalive')).toEqual({});
     expect(parseSideChatChunk('data: not-json')).toEqual({});
+  });
+
+  it('parses approval and inquiry chunks instead of dropping them', () => {
+    expect(parseSideChatChunk(
+      'data: {"type":"data-run-approval","data":{"id":"a1","runId":"r1",'
+      + '"toolName":"bash","args":{"command":"ls"},"expiresAt":123}}',
+    )).toEqual({
+      approval: {
+        id: 'a1', runId: 'r1', toolName: 'bash',
+        args: { command: 'ls' }, expiresAt: 123,
+      },
+    });
+    expect(parseSideChatChunk(
+      'data: {"type":"data-run-approval","data":null}',
+    )).toEqual({ approval: null });
+    expect(parseSideChatChunk(
+      'data: {"type":"data-run-inquiry","data":{"runId":"r1",'
+      + '"toolCallId":"t1","inquiries":[{"id":"q"}]}}',
+    )).toEqual({
+      inquiry: { runId: 'r1', toolCallId: 't1', inquiries: [{ id: 'q' }] },
+    });
+    expect(parseSideChatChunk(
+      'data: {"type":"data-run-inquiry","data":null}',
+    )).toEqual({ inquiry: null });
+    // Malformed interaction payloads never become cards.
+    expect(parseSideChatChunk(
+      'data: {"type":"data-run-approval","data":{"id":"a1"}}',
+    )).toEqual({});
+  });
+
+  it('reuses only an unpersisted empty draft', () => {
+    const draft = newSideChatDraft('draft-1');
+    const persistedEmpty = {
+      ...newSideChatDraft('side-1'), persisted: true,
+    };
+    const asked = {
+      ...newSideChatDraft('draft-2'),
+      messages: [{ role: 'user' as const, content: 'q' }],
+    };
+    expect(findEmptySideChatDraft([persistedEmpty, asked, draft]))
+      .toBe(draft);
+    expect(findEmptySideChatDraft([persistedEmpty, asked])).toBeUndefined();
+  });
+
+  it('restores stored messages with attachment names', () => {
+    expect(sideChatMessagesFromStored([
+      { role: 'user', content: 'q',
+        experimental_attachments: [{ name: 'a.png' }, { name: 3 }] },
+      { role: 'system', content: 'skip' },
+      { role: 'assistant', content: '',
+        parts: [{ type: 'text', text: 'a' }, { type: 'tool', text: 'x' }] },
+    ])).toEqual([
+      { role: 'user', content: 'q', attachmentNames: ['a.png'] },
+      { role: 'assistant', content: 'a' },
+    ]);
+    expect(sideChatMessagesFromStored(null)).toEqual([]);
   });
 
   it('normalizes preview URLs, http(s) only', () => {

@@ -89,6 +89,8 @@ export interface LocalChatRequest {
   prompt: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   sessionId?: string
+  /** Side chat ownership: main session id for a side chat turn. */
+  parentSessionId?: string
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string
   permissionMode?: 'manual' | 'auto' | 'bypass'
@@ -101,6 +103,15 @@ export interface LocalChatRequest {
   skillName?: string
   webSearch?: boolean
   knowledge?: boolean
+}
+
+export interface LocalSideChat {
+  id: string
+  title: string
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  additionalDirectories: string[]
+  createdAt: string
+  updatedAt: string
 }
 
 export interface LocalSkillInfo {
@@ -209,6 +220,24 @@ const api = {
     sessionId: string, workspace?: string
   ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> =>
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
+  // Side chats (DESIGN.md §5.2): persisted local sessions owned by
+  // the main session; list/delete/clear go through the host process.
+  listLocalSideChats: (parentSessionId: string): Promise<LocalSideChat[]> =>
+    ipcRenderer.invoke('workspace-host-local-side-chats', { parentSessionId }),
+  deleteLocalSideChat: (id: string, parentSessionId: string): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-side-chat-delete', {
+      id, parentSessionId
+    }),
+  clearLocalSideChat: (id: string, parentSessionId: string): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-side-chat-clear', {
+      id, parentSessionId
+    }),
+  updateLocalSideChatDirectories: (
+    id: string, parentSessionId: string, directories: string[]
+  ): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-side-chat-directories', {
+      id, parentSessionId, directories
+    }),
   getLocalRuntimeStatus: (): Promise<LocalRuntimeStatus> =>
     ipcRenderer.invoke('workspace-host-local-status'),
   // Memory settings switch, local side: read/write the sensitive-topic

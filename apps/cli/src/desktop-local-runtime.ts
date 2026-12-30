@@ -213,6 +213,11 @@ export interface DesktopLocalChatInput {
   prompt: string;
   history?: readonly DesktopLocalChatMessage[];
   sessionId?: string;
+  /** Side chat ownership (DESIGN.md §5.2): present only on a side
+   *  chat turn, with sessionId naming the side chat's own persisted
+   *  session and this naming its main session. The turn saves under
+   *  that ownership and never reads or writes memory. */
+  parentSessionId?: string;
   /** Absolute path of the bound workspace; enables local tools. */
   workspace?: string;
   permissionMode?: PermissionMode;
@@ -288,6 +293,15 @@ export interface DesktopLocalRuntimeStatus {
   error?: string;
 }
 
+export interface DesktopLocalSideChat {
+  id: string;
+  title: string;
+  messages: DesktopLocalChatMessage[];
+  additionalDirectories: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DesktopLocalSkillInfo {
   name: string;
   description: string;
@@ -308,6 +322,15 @@ export interface DesktopLocalRuntime {
   loadHistory(
     sessionId: string, workspace?: string,
   ): Promise<DesktopLocalChatMessage[]>;
+  /** Persisted side chats owned by one main session, oldest first. */
+  listSideChats(parentSessionId: string): Promise<DesktopLocalSideChat[]>;
+  /** Delete one side chat session; refuses non-side-chat sessions. */
+  deleteSideChat(id: string, parentSessionId: string): Promise<boolean>;
+  /** Clear one side chat's messages, keeping session + ownership. */
+  clearSideChat(id: string, parentSessionId: string): Promise<boolean>;
+  updateSideChatDirectories(
+    id: string, parentSessionId: string, directories: string[],
+  ): Promise<boolean>;
   /** Turn checkpoints for rewind (#5); local-only, ~/.ocean/rewind. */
   listRewind(sessionId: string, workspace: string): Promise<RewindList>;
   previewRewind(
@@ -495,17 +518,35 @@ async function loadLocalHistory(
 async function saveLocalHistory(
   store: SessionStore | undefined, sessionId: string, workspace: string,
   turns: readonly DesktopLocalChatMessage[],
+  sideChat?: { parentSessionId: string; additionalDirectories?: string[] },
 ): Promise<void> {
   if (!store || turns.length === 0) return;
   try {
+    // A side chat keeps the workspace it was created under even if
+    // the main session later switches folders.
+    if (sideChat) {
+      const owned = (await store.listSideChats(sideChat.parentSessionId))
+        .find((row) => row.id === sessionId);
+      if (owned) workspace = owned.workspace;
+    }
     try {
       const existing = await store.loadPersisted(sessionId, workspace);
       if (textTurns(existing.messages) === undefined) return;
+      if (sideChat && existing.sideChat
+          && existing.sideChat.parentSessionId !== sideChat.parentSessionId) {
+        return;
+      }
     } catch {
-      store.createDraft(workspace, 'New session', sessionId);
+      store.createDraft(workspace,
+        sideChat ? 'Side chat' : 'New session', sessionId);
     }
+    const firstUser = turns.find(turn => turn.role === 'user')?.content;
     await store.save(sessionId, workspace,
-      turns.map(turn => ({ role: turn.role, content: turn.content })));
+      turns.map(turn => ({ role: turn.role, content: turn.content })),
+      sideChat ? {
+        sideChat,
+        title: firstUser?.trim().split('\n')[0]?.trim().slice(0, 200),
+      } : {});
   } catch { /* best-effort local persistence */ }
 }
 
@@ -687,6 +728,36 @@ export async function createDesktopLocalRuntime(
       }
       return turns ?? [];
     },
+    async listSideChats(parentSessionId) {
+      if (!sessionStore) return [];
+      const rows = await sessionStore.listSideChats(parentSessionId);
+      return rows.flatMap((row) => {
+        const messages = textTurns(row.messages);
+        if (messages === undefined) return [];
+        return [{
+          id: row.id,
+          title: row.title === 'Side chat' ? '' : row.title,
+          messages,
+          additionalDirectories:
+            row.sideChat?.additionalDirectories ?? [],
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        }];
+      });
+    },
+    async deleteSideChat(id, parentSessionId) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      return sessionStore.deleteSideChat(id, parentSessionId);
+    },
+    async clearSideChat(id, parentSessionId) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      return sessionStore.clearSideChat(id, parentSessionId);
+    },
+    async updateSideChatDirectories(id, parentSessionId, directories) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      return sessionStore.updateSideChatDirectories(
+        id, parentSessionId, directories);
+    },
     async listRewind(sessionId, workspace) {
       return (await configureRewind(workspace)).list(sessionId, workspace);
     },
@@ -760,6 +831,19 @@ export async function createDesktopLocalRuntime(
       let mcpManager: McpClientManager | undefined;
       try {
         if (!input.prompt?.trim()) throw new Error('A local chat prompt is required.');
+        if (input.parentSessionId !== undefined
+            && (!input.sessionId
+              || input.sessionId === input.parentSessionId)) {
+          throw new Error(
+            'A side chat turn needs its own session id and a main session id.');
+        }
+        const sideChat = input.parentSessionId !== undefined
+          ? {
+              parentSessionId: input.parentSessionId,
+              additionalDirectories: input.additionalDirectories
+                ? [...input.additionalDirectories] : undefined,
+            }
+          : undefined;
         const model = resolveModel(input.modelId);
         const tier = priceTier();
         const sessionId = input.sessionId || randomUUID();
@@ -1126,11 +1210,15 @@ export async function createDesktopLocalRuntime(
               userRequest: () => input.prompt,
             },
           );
+          // Side chats never read or write memory (DESIGN.md §5.2),
+          // same rule as the cloud surface.
+          if (sideChat) delete tools.project_memory;
           // Recall project memory only when policy allows listing it
           // (same gate as the CLI system prompt).
           let projectMemory: Array<{ key: string; text: string }> = [];
           try {
-            if (policy.evaluate('project_memory', { action: 'list' }) === 'allow') {
+            if (!sideChat
+                && policy.evaluate('project_memory', { action: 'list' }) === 'allow') {
               projectMemory = readProjectMemory(workspace, deps.home);
             }
           } catch { /* unreadable memory never fails the run */ }
@@ -1357,14 +1445,16 @@ export async function createDesktopLocalRuntime(
         } catch (error) {
           await Promise.all(checkpointRecords);
           await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
-            [...priorTurns, { role: 'user', content: historyPrompt }]);
+            [...priorTurns, { role: 'user', content: historyPrompt }],
+            sideChat);
           throw error;
         }
         await Promise.all(checkpointRecords);
         await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
           [...priorTurns,
             { role: 'user', content: historyPrompt },
-            { role: 'assistant', content: result.text }]);
+            { role: 'assistant', content: result.text }],
+          sideChat);
         await mcpManager?.disconnectAll().catch(() => undefined);
         emit({ type: 'completed', text: result.text, model, priceTier: tier });
         return { text: result.text, model, priceTier: tier };
@@ -1393,6 +1483,7 @@ export type DesktopLocalHostMessage =
       prompt: string;
       history?: DesktopLocalChatMessage[];
       sessionId?: string;
+      parentSessionId?: string;
       workspace?: string;
       permissionMode?: PermissionMode;
       modelId?: string;
@@ -1449,6 +1540,16 @@ export type DesktopLocalHostMessage =
     }
   | { type: 'local-branch'; requestId: string; workspacePath: string }
   | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string }
+  | { type: 'local-side-chats'; requestId: string; parentSessionId: string }
+  | {
+      type: 'local-side-chat-delete' | 'local-side-chat-clear';
+      requestId: string; id: string; parentSessionId: string;
+    }
+  | {
+      type: 'local-side-chat-directories';
+      requestId: string; id: string; parentSessionId: string;
+      directories: string[];
+    }
   | { type: 'local-rewind-list'; requestId: string; sessionId: string; workspace: string }
   | {
       type: 'local-rewind-preview' | 'local-rewind-apply';
@@ -1536,6 +1637,10 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-branches' || type === 'local-branch-switch'
     || type === 'local-session-worktree'
     || type === 'local-history'
+    || type === 'local-side-chats'
+    || type === 'local-side-chat-delete'
+    || type === 'local-side-chat-clear'
+    || type === 'local-side-chat-directories'
     || type === 'local-rewind-list' || type === 'local-rewind-preview'
     || type === 'local-rewind-apply' || type === 'local-workspace-trust'
     || type === 'local-memory-sensitive-topics';
@@ -1706,6 +1811,41 @@ export function createDesktopLocalHostHandler(deps: {
       }
       return true;
     }
+    if (message.type === 'local-side-chats'
+        || message.type === 'local-side-chat-delete'
+        || message.type === 'local-side-chat-clear'
+        || message.type === 'local-side-chat-directories') {
+      const { id, parentSessionId, directories: rawDirectories } = data as {
+        id?: unknown; parentSessionId?: unknown; directories?: unknown;
+      };
+      const directories = parseAdditionalDirectories(rawDirectories);
+      const resultType = `${message.type}-result`;
+      if (!validRequestId(parentSessionId)
+          || (message.type !== 'local-side-chats' && !validRequestId(id))
+          || (message.type === 'local-side-chat-directories'
+            && directories === undefined)) {
+        deps.post({ type: resultType, requestId, error: 'Invalid side chat request.' });
+        return true;
+      }
+      try {
+        const local = await runtime();
+        const result = message.type === 'local-side-chats'
+          ? await local.listSideChats(parentSessionId)
+          : message.type === 'local-side-chat-delete'
+            ? await local.deleteSideChat(id as string, parentSessionId)
+            : message.type === 'local-side-chat-clear'
+              ? await local.clearSideChat(id as string, parentSessionId)
+              : await local.updateSideChatDirectories(
+                  id as string, parentSessionId, directories ?? []);
+        deps.post({ type: resultType, requestId, result });
+      } catch (error) {
+        deps.post({
+          type: resultType, requestId,
+          error: error instanceof Error ? error.message : 'Side chat request failed.',
+        });
+      }
+      return true;
+    }
     if (message.type === 'local-rewind-list'
         || message.type === 'local-rewind-preview'
         || message.type === 'local-rewind-apply') {
@@ -1844,13 +1984,15 @@ export function createDesktopLocalHostHandler(deps: {
     }
 
     const {
-      prompt, history: rawHistory, sessionId, workspace, permissionMode, modelId,
+      prompt, history: rawHistory, sessionId, parentSessionId, workspace,
+      permissionMode, modelId,
       reasoningEffort: rawReasoningEffort,
       worktree, branch, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
       skillName, webSearch, knowledge,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
+      parentSessionId?: unknown;
       workspace?: unknown; permissionMode?: unknown; modelId?: unknown;
       reasoningEffort?: unknown;
       worktree?: unknown;
@@ -1868,6 +2010,9 @@ export function createDesktopLocalHostHandler(deps: {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS ||
         (rawHistory !== undefined && history === undefined) ||
         (sessionId !== undefined && !validRequestId(sessionId)) ||
+        (parentSessionId !== undefined
+          && (!validRequestId(parentSessionId) || sessionId === undefined
+            || parentSessionId === sessionId)) ||
         (workspace !== undefined && (typeof workspace !== 'string' || !workspace
           || workspace.length > MAX_WORKSPACE_CHARS || !path.isAbsolute(workspace))) ||
         (permissionMode !== undefined
@@ -1934,6 +2079,7 @@ export function createDesktopLocalHostHandler(deps: {
           prompt,
           history,
           sessionId: sessionId as string | undefined,
+          parentSessionId: parentSessionId as string | undefined,
           workspace: workspace as string | undefined,
           permissionMode: permissionMode as PermissionMode | undefined,
           modelId: modelId as string | undefined,

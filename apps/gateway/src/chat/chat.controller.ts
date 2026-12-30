@@ -353,6 +353,36 @@ export class ChatController {
         || session.permissionMode === 'bypass') {
         sessionPermissionMode = session.permissionMode;
       }
+      // Side chat (DESIGN.md §5.2): an independent persisted session
+      // owned by its main session. The turn runs in the side chat's
+      // own history, but permission mode and workspace binding follow
+      // the main session's current row — the same rule the local
+      // surface applies by passing the main session's current mode —
+      // and memory is off in both directions.
+      if (session.kind === 'side-chat') {
+        sessionMemoryEnabled = false;
+        if (!session.parentSessionId) {
+          throw new BadRequestException(
+            'Side chat session has no main session',
+          );
+        }
+        const parent = await this.sessionService.getSessionById(
+          session.parentSessionId, dbUserId);
+        if (parent.kind !== 'main'
+            || parent.executionEnvironment === 'local'
+            || (parent.cliSessionId && parent.cliSyncEnabled)) {
+          throw new BadRequestException(
+            'Side chat main session cannot run cloud turns',
+          );
+        }
+        resolvedSpaceId = parent.spaceId;
+        sessionWorkspaceId = parent.workspaceId ?? undefined;
+        sessionBinding = parent.binding ?? null;
+        sessionPermissionMode = parent.permissionMode === 'manual'
+          || parent.permissionMode === 'auto'
+          || parent.permissionMode === 'bypass'
+          ? parent.permissionMode : undefined;
+      }
       if (finalSkillIds && finalSkillIds.length > 0) {
         selectedSessionSkill = finalSkillIds[0];
       } else if (session.activeSkillId) {

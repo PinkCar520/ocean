@@ -394,7 +394,8 @@
       "sources_add": "＋ 添加",
       "sources_all": "查看全部",
       "sources_collapse": "收起",
-      "context_row": "上下文 {{percent}}%"
+      "context_row": "上下文 {{percent}}%",
+      "side_chats_empty": "还没有侧边聊天。新建后发送的问题会保存在这个主会话下。"
     },
     "weekly_insight": {
       "title": "每周洞察",
@@ -704,7 +705,7 @@
       "placeholder": "快速提问…",
       "send": "发送",
       "stop": "停止",
-      "empty": "侧边聊天与主会话相互独立，这里的内容不会进入主会话。",
+      "empty": "这里的问题与主会话相互独立，不会进入主会话；发送后会作为独立会话保存在这个主会话下，刷新后可从活动面板恢复。",
       "untitled": "侧边聊天",
       "add_context": "添加上下文",
       "add_files": "添加文件或照片",
@@ -726,7 +727,16 @@
       "voice": "语音输入",
       "manage_plugins": "管理插件",
       "plugin_search": "联网搜索",
-      "plugin_knowledge": "知识库"
+      "plugin_knowledge": "知识库",
+      "empty_title": "侧边聊天",
+      "loading": "正在加载侧边聊天…",
+      "load_failed": "侧边聊天加载失败：{{message}}",
+      "retry": "重试",
+      "no_parent": "先发送主会话的第一条消息，再使用侧边聊天。侧聊会挂在这个主会话下并保存。",
+      "delete": "删除侧边聊天 {{name}}",
+      "delete_confirm": "确认删除",
+      "delete_cancel": "取消",
+      "unavailable": "当前宿主不支持侧边聊天落盘，请更新 Desktop 后重试。"
     },
     "browser_tab": {
       "url_placeholder": "localhost:5173 或输入网址",

@@ -293,6 +293,10 @@ describe('desktop local host message dispatch', () => {
       }),
       classify: vi.fn(async () => 'allow'),
       loadHistory: vi.fn(async () => []),
+      listSideChats: vi.fn(async () => []),
+      deleteSideChat: vi.fn(async () => true),
+      clearSideChat: vi.fn(async () => true),
+      updateSideChatDirectories: vi.fn(async () => true),
       listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
@@ -1411,6 +1415,10 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      listSideChats: vi.fn(async () => []),
+      deleteSideChat: vi.fn(async () => true),
+      clearSideChat: vi.fn(async () => true),
+      updateSideChatDirectories: vi.fn(async () => true),
       listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
@@ -1473,6 +1481,10 @@ describe('desktop local host approval and branch protocol', () => {
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
       loadHistory: vi.fn(async () => []),
+      listSideChats: vi.fn(async () => []),
+      deleteSideChat: vi.fn(async () => true),
+      clearSideChat: vi.fn(async () => true),
+      updateSideChatDirectories: vi.fn(async () => true),
       listSkills: vi.fn(async () => []),
       workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
@@ -1840,6 +1852,10 @@ describe('desktop local rewind (#5)', () => {
         runChat: vi.fn() as never,
         classify: vi.fn(async () => 'allow') as never,
         loadHistory: vi.fn(async () => []),
+        listSideChats: vi.fn(async () => []),
+        deleteSideChat: vi.fn(async () => true),
+        clearSideChat: vi.fn(async () => true),
+        updateSideChatDirectories: vi.fn(async () => true),
       listSkills: vi.fn(async () => []),
         workspaceTrust: vi.fn(async (path: string) => ({ trusted: true, path })),
       getMemorySensitiveTopics: vi.fn(async () => ({ enabled: false })),
@@ -1880,5 +1896,65 @@ describe('desktop local rewind (#5)', () => {
       sessionId: 's1', workspace: 'relative/path',
     });
     expect(posted.at(-1)).toMatchObject({ error: 'Invalid rewind request.' });
+  });
+});
+
+describe('desktop local side chats (DESIGN.md §5.2)', () => {
+  test('a side chat turn persists under its main session and restores', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-side-chat-runtime-'));
+    try {
+      const store = new SessionStore(join(home, 'sessions'));
+      const runtime = await createDesktopLocalRuntime({
+        env: {},
+        home,
+        router: fakeRouter(),
+        classify: vi.fn(async () => 'allow'),
+        runEphemeral: fakeEphemeral('side answer') as never,
+        now: () => OFF_PEAK,
+        workspace: home,
+        sessionStore: store,
+      });
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        {
+          prompt: 'side question',
+          sessionId: 'side-1',
+          parentSessionId: 'main-1',
+          workspace: home,
+          permissionMode: 'manual',
+        },
+        event => events.push(event),
+      );
+      const started = events.find(event => event.type === 'started');
+      expect(started && 'tools' in started ? started.tools : [])
+        .not.toContain('project_memory');
+
+      const listed = await runtime.listSideChats('main-1');
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({
+        id: 'side-1',
+        title: 'side question',
+        messages: [
+          { role: 'user', content: 'side question' },
+          { role: 'assistant', content: 'side answer' },
+        ],
+      });
+      expect(await runtime.listSideChats('other-main')).toEqual([]);
+
+      // A side chat turn without its own session id is refused, so
+      // no orphan session can be created by accident.
+      await expect(runtime.runChat(
+        { prompt: 'q', parentSessionId: 'main-1', workspace: home },
+        () => undefined,
+      )).rejects.toThrow('own session id');
+
+      expect(await runtime.clearSideChat('side-1', 'main-1')).toBe(true);
+      expect((await runtime.listSideChats('main-1'))[0].messages)
+        .toEqual([]);
+      expect(await runtime.deleteSideChat('side-1', 'main-1')).toBe(true);
+      expect(await runtime.listSideChats('main-1')).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

@@ -34,6 +34,8 @@ export class PrivacyService {
           select: {
             id: true,
             title: true,
+            kind: true,
+            parentSessionId: true,
             spaceId: true,
             createdAt: true,
             updatedAt: true,

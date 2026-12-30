@@ -398,7 +398,8 @@
       "sources_add": "＋ Add",
       "sources_all": "View all",
       "sources_collapse": "Collapse",
-      "context_row": "Context {{percent}}%"
+      "context_row": "Context {{percent}}%",
+      "side_chats_empty": "No side chats yet. A new side chat is saved under this main session once you send a question."
     },
     "weekly_insight": {
       "title": "Weekly Insight",
@@ -690,7 +691,7 @@
       "placeholder": "Ask a quick question…",
       "send": "Send",
       "stop": "Stop",
-      "empty": "Side chat is separate from the main conversation; nothing here enters it.",
+      "empty": "Questions here stay out of the main session. Once sent, this side chat is saved as its own session under the main session and can be reopened from the activity panel after a refresh.",
       "untitled": "Side chat",
       "add_context": "Add context",
       "add_files": "Add files or photos",
@@ -712,7 +713,16 @@
       "voice": "Voice input",
       "manage_plugins": "Manage plugins",
       "plugin_search": "Web search",
-      "plugin_knowledge": "Knowledge base"
+      "plugin_knowledge": "Knowledge base",
+      "empty_title": "Side chat",
+      "loading": "Loading side chats…",
+      "load_failed": "Side chats failed to load: {{message}}",
+      "retry": "Retry",
+      "no_parent": "Send the main session's first message before using side chat. Side chats are saved under this main session.",
+      "delete": "Delete side chat {{name}}",
+      "delete_confirm": "Delete",
+      "delete_cancel": "Cancel",
+      "unavailable": "This host does not support persisted side chats yet. Update Desktop and retry."
     },
     "browser_tab": {
       "url_placeholder": "localhost:5173 or a URL",

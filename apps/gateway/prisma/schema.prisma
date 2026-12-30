@@ -496,6 +496,14 @@ model Session {
   title         String  @default("New Chat") // 会话标题
   channel       String  @default("web") // 'web', 'cli', 'im'
   status        String  @default("active") // 'active' | 'archived'
+  // 侧边聊天（DESIGN.md §5.2）：kind='side-chat' 是挂在主会话下的
+  // 独立落盘会话，parentSessionId 指向主会话（kind='main'），删主
+  // 会话级联删侧聊；侧聊不进主会话列表、不可再挂侧聊。主会话
+  // parentSessionId 恒空。service 层强制 kind/parent 配对。
+  kind            String  @default("main") // 'main' | 'side-chat'
+  parentSessionId String?
+  parentSession   Session?  @relation("SideChats", fields: [parentSessionId], references: [id], onDelete: Cascade)
+  sideChats       Session[] @relation("SideChats")
   activeSkillId String? // 当前会话锁定的技能 ID
   // Workspace 绑定（2.1）：environment='local' ⇔ workspaceId 非空；
   // 'cloud' ⇔ bindingRepositoryId 非空；null ⇔ 未绑定（service 层强制）。
@@ -544,6 +552,8 @@ model Session {
   updatedAt DateTime  @updatedAt
 
   @@index([spaceId])
+  @@index([parentSessionId, kind, createdAt])
+  @@index([userId, kind, updatedAt])
   @@unique([userId, cliSessionId])
   @@index([workspaceId])
   @@index([bindingRepositoryId])

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowUp, FolderPlus, Mic, Paperclip, Plus, Puzzle, Slash, Square,
+  ArrowUp, FolderPlus, MessagesSquare, Mic, Paperclip, Plus, Puzzle,
+  Slash, Square,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { UI_LAYER } from '../ui/layers';
@@ -8,23 +9,46 @@ import {
   CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
 } from '../ui/overlay-styles';
 import { ChatMarkdown } from './ChatMarkdown';
+import { ApprovalCard } from '../ApprovalCard';
+import { InquiryWizardCard } from '../InquiryWizardCard';
+import { PlanReviewCard } from './PlanReviewCard';
 import {
   parseSideChatChunk, sideChatTitle,
-  type SideChat, type SideChatMessage,
+  type SideChat, type SideChatApproval, type SideChatInquiry,
+  type SideChatMessage,
 } from '../../lib/activity-data';
+import {
+  answerInquiry, decideApproval, formatApprovalCountdown,
+  selectPlanReviewMode,
+} from '../../lib/run-interaction';
 import { wireModelId } from '../../lib/model-selection';
 import { useInstalledSkills } from '../../lib/useInstalledSkills';
 import { useVoiceInput } from '../../lib/useVoiceInput';
-import type { LocalSessionBridge } from '../../lib/local-session';
+import {
+  localInquirySteps, type LocalInquiryResponse,
+  type LocalSessionBridge,
+} from '../../lib/local-session';
 import type { ChatTransport } from '../../lib/chat-host';
 
 type Translate = (key: string, options?: any) => string;
 
 export interface SideChatPaneProps {
-  chats: SideChat[];
-  activeId: string | null;
-  onChatsChange: React.Dispatch<React.SetStateAction<SideChat[]>>;
-  onActiveChange: (id: string | null) => void;
+  /** The one side chat this pane instance shows (DESIGN.md §5.2):
+   *  no switcher row, no new-chat button — tabs are the instances. */
+  chat: SideChat;
+  onChatChange: (patch: (chat: SideChat) => SideChat) => void;
+  /** Main session this side chat belongs to; null before the main
+   *  session exists (unsent draft / incognito): side chat is then
+   *  unavailable and says so instead of creating an orphan. */
+  parentSessionId: string | null;
+  /** Create the persisted cloud session on first send; resolves the
+   *  session id. Local chats persist under their own id. */
+  onCreateSession: (title: string) => Promise<string>;
+  /** /clear: drop messages, keep the session and its ownership. */
+  onClearChat: () => Promise<void>;
+  onRetryLoad?: () => void;
+  /** Persist extra folders immediately on a persisted local chat. */
+  onDirectoriesChange?: (directories: string[]) => Promise<void>;
   isLocal: boolean;
   bridge?: LocalSessionBridge;
   workspacePath?: string;
@@ -33,7 +57,6 @@ export interface SideChatPaneProps {
   reasoningEffort?: string;
   token: string | null;
   transport: ChatTransport;
-  spaceId?: string;
   search: boolean;
   knowledge: boolean;
   /** Host-discovered skills for local sessions; cloud lists installed. */
@@ -41,6 +64,15 @@ export interface SideChatPaneProps {
   onManagePlugins?: () => void;
   readOnly?: boolean;
   t: Translate;
+}
+
+interface LocalApproval {
+  requestId: string;
+  approvalId: string;
+  toolName: string;
+  input: unknown;
+  expiresAt?: number;
+  planReview?: { text: string; digest: string };
 }
 
 async function fileToBase64(file: File): Promise<string> {
@@ -53,19 +85,20 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 /**
- * Side chat (DESIGN.md §5.2): quick questions that never enter the
- * main session. Cloud turns ride the existing chat chain as an
- * incognito, session-less request (no session row, no memory);
- * local turns ride the Desktop bridge with their own request id and
- * history, without a session id. The "+" menu mirrors the composer:
- * files/photos and (local) folders and slash-command skills are real,
- * plugins stay visibly unavailable, same as the main composer.
+ * Side chat pane (DESIGN.md §5.2): one independent persisted session
+ * owned by the main session, local and cloud under the same rules.
+ * The first question creates the session (empty drafts never become
+ * rows); turns run in the side chat's own history with the main
+ * session's current permission mode and no memory. Tool approvals
+ * and questions render as the system approval/inquiry cards on both
+ * surfaces — stream chunks are never dropped.
  */
 export function SideChatPane({
-  chats, activeId, onChatsChange, onActiveChange, isLocal, bridge,
-  workspacePath, permissionMode, selectedModelId, reasoningEffort,
-  token, transport, spaceId, search, knowledge, localSkills,
-  onManagePlugins, readOnly = false, t,
+  chat, onChatChange, parentSessionId, onCreateSession, onClearChat,
+  onRetryLoad, onDirectoriesChange, isLocal, bridge, workspacePath,
+  permissionMode,
+  selectedModelId, reasoningEffort, token, transport, search,
+  knowledge, localSkills, onManagePlugins, readOnly = false, t,
 }: SideChatPaneProps) {
   const { installedSkills } = useInstalledSkills(transport.api);
   const skills = isLocal
@@ -91,16 +124,23 @@ export function SideChatPane({
   const [running, setRunning] = useState(false);
   const [toolName, setToolName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [approval, setApproval] = useState<{
-    requestId: string; approvalId: string; toolName: string;
-  } | null>(null);
+  const [cloudApproval, setCloudApproval] =
+    useState<SideChatApproval | null>(null);
+  const [cloudInquiry, setCloudInquiry] =
+    useState<SideChatInquiry | null>(null);
+  const [interactionState, setInteractionState] =
+    useState<'idle' | 'sending' | 'error'>('idle');
+  const [localApproval, setLocalApproval] =
+    useState<LocalApproval | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const localRequestRef = useRef<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const active = chats.find((chat) => chat.id === activeId) ?? chats[0]
-    ?? null;
+  const unavailable = !parentSessionId;
+  const loading = chat.persisted && !chat.messagesLoaded && !chat.loadError;
+  const composerDisabled = readOnly || unavailable || loading
+    || Boolean(chat.loadError);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -122,15 +162,11 @@ export function SideChatPane({
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [active?.messages]);
+  }, [chat.messages, cloudApproval, cloudInquiry, localApproval]);
 
-  const patchChat = (id: string, patch: (chat: SideChat) => SideChat) =>
-    onChatsChange((prev) => prev.map(
-      (chat) => (chat.id === id ? patch(chat) : chat)));
-
-  const appendAssistant = (id: string, delta: string) =>
-    patchChat(id, (chat) => {
-      const messages = [...chat.messages];
+  const appendAssistant = (delta: string) =>
+    onChatChange((prev) => {
+      const messages = [...prev.messages];
       const last = messages[messages.length - 1];
       if (last?.role === 'assistant') {
         messages[messages.length - 1] = {
@@ -139,32 +175,8 @@ export function SideChatPane({
       } else {
         messages.push({ role: 'assistant', content: delta });
       }
-      return { ...chat, messages };
+      return { ...prev, messages };
     });
-
-  const newChat = () => {
-    const chat: SideChat = {
-      id: `side-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      title: '', messages: [], additionalDirectories: [],
-    };
-    onChatsChange((prev) => [...prev, chat]);
-    onActiveChange(chat.id);
-    setInput('');
-    setFiles([]);
-    setSkillName(null);
-    setError(null);
-  };
-
-  const ensureChat = (): SideChat => {
-    if (active) return active;
-    const chat: SideChat = {
-      id: `side-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      title: '', messages: [], additionalDirectories: [],
-    };
-    onChatsChange((prev) => [...prev, chat]);
-    onActiveChange(chat.id);
-    return chat;
-  };
 
   const addFolder = async () => {
     setMenuOpen(false);
@@ -179,13 +191,19 @@ export function SideChatPane({
         return;
       }
     }
-    const chat = ensureChat();
-    patchChat(chat.id, (prev) => ({
-      ...prev,
-      additionalDirectories: prev.additionalDirectories.includes(path)
-        ? prev.additionalDirectories
-        : [...prev.additionalDirectories, path],
-    }));
+    const directories = chat.additionalDirectories.includes(path)
+      ? chat.additionalDirectories
+      : [...chat.additionalDirectories, path];
+    onChatChange((prev) => ({ ...prev, additionalDirectories: directories }));
+    if (chat.persisted && onDirectoriesChange) {
+      try {
+        await onDirectoriesChange(directories);
+      } catch (err) {
+        setError(t('chat.side_chat.failed', {
+          message: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    }
   };
 
   const stop = () => {
@@ -197,8 +215,7 @@ export function SideChatPane({
   };
 
   const sendCloud = async (
-    chat: SideChat, history: SideChatMessage[], prompt: string,
-    pendingFiles: File[],
+    sessionId: string, prompt: string, pendingFiles: File[],
   ) => {
     const attachments: Array<{
       id: string; name: string; contentType: string; url: string;
@@ -215,25 +232,6 @@ export function SideChatPane({
         url: data.url,
       });
     }
-    const messages = [
-      ...history.map((message, index) => ({
-        id: `${chat.id}-${index}`,
-        role: message.role,
-        parts: [{ type: 'text', text: message.content }],
-      })),
-      {
-        id: `${chat.id}-${history.length}`,
-        role: 'user',
-        parts: [
-          ...(skillName
-            ? [{ type: 'skill', name: skillName, provider: 'ocean' }]
-            : []),
-          { type: 'text', text: prompt },
-        ],
-        ...(attachments.length
-          ? { experimental_attachments: attachments } : {}),
-      },
-    ];
     const controller = new AbortController();
     abortRef.current = controller;
     const response = await transport.fetch('/api/chat', {
@@ -245,18 +243,25 @@ export function SideChatPane({
           ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        messages,
+        // Only the new question rides the request; the server loads
+        // this side chat's own history from its session row.
+        messages: [{
+          id: `${sessionId}-${Date.now()}`,
+          role: 'user',
+          parts: [
+            ...(skillName
+              ? [{ type: 'skill', name: skillName, provider: 'ocean' }]
+              : []),
+            { type: 'text', text: prompt },
+          ],
+          ...(attachments.length
+            ? { experimental_attachments: attachments } : {}),
+        }],
         modelId: wireModelId(selectedModelId),
         reasoningEffort,
-        // Incognito chain: no session row, no memory, no parent —
-        // the main conversation is untouched.
-        sessionId: null,
-        incognito: true,
-        parentId: null,
-        spaceId,
+        sessionId,
         search: pluginSearch,
         knowledge: pluginKnowledge,
-        interactionMode: permissionMode,
       }),
     });
     if (!response.ok || !response.body) {
@@ -265,30 +270,36 @@ export function SideChatPane({
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    const consume = (line: string) => {
+      const chunk = parseSideChatChunk(line);
+      if (chunk.textDelta) appendAssistant(chunk.textDelta);
+      if (chunk.toolName) setToolName(chunk.toolName);
+      if (chunk.approval !== undefined) {
+        setCloudApproval(chunk.approval);
+        setInteractionState('idle');
+      }
+      if (chunk.inquiry !== undefined) {
+        setCloudInquiry(chunk.inquiry);
+        setInteractionState('idle');
+      }
+      if (chunk.error) throw new Error(chunk.error);
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        const chunk = parseSideChatChunk(line);
-        if (chunk.textDelta) appendAssistant(chat.id, chunk.textDelta);
-        if (chunk.toolName) setToolName(chunk.toolName);
-        if (chunk.error) throw new Error(chunk.error);
-      }
+      for (const line of lines) consume(line);
     }
-    if (buffer) {
-      const chunk = parseSideChatChunk(buffer);
-      if (chunk.textDelta) appendAssistant(chat.id, chunk.textDelta);
-    }
+    if (buffer) consume(buffer);
   };
 
   const sendLocal = async (
-    chat: SideChat, history: SideChatMessage[], prompt: string,
-    pendingFiles: File[],
+    history: SideChatMessage[], prompt: string, pendingFiles: File[],
   ) => {
     if (!bridge) throw new Error('Local bridge unavailable');
+    if (!parentSessionId) throw new Error('No main session');
     const attachments = await Promise.all(pendingFiles.map(async (file) => ({
       name: file.name,
       mediaType: file.type || 'application/octet-stream',
@@ -298,12 +309,17 @@ export function SideChatPane({
     localRequestRef.current = requestId;
     const unsubscribe = bridge.onLocalChatEvent(({ requestId: id, event }) => {
       if (id !== requestId) return;
-      if (event.type === 'text') appendAssistant(chat.id, event.delta);
+      if (event.type === 'text') appendAssistant(event.delta);
       else if (event.type === 'tool' && event.phase === 'call') {
         setToolName(event.name);
       } else if (event.type === 'approval-request') {
-        setApproval({
-          requestId, approvalId: event.approvalId, toolName: event.toolName,
+        setLocalApproval({
+          requestId,
+          approvalId: event.approvalId,
+          toolName: event.toolName,
+          input: event.input,
+          expiresAt: event.expiresAt,
+          planReview: event.planReview,
         });
       } else if (event.type === 'error') {
         setError(t('chat.side_chat.failed', { message: event.message }));
@@ -314,8 +330,10 @@ export function SideChatPane({
         requestId,
         prompt,
         history: history.map(({ role, content }) => ({ role, content })),
-        // No sessionId: the turn is not persisted into the main
-        // session or its local history.
+        // The side chat's own persisted local session, owned by the
+        // main session — never an orphan, never the main history.
+        sessionId: chat.id,
+        parentSessionId,
         workspace: workspacePath,
         permissionMode,
         modelId: wireModelId(selectedModelId),
@@ -331,33 +349,45 @@ export function SideChatPane({
     } finally {
       unsubscribe();
       localRequestRef.current = null;
-      setApproval(null);
+      setLocalApproval(null);
     }
   };
 
   const send = async () => {
     const prompt = input.trim();
-    if ((!prompt && files.length === 0) || running || readOnly) return;
-    const chat = ensureChat();
+    if ((!prompt && files.length === 0) || running || composerDisabled) {
+      return;
+    }
     const history = chat.messages;
     const pendingFiles = files;
-    setInput('');
-    setFiles([]);
     setError(null);
     setToolName(null);
-    patchChat(chat.id, (prev) => ({
-      ...prev,
-      title: prev.title || sideChatTitle(prompt),
-      messages: [...prev.messages, {
-        role: 'user',
-        content: prompt,
-        attachmentNames: pendingFiles.map((file) => file.name),
-      }],
-    }));
     setRunning(true);
+    onChatChange((prev) => ({ ...prev, running: true }));
     try {
-      if (isLocal) await sendLocal(chat, history, prompt, pendingFiles);
-      else await sendCloud(chat, history, prompt, pendingFiles);
+      // First question creates the persisted session; a failure here
+      // leaves the draft and the typed question untouched.
+      let sessionId = chat.sessionId;
+      if (!isLocal && !sessionId) {
+        sessionId = await onCreateSession(
+          chat.title || sideChatTitle(prompt));
+      }
+      setInput('');
+      setFiles([]);
+      onChatChange((prev) => ({
+        ...prev,
+        sessionId: isLocal ? prev.id : sessionId,
+        persisted: true,
+        messagesLoaded: true,
+        title: prev.title || sideChatTitle(prompt),
+        messages: [...prev.messages, {
+          role: 'user',
+          content: prompt,
+          attachmentNames: pendingFiles.map((file) => file.name),
+        }],
+      }));
+      if (isLocal) await sendLocal(history, prompt, pendingFiles);
+      else await sendCloud(sessionId!, prompt, pendingFiles);
     } catch (err) {
       if (!(err instanceof Error && err.name === 'AbortError')) {
         setError(t('chat.side_chat.failed', {
@@ -366,8 +396,79 @@ export function SideChatPane({
       }
     } finally {
       setRunning(false);
+      onChatChange((prev) => ({ ...prev, running: false }));
       setToolName(null);
+      setCloudApproval(null);
+      setCloudInquiry(null);
       abortRef.current = null;
+    }
+  };
+
+  const decideCloud = async (
+    status: 'approved' | 'denied',
+    scope: 'once' | 'session' | 'persistent' = 'once',
+    feedback?: string,
+  ) => {
+    if (!cloudApproval || interactionState === 'sending') return;
+    setInteractionState('sending');
+    try {
+      await decideApproval(
+        transport.api, cloudApproval, status, scope, feedback);
+      setInteractionState('idle');
+    } catch {
+      setInteractionState('error');
+    }
+  };
+
+  const answerCloudInquiry = async (
+    answers?: Record<string, string | string[]>,
+  ) => {
+    if (!cloudInquiry || interactionState === 'sending') return;
+    setInteractionState('sending');
+    try {
+      const mode = answers?.mode;
+      const rest = answers ? { ...answers } : undefined;
+      if (rest) delete rest.mode;
+      if (cloudInquiry.planReview
+          && (mode === 'auto' || mode === 'manual' || mode === 'bypass')
+          && cloudInquiry.interactionMode
+          && mode !== cloudInquiry.interactionMode) {
+        await selectPlanReviewMode(transport.api, cloudInquiry, mode);
+      }
+      await answerInquiry(transport.api, cloudInquiry, rest);
+      setInteractionState('idle');
+    } catch {
+      setInteractionState('error');
+    }
+  };
+
+  const answerLocal = (
+    approved: boolean,
+    options?: {
+      feedback?: string;
+      mode?: 'manual' | 'auto' | 'bypass';
+      ruleScope?: 'session' | 'persistent';
+      inquiryResponse?: LocalInquiryResponse;
+    },
+  ) => {
+    if (!localApproval) return;
+    void bridge?.respondLocalApproval(
+      localApproval.requestId, localApproval.approvalId, approved, options)
+      .catch(() => undefined);
+    setLocalApproval(null);
+  };
+
+  const clearChat = async () => {
+    setMenuOpen(false);
+    setSlashOpen(false);
+    if (running) return;
+    try {
+      await onClearChat();
+      setError(null);
+    } catch (err) {
+      setError(t('chat.side_chat.failed', {
+        message: err instanceof Error ? err.message : String(err),
+      }));
     }
   };
 
@@ -392,37 +493,56 @@ export function SideChatPane({
     </button>
   );
 
-  return (
-    <div data-side-chat-pane className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1 px-3 pb-2 pt-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {chats.map((chat) => (
-            <button key={chat.id} type="button" data-side-chat-item={chat.id}
-              onClick={() => onActiveChange(chat.id)}
-              className={cn(
-                'max-w-36 shrink-0 truncate rounded-full px-2.5 py-1 text-xs',
-                active?.id === chat.id
-                  ? 'bg-muted text-foreground'
-                  : 'text-muted-foreground hover:bg-muted/60')}>
-              {chat.title || t('chat.side_chat.untitled')}
-            </button>
-          ))}
-        </div>
-        <button type="button" onClick={newChat}
-          aria-label={t('chat.side_chat.new')} title={t('chat.side_chat.new')}
-          className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-          <Plus className="size-4" />
-        </button>
-      </div>
+  const localInquiry = localApproval
+    ? localInquirySteps(localApproval.toolName, localApproval.input)
+    : undefined;
 
+  return (
+    <div data-side-chat-pane data-side-chat-id={chat.id}
+      className="flex h-full min-h-0 flex-col">
       <div ref={listRef} data-side-chat-messages
         className="min-h-0 flex-1 space-y-3 overflow-y-auto p-[18px]">
-        {(!active || active.messages.length === 0) && (
-          <p className="px-2 pt-6 text-center text-sm text-muted-foreground">
-            {t('chat.side_chat.empty')}
+        {unavailable ? (
+          <div data-side-chat-unavailable
+            className="flex h-full flex-col items-center justify-center px-4 text-center">
+            <MessagesSquare className="mb-3 size-6 text-muted-foreground" />
+            <p className="text-sm font-medium">
+              {t('chat.side_chat.empty_title')}
+            </p>
+            <p className="mt-1 max-w-72 text-sm text-muted-foreground">
+              {t('chat.side_chat.no_parent')}
+            </p>
+          </div>
+        ) : loading ? (
+          <p data-side-chat-loading
+            className="px-2 pt-6 text-center text-sm text-muted-foreground">
+            {t('chat.side_chat.loading')}
           </p>
-        )}
-        {active?.messages.map((message, index) => (
+        ) : chat.loadError ? (
+          <div data-side-chat-load-error className="px-2 pt-6 text-center">
+            <p role="alert" className="text-sm text-status-warning">
+              {t('chat.side_chat.load_failed', { message: chat.loadError })}
+            </p>
+            {onRetryLoad && (
+              <button type="button" onClick={onRetryLoad}
+                className="mt-2 rounded-lg bg-muted px-3 py-1.5 text-sm hover:bg-muted/70">
+                {t('chat.side_chat.retry')}
+              </button>
+            )}
+          </div>
+        ) : chat.messages.length === 0 ? (
+          <div data-side-chat-empty
+            className="flex h-full flex-col items-center justify-center px-4 text-center">
+            <MessagesSquare className="mb-3 size-6 text-muted-foreground" />
+            <p className="text-sm font-medium">
+              {t('chat.side_chat.empty_title')}
+            </p>
+            <p className="mt-1 max-w-72 text-sm text-muted-foreground">
+              {t('chat.side_chat.empty')}
+            </p>
+          </div>
+        ) : null}
+        {chat.messages.map((message, index) => (
           <div key={index}
             className={message.role === 'user'
               ? 'ml-8 rounded-2xl bg-muted px-3 py-2 text-sm'
@@ -442,32 +562,111 @@ export function SideChatPane({
             {t('chat.side_chat.tool_running', { name: toolName })}
           </p>
         )}
-        {approval && (
-          <div data-side-chat-approval
-            className="rounded-xl border border-border px-3 py-2 text-sm">
-            <p>{t('chat.side_chat.approval_title', {
-              name: approval.toolName,
-            })}</p>
-            <div className="mt-2 flex gap-2">
-              <button type="button"
-                onClick={() => {
-                  void bridge?.respondLocalApproval(
-                    approval.requestId, approval.approvalId, true);
-                  setApproval(null);
-                }}
-                className="rounded-lg bg-muted px-3 py-1 text-sm hover:bg-muted/70">
-                {t('chat.side_chat.approve')}
-              </button>
-              <button type="button"
-                onClick={() => {
-                  void bridge?.respondLocalApproval(
-                    approval.requestId, approval.approvalId, false);
-                  setApproval(null);
-                }}
-                className="rounded-lg border border-border px-3 py-1 text-sm hover:bg-muted">
-                {t('chat.side_chat.deny')}
-              </button>
-            </div>
+        {cloudInquiry && !cloudApproval && (
+          <div data-side-chat-inquiry>
+            {cloudInquiry.planReview ? (
+              <PlanReviewCard plan={cloudInquiry.planReview} t={t}
+                submit={async (answers) => answerCloudInquiry(answers)} />
+            ) : (
+              <InquiryWizardCard
+                skillName={t('chat.run_inquiry.title')}
+                description={cloudInquiry.description}
+                inquiries={cloudInquiry.inquiries}
+                onComplete={(answers) => void answerCloudInquiry(answers)}
+                onCancel={() => void answerCloudInquiry()}
+              />
+            )}
+            {interactionState === 'error' && (
+              <p role="alert" className="mt-2 text-xs text-destructive">
+                {t('chat.run_inquiry.error')}
+              </p>
+            )}
+          </div>
+        )}
+        {cloudApproval && (
+          <div data-side-chat-approval>
+            <ApprovalCard
+              requestId={cloudApproval.id}
+              toolName={cloudApproval.toolName}
+              description={t('chat.run_approval.description')}
+              args={cloudApproval.args}
+              status="pending"
+              approveLabel={t('chat.run_approval.approve')}
+              submitting={interactionState === 'sending'}
+              responseError={interactionState === 'error'}
+              onApprove={() => void decideCloud('approved')}
+              approveAlwaysLabel={t('chat.run_approval.approve_always')}
+              approveRulePersistentLabel={
+                t('chat.run_approval.approve_persistent')}
+              approveAlwaysScopes={['persistent']}
+              onApproveAlways={(scope) => void decideCloud('approved', scope)}
+              rejectFeedbackLabel={t('chat.run_approval.feedback')}
+              expiresAt={cloudApproval.expiresAt}
+              expiredLabel={t('chat.run_approval.expired')}
+              countdownLabel={(seconds) => t(
+                'chat.run_approval.countdown',
+                { time: formatApprovalCountdown(seconds) })}
+              onReject={(feedback) =>
+                void decideCloud('denied', 'once', feedback)}
+              className="mt-0 max-w-none shadow-none"
+            />
+          </div>
+        )}
+        {localApproval && (
+          <div data-side-chat-approval>
+            {localInquiry ? (
+              <InquiryWizardCard
+                skillName={t('chat.run_inquiry.title')}
+                inquiries={localInquiry}
+                onComplete={(answers) => answerLocal(true, {
+                  inquiryResponse: { status: 'answered', answers },
+                })}
+                onCancel={() => answerLocal(true, {
+                  inquiryResponse: { status: 'dismissed' },
+                })}
+              />
+            ) : localApproval.planReview ? (
+              <PlanReviewCard plan={localApproval.planReview} t={t}
+                submit={async (answers) => {
+                  if (!answers) answerLocal(false);
+                  else if (answers.decision === 'revise') {
+                    answerLocal(true, { feedback: answers.feedback });
+                  } else {
+                    answerLocal(true, {
+                      mode: answers.mode === 'manual'
+                        || answers.mode === 'bypass'
+                        ? answers.mode : 'auto',
+                    });
+                  }
+                }} />
+            ) : (
+              <ApprovalCard
+                requestId={localApproval.approvalId}
+                toolName={localApproval.toolName}
+                description={t('chat.local.approval')}
+                args={localApproval.input
+                  && typeof localApproval.input === 'object'
+                  ? localApproval.input as Record<string, unknown>
+                  : undefined}
+                status="pending"
+                approveLabel={t('chat.local.approval_once')}
+                approveAlwaysLabel={t('chat.local.approval_always')}
+                approveRuleSessionLabel={
+                  t('chat.local.approval_rule_session')}
+                approveRulePersistentLabel={
+                  t('chat.local.approval_rule_persistent')}
+                rejectFeedbackLabel={t('chat.local.approval_feedback')}
+                expiresAt={localApproval.expiresAt}
+                expiredLabel={t('chat.local.approval_expired')}
+                countdownLabel={(seconds) => t(
+                  'chat.local.approval_countdown', { seconds })}
+                onApprove={() => answerLocal(true)}
+                onApproveAlways={(ruleScope) =>
+                  answerLocal(true, { ruleScope })}
+                onReject={(feedback) => answerLocal(false, { feedback })}
+                className="mt-0 max-w-none shadow-none"
+              />
+            )}
           </div>
         )}
         {error && (
@@ -478,7 +677,7 @@ export function SideChatPane({
       </div>
 
       {(skillName || files.length > 0
-        || (active && active.additionalDirectories.length > 0)) && (
+        || chat.additionalDirectories.length > 0) && (
         <div className="flex shrink-0 flex-wrap gap-1 px-3.5 pb-1 text-xs text-muted-foreground">
           {skillName && (
             <button type="button" onClick={() => setSkillName(null)}
@@ -494,10 +693,10 @@ export function SideChatPane({
               {file.name} ×
             </button>
           ))}
-          {active && active.additionalDirectories.length > 0 && (
+          {chat.additionalDirectories.length > 0 && (
             <span className="rounded-full bg-muted px-2 py-0.5">
               {t('chat.side_chat.folders', {
-                count: active.additionalDirectories.length,
+                count: chat.additionalDirectories.length,
               })}
             </span>
           )}
@@ -513,8 +712,9 @@ export function SideChatPane({
         <div ref={menuRef} className="relative shrink-0">
           <button type="button" aria-haspopup="menu" aria-expanded={menuOpen}
             aria-label={t('chat.side_chat.add_context')}
+            disabled={composerDisabled}
             onClick={() => setMenuOpen((open) => !open)}
-            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">
             <Plus className="size-4" />
           </button>
           {menuOpen && (
@@ -552,15 +752,7 @@ export function SideChatPane({
                 <div className="max-h-48 overflow-y-auto pl-4">
                   {menuRow('slash-clear', null,
                     `/clear · ${t('chat.side_chat.slash_clear')}`,
-                    () => {
-                      setMenuOpen(false);
-                      setSlashOpen(false);
-                      if (active) {
-                        patchChat(active.id, (prev) => ({
-                          ...prev, title: '', messages: [],
-                        }));
-                      }
-                    })}
+                    () => void clearChat())}
                   {skills.length === 0 && (
                     <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
                       {t('chat.side_chat.slash_none')}
@@ -611,10 +803,10 @@ export function SideChatPane({
           }}
           placeholder={t('chat.side_chat.placeholder')}
           aria-label={t('chat.side_chat.placeholder')}
-          disabled={readOnly}
+          disabled={composerDisabled}
           className="max-h-32 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm outline-none" />
         <button type="button" data-side-chat-voice
-          disabled={!voice.isSupported || readOnly}
+          disabled={!voice.isSupported || composerDisabled}
           onClick={() => voice.toggle()}
           aria-label={t('chat.side_chat.voice')}
           title={t('chat.side_chat.voice')}
@@ -629,7 +821,8 @@ export function SideChatPane({
           </button>
         ) : (
           <button type="button" onClick={() => void send()}
-            disabled={readOnly || (!input.trim() && files.length === 0)}
+            disabled={composerDisabled
+              || (!input.trim() && files.length === 0)}
             aria-label={t('chat.side_chat.send')}
             className="shrink-0 rounded-full bg-muted p-2 text-foreground hover:bg-muted/70 disabled:opacity-40">
             <ArrowUp className="size-4" />

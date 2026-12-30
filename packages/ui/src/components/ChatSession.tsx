@@ -48,14 +48,16 @@ import { SideChatPane } from './chat/SideChatPane';
 import { BrowserPane } from './chat/BrowserPane';
 import { SimulatorPane } from './chat/SimulatorPane';
 import {
-  deriveSources, estimateContextTokens, parseConnectors,
+  deriveSources, estimateContextTokens, findEmptySideChatDraft,
+  newSideChatDraft, parseConnectors, sideChatMessagesFromStored,
   type ConnectorStatus, type SideChat,
 } from '../lib/activity-data';
 import type { LocalPrStatus } from '../lib/local-session';
 import { FilePane, type FilePaneLoader } from './chat/FilePane';
 import {
-  hasIosProjectMarkers, matchWorkspaceShortcut, iosDetectionApplies, workspaceEntryKinds,
-  workspaceShortcutAllowed, type WorkspaceTabKind,
+  hasIosProjectMarkers, matchWorkspaceShortcut, iosDetectionApplies, sideChatTabId,
+  workspaceEntryKinds, workspaceShortcutAllowed,
+  type WorkspaceTab, type WorkspaceTabKind,
 } from '../lib/workspace-tabs';
 import { CloudFilePane } from './chat/CloudFilePane';
 import {
@@ -506,8 +508,8 @@ export function ChatSession({
     path: string; nonce: number;
   } | null>(null);
   const fileOpenNonceRef = useRef(0);
-  const renderWorkspaceTab = (kind: WorkspaceTabKind) => {
-    switch (kind) {
+  const renderWorkspaceTab = (tab: WorkspaceTab) => {
+    switch (tab.kind) {
       case 'changes':
         return (
           <ChangesPane
@@ -578,13 +580,27 @@ export function ChatSession({
             workspacePath={local.isLocal ? localWorkspacePath : undefined}
             permissionMode={permissionMode} t={t} />
         );
-      case 'side-chat':
+      case 'side-chat': {
+        const chat = sideChats.find((entry) => entry.id === tab.sideChatId);
+        if (!chat) return null;
         return (
           <SideChatPane
-            chats={sideChats}
-            activeId={activeSideChatId}
-            onChatsChange={setSideChats}
-            onActiveChange={setActiveSideChatId}
+            key={chat.id}
+            chat={chat}
+            onChatChange={(patch) => setSideChats((prev) =>
+              prev.map((entry) => entry.id === chat.id ? patch(entry) : entry))}
+            parentSessionId={sessionId}
+            onCreateSession={createSideChatSession}
+            onClearChat={() => clearSideChat(chat)}
+            onRetryLoad={() => void loadSideChatMessages(chat)}
+            onDirectoriesChange={async (directories) => {
+              if (!localBridge?.updateLocalSideChatDirectories
+                  || !sessionId) {
+                throw new Error(t('chat.side_chat.unavailable'));
+              }
+              await localBridge.updateLocalSideChatDirectories(
+                chat.id, sessionId, directories);
+            }}
             isLocal={local.isLocal}
             bridge={localBridge}
             workspacePath={local.isLocal ? localWorkspacePath : undefined}
@@ -593,7 +609,6 @@ export function ChatSession({
             reasoningEffort={reasoningEffort}
             token={token}
             transport={host.transport}
-            spaceId={spaceId}
             search={isSearchMode}
             knowledge={isKnowledgeMode}
             localSkills={local.isLocal ? localSkills : undefined}
@@ -603,6 +618,7 @@ export function ChatSession({
             t={t}
           />
         );
+      }
       case 'browser':
         return (
           <BrowserPane bridge={localBridge}
@@ -1021,7 +1037,8 @@ export function ChatSession({
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
   const [activityPanelOpen, setActivityPanelOpen] = useState(false);
   const [workspaceTabRequest, setWorkspaceTabRequest] = useState<{
-    kind: WorkspaceTabKind; nonce: number;
+    kind: WorkspaceTabKind; sideChatId?: string; title?: string;
+    nonce: number;
   } | null>(null);
   // Bumped when the conversation changes: remounts the workspace tab
   // column so tabs, pane state and side chats never leak across
@@ -1031,10 +1048,20 @@ export function ChatSession({
     nonce: number;
   } | null>(null);
   const workspaceFindNonceRef = useRef(0);
+  const [workspaceTabCloseRequest, setWorkspaceTabCloseRequest] =
+    useState<{ tabId: string; nonce: number } | null>(null);
   const workspaceTabNonceRef = useRef(0);
   const openWorkspaceTabKind = useCallback((kind: WorkspaceTabKind) => {
     workspaceTabNonceRef.current += 1;
     setWorkspaceTabRequest({ kind, nonce: workspaceTabNonceRef.current });
+    setIsRightSidebarOpen(true);
+  }, []);
+  const openSideChatTabInstance = useCallback((chat: SideChat) => {
+    workspaceTabNonceRef.current += 1;
+    setWorkspaceTabRequest({
+      kind: 'side-chat', sideChatId: chat.id, title: chat.title,
+      nonce: workspaceTabNonceRef.current,
+    });
     setIsRightSidebarOpen(true);
   }, []);
   // Picking an attachment preview opens the Files tab that hosts it.
@@ -1048,16 +1075,214 @@ export function ChatSession({
         .get('workspaceTab');
       if (kind && ['changes', 'browser', 'files', 'terminal',
         'side-chat', 'ios-simulator'].includes(kind)) {
-        openWorkspaceTabKind(kind as WorkspaceTabKind);
+        if (kind === 'side-chat') {
+          // Resolved once the persisted list loads (below).
+          pendingUrlSideChatRef.current =
+            new URLSearchParams(window.location.search).get('sideChatId')
+            ?? '';
+          setIsRightSidebarOpen(true);
+        } else {
+          openWorkspaceTabKind(kind as WorkspaceTabKind);
+        }
       }
     } catch { /* no window in some hosts */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // Side chats live here so the activity panel lists the same chats
-  // the Side chat tab shows; they never enter the main session.
+  // Side chats (DESIGN.md §5.2): independent persisted sessions
+  // owned by this main session, local and cloud under the same
+  // rules. State lives here so the activity panel list and the tab
+  // instances show the same chats; messages never enter the main
+  // session. Empty drafts exist only in state until first send.
   const [sideChats, setSideChats] = useState<SideChat[]>([]);
-  const [activeSideChatId, setActiveSideChatId] = useState<string | null>(
-    null);
+  const [sideChatsLoading, setSideChatsLoading] = useState(false);
+  const [sideChatsError, setSideChatsError] = useState<string | null>(null);
+  const pendingUrlSideChatRef = useRef<string | null>(null);
+  const sideChatsParentRef = useRef<string | null>(null);
+
+  const loadSideChatMessages = useCallback(async (chat: SideChat) => {
+    if (local.isLocal || !chat.sessionId || chat.messagesLoaded) return;
+    setSideChats((prev) => prev.map((entry) => entry.id === chat.id
+      ? { ...entry, loadError: undefined } : entry));
+    try {
+      const result = await host.transport.api.get<any>(
+        `/api/sessions/${encodeURIComponent(chat.sessionId)}/messages`);
+      const messages = sideChatMessagesFromStored(result?.data);
+      setSideChats((prev) => prev.map((entry) => entry.id === chat.id
+        ? { ...entry, messages, messagesLoaded: true, loadError: undefined }
+        : entry));
+    } catch (error) {
+      setSideChats((prev) => prev.map((entry) => entry.id === chat.id
+        ? {
+            ...entry,
+            loadError: error instanceof Error ? error.message : String(error),
+          }
+        : entry));
+    }
+    // local.isLocal/host identity are read at call time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  const openSideChatById = useCallback((id: string) => {
+    const chat = sideChats.find((entry) => entry.id === id);
+    if (!chat || chat.running) return;
+    void loadSideChatMessages(chat);
+    openSideChatTabInstance(chat);
+  }, [sideChats, loadSideChatMessages, openSideChatTabInstance]);
+
+  const newSideChat = useCallback(() => {
+    const draft = findEmptySideChatDraft(sideChats)
+      ?? newSideChatDraft(crypto.randomUUID());
+    if (!sideChats.some((entry) => entry.id === draft.id)) {
+      setSideChats((prev) => [...prev, draft]);
+    }
+    openSideChatTabInstance(draft);
+  }, [sideChats, openSideChatTabInstance]);
+
+  const createSideChatSession = useCallback(async (title: string) => {
+    if (!sessionId) throw new Error(t('chat.side_chat.no_parent'));
+    const result = await host.transport.api.post<any>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chats`,
+      { title });
+    const id = result?.data?.id;
+    if (!result?.success || typeof id !== 'string' || !id) {
+      throw new Error('Side chat session creation failed');
+    }
+    return id;
+  }, [host, sessionId, t]);
+
+  const clearSideChat = useCallback(async (chat: SideChat) => {
+    if (chat.persisted) {
+      if (local.isLocal) {
+        if (!localBridge?.clearLocalSideChat || !sessionId) {
+          throw new Error(t('chat.side_chat.unavailable'));
+        }
+        await localBridge.clearLocalSideChat(chat.id, sessionId);
+      } else if (chat.sessionId) {
+        await host.transport.api.delete(
+          `/api/sessions/${encodeURIComponent(chat.sessionId)}/messages`);
+      }
+    }
+    setSideChats((prev) => prev.map((entry) => entry.id === chat.id
+      ? { ...entry, title: '', messages: [], messagesLoaded: true }
+      : entry));
+  }, [host, local.isLocal, localBridge, sessionId, t]);
+
+  const deleteSideChat = useCallback(async (id: string) => {
+    const chat = sideChats.find((entry) => entry.id === id);
+    if (!chat) return;
+    try {
+      if (chat.persisted) {
+        if (local.isLocal) {
+          if (!localBridge?.deleteLocalSideChat || !sessionId) {
+            throw new Error(t('chat.side_chat.unavailable'));
+          }
+          await localBridge.deleteLocalSideChat(chat.id, sessionId);
+        } else if (chat.sessionId) {
+          await host.transport.api.delete(
+            `/api/sessions/${encodeURIComponent(chat.sessionId)}`);
+        }
+      }
+      setSideChats((prev) => prev.filter((entry) => entry.id !== id));
+      workspaceTabNonceRef.current += 1;
+      setWorkspaceTabCloseRequest({
+        tabId: sideChatTabId(id), nonce: workspaceTabNonceRef.current,
+      });
+    } catch (error) {
+      globalToast(t('chat.side_chat.failed', {
+        message: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }, [host, local.isLocal, localBridge, sessionId, sideChats, t]);
+
+  // Restore this main session's side chats on open/refresh. Local
+  // reads the host store; cloud reads the session list under the
+  // parent. In-memory drafts and already-loaded chats survive a
+  // reload of the same parent (environment resolution can re-run it).
+  useEffect(() => {
+    if (!sessionId) {
+      sideChatsParentRef.current = null;
+      setSideChats([]);
+      setSideChatsError(null);
+      return;
+    }
+    let live = true;
+    const previousParent = sideChatsParentRef.current;
+    const parentChanged = previousParent !== null
+      && previousParent !== sessionId;
+    sideChatsParentRef.current = sessionId;
+    if (parentChanged) setSideChats([]);
+    setSideChatsLoading(true);
+    setSideChatsError(null);
+    const restore = async (): Promise<SideChat[]> => {
+      if (local.isLocal) {
+        if (!localBridge?.listLocalSideChats) {
+          throw new Error(t('chat.side_chat.unavailable'));
+        }
+        const rows = await localBridge.listLocalSideChats(sessionId);
+        return rows.map((row) => ({
+          id: row.id,
+          sessionId: row.id,
+          title: row.title,
+          messages: row.messages,
+          additionalDirectories: row.additionalDirectories,
+          persisted: true,
+          messagesLoaded: true,
+        }));
+      }
+      const result = await host.transport.api.get<any>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/side-chats`);
+      const rows = Array.isArray(result?.data) ? result.data : [];
+      return rows.map((row: any) => ({
+        id: row.id,
+        sessionId: row.id,
+        title: typeof row.title === 'string' ? row.title : '',
+        messages: [],
+        additionalDirectories: [],
+        persisted: true,
+        messagesLoaded: false,
+      }));
+    };
+    void restore()
+      .then((restored) => {
+        if (!live) return;
+        setSideChats((prev) => {
+          // Drafts survive the main draft becoming a session
+          // (previousParent null); switching main sessions drops all.
+          const kept = parentChanged ? [] : prev.filter((entry) =>
+            !entry.persisted
+            || (previousParent === sessionId
+              && entry.messagesLoaded && entry.messages.length > 0));
+          const keptIds = new Set(kept.map((entry) => entry.id));
+          return [
+            ...restored.filter((entry) => !keptIds.has(entry.id)),
+            ...kept,
+          ];
+        });
+        const pending = pendingUrlSideChatRef.current;
+        if (pending !== null) {
+          pendingUrlSideChatRef.current = null;
+          const target = restored.find((entry) => entry.id === pending);
+          if (target) {
+            void loadSideChatMessages(target);
+            openSideChatTabInstance(target);
+          } else {
+            const draft = newSideChatDraft(crypto.randomUUID());
+            setSideChats((prev) => [...prev, draft]);
+            openSideChatTabInstance(draft);
+          }
+        }
+      })
+      .catch((error) => {
+        if (!live) return;
+        setSideChatsError(t('chat.side_chat.load_failed', {
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      })
+      .finally(() => { if (live) setSideChatsLoading(false); });
+    return () => { live = false; };
+    // localBridge identity is unstable across renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, local.isLocal, host]);
   // Activity panel data: Gateway MCP connector status and, for local
   // sessions, the host git/gh Create PR chain. Fetched on panel open
   // so the status is current, not a mount-time snapshot.
@@ -1079,7 +1304,9 @@ export function ChatSession({
     sessionIdRefForScope.current = sessionId;
     if (!shouldResetSessionScopedState(previous, sessionId)) return;
     setSideChats([]);
-    setActiveSideChatId(null);
+    setSideChatsLoading(false);
+    setSideChatsError(null);
+    setWorkspaceTabCloseRequest(null);
     setPrStatus(null);
     setPrBusy(false);
     setPrError(null);
@@ -1278,13 +1505,16 @@ export function ChatSession({
       event.preventDefault();
       if (action.type === 'activity-panel') {
         setActivityPanelOpen((open) => !open);
+      } else if (action.kind === 'side-chat') {
+        newSideChat();
       } else {
         openWorkspaceTabKind(action.kind);
       }
     };
     window.addEventListener('keydown', onWorkspaceKey);
     return () => window.removeEventListener('keydown', onWorkspaceKey);
-  }, [activityAvailable, availableKinds, openWorkspaceTabKind]);
+  }, [activityAvailable, availableKinds, localBridge,
+    openWorkspaceTabKind, newSideChat]);
 
   // ── Branching Metadata Calculation ──
   const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
@@ -1641,15 +1871,17 @@ export function ChatSession({
             sessionScopeKey={workspaceResetNonce}
             onCreatePr={(input) => void createPrFromPanel(input)}
             sideChats={sideChats
-              .filter((chat) => chat.messages.length > 0)
+              .filter((chat) => chat.persisted)
               .map((chat) => ({
                 id: chat.id,
                 title: chat.title || t('chat.side_chat.untitled'),
+                running: chat.running,
               }))}
-            onOpenSideChat={(id) => {
-              setActiveSideChatId(id);
-              openWorkspaceTabKind('side-chat');
-            }}
+            onOpenSideChat={openSideChatById}
+            onNewSideChat={newSideChat}
+            onDeleteSideChat={(id) => void deleteSideChat(id)}
+            sideChatsLoading={sideChatsLoading}
+            sideChatsError={sideChatsError}
             sources={activitySources}
             contextUsage={tokenUsage?.context
               ? tokenUsage : localContextEstimate}
@@ -2265,6 +2497,10 @@ export function ChatSession({
               ? 'chat.workspace_tabs.draft_unbound_local'
               : 'chat.workspace_tabs.draft_unbound_cloud')
             : null}
+          closeRequest={workspaceTabCloseRequest}
+          onNewSideChat={newSideChat}
+          sideChatTitles={Object.fromEntries(
+            sideChats.map((chat) => [chat.id, chat.title]))}
           renderContent={renderWorkspaceTab}
           t={t}
         />

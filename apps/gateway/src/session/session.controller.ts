@@ -170,6 +170,42 @@ export class SessionController {
     return { success: true, data };
   }
 
+  /**
+   * GET /api/sessions/:id/side-chats
+   * 本主会话的侧边聊天列表（摘要，不含消息体）；刷新/重开恢复入口。
+   */
+  @Get(':id/side-chats')
+  async listSideChats(@Param('id') id: string, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const data = await this.sessionService.listSideChats(id, userId);
+    return { success: true, data };
+  }
+
+  /**
+   * POST /api/sessions/:id/side-chats
+   * 首条提问发送时建落盘侧聊会话，归属挂本主会话；空草稿不建行。
+   */
+  @Post(':id/side-chats')
+  @HttpCode(HttpStatus.CREATED)
+  async createSideChat(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    if (body?.title !== undefined
+        && (typeof body.title !== 'string' || !body.title.trim()
+          || body.title.length > 200)) {
+      throw new BadRequestException('Invalid side chat title');
+    }
+    const data = await this.sessionService.createSideChat(id, userId, {
+      title: body?.title,
+    });
+    return { success: true, data };
+  }
+
   @Get(':id/project-choices')
   async getProjectChoices(@Param('id') id: string, @Req() req: any) {
     const data = await this.sessionService.getProjectChoices(id, req.user?.dbId);
@@ -234,6 +270,19 @@ export class SessionController {
       memoryEnabled: body.memoryEnabled,
     });
     return { success: true, data: session };
+  }
+
+  /**
+   * DELETE /api/sessions/:id/messages
+   * 清空会话消息但保留会话与归属（侧聊 /clear）。
+   */
+  @Delete(':id/messages')
+  @HttpCode(HttpStatus.OK)
+  async clearMessages(@Param('id') id: string, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    await this.sessionService.clearMessages(id, userId);
+    return { success: true };
   }
 
   @Delete('all')

@@ -11,7 +11,7 @@ export function safeSessionText(value: string): string {
 }
 
 export function resumableSessions(sessions: readonly StoredSession[], currentId?: string): StoredSession[] {
-  return sessions.filter(session => session.id !== currentId && !session.subagent
+  return sessions.filter(session => session.id !== currentId && !session.subagent && !session.sideChat
     && session.messages.length > 0 && typeof session.title === 'string');
 }
 

@@ -11,12 +11,12 @@ import {
 import {
   clampWorkspaceWidth, closeOtherWorkspaceTabs, closeWorkspaceTab,
   closeWorkspaceTabsToRight, initialWorkspaceTabsState,
-  loadWorkspaceWidth, moveWorkspaceTab, openWorkspaceTab,
-  pruneWorkspaceTabs, saveWorkspaceWidth, workspacePlusKinds,
-  workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
+  loadWorkspaceWidth, moveWorkspaceTab, openSideChatTab, openWorkspaceTab,
+  pruneWorkspaceTabs, retitleSideChatTab, saveWorkspaceWidth,
+  workspacePlusKinds, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT, WORKSPACE_WIDTH_MIN,
   workspaceWidthMax,
-  type WorkspaceTabKind, type WorkspaceTabsState,
+  type WorkspaceTab, type WorkspaceTabKind, type WorkspaceTabsState,
 } from '../../lib/workspace-tabs';
 
 type Translate = (key: string, options?: any) => string;
@@ -42,8 +42,12 @@ export interface WorkspaceTabsProps {
   changesAdditions?: number;
   changesDeletions?: number;
   /** External open request (shortcut, activity panel). The nonce makes
-   *  repeat requests for the same kind focus the tab again. */
-  openRequest?: { kind: WorkspaceTabKind; nonce: number } | null;
+   *  repeat requests focus the tab again. Side chat requests name the
+   *  chat instance to open. */
+  openRequest?: {
+    kind: WorkspaceTabKind; sideChatId?: string; title?: string;
+    nonce: number;
+  } | null;
   /** External Find request (⌘F while focus is inside the tab bar):
    *  opens the find bar for the active tab. The nonce refocuses. */
   findRequest?: { nonce: number } | null;
@@ -58,8 +62,16 @@ export interface WorkspaceTabsProps {
   /** Guidance shown instead of the entry list when the entry set
    *  is empty (unbound draft: pick a folder / repository first). */
   emptyGuide?: string | null;
-  /** Real content per tab kind, supplied by the session host. */
-  renderContent: (kind: WorkspaceTabKind) => React.ReactNode;
+  /** External close request (side chat deleted in the activity
+   *  panel): closes that tab instance only. */
+  closeRequest?: { tabId: string; nonce: number } | null;
+  /** New side chat from the entry list / "+" menu: the host creates
+   *  or reuses the empty draft and answers with an openRequest. */
+  onNewSideChat?: () => void;
+  /** Live side chat titles by chat id; first questions retitle tabs. */
+  sideChatTitles?: Record<string, string>;
+  /** Real content per tab instance, supplied by the session host. */
+  renderContent: (tab: WorkspaceTab) => React.ReactNode;
   t: Translate;
 }
 
@@ -84,24 +96,24 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
  */
 export function WorkspaceTabs({
   open = true, changesCount = 0, changesAdditions = 0,
-  changesDeletions = 0, openRequest, findRequest,
+  changesDeletions = 0, openRequest, findRequest, closeRequest,
   availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
-  emptyGuide, renderContent, t,
+  emptyGuide, onNewSideChat, sideChatTitles, renderContent, t,
 }: WorkspaceTabsProps) {
   const [state, setState] = useState<WorkspaceTabsState>(
     initialWorkspaceTabsState);
   const [plusOpen, setPlusOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
-    kind: WorkspaceTabKind; x: number; y: number;
+    tab: WorkspaceTab; x: number; y: number;
   } | null>(null);
-  const [dragKind, setDragKind] = useState<WorkspaceTabKind | null>(null);
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dock, setDock] = useState<'left' | 'top' | 'bottom' | 'right'>(
     'right');
-  const [findFor, setFindFor] = useState<WorkspaceTabKind | null>(null);
+  const [findFor, setFindFor] = useState<string | null>(null);
   const [findQuery, setFindQuery] = useState('');
   const [findCount, setFindCount] = useState<number | null>(null);
   const [reloadNonces, setReloadNonces] = useState<
-    Partial<Record<WorkspaceTabKind, number>>>({});
+    Record<string, number>>({});
   const [moveSubOpen, setMoveSubOpen] = useState(false);
   // User width survives collapse/expand (state) and reloads (storage).
   const viewportWidth = () => (typeof window === 'undefined'
@@ -182,7 +194,10 @@ export function WorkspaceTabs({
     // keep exemption covers the attachment preview in Files.
     if (!availableKinds.includes(openRequest.kind)
         && !keepKinds.includes(openRequest.kind)) return;
-    setState((prev) => openWorkspaceTab(prev, openRequest.kind));
+    setState((prev) => openRequest.kind === 'side-chat'
+      && openRequest.sideChatId
+      ? openSideChatTab(prev, openRequest.sideChatId, openRequest.title ?? '')
+      : openWorkspaceTab(prev, openRequest.kind));
     // availableKinds/keepKinds are read at request time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
@@ -201,6 +216,22 @@ export function WorkspaceTabs({
     // state.active is read at request time, not a subscription.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findRequest]);
+
+  const handledCloseNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!closeRequest
+        || handledCloseNonceRef.current === closeRequest.nonce) return;
+    handledCloseNonceRef.current = closeRequest.nonce;
+    setState((prev) => closeWorkspaceTab(prev, closeRequest.tabId));
+  }, [closeRequest]);
+
+  // A side chat's first question retitles its tab in place.
+  useEffect(() => {
+    if (!sideChatTitles) return;
+    setState((prev) => Object.entries(sideChatTitles).reduce(
+      (state, [chatId, title]) => retitleSideChatTab(state, chatId, title),
+      prev));
+  }, [sideChatTitles]);
 
   // Anchored menus close on outside pointer down or Escape.
   useEffect(() => {
@@ -228,12 +259,25 @@ export function WorkspaceTabs({
 
   const label = (kind: WorkspaceTabKind) =>
     t(`chat.workspace_tabs.${kind.replace('-', '_')}`);
+  const tabLabel = (tab: WorkspaceTab) => tab.kind === 'side-chat'
+    ? tab.title || t('chat.side_chat.untitled')
+    : label(tab.kind);
+  // Side chat is multi-instance: entry points ask the host for a new
+  // (or reused empty-draft) chat instead of focusing a singleton.
+  const openKind = (kind: WorkspaceTabKind) => {
+    if (kind === 'side-chat') {
+      if (onNewSideChat) onNewSideChat();
+      else setState((prev) => openSideChatTab(prev, 'draft'));
+      return;
+    }
+    setState((prev) => openWorkspaceTab(prev, kind));
+  };
 
   const entryRow = (kind: WorkspaceTabKind) => {
     const Icon = WORKSPACE_TAB_ICONS[kind];
     return (
       <button key={kind} type="button" data-workspace-entry={kind}
-        onClick={() => setState((prev) => openWorkspaceTab(prev, kind))}
+        onClick={() => openKind(kind)}
         className="flex min-h-10 w-[min(340px,100%)] items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-sm text-foreground hover:bg-muted">
         <Icon className="size-[18px] shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{label(kind)}</span>
@@ -256,7 +300,7 @@ export function WorkspaceTabs({
         data-workspace-plus-entry={kind}
         onClick={() => {
           setPlusOpen(false);
-          setState((prev) => openWorkspaceTab(prev, kind));
+          openKind(kind);
         }}
         className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
           'flex w-full items-center text-left text-foreground')}>
@@ -337,23 +381,24 @@ export function WorkspaceTabs({
           <div className="flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-2 pl-2.5 pr-14">
           <div role="tablist" aria-label={t('chat.workspace_tabs.label')}
             className="flex min-w-0 items-center gap-1 overflow-x-auto">
-            {state.tabs.map((kind) => {
+            {state.tabs.map((tab) => {
+              const { kind } = tab;
               const Icon = WORKSPACE_TAB_ICONS[kind];
-              const active = state.active === kind;
+              const active = state.active === tab.id;
               return (
-                <div key={kind} draggable
-                  onDragStart={() => setDragKind(kind)}
+                <div key={tab.id} draggable
+                  onDragStart={() => setDragTabId(tab.id)}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={() => {
-                    if (dragKind) {
-                      setState((prev) => moveWorkspaceTab(prev, dragKind, kind));
+                    if (dragTabId) {
+                      setState((prev) => moveWorkspaceTab(prev, dragTabId, tab.id));
                     }
-                    setDragKind(null);
+                    setDragTabId(null);
                   }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setPlusOpen(false);
-                    setContextMenu({ kind, x: event.clientX, y: event.clientY });
+                    setContextMenu({ tab, x: event.clientX, y: event.clientY });
                   }}
                   className={cn(
                     'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl py-1 pl-3 pr-2 text-[13px] font-medium',
@@ -362,10 +407,12 @@ export function WorkspaceTabs({
                       : 'text-muted-foreground hover:bg-muted/60')}>
                   <button type="button" role="tab" aria-selected={active}
                     data-workspace-tab={kind}
-                    onClick={() => setState((prev) => ({ ...prev, active: kind }))}
+                    data-workspace-tab-id={tab.id}
+                    title={tabLabel(tab)}
+                    onClick={() => setState((prev) => ({ ...prev, active: tab.id }))}
                     className="flex min-w-0 items-center gap-1.5">
                     <Icon className="size-4 shrink-0" />
-                    <span className="max-w-24 truncate">{label(kind)}</span>
+                    <span className="max-w-24 truncate">{tabLabel(tab)}</span>
                     {kind === 'changes' && changesCount > 0 && (
                       <span data-changes-count
                         className="font-mono text-[11px] tabular-nums">
@@ -379,8 +426,8 @@ export function WorkspaceTabs({
                     )}
                   </button>
                   <button type="button"
-                    aria-label={t('chat.workspace_tabs.close_tab', { name: label(kind) })}
-                    onClick={() => setState((prev) => closeWorkspaceTab(prev, kind))}
+                    aria-label={t('chat.workspace_tabs.close_tab', { name: tabLabel(tab) })}
+                    onClick={() => setState((prev) => closeWorkspaceTab(prev, tab.id))}
                     className="rounded-md p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
                     <X className="size-3.5" />
                   </button>
@@ -445,13 +492,13 @@ export function WorkspaceTabs({
           )}
           {/* Every open tab stays mounted (hidden when inactive) so a
               running terminal and open file tabs survive tab switches. */}
-          {state.tabs.map((kind) => (
-            <div key={`${kind}-${reloadNonces[kind] ?? 0}`}
-              role="tabpanel" data-workspace-tab-panel={kind}
-              hidden={state.active !== kind}
+          {state.tabs.map((tab) => (
+            <div key={`${tab.id}-${reloadNonces[tab.id] ?? 0}`}
+              role="tabpanel" data-workspace-tab-panel={tab.id}
+              hidden={state.active !== tab.id}
               className={cn('min-h-0 flex-1 flex-col overflow-hidden',
-                state.active === kind ? 'flex' : 'hidden')}>
-              {renderContent(kind)}
+                state.active === tab.id ? 'flex' : 'hidden')}>
+              {renderContent(tab)}
             </div>
           ))}
         </>
@@ -462,29 +509,29 @@ export function WorkspaceTabs({
           className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
             'fixed w-56 border p-1.5')}>
           {contextItem('close', t('chat.workspace_tabs.menu_close'),
-            () => setState((prev) => closeWorkspaceTab(prev, contextMenu.kind)))}
+            () => setState((prev) => closeWorkspaceTab(prev, contextMenu.tab.id)))}
           {contextItem('close-others', t('chat.workspace_tabs.menu_close_others'),
-            () => setState((prev) => closeOtherWorkspaceTabs(prev, contextMenu.kind)),
+            () => setState((prev) => closeOtherWorkspaceTabs(prev, contextMenu.tab.id)),
             state.tabs.length < 2)}
           {contextItem('close-right', t('chat.workspace_tabs.menu_close_right'),
-            () => setState((prev) => closeWorkspaceTabsToRight(prev, contextMenu.kind)),
-            state.tabs.indexOf(contextMenu.kind) === state.tabs.length - 1)}
+            () => setState((prev) => closeWorkspaceTabsToRight(prev, contextMenu.tab.id)),
+            state.tabs.findIndex((tab) => tab.id === contextMenu.tab.id) === state.tabs.length - 1)}
           <div role="separator" className="my-1 border-t border-border" />
           {contextItem('find',
             `${t('chat.workspace_tabs.menu_find')}  ⌘F`,
             () => {
-              setState((prev) => ({ ...prev, active: contextMenu.kind }));
-              setFindFor(contextMenu.kind);
+              setState((prev) => ({ ...prev, active: contextMenu.tab.id }));
+              setFindFor(contextMenu.tab.id);
               setFindQuery('');
               setFindCount(null);
             })}
           {contextItem('reload', t('chat.workspace_tabs.menu_reload'),
             () => setReloadNonces((prev) => ({
               ...prev,
-              [contextMenu.kind]: (prev[contextMenu.kind] ?? 0) + 1,
+              [contextMenu.tab.id]: (prev[contextMenu.tab.id] ?? 0) + 1,
             })),
-            contextMenu.kind === 'terminal'
-              || contextMenu.kind === 'side-chat')}
+            contextMenu.tab.kind === 'terminal'
+              || contextMenu.tab.kind === 'side-chat')}
           <div role="separator" className="my-1 border-t border-border" />
           <button type="button" role="menuitem"
             data-workspace-tab-menu="move-to"
@@ -506,7 +553,10 @@ export function WorkspaceTabs({
             t('chat.workspace_tabs.menu_move_new_window'),
             () => {
               const url = new URL(window.location.href);
-              url.searchParams.set('workspaceTab', contextMenu.kind);
+              url.searchParams.set('workspaceTab', contextMenu.tab.kind);
+              if (contextMenu.tab.sideChatId) {
+                url.searchParams.set('sideChatId', contextMenu.tab.sideChatId);
+              }
               window.open(url.href, '_blank', 'noopener');
             })}
         </div>

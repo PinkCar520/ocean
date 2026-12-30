@@ -173,6 +173,7 @@ function getWorkspaceHostBridge() {
         prompt: string;
         history?: Array<{ role: 'user' | 'assistant'; content: string }>;
         sessionId?: string;
+        parentSessionId?: string;
         workspace?: string;
         permissionMode?: 'manual' | 'auto' | 'bypass';
         modelId?: string;
@@ -193,6 +194,10 @@ function getWorkspaceHostBridge() {
       loadLocalHistory?: (
         sessionId: string, workspace?: string
       ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
+      listLocalSideChats?: LocalSessionBridge['listLocalSideChats'];
+      deleteLocalSideChat?: LocalSessionBridge['deleteLocalSideChat'];
+      clearLocalSideChat?: LocalSessionBridge['clearLocalSideChat'];
+      updateLocalSideChatDirectories?: LocalSessionBridge['updateLocalSideChatDirectories'];
       getLocalRuntimeStatus?: () => Promise<LocalRuntimeStatus>;
       getLocalMemorySensitiveTopics?: LocalSessionBridge['getLocalMemorySensitiveTopics'];
       setLocalMemorySensitiveTopics?: LocalSessionBridge['setLocalMemorySensitiveTopics'];
@@ -586,6 +591,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             bridge.setLocalMemorySensitiveTopics,
           cancelLocalChat: bridge.cancelLocalChat,
           loadLocalHistory: bridge.loadLocalHistory,
+          listLocalSideChats: bridge.listLocalSideChats,
+          deleteLocalSideChat: bridge.deleteLocalSideChat,
+          clearLocalSideChat: bridge.clearLocalSideChat,
+          updateLocalSideChatDirectories: bridge.updateLocalSideChatDirectories,
           respondLocalApproval: bridge.respondLocalApproval,
           onLocalChatEvent: bridge.onLocalChatEvent,
           listLocalWorktrees: bridge.listLocalWorktrees,
