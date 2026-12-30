@@ -417,11 +417,13 @@ function createWindow(): void {
     const req = request as {
       workspace?: unknown; path?: unknown; content?: unknown
       permissionMode?: unknown; confirmed?: unknown; expectedMtimeMs?: unknown
+      create?: unknown
     } | null
     if (!req || !validWorkspace(req.workspace) || !validRelPath(req.path) || !req.path ||
         typeof req.content !== 'string' || req.content.length > 1_048_576 ||
         !validMode(req.permissionMode) ||
         (req.confirmed !== undefined && typeof req.confirmed !== 'boolean') ||
+        (req.create !== undefined && typeof req.create !== 'boolean') ||
         (req.expectedMtimeMs !== undefined &&
           (typeof req.expectedMtimeMs !== 'number' || !Number.isFinite(req.expectedMtimeMs)))) {
       throw new Error('Invalid file request.')
@@ -429,7 +431,8 @@ function createWindow(): void {
     return writeWorkspaceFile(req.workspace, req.path, req.content, {
       permissionMode: req.permissionMode,
       confirmed: req.confirmed,
-      expectedMtimeMs: req.expectedMtimeMs
+      expectedMtimeMs: req.expectedMtimeMs,
+      create: req.create
     })
   })
 
@@ -526,9 +529,18 @@ function createWindow(): void {
     }
     return simulator.pasteboardSet(udidRequest(req.udid), req.text)
   })
-  ipcMain.handle('local-browser-clear-data', async (event) => {
+  ipcMain.handle('local-browser-clear-data', async (event, partition: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted browser request.')
-    const guest = session.fromPartition('persist:ocean-browser')
+    // Cookie tiers are distinct guest partitions; only the Ocean
+    // browser partitions may be cleared, never an arbitrary one.
+    const target = partition === undefined
+      ? 'persist:ocean-browser' : partition
+    if (target !== 'persist:ocean-browser' && target !== 'ocean-browser'
+        && !(typeof target === 'string'
+          && /^ocean-browser-ephemeral-[A-Za-z0-9-]{1,64}$/.test(target))) {
+      throw new Error('Invalid browser partition.')
+    }
+    const guest = session.fromPartition(target)
     await guest.clearStorageData()
     await guest.clearCache()
   })

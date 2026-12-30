@@ -142,6 +142,24 @@ export interface CodeReadDb {
       select: { id: true; status: true };
     }): Promise<{ id: string; status: string } | null>;
   };
+  codeRepository: {
+    findUnique(args: {
+      where: { id: string };
+      select: {
+        id: true;
+        name: true;
+        path: true;
+        defaultBranch: true;
+        spaceId: true;
+      };
+    }): Promise<{
+      id: string;
+      name: string;
+      path: string | null;
+      defaultBranch: string;
+      spaceId: string;
+    } | null>;
+  };
   codeDiff: {
     create(args: {
       data: {
@@ -275,7 +293,50 @@ function createCodeReadCore(
         'This session is not bound to a cloud repository (or the binding is stale).',
       );
     }
-    // 绑定时已校验成员资格；执行时复查，防绑定后权限被回收。
+    return resolveRepositoryAccess(
+      userId, repository,
+      session.bindingBranch ?? repository.defaultBranch,
+    );
+  }
+
+  /**
+   * repository → 仓库（草稿选仓只读面）：会话尚未创建、绑定还没落
+   * 行时按仓库 id 解析；成员复查、materialized 与分支校验和会话
+   * 绑定面同一实现，不开第二条权限口径。
+   */
+  async function resolveRepositoryForUser(
+    userId: string,
+    repositoryId: string,
+    branch?: string,
+  ): Promise<BoundRepository | CodeToolError> {
+    const branchError = validateBranchInput(branch);
+    if (branchError) return branchError;
+    const repository = await db.codeRepository.findUnique({
+      where: { id: repositoryId },
+      select: {
+        id: true, name: true, path: true, defaultBranch: true,
+        spaceId: true,
+      },
+    });
+    if (!repository) {
+      return toolError(
+        'REPOSITORY_NOT_FOUND', `Repository ${repositoryId} not found.`,
+      );
+    }
+    return resolveRepositoryAccess(
+      userId, repository, branch ?? repository.defaultBranch,
+    );
+  }
+
+  async function resolveRepositoryAccess(
+    userId: string,
+    repository: {
+      id: string; name: string; path: string | null;
+      defaultBranch: string; spaceId: string;
+    },
+    branch: string,
+  ): Promise<BoundRepository | CodeToolError> {
+    // 绑定/选仓时已校验成员资格；读取时复查，防权限被回收后仍可读。
     const membership = await db.membership.findUnique({
       where: {
         spaceId_userId: { spaceId: repository.spaceId, userId },
@@ -299,7 +360,7 @@ function createCodeReadCore(
       name: repository.name,
       path: repository.path,
       defaultBranch: repository.defaultBranch,
-      branch: session.bindingBranch ?? repository.defaultBranch,
+      branch,
     };
   }
 
@@ -576,11 +637,30 @@ function createCodeReadCore(
     sessionId: string,
     dirPath: string,
   ): Promise<BoundFileListing | CodeToolError> {
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    return listRepositoryFiles(repo, dirPath);
+  }
+
+  /** 草稿选仓只读文件树：无会话、按仓库 id + 所选分支读。 */
+  async function listDraftRepositoryFiles(
+    userId: string,
+    repositoryId: string,
+    branch: string | undefined,
+    dirPath: string,
+  ): Promise<BoundFileListing | CodeToolError> {
+    const repo = await resolveRepositoryForUser(userId, repositoryId, branch);
+    if ('error' in repo) return repo;
+    return listRepositoryFiles(repo, dirPath);
+  }
+
+  async function listRepositoryFiles(
+    repo: BoundRepository,
+    dirPath: string,
+  ): Promise<BoundFileListing | CodeToolError> {
     if (dirPath !== '' && !isSafeRepoPath(dirPath)) {
       return toolError('INVALID_PATH', `Path must stay within the repository: ${dirPath}`);
     }
-    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
-    if ('error' in repo) return repo;
     const missing = await verifyBranch(repo, repo.branch);
     if (missing) return missing;
     const treeish = dirPath ? `${repo.branch}:${dirPath}` : repo.branch;
@@ -620,11 +700,30 @@ function createCodeReadCore(
     sessionId: string,
     filePath: string,
   ): Promise<BoundFileContent | CodeToolError> {
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    return readRepositoryFile(repo, filePath);
+  }
+
+  /** 草稿选仓只读文件预览：无会话、按仓库 id + 所选分支读。 */
+  async function readDraftRepositoryFile(
+    userId: string,
+    repositoryId: string,
+    branch: string | undefined,
+    filePath: string,
+  ): Promise<BoundFileContent | CodeToolError> {
+    const repo = await resolveRepositoryForUser(userId, repositoryId, branch);
+    if ('error' in repo) return repo;
+    return readRepositoryFile(repo, filePath);
+  }
+
+  async function readRepositoryFile(
+    repo: BoundRepository,
+    filePath: string,
+  ): Promise<BoundFileContent | CodeToolError> {
     if (!isSafeRepoPath(filePath)) {
       return toolError('INVALID_PATH', `Path must stay within the repository: ${filePath}`);
     }
-    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
-    if ('error' in repo) return repo;
     const missing = await verifyBranch(repo, repo.branch);
     if (missing) return missing;
     const result = await runGit(repo, 'show', [`${repo.branch}:${filePath}`]);
@@ -743,6 +842,8 @@ function createCodeReadCore(
     tools: [readTool, grepTool, globTool, diffTool, editTool],
     listBoundFiles,
     readBoundFile,
+    listDraftRepositoryFiles,
+    readDraftRepositoryFile,
   };
 }
 
@@ -784,7 +885,12 @@ export function createBoundWorkspaceReader(
   git: GitRunner = defaultGitRunner,
 ) {
   const core = createCodeReadCore(db, git);
-  return { listBoundFiles: core.listBoundFiles, readBoundFile: core.readBoundFile };
+  return {
+    listBoundFiles: core.listBoundFiles,
+    readBoundFile: core.readBoundFile,
+    listDraftRepositoryFiles: core.listDraftRepositoryFiles,
+    readDraftRepositoryFile: core.readDraftRepositoryFile,
+  };
 }
 
 /** glob → 路径匹配：`**` 跨目录、`*` 单段、`?` 单字符；无 `/` 时匹配 basename。 */

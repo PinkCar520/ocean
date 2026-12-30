@@ -23,6 +23,7 @@ describe('code read tools against a real git repository', () => {
     codeDiff: { create: jest.Mock };
     session: { findFirst: jest.Mock };
     membership: { findUnique: jest.Mock };
+    codeRepository: { findUnique: jest.Mock };
   };
   let tools: Map<string, Tool>;
 
@@ -84,6 +85,15 @@ describe('code read tools against a real git repository', () => {
           }),
       },
       session: { findFirst: jest.fn().mockResolvedValue(sessionRow()) },
+      codeRepository: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'repo-1',
+          name: 'fixture',
+          path: repoPath,
+          defaultBranch: 'main',
+          spaceId: 'code',
+        }),
+      },
       membership: {
         findUnique: jest.fn().mockResolvedValue({ id: 'membership-1', status: 'active' }),
       },
@@ -328,6 +338,41 @@ describe('code read tools against a real git repository', () => {
       { path: 'src/a.ts', oldText: 'same', newText: 'same' }, ctx,
     )).resolves.toMatchObject({ error: { code: 'NO_CHANGE' } });
     expect(db.codeDiff.create).not.toHaveBeenCalled();
+  });
+
+  it('draft repository reader reads the picked repo/branch without a session', async () => {
+    const reader = createBoundWorkspaceReader(db);
+    const root = await reader.listDraftRepositoryFiles(
+      'user-1', 'repo-1', 'feature', '');
+    expect(root).toMatchObject({ branch: 'feature', repository: 'fixture' });
+    if ('error' in root) throw new Error(root.error.code);
+    expect(root.entries.map((entry) => entry.path)).toContain('src');
+    await expect(
+      reader.readDraftRepositoryFile('user-1', 'repo-1', 'feature', 'src/a.ts'),
+    ).resolves.toMatchObject({ content: 'export const a = 2;\n' });
+    // No branch picked: the repository default branch.
+    await expect(
+      reader.readDraftRepositoryFile('user-1', 'repo-1', undefined, 'src/a.ts'),
+    ).resolves.toMatchObject({ branch: 'main', content: 'export const a = 1;\n' });
+    // Same guards as the bound surface: path, branch, existence.
+    await expect(
+      reader.listDraftRepositoryFiles('user-1', 'repo-1', 'feature', '../x'),
+    ).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
+    await expect(
+      reader.listDraftRepositoryFiles('user-1', 'repo-1', '--upload-pack=x', ''),
+    ).resolves.toMatchObject({ error: { code: 'INVALID_BRANCH' } });
+    db.codeRepository.findUnique.mockResolvedValue(null);
+    await expect(
+      reader.listDraftRepositoryFiles('user-1', 'gone', undefined, ''),
+    ).resolves.toMatchObject({ error: { code: 'REPOSITORY_NOT_FOUND' } });
+  });
+
+  it('draft repository reader rechecks space membership', async () => {
+    db.membership.findUnique.mockResolvedValue(null);
+    const reader = createBoundWorkspaceReader(db);
+    await expect(
+      reader.listDraftRepositoryFiles('user-1', 'repo-1', undefined, ''),
+    ).resolves.toMatchObject({ error: { code: 'SPACE_ACCESS_DENIED' } });
   });
 
   it('bound workspace reader rechecks space membership', async () => {

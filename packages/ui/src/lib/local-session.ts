@@ -391,6 +391,10 @@ export interface LocalSessionBridge {
     workspace: string; path: string; content: string;
     permissionMode: 'manual' | 'auto' | 'bypass';
     confirmed?: boolean; expectedMtimeMs?: number;
+    /** Create-only write: fails when the file already exists, so a
+     *  template never clobbers user content. Parent directories are
+     *  created inside the workspace. */
+    create?: boolean;
   }) => Promise<{ path: string; sizeBytes: number; mtimeMs: number }>;
   /** Manual worktree cleanup; absent on hosts without worktree support.
    * commitFirst commits dirty changes to the worktree branch before
@@ -447,8 +451,10 @@ export interface LocalSessionBridge {
   setLocalSimulatorPasteboard?: (udid: string, text: string) => Promise<void>;
   /** Activity panel Create PR: host git remote + the user's own `gh`
    * login. Status names the missing link instead of a dead button. */
-  /** Browser tab guest session (persist:ocean-browser partition). */
-  clearLocalBrowserData?: () => Promise<void>;
+  /** Clear one Browser tab guest partition (cookie tier); the host
+   *  allowlists the Ocean browser partitions. No argument clears the
+   *  persistent partition. */
+  clearLocalBrowserData?: (partition?: string) => Promise<void>;
   openLocalXcode?: () => Promise<void>;
   getLocalPrStatus?: (workspace: string) => Promise<LocalPrStatus>;
   createLocalPr?: (request: {
@@ -472,6 +478,9 @@ export interface LocalDevServerInfo {
   workspace: string;
   script: string | null;
   command: string | null;
+  /** .ocean/launch.json problem, stated instead of silently
+   *  ignoring the file the Edit configuration menu opens. */
+  configError?: string | null;
   candidates: LocalDevServerCandidate[];
   running: {
     pid: number;

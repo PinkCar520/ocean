@@ -142,6 +142,47 @@ export class CodeController {
     return { success: true, data };
   }
 
+  /** 草稿选仓文件树（只读）：会话未创建时按仓库 id 读，branch 为草稿所选分支。 */
+  @Get('repositories/:id/files')
+  async listDraftRepositoryFiles(
+    @Param('id') id: string,
+    @Query('path') path: string | undefined,
+    @Query('branch') branch: string | undefined,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    const data = await this.codeService.listDraftRepositoryFiles(
+      userId, id,
+      typeof branch === 'string' && branch ? branch : undefined,
+      typeof path === 'string' ? path : '',
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
+  /** 草稿选仓文件预览（只读）。 */
+  @Get('repositories/:id/file')
+  async readDraftRepositoryFile(
+    @Param('id') id: string,
+    @Query('path') path: string | undefined,
+    @Query('branch') branch: string | undefined,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    if (typeof path !== 'string' || !path) {
+      return { success: false, error: { code: 'INVALID_PATH', message: 'path is required' } };
+    }
+    const data = await this.codeService.readDraftRepositoryFile(
+      userId, id,
+      typeof branch === 'string' && branch ? branch : undefined,
+      path,
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
   @Post('diffs/:id/reviews')
   async decideReview(
     @Param('id') id: string,

@@ -259,6 +259,26 @@ export class CodeService {
     );
   }
 
+  /**
+   * 草稿选仓只读文件树/预览：会话尚未创建时按仓库 id + 所选分支
+   * 读，与会话绑定面同一 reader（成员复查、路径与分支校验一致）。
+   */
+  async listDraftRepositoryFiles(
+    userId: string, repositoryId: string,
+    branch: string | undefined, path: string,
+  ) {
+    return createBoundWorkspaceReader(this.prisma)
+      .listDraftRepositoryFiles(userId, repositoryId, branch, path);
+  }
+
+  async readDraftRepositoryFile(
+    userId: string, repositoryId: string,
+    branch: string | undefined, path: string,
+  ) {
+    return createBoundWorkspaceReader(this.prisma)
+      .readDraftRepositoryFile(userId, repositoryId, branch, path);
+  }
+
   /** 终端详情（含完整命令历史）。 */
   async getTerminal(userId: string, sessionId: string) {
     await this.guard(userId);

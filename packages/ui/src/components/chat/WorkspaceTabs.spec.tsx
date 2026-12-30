@@ -123,3 +123,105 @@ describe('ActivityPanel', () => {
     expect(html).not.toContain('环境');
   });
 });
+
+describe('ActivityPanel batch-A honesty', () => {
+  const baseProps = {
+    open: true,
+    onOpenChange: () => undefined,
+    environmentLabel: '本地',
+    workspacePath: '/tmp/repo',
+    branch: 'main',
+    changesCount: 2,
+    changesAdditions: 5,
+    changesDeletions: 1,
+    onOpenTab: () => undefined,
+    t,
+  };
+
+  it('has no save-environment control', () => {
+    const html = renderToStaticMarkup(<ActivityPanel {...baseProps} t={t} />);
+    expect(html).not.toContain('data-activity-save-environment');
+    expect(html).not.toContain('Saved');
+  });
+
+  it('states the branch is bound instead of a dead click', () => {
+    const html = renderToStaticMarkup(<ActivityPanel {...baseProps} t={t} />);
+    expect(html).toContain('data-activity-branch-locked');
+    expect(html).toContain('分支已随会话绑定');
+    expect(html).not.toContain('<button type="button" data-activity-branch');
+  });
+
+  it('shows the changes empty state and stated scope at zero', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel {...baseProps} changesCount={0}
+        changesAdditions={0} changesDeletions={0} t={t} />,
+    );
+    expect(html).toContain('本会话暂无改动');
+    expect(html).toContain('data-activity-changes-scope');
+    expect(html).toContain('不含 working tree 实时对比');
+    expect(html).not.toContain('+0');
+  });
+});
+
+describe('WorkspaceTabs draft entry set (§5.2)', () => {
+  const entriesOf = (html: string) => [
+    ...html.matchAll(/data-workspace-entry="([^"]+)"/g),
+  ].map((match) => match[1]);
+
+  it('bound local draft lists workspace tools, iOS only when detected', () => {
+    const plain = renderToStaticMarkup(
+      <WorkspaceTabs availableKinds={['browser', 'files', 'terminal']}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(plain)).toEqual(['browser', 'files', 'terminal']);
+    expect(plain).not.toContain('⇧⌘D');
+    expect(plain).not.toContain('⌘;');
+    const ios = renderToStaticMarkup(
+      <WorkspaceTabs
+        availableKinds={['browser', 'files', 'terminal', 'ios-simulator']}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(ios))
+      .toEqual(['browser', 'files', 'terminal', 'ios-simulator']);
+  });
+
+  it('bound cloud draft lists Files + Browser, Terminal absent not disabled', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs availableKinds={['browser', 'files']}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(html)).toEqual(['browser', 'files']);
+    expect(html).not.toContain('终端');
+    expect(html).not.toContain('iOS 模拟器');
+    expect(html).not.toContain('⌘J');
+  });
+
+  it('unbound draft shows only the localized guidance, no entry group', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs availableKinds={[]}
+        emptyGuide="先选择文件夹，选定后这里会出现文件、终端与浏览器等工作区工具。"
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(html)).toEqual([]);
+    expect(html).toContain('data-workspace-entry-guide');
+    expect(html).toContain('先选择文件夹');
+    expect(html).not.toContain('data-workspace-entry-list');
+  });
+
+  it('started conversation completes Changes and Side chat', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs changesCount={1}
+        availableKinds={[
+          'changes', 'browser', 'files', 'terminal', 'side-chat',
+          'ios-simulator',
+        ]}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(html)).toEqual([
+      'changes', 'browser', 'files', 'terminal', 'side-chat',
+      'ios-simulator',
+    ]);
+    expect(html).toContain('⇧⌘D');
+    expect(html).toContain('⌘;');
+  });
+});

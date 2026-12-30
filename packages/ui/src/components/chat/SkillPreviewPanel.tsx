@@ -4,7 +4,10 @@ import { motion } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useReducedMotion } from '../../lib/useReducedMotion';
+import { parseSkillFrontmatter } from '../../lib/skill-save';
 import { cn } from '../../lib/utils';
+
+type Translate = (key: string, options?: any) => string;
 
 interface SkillPreviewPanelProps {
   attachment: {
@@ -13,14 +16,26 @@ interface SkillPreviewPanelProps {
     name?: string;
   };
   onClose: () => void;
+  /** Import the previewed SKILL.md into the user's skill registry;
+   *  resolves with the saved name. Absent = saving unavailable. */
+  onSaveSkill?: (content: string) => Promise<{ name: string }>;
+  t: Translate;
 }
 
-export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProps) {
+export function SkillPreviewPanel({
+  attachment, onClose, onSaveSkill, t,
+}: SkillPreviewPanelProps) {
   const reducedMotion = useReducedMotion();
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [liveContent, setLiveContent] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<
+    | { kind: 'idle' }
+    | { kind: 'saving' }
+    | { kind: 'saved'; name: string; content: string }
+    | { kind: 'error'; message: string }
+  >({ kind: 'idle' });
 
   // Decode and process content
   const parsedData = useMemo(() => {
@@ -35,7 +50,7 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
         rawContent = sourceData;
       }
     } catch {
-      rawContent = '无法解码文件内容';
+      rawContent = t('chat.skill_preview.decode_failed');
     }
 
     // Strip out the wrapping <skill_content> tags that might bleed into the preview
@@ -66,6 +81,31 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
     navigator.clipboard.writeText(parsedData.raw);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const skillFrontmatter = parseSkillFrontmatter(parsedData.raw);
+  const savedCurrent = saveState.kind === 'saved'
+    && saveState.content === parsedData.raw;
+  const saveDisabledReason = !onSaveSkill
+    ? t('chat.skill_preview.save_skill_unavailable')
+    : !skillFrontmatter
+      ? t('chat.skill_preview.save_skill_invalid')
+      : undefined;
+  const handleSaveSkill = async () => {
+    if (!onSaveSkill || !skillFrontmatter || saveState.kind === 'saving') {
+      return;
+    }
+    const content = parsedData.raw;
+    setSaveState({ kind: 'saving' });
+    try {
+      const result = await onSaveSkill(content);
+      setSaveState({ kind: 'saved', name: result.name, content });
+    } catch (error) {
+      setSaveState({
+        kind: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   };
 
   const handleRefresh = async () => {
@@ -102,14 +142,18 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
       <div className="h-14 px-4 border-b border-border/80 flex items-center justify-between bg-background/95 backdrop-blur z-10 shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center p-0.5 bg-muted/40 rounded-md border border-border/50">
-            <button 
+            <button
               onClick={() => setViewMode('preview')}
+              aria-label={t('chat.skill_preview.preview')}
+              title={t('chat.skill_preview.preview')}
               className={cn("p-1 rounded-sm transition-colors", viewMode === 'preview' ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground")}
             >
               <Eye className="w-4 h-4" />
             </button>
-            <button 
+            <button
               onClick={() => setViewMode('code')}
+              aria-label={t('chat.skill_preview.code')}
+              title={t('chat.skill_preview.code')}
               className={cn("p-1 rounded-sm transition-colors", viewMode === 'code' ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground")}
             >
               <Code2 className="w-4 h-4" />
@@ -124,10 +168,26 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
           {!isImage && (
             <>
               <button
-                className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-colors"
+                type="button"
+                data-save-skill
+                disabled={Boolean(saveDisabledReason)
+                  || saveState.kind === 'saving' || savedCurrent}
+                title={saveDisabledReason}
+                aria-describedby={saveDisabledReason
+                  ? 'save-skill-reason' : undefined}
+                onClick={() => void handleSaveSkill()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Cloud className="w-3.5 h-3.5 text-status-info" />
-                Save skill
+                {savedCurrent
+                  ? <Check className="w-3.5 h-3.5 text-status-success" />
+                  : <Cloud className="w-3.5 h-3.5 text-status-info" />}
+                {saveState.kind === 'saving'
+                  ? t('chat.skill_preview.saving_skill')
+                  : savedCurrent && saveState.kind === 'saved'
+                    ? t('chat.skill_preview.saved_skill', {
+                        name: saveState.name,
+                      })
+                    : t('chat.skill_preview.save_skill')}
               </button>
 
               <button
@@ -135,7 +195,9 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
                 className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-colors"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-status-success" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? 'Copied' : 'Copy'}
+                {copied
+                  ? t('chat.skill_preview.copied')
+                  : t('chat.skill_preview.copy')}
                 <ChevronDown className="w-3 h-3 ml-0.5 opacity-60" />
               </button>
 
@@ -148,7 +210,8 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
                   "p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-all",
                   isRefreshing && "opacity-50 cursor-not-allowed"
                 )}
-                title="Refresh"
+                title={t('chat.skill_preview.refresh')}
+                aria-label={t('chat.skill_preview.refresh')}
               >
                 <RotateCcw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
               </button>
@@ -156,14 +219,31 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
               <div className="h-4 w-px bg-border/80 mx-1" />
             </>
           )}
-          <button 
-            onClick={onClose} 
+          <button
+            onClick={onClose}
+            aria-label={t('chat.skill_preview.close')}
+            title={t('chat.skill_preview.close')}
             className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       </div>
+
+      {!isImage && saveDisabledReason && (
+        <p id="save-skill-reason" data-save-skill-reason
+          className="shrink-0 border-b border-border/60 px-4 py-1.5 text-[11px] text-muted-foreground">
+          {saveDisabledReason}
+        </p>
+      )}
+      {!isImage && saveState.kind === 'error' && (
+        <p role="alert" data-save-skill-error
+          className="shrink-0 border-b border-border/60 px-4 py-1.5 text-[11px] text-status-warning">
+          {t('chat.skill_preview.save_skill_failed', {
+            message: saveState.message,
+          })}
+        </p>
+      )}
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto custom-scrollbar bg-background">
@@ -186,7 +266,7 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
             {parsedData.description && (
               <div className="mb-8">
                 <div className="flex items-center gap-1.5 text-muted-foreground mb-3">
-                  <span className="text-[13px] font-medium font-sans">Description</span>
+                  <span className="text-[13px] font-medium font-sans">{t('chat.skill_preview.description')}</span>
                   <Info className="w-3.5 h-3.5" />
                 </div>
                 <p className="text-[15px] leading-relaxed text-foreground/90 font-serif">

@@ -13,7 +13,12 @@ interface ApiEnvelope<T> {
 }
 
 export interface CloudFilePaneProps {
-  sessionId: string;
+  /** Started session bound to a cloud repository. */
+  sessionId?: string;
+  /** Draft pick before the session exists: read the repository
+   *  (and the branch picked with it) directly, still read-only. */
+  repositoryId?: string;
+  branch?: string;
   apiGet: <T>(url: string) => Promise<T>;
   onAskModify?: (path: string) => void;
   openRequest?: { path: string; nonce: number } | null;
@@ -21,11 +26,12 @@ export interface CloudFilePaneProps {
 }
 
 /**
- * Read-only file tree for the cloud repository bound to this session
- * (A7 Web): same FilePane as Desktop local, loader backed by the
- * Gateway bound-workspace reader (code.read binding resolution).
+ * Read-only file tree for a cloud repository — bound to this
+ * session, or picked in the draft before the session exists: same
+ * FilePane as Desktop local, loader backed by the Gateway
+ * bound-workspace reader. No write face either way.
  */
-export function CloudFilePane({ sessionId, apiGet, onAskModify, openRequest, t }: CloudFilePaneProps) {
+export function CloudFilePane({ sessionId, repositoryId, branch, apiGet, onAskModify, openRequest, t }: CloudFilePaneProps) {
   const loader = useMemo<FilePaneLoader>(() => {
     const unwrap = async <T,>(url: string): Promise<T> => {
       const payload = await apiGet<ApiEnvelope<T>>(url);
@@ -38,14 +44,18 @@ export function CloudFilePane({ sessionId, apiGet, onAskModify, openRequest, t }
       }
       return payload.data;
     };
-    const base = `/api/code/sessions/${encodeURIComponent(sessionId)}`;
+    const base = sessionId
+      ? `/api/code/sessions/${encodeURIComponent(sessionId)}`
+      : `/api/code/repositories/${encodeURIComponent(repositoryId ?? '')}`;
+    const branchQuery = !sessionId && branch
+      ? `&branch=${encodeURIComponent(branch)}` : '';
     return {
       list: (path) => unwrap<LocalWorkspaceDirListing>(
-        `${base}/files?path=${encodeURIComponent(path)}`),
+        `${base}/files?path=${encodeURIComponent(path)}${branchQuery}`),
       read: (path) => unwrap<LocalWorkspaceFileContent>(
-        `${base}/file?path=${encodeURIComponent(path)}`),
+        `${base}/file?path=${encodeURIComponent(path)}${branchQuery}`),
     };
-  }, [sessionId, apiGet, t]);
+  }, [sessionId, repositoryId, branch, apiGet, t]);
 
   return (
     <section data-cloud-file-pane className="h-full min-h-0">

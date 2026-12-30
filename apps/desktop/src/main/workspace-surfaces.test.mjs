@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {
-  mkdtempSync, rmSync, writeFileSync
+  mkdirSync, mkdtempSync, rmSync, writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -152,4 +152,134 @@ test('remote slug parses ssh and https remotes', () => {
     mod.parseRemoteSlug('https://github.com/PinkCar520/ocean'),
     'PinkCar520/ocean')
   assert.equal(mod.parseRemoteSlug('https://example.com/x/y'), null)
+})
+
+function launchFixture(scripts, launch) {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-launch-'))
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts }))
+  if (launch !== undefined) {
+    mkdirSync(join(root, '.ocean'))
+    writeFileSync(join(root, '.ocean/launch.json'),
+      typeof launch === 'string' ? launch : JSON.stringify(launch))
+  }
+  return root
+}
+
+test('launch.json overrides script and port, url becomes a candidate', async () => {
+  const root = launchFixture(
+    { dev: 'vite', serve: 'node server.js' },
+    { script: 'serve', port: 4321, url: 'http://localhost:9999/' })
+  try {
+    const plan = mod.planDevServer(root)
+    assert.equal(plan.script, 'serve')
+    assert.equal(plan.command, 'npm run serve')
+    assert.equal(plan.configError, null)
+    assert.ok(plan.hintedPorts.includes(4321))
+    const info = await new mod.DevServerManager().info(root)
+    assert.equal(info.configError, null)
+    assert.equal(info.candidates[0].url, 'http://localhost:9999')
+    assert.equal(info.candidates[0].source, 'config')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('launch.json problems are stated, invalid script fails closed', () => {
+  const missing = launchFixture({ dev: 'vite' }, { script: 'nope' })
+  const broken = launchFixture({ dev: 'vite' }, '{not json')
+  const unknown = launchFixture(
+    { dev: 'vite' }, { script: 'dev', bogus: true, port: 70000 })
+  try {
+    const missingPlan = mod.planDevServer(missing)
+    assert.equal(missingPlan.script, null)
+    assert.match(missingPlan.configError, /does not exist/)
+    const brokenPlan = mod.planDevServer(broken)
+    assert.match(brokenPlan.configError, /not valid JSON/)
+    // Bad JSON fails closed: no fallback to the detected dev script.
+    assert.equal(brokenPlan.script, null)
+    assert.equal(brokenPlan.command, null)
+    const unknownPlan = mod.planDevServer(unknown)
+    // Any problem invalidates the whole file, valid script included.
+    assert.equal(unknownPlan.script, null)
+    assert.equal(unknownPlan.command, null)
+    assert.match(unknownPlan.configError, /unknown key/)
+    assert.match(unknownPlan.configError, /port must be/)
+    assert.ok(!unknownPlan.hintedPorts.includes(70000))
+  } finally {
+    for (const root of [missing, broken, unknown]) {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('absent launch.json is not an error', () => {
+  const root = launchFixture({ dev: 'vite --port 5199' })
+  try {
+    const plan = mod.planDevServer(root)
+    assert.equal(plan.script, 'dev')
+    assert.equal(plan.configError, null)
+    assert.equal(plan.configUrl, null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('invalid launch.json refuses to start, stated, no process', async () => {
+  const cases = [
+    ['{not json', /not valid JSON/],
+    ['[1,2]', /must contain a JSON object/],
+    [{ script: 'dev', bogus: true }, /unknown key/],
+    [{ script: 'dev', port: 70000 }, /port must be/],
+    [{ script: 'dev', url: 'ftp://example.com' }, /url must be/],
+    [{ script: 'nope' }, /does not exist/]
+  ]
+  for (const [launch, pattern] of cases) {
+    const root = launchFixture({ dev: 'vite' }, launch)
+    try {
+      const manager = new mod.DevServerManager()
+      const info = await manager.info(root)
+      assert.match(info.configError, pattern)
+      assert.equal(info.script, null)
+      assert.equal(info.command, null)
+      assert.throws(
+        () => manager.start({ workspace: root, permissionMode: 'auto' }),
+        (error) => error.code === 'INVALID_LAUNCH_CONFIG'
+          && pattern.test(error.message))
+      assert.equal((await manager.info(root)).running, null)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('unreadable launch.json is a stated error, not absent config', async () => {
+  const root = launchFixture({ dev: 'vite' })
+  try {
+    // A directory where the file belongs: exists, cannot be read.
+    mkdirSync(join(root, '.ocean', 'launch.json'), { recursive: true })
+    const plan = mod.planDevServer(root)
+    assert.match(plan.configError, /could not be read/)
+    assert.equal(plan.script, null)
+    const manager = new mod.DevServerManager()
+    assert.throws(
+      () => manager.start({ workspace: root, permissionMode: 'auto' }),
+      (error) => error.code === 'INVALID_LAUNCH_CONFIG')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('valid launch.json values are not partially trusted on error', () => {
+  const root = launchFixture(
+    { dev: 'vite', serve: 'node server.js' },
+    { script: 'serve', port: 4321, url: 'http://localhost:9999', bogus: 1 })
+  try {
+    const plan = mod.planDevServer(root)
+    assert.match(plan.configError, /unknown key/)
+    assert.equal(plan.script, null)
+    assert.equal(plan.configUrl, null)
+    assert.ok(!plan.hintedPorts.includes(4321))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -12,8 +12,8 @@ import {
   clampWorkspaceWidth, closeOtherWorkspaceTabs, closeWorkspaceTab,
   closeWorkspaceTabsToRight, initialWorkspaceTabsState,
   loadWorkspaceWidth, moveWorkspaceTab, openWorkspaceTab,
-  saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
-  WORKSPACE_PLUS_ORDER, WORKSPACE_PLUS_SEPARATOR_KIND,
+  pruneWorkspaceTabs, saveWorkspaceWidth, workspacePlusKinds,
+  workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT, WORKSPACE_WIDTH_MIN,
   workspaceWidthMax,
   type WorkspaceTabKind, type WorkspaceTabsState,
@@ -44,6 +44,20 @@ export interface WorkspaceTabsProps {
   /** External open request (shortcut, activity panel). The nonce makes
    *  repeat requests for the same kind focus the tab again. */
   openRequest?: { kind: WorkspaceTabKind; nonce: number } | null;
+  /** External Find request (⌘F while focus is inside the tab bar):
+   *  opens the find bar for the active tab. The nonce refocuses. */
+  findRequest?: { nonce: number } | null;
+  /** Entry set for the current conversation state (§5.2 draft
+   *  rules); defaults to the full started-conversation list. Kinds
+   *  outside the set leave the entry list and "+" menu entirely —
+   *  absent, never disabled — and open tabs of those kinds close. */
+  availableKinds?: readonly WorkspaceTabKind[];
+  /** Kinds exempt from that closing because they host non-entry
+   *  content (the attachment preview in Files). */
+  keepKinds?: readonly WorkspaceTabKind[];
+  /** Guidance shown instead of the entry list when the entry set
+   *  is empty (unbound draft: pick a folder / repository first). */
+  emptyGuide?: string | null;
   /** Real content per tab kind, supplied by the session host. */
   renderContent: (kind: WorkspaceTabKind) => React.ReactNode;
   t: Translate;
@@ -70,7 +84,9 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
  */
 export function WorkspaceTabs({
   open = true, changesCount = 0, changesAdditions = 0,
-  changesDeletions = 0, openRequest, renderContent, t,
+  changesDeletions = 0, openRequest, findRequest,
+  availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
+  emptyGuide, renderContent, t,
 }: WorkspaceTabsProps) {
   const [state, setState] = useState<WorkspaceTabsState>(
     initialWorkspaceTabsState);
@@ -145,11 +161,46 @@ export function WorkspaceTabs({
   const rootRef = useRef<HTMLElement>(null);
   const handledNonceRef = useRef<number | null>(null);
 
+  // A kind that leaves the entry set (draft environment switch,
+  // unbinding, iOS detection lost) closes its open tab too, so a
+  // hidden kind never stays on screen. Render-phase adjustment:
+  // the pruned state is what this render shows, no flash of the
+  // stale tab.
+  const availableKey = availableKinds.join(',');
+  const keepKey = keepKinds.join(',');
+  const [prunedFor, setPrunedFor] = useState('');
+  if (prunedFor !== `${availableKey}|${keepKey}`) {
+    setPrunedFor(`${availableKey}|${keepKey}`);
+    setState((prev) => pruneWorkspaceTabs(prev, availableKinds, keepKinds));
+  }
+
   useEffect(() => {
     if (!openRequest || handledNonceRef.current === openRequest.nonce) return;
     handledNonceRef.current = openRequest.nonce;
+    // Requests for kinds outside the entry set do not open a tab
+    // (draft Changes / Side chat, cloud-draft Terminal, …); the
+    // keep exemption covers the attachment preview in Files.
+    if (!availableKinds.includes(openRequest.kind)
+        && !keepKinds.includes(openRequest.kind)) return;
     setState((prev) => openWorkspaceTab(prev, openRequest.kind));
+    // availableKinds/keepKinds are read at request time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
+
+  const handledFindNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!findRequest || handledFindNonceRef.current === findRequest.nonce) {
+      return;
+    }
+    handledFindNonceRef.current = findRequest.nonce;
+    if (state.active) {
+      setFindFor(state.active);
+      setFindQuery('');
+      setFindCount(null);
+    }
+    // state.active is read at request time, not a subscription.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findRequest]);
 
   // Anchored menus close on outside pointer down or Escape.
   useEffect(() => {
@@ -266,10 +317,19 @@ export function WorkspaceTabs({
           className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-transparent group-hover:bg-primary/40 group-focus:bg-primary/40" />
       </div>
       {state.tabs.length === 0 ? (
-        <div data-workspace-entry-list
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">
-          {WORKSPACE_ENTRY_ORDER.map(entryRow)}
-        </div>
+        availableKinds.length === 0 ? (
+          <div data-workspace-entry-guide
+            className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-[22px]">
+            <p className="max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground">
+              {emptyGuide}
+            </p>
+          </div>
+        ) : (
+          <div data-workspace-entry-list
+            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">
+            {availableKinds.map(entryRow)}
+          </div>
+        )
       ) : (
         <>
           {/* Tab bar is the top row (preview form); right padding
@@ -339,9 +399,13 @@ export function WorkspaceTabs({
               <div role="menu" data-workspace-plus-menu
                 className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
                   'absolute right-0 top-full mt-1 w-64 border p-1.5')}>
-                {WORKSPACE_PLUS_ORDER.map(plusRow)}
-                <div role="separator" className="my-1 border-t border-border" />
-                {plusRow(WORKSPACE_PLUS_SEPARATOR_KIND)}
+                {workspacePlusKinds(availableKinds).kinds.map(plusRow)}
+                {workspacePlusKinds(availableKinds).separatorKind && (
+                  <>
+                    <div role="separator" className="my-1 border-t border-border" />
+                    {plusRow(workspacePlusKinds(availableKinds).separatorKind!)}
+                  </>
+                )}
               </div>
             )}
           </div>

@@ -1,4 +1,7 @@
-import type { DiffCardData, DiffFile, DiffLine } from './diff-card';
+import {
+  diffCardFromToolResult,
+  type DiffCardData, type DiffFile, type DiffLine,
+} from './diff-card';
 
 /**
  * Changes 页签纯逻辑。数据只有会话内的 diff 卡（本地写工具 /
@@ -245,4 +248,129 @@ export function workspaceRelativePath(
   return normalizedPath.startsWith(`${normalizedWorkspace}/`)
     ? normalizedPath.slice(normalizedWorkspace.length + 1)
     : null;
+}
+
+interface MessagePartLike {
+  type?: unknown;
+  toolName?: unknown;
+  toolCallId?: unknown;
+  output?: unknown;
+  result?: unknown;
+}
+
+interface MessageLike {
+  id?: unknown;
+  parts?: unknown;
+  toolInvocations?: unknown;
+}
+
+function partEntries(
+  messageId: string,
+  parts: readonly MessagePartLike[],
+): ChangesCardEntry[] {
+  const entries: ChangesCardEntry[] = [];
+  parts.forEach((part, index) => {
+    if (!part || typeof part !== 'object') return;
+    const type = typeof part.type === 'string' ? part.type : '';
+    const isToolPart = type === 'tool-invocation' || type === 'dynamic-tool'
+      || type.startsWith('tool-');
+    if (!isToolPart && !part.toolName) return;
+    const toolName = typeof part.toolName === 'string' && part.toolName
+      ? part.toolName
+      : type.replace(/^tool-/, '');
+    const result = part.output ?? part.result;
+    const card = diffCardFromToolResult(toolName, result);
+    if (!card) return;
+    const checkpointId = result && typeof result === 'object'
+      && typeof (result as { checkpointId?: unknown }).checkpointId === 'string'
+      ? (result as { checkpointId: string }).checkpointId
+      : undefined;
+    entries.push({
+      id: typeof part.toolCallId === 'string' && part.toolCallId
+        ? part.toolCallId
+        : `${messageId}:${index}`,
+      card,
+      checkpointId,
+    });
+  });
+  return entries;
+}
+
+/**
+ * Diff cards recorded in the conversation itself, in message order.
+ * This is the cloud source (code.diff / write-tool results ride the
+ * message parts) and also covers local history, whose folded run
+ * messages carry the same cards under the same tool call ids.
+ * Duplicate tool call ids keep the first occurrence.
+ */
+export function diffCardEntriesFromMessages(
+  messages: readonly MessageLike[],
+): ChangesCardEntry[] {
+  const seen = new Set<string>();
+  const entries: ChangesCardEntry[] = [];
+  messages.forEach((message, messageIndex) => {
+    if (!message || typeof message !== 'object') return;
+    const messageId = typeof message.id === 'string' && message.id
+      ? message.id
+      : `message-${messageIndex}`;
+    const parts = [
+      ...(Array.isArray(message.parts) ? message.parts : []),
+      ...(Array.isArray(message.toolInvocations)
+        ? message.toolInvocations : []),
+    ] as MessagePartLike[];
+    for (const entry of partEntries(messageId, parts)) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      entries.push(entry);
+    }
+  });
+  return entries;
+}
+
+/**
+ * One entry list for the Changes tab and every count derived from
+ * it: message-recorded cards in conversation order, with live local
+ * tool cards overlaid by tool call id (they carry the checkpoint)
+ * and local cards not yet folded into a message appended.
+ */
+export function mergeChangesEntries(
+  messageEntries: readonly ChangesCardEntry[],
+  localEntries: readonly ChangesCardEntry[],
+): ChangesCardEntry[] {
+  const localById = new Map(localEntries.map((entry) => [entry.id, entry]));
+  const merged = messageEntries.map((entry) => {
+    const local = localById.get(entry.id);
+    return local
+      ? { ...entry, checkpointId: local.checkpointId ?? entry.checkpointId }
+      : entry;
+  });
+  const known = new Set(merged.map((entry) => entry.id));
+  for (const entry of localEntries) {
+    if (!known.has(entry.id)) merged.push(entry);
+  }
+  return merged;
+}
+
+export interface ChangesTotals {
+  /** Distinct files across every card in the session. */
+  count: number;
+  /** Line additions summed across every card, as the pane shows. */
+  additions: number;
+  deletions: number;
+}
+
+/**
+ * The one count口径 behind the activity panel row, the workspace
+ * entry/tab badges and the Changes pane header: aggregate the
+ * all-session scope exactly like the pane does.
+ */
+export function changesTotals(
+  entries: readonly ChangesCardEntry[],
+): ChangesTotals {
+  const files = aggregateChangesFiles([...entries], 'all');
+  return {
+    count: files.length,
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+  };
 }
