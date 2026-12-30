@@ -1,4 +1,6 @@
-import { safeStorage, utilityProcess, type UtilityProcess } from 'electron'
+import { app, safeStorage, utilityProcess, type UtilityProcess } from 'electron'
+import { developmentProviderEnv } from './development-provider-env'
+import { resolve } from 'node:path'
 import { readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -687,6 +689,8 @@ export class WorkspaceHost {
     if (signal.aborted) return
     const child = utilityProcess.fork(this.entry, [], {
       cwd: this.directory,
+      env: developmentProviderEnv(process.env, app.isPackaged
+        ? undefined : resolve(app.getAppPath(), '../../.env')),
       serviceName: 'Ocean Workspace Host',
       stdio: 'ignore'
     })

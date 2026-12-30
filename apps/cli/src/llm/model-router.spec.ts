@@ -229,3 +229,12 @@ it('uses the documented Kimi K3.1 Pro window only for verified Model Studio endp
     if (oldWindow === undefined) delete process.env.OCEAN_AUTO_COMPACT_WINDOW; else process.env.OCEAN_AUTO_COMPACT_WINDOW = oldWindow;
   }
 });
+
+it('rejects a missing DeepSeek key before sending an invalid authorization header', async () => {
+  createDeepSeekMock.mockReturnValue(vi.fn(() => ({})));
+  const router = createModelRouter({ deepseekModel: 'deepseek-flash' });
+  router.getModel();
+  const fetch = createDeepSeekMock.mock.calls.at(-1)![0].fetch;
+  await expect(fetch('https://fixture.invalid', { method: 'POST' }))
+    .rejects.toThrow('DeepSeek API key is missing');
+});
