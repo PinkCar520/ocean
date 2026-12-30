@@ -6,6 +6,7 @@ import {
   TerminalManager, listWorkspaceDir, readWorkspaceFile, writeWorkspaceFile,
   type PermissionMode
 } from './terminal-file'
+import { loadNodePtyFactory } from './terminal-pty'
 import {
   DevServerManager, SimulatorManager, createPr, prStatus
 } from './workspace-surfaces'
@@ -349,34 +350,38 @@ function createWindow(): void {
     return workspaceHost.applyLocalRewind(query.sessionId, query.workspace, query.target)
   })
 
-  // User terminal/file surface (A7): real shell over pipes (no PTY dep)
-  // plus workspace-confined file tree/read/save. Manual tier requires
-  // the UI confirmation flag; traversal/symlink guards live in
-  // terminal-file.ts.
+  // User terminal/file surface: real PTY shell in the bound
+  // workspace (native backend loaded lazily on first open) plus
+  // workspace-confined file tree/read/save. Opening the terminal is
+  // the user's own action, so no permission tier gates it; file
+  // saves keep the manual-tier confirmation in terminal-file.ts.
   const terminals = new TerminalManager((id, event) => {
     if (!mainWindow.isDestroyed()) {
       mainWindow.webContents.send('local-terminal-event', { id, event })
     }
-  })
+  }, async (options) => (await loadNodePtyFactory())(options))
   const validWorkspace = (value: unknown): value is string =>
     typeof value === 'string' && !!value && value.length <= 4096 && isAbsolute(value)
   const validRelPath = (value: unknown): value is string =>
     typeof value === 'string' && value.length <= 4096 && !value.includes('\0')
   const validMode = (value: unknown): value is PermissionMode =>
     value === 'manual' || value === 'auto' || value === 'bypass'
+  const validDim = (value: unknown, max: number): value is number | undefined =>
+    value === undefined
+    || (typeof value === 'number' && Number.isFinite(value)
+      && value >= 1 && value <= max)
   ipcMain.handle('local-terminal-start', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted terminal request.')
     const req = request as {
-      id?: unknown; workspace?: unknown; permissionMode?: unknown; confirmed?: unknown
+      id?: unknown; workspace?: unknown; cols?: unknown; rows?: unknown
     } | null
     if (!req || typeof req.id !== 'string' || !req.id || req.id.length > 128 ||
-        !validWorkspace(req.workspace) || !validMode(req.permissionMode) ||
-        (req.confirmed !== undefined && typeof req.confirmed !== 'boolean')) {
+        !validWorkspace(req.workspace) || !validDim(req.cols, 500) ||
+        !validDim(req.rows, 300)) {
       throw new Error('Invalid terminal request.')
     }
     return terminals.start({
-      id: req.id, workspace: req.workspace,
-      permissionMode: req.permissionMode, confirmed: req.confirmed
+      id: req.id, workspace: req.workspace, cols: req.cols, rows: req.rows
     })
   })
   ipcMain.handle('local-terminal-write', (event, request: unknown) => {
@@ -388,6 +393,15 @@ function createWindow(): void {
     }
     terminals.write(req.id, req.data)
   })
+  ipcMain.handle('local-terminal-resize', (event, request: unknown) => {
+    if (!trusted(event)) return
+    const req = request as { id?: unknown; cols?: unknown; rows?: unknown } | null
+    if (req && typeof req.id === 'string' && req.id.length <= 128 &&
+        validDim(req.cols, 500) && validDim(req.rows, 300) &&
+        req.cols !== undefined && req.rows !== undefined) {
+      terminals.resize(req.id, req.cols, req.rows)
+    }
+  })
   ipcMain.handle('local-terminal-interrupt', (event, id: unknown) => {
     if (!trusted(event)) return
     if (typeof id === 'string' && id.length <= 128) terminals.interrupt(id)
@@ -395,6 +409,13 @@ function createWindow(): void {
   ipcMain.handle('local-terminal-kill', (event, id: unknown) => {
     if (!trusted(event)) return
     if (typeof id === 'string' && id.length <= 128) terminals.kill(id)
+  })
+  ipcMain.handle('local-terminal-snapshot', (event, id: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted terminal request.')
+    if (typeof id !== 'string' || id.length > 128) {
+      throw new Error('Invalid terminal request.')
+    }
+    return terminals.snapshot(id)
   })
   ipcMain.handle('local-file-list', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted file request.')
@@ -616,8 +637,10 @@ function createWindow(): void {
     ipcMain.removeHandler('workspace-host-local-rewind-apply')
     ipcMain.removeHandler('local-terminal-start')
     ipcMain.removeHandler('local-terminal-write')
+    ipcMain.removeHandler('local-terminal-resize')
     ipcMain.removeHandler('local-terminal-interrupt')
     ipcMain.removeHandler('local-terminal-kill')
+    ipcMain.removeHandler('local-terminal-snapshot')
     ipcMain.removeHandler('local-file-list')
     ipcMain.removeHandler('local-file-read')
     ipcMain.removeHandler('local-file-write')

@@ -12,6 +12,9 @@ files:
 asarUnpack:
   - resources/**
   - '**/tiktoken_bg.wasm'
+  # Native PTY: the .node binary and macOS spawn-helper must be
+  # real executable files, not asar entries.
+  - '**/node_modules/node-pty/**'
 win:
   icon: resources/icon.png
   executableName: ocean
