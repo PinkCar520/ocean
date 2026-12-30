@@ -185,6 +185,10 @@ export interface LocalWorkspaceFileContent {
   sizeBytes: number;
   mtimeMs: number;
   truncated: boolean;
+  /** Image preview payload (data URL) when the file is a previewable
+   *  image within the host cap; absent = no image preview available. */
+  dataUrl?: string;
+  mediaType?: string;
 }
 
 /** Entry 7 local attachment: inline bytes (+ / drag-drop, never

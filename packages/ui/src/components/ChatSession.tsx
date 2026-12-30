@@ -26,7 +26,6 @@ import { browserChatHost, type ChatHost } from '../lib/chat-host';
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
 import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
-import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
 
 import { Ghost, Plus, X as CloseIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -528,32 +527,30 @@ export function ChatSession({
             t={t}
           />
         );
-      case 'files':
-        // Attachment/skill preview lives in the Files tab (the legacy
-        // aside column is gone); closing it returns to the file tree.
-        if (previewAttachment) {
-          return (
-            <div data-attachment-preview
-              className="flex h-full min-h-0 flex-col">
-              <SkillPreviewPanel
-                attachment={previewAttachment}
-                onClose={() => setPreviewAttachment(null)}
-                onSaveSkill={(content) => saveSkillContent(
-                  (path, body) => host.transport.api.post(path, body),
-                  content,
-                )}
-                t={t}
-              />
-            </div>
-          );
-        }
+      case 'files': {
+        // Attachment/skill preview is a file tab inside FilePane,
+        // never a whole-pane replacement: opening or closing it keeps
+        // the tree, open file tabs, drafts and scroll intact.
+        const saveSkill = (content: string) => saveSkillContent(
+          (path, body) => host.transport.api.post(path, body),
+          content,
+        );
+        const attachmentProps = {
+          attachment: previewAttachment,
+          onCloseAttachment: () => setPreviewAttachment(null),
+          onSaveSkill: saveSkill,
+        };
         return local.isLocal ? (
           <FilePane loader={localFileLoader}
-            permissionMode={permissionMode} openRequest={fileOpenRequest} t={t} />
+            loaderKey={localWorkspacePath ?? undefined} surface="local"
+            emptyReason="unbound-local"
+            permissionMode={permissionMode} openRequest={fileOpenRequest}
+            {...attachmentProps} t={t} />
         ) : cloudFilesBound ? (
           <CloudFilePane sessionId={sessionId!}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
+            {...attachmentProps}
             onAskModify={(path) => {
               setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
               textAreaRef.current?.focus();
@@ -565,13 +562,16 @@ export function ChatSession({
             branch={draftRepository.branch}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
+            {...attachmentProps}
             onAskModify={(path) => {
               setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
               textAreaRef.current?.focus();
             }} />
         ) : (
-          <FilePane loader={undefined} t={t} />
+          <FilePane loader={undefined} surface="cloud"
+            emptyReason="unbound-cloud" {...attachmentProps} t={t} />
         );
+      }
       case 'terminal':
         return (
           <TerminalPane bridge={localBridge}

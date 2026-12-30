@@ -1,14 +1,32 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import React, {
+  useCallback, useEffect, useMemo, useRef, useState,
+} from 'react';
+import {
+  ChevronDown, ChevronRight, Database, File,
+  FileArchive, FileAudio, FileCode2, FileCog, FileImage,
+  FileLock2, FileSpreadsheet, FileSymlink, FileTerminal, FileText,
+  FileVideo, Folder, FolderGit2, FolderOpen, KeyRound, LoaderCircle,
+  Package, Palette, Presentation, Search, X,
+} from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { baseName } from '../../lib/changes-pane';
+import {
+  ancestorDirs, classifyFilesError, entryIconKind, fileIconKind,
+  fileLanguage, filePreviewKind, isDotEntryName, isPackageDirName,
+  neighborAfterClose, tabTitle, visibleEntries,
+  type FileIconKind, type FilesEmptyReason,
+} from '../../lib/files-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceEntry, LocalWorkspaceFileContent,
 } from '../../lib/local-session';
+import { useShiki } from '../../lib/shiki';
 import { ChatMarkdown } from './ChatMarkdown';
 import { PaneMenu, type PaneMenuItem } from './PaneMenu';
+import {
+  SkillPreviewPanel, type SkillPreviewAttachment,
+} from './SkillPreviewPanel';
 
 type Translate = (key: string, options?: any) => string;
 
@@ -23,10 +41,26 @@ export interface FilePaneLoader {
 
 export interface FilePaneProps {
   loader?: FilePaneLoader;
+  /** Workspace identity; changing it resets tree/tabs so files from
+   *  the previous workspace never leak into the new one. */
+  loaderKey?: string;
+  /** Local and cloud render the identical pane; only the loader and
+   *  the read-only/unbound wording differ by surface. */
+  surface?: 'local' | 'cloud';
+  /** Why there is no loader (unbound folder/repository). */
+  emptyReason?: FilesEmptyReason;
   permissionMode?: 'manual' | 'auto' | 'bypass';
   onAskModify?: (path: string) => void;
   /** External open request (Changes tab Go to file); nonce refocuses. */
   openRequest?: { path: string; nonce: number } | null;
+  /**
+   * Attachment/skill preview hosted as a file tab inside this pane.
+   * Opening, switching to, or closing it never unmounts the pane, so
+   * tree expansion, open file tabs, drafts and scroll survive.
+   */
+  attachment?: SkillPreviewAttachment | null;
+  onCloseAttachment?: () => void;
+  onSaveSkill?: (content: string) => Promise<{ name: string }>;
   t: Translate;
 }
 
@@ -37,26 +71,138 @@ interface OpenFileTab {
   mode: 'preview' | 'source';
 }
 
-const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
+const ATTACHMENT_TAB_ID = '__attachment__';
 const SEARCH_MAX_DIRS = 400;
 const SEARCH_MAX_RESULTS = 50;
+const PREVIEW_MAX_LINES = 2000;
+const HIGHLIGHT_MAX_CHARS = 100_000;
+const HIGHLIGHT_MAX_LINES = 600;
+
+const ICONS: Record<FileIconKind, React.ComponentType<{ className?: string }>> = {
+  folder: Folder,
+  'folder-open': FolderOpen,
+  package: Package,
+  symlink: FileSymlink,
+  markdown: FileText,
+  image: FileImage,
+  code: FileCode2,
+  config: FileCog,
+  text: FileText,
+  archive: FileArchive,
+  audio: FileAudio,
+  video: FileVideo,
+  pdf: FileText,
+  spreadsheet: FileSpreadsheet,
+  presentation: Presentation,
+  database: Database,
+  lockfile: FileLock2,
+  secret: KeyRound,
+  git: FolderGit2,
+  shell: FileTerminal,
+  style: Palette,
+  generic: File,
+};
+
+export function FileKindIcon({ kind, className }: {
+  kind: FileIconKind; className?: string;
+}) {
+  const Icon = ICONS[kind] ?? File;
+  return <Icon className={cn('size-3.5 shrink-0', className)} aria-hidden />;
+}
+
+/** Read-only code/text preview with line numbers and syntax highlight. */
+function CodePreview({ content, path, wrap, tabSize, t }: {
+  content: string;
+  path: string;
+  wrap: boolean;
+  tabSize: number;
+  t: Translate;
+}) {
+  const { highlighter, isReady } = useShiki();
+  const language = fileLanguage(path);
+  const lines = useMemo(() => content.split('\n'), [content]);
+  const shown = lines.slice(0, PREVIEW_MAX_LINES);
+  const highlight = useCallback((line: string): string | null => {
+    if (!isReady || !highlighter || !line
+      || content.length > HIGHLIGHT_MAX_CHARS
+      || lines.length > HIGHLIGHT_MAX_LINES) return null;
+    try {
+      const langs = highlighter.getLoadedLanguages();
+      const lang = langs.includes(language as never) ? language : 'text';
+      if (lang === 'text') return null;
+      const html = highlighter.codeToHtml(line, {
+        lang, theme: 'github-light',
+      });
+      const match = /<code[^>]*>([\s\S]*)<\/code>/.exec(html);
+      return match ? match[1].replace(/\n$/, '') : null;
+    } catch {
+      return null;
+    }
+  }, [highlighter, isReady, language, content.length, lines.length]);
+
+  return (
+    <div data-file-code-preview className="py-1 font-mono text-xs leading-5">
+      {shown.map((line, index) => {
+        const html = highlight(line);
+        return (
+          <div key={index} className="flex">
+            <span aria-hidden
+              className="w-10 shrink-0 select-none pr-3 text-right text-muted-foreground/60 tabular-nums">
+              {index + 1}
+            </span>
+            {html ? (
+              <span style={{ tabSize }}
+                className={cn('min-w-0 flex-1',
+                  wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}
+                dangerouslySetInnerHTML={{ __html: html }} />
+            ) : (
+              <span style={{ tabSize }}
+                className={cn('min-w-0 flex-1',
+                  wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
+                {line || ' '}
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {lines.length > PREVIEW_MAX_LINES && (
+        <p className="px-3 py-1 text-[11px] text-muted-foreground">
+          {t('chat.files.preview_lines_truncated', { count: PREVIEW_MAX_LINES })}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
- * Workspace file tree + file tabs. Local sessions edit and save in
- * place (main process confines paths to the workspace and checks the
- * mtime); the cloud bound workspace reuses the same pane read-only.
+ * Workspace file tree + file tabs (DESIGN.md §5.2 Files). Local
+ * sessions edit and save in place; the cloud bound workspace reuses
+ * the identical pane read-only. Attachment/skill preview is a tab in
+ * the same strip, never a whole-pane replacement.
  */
 export function FilePane({
-  loader, permissionMode = 'auto', onAskModify, openRequest, t,
+  loader, loaderKey, surface = 'local', emptyReason, permissionMode = 'auto',
+  onAskModify, openRequest, attachment, onCloseAttachment, onSaveSkill, t,
 }: FilePaneProps) {
   const [dirs, setDirs] = useState<Record<string, LocalWorkspaceEntry[]>>({});
+  const [truncatedDirs, setTruncatedDirs] = useState<Record<string, boolean>>({});
+  const [dirErrors, setDirErrors] = useState<Record<string, string>>({});
+  const [rootError, setRootError] = useState<{
+    reason: FilesEmptyReason; message: string;
+  } | null>(null);
+  const [rootLoaded, setRootLoaded] = useState(false);
+  // Default expansion: root level only. Opening a file expands just
+  // its ancestor chain; nothing deep is unfolded by default.
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['']));
   const [tabs, setTabs] = useState<OpenFileTab[]>([]);
-  const [activePath, setActivePath] = useState<string | null>(null);
-  const [confirmingSave, setConfirmingSave] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [confirmingSavePath, setConfirmingSavePath] = useState<string | null>(null);
+  const [confirmClosePath, setConfirmClosePath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showTree, setShowTree] = useState(true);
   const [treePosition, setTreePosition] = useState<'top' | 'left'>('top');
+  const [showDotFiles, setShowDotFiles] = useState(true);
   const [wrap, setWrap] = useState(true);
   const [autoSave, setAutoSave] = useState(false);
   const [tabSize, setTabSize] = useState(2);
@@ -64,19 +210,115 @@ export function FilePane({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<string[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [dismissedAttachmentKey, setDismissedAttachmentKey] = useState<string | null>(null);
   const handledNonceRef = useRef<number | null>(null);
+  const previousFileIdRef = useRef<string | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const panelRefs = useRef(new Map<string, HTMLDivElement>());
+  const scrollMemoryRef = useRef(new Map<string, number>());
+  const revealPathRef = useRef<string | null>(null);
+
+  const attachmentKey = attachment
+    ? `${attachment.name ?? ''}\n${attachment.url}` : null;
+  const showAttachment = Boolean(attachment)
+    && attachmentKey !== dismissedAttachmentKey;
 
   const loadDir = useCallback(async (path: string) => {
     if (!loader) return;
     try {
       const listing = await loader.list(path);
       setDirs((prev) => ({ ...prev, [path]: listing.entries }));
+      setTruncatedDirs((prev) => ({ ...prev, [path]: listing.truncated }));
+      setDirErrors((prev) => {
+        if (!(path in prev)) return prev;
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+      if (path === '') {
+        setRootLoaded(true);
+        setRootError(null);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (path === '') {
+        setRootLoaded(true);
+        setRootError({ reason: classifyFilesError(err), message });
+      } else {
+        setDirErrors((prev) => ({ ...prev, [path]: message }));
+      }
     }
   }, [loader]);
 
-  useEffect(() => { void loadDir(''); }, [loadDir]);
+  useEffect(() => {
+    if (loader) void loadDir('');
+  }, [loadDir, loader]);
+
+  // A new attachment preview opens as the active file tab; the file
+  // tab it displaced is remembered and restored on close.
+  const lastAttachmentRef = useRef<SkillPreviewAttachment | null>(null);
+  useEffect(() => {
+    if (attachment && attachment !== lastAttachmentRef.current) {
+      lastAttachmentRef.current = attachment;
+      setDismissedAttachmentKey(null);
+      setActiveId((current) => {
+        if (current && current !== ATTACHMENT_TAB_ID) {
+          previousFileIdRef.current = current;
+        }
+        return ATTACHMENT_TAB_ID;
+      });
+    }
+    if (!attachment) {
+      lastAttachmentRef.current = null;
+      setActiveId((current) => (current === ATTACHMENT_TAB_ID
+        ? previousFileIdRef.current : current));
+    }
+  }, [attachment]);
+
+  // Workspace switch: drop the previous workspace's tree and tabs
+  // (the attachment tab is session-scoped and survives).
+  const lastLoaderKeyRef = useRef(loaderKey);
+  useEffect(() => {
+    if (lastLoaderKeyRef.current === loaderKey) return;
+    lastLoaderKeyRef.current = loaderKey;
+    setDirs({});
+    setTruncatedDirs({});
+    setDirErrors({});
+    setRootError(null);
+    setRootLoaded(false);
+    setExpanded(new Set(['']));
+    setTabs([]);
+    setConfirmClosePath(null);
+    setConfirmingSavePath(null);
+    setSearchResults(null);
+    previousFileIdRef.current = null;
+    scrollMemoryRef.current.clear();
+    panelRefs.current.clear();
+    setActiveId((current) => (current === ATTACHMENT_TAB_ID
+      ? current : null));
+  }, [loaderKey]);
+
+  // Restore the active panel's scroll position after a tab switch
+  // (hidden panels keep their DOM, this covers display:none resets).
+  useEffect(() => {
+    if (!activeId) return;
+    const panel = panelRefs.current.get(activeId);
+    const remembered = scrollMemoryRef.current.get(activeId);
+    if (panel && remembered !== undefined) panel.scrollTop = remembered;
+  }, [activeId]);
+
+  // Reveal an externally opened file in the tree once its rows render.
+  useEffect(() => {
+    const path = revealPathRef.current;
+    if (!path || !treeRef.current) return;
+    const row = treeRef.current.querySelector(
+      `[data-file-entry="${CSS.escape(path)}"]`,
+    );
+    if (row) {
+      row.scrollIntoView({ block: 'nearest' });
+      revealPathRef.current = null;
+    }
+  }, [dirs, expanded, activeId]);
 
   const toggleDir = useCallback((path: string) => {
     setExpanded((prev) => {
@@ -90,79 +332,133 @@ export function FilePane({
     });
   }, [dirs, loadDir]);
 
-  const openFile = useCallback(async (path: string) => {
+  const revealAncestors = useCallback(async (path: string) => {
+    const ancestors = ancestorDirs(path);
+    if (ancestors.length === 0) return;
+    setExpanded((prev) => new Set([...prev, '', ...ancestors]));
+    await Promise.all(
+      ancestors.filter((dir) => !dirs[dir]).map((dir) => loadDir(dir)),
+    );
+  }, [dirs, loadDir]);
+
+  const openFile = useCallback(async (path: string, reveal = false) => {
     if (!loader) return;
     setError(null);
-    setConfirmingSave(false);
+    setNotice(null);
+    if (reveal) revealPathRef.current = path;
+    void revealAncestors(path);
     if (tabs.some((tab) => tab.file.path === path)) {
-      setActivePath(path);
+      setActiveId(path);
       return;
     }
     try {
       const file = await loader.read(path);
+      const previewKind = filePreviewKind(path, file.binary);
       setTabs((prev) => prev.some((tab) => tab.file.path === path)
         ? prev
         : [...prev, {
-          file, draft: file.content, saved: false,
-          mode: isMarkdown(path) ? 'preview' : 'source',
-        }]);
-      setActivePath(path);
+            file, draft: file.content, saved: false,
+            mode: previewKind === 'markdown' || previewKind === 'image'
+              ? 'preview' : 'source',
+          }]);
+      setActiveId(path);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [loader, tabs]);
+  }, [loader, tabs, revealAncestors]);
 
   useEffect(() => {
     if (!openRequest || handledNonceRef.current === openRequest.nonce) return;
     handledNonceRef.current = openRequest.nonce;
-    void openFile(openRequest.path);
+    void openFile(openRequest.path, true);
   }, [openRequest, openFile]);
 
-  const closeTab = useCallback((path: string) => {
-    setTabs((prev) => {
-      const next = prev.filter((tab) => tab.file.path !== path);
-      setActivePath((active) => active === path
-        ? next[next.length - 1]?.file.path ?? null
-        : active);
-      return next;
-    });
-  }, []);
+  const activeTab = tabs.find((tab) => tab.file.path === activeId) ?? null;
+  const isDirty = useCallback((tab: OpenFileTab) => (
+    !tab.file.binary && tab.draft !== tab.file.content
+  ), []);
 
-  const active = tabs.find((tab) => tab.file.path === activePath) ?? null;
-  const dirty = active !== null && !active.file.binary
-    && active.draft !== active.file.content;
-
-  const save = useCallback(async (confirmed: boolean) => {
-    if (!loader?.write || !active) return;
-    setConfirmingSave(false);
+  const saveTab = useCallback(async (path: string, confirmed: boolean) => {
+    if (!loader?.write) return false;
+    const tab = tabs.find((item) => item.file.path === path);
+    if (!tab) return false;
+    setConfirmingSavePath(null);
     setError(null);
     try {
       const result = await loader.write({
-        path: active.file.path, content: active.draft, confirmed,
-        expectedMtimeMs: active.file.mtimeMs || undefined,
+        path: tab.file.path, content: tab.draft, confirmed,
+        expectedMtimeMs: tab.file.mtimeMs || undefined,
       });
-      setTabs((prev) => prev.map((tab) => tab.file.path === active.file.path
+      setTabs((prev) => prev.map((item) => item.file.path === path
         ? {
-          ...tab, saved: true,
-          file: {
-            ...tab.file, content: tab.draft,
-            mtimeMs: result.mtimeMs, sizeBytes: result.sizeBytes,
-          },
-        }
-        : tab));
+            ...item, saved: true,
+            file: {
+              ...item.file, content: item.draft,
+              mtimeMs: result.mtimeMs, sizeBytes: result.sizeBytes,
+            },
+          }
+        : item));
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     }
-  }, [loader, active]);
+  }, [loader, tabs]);
 
-  // Auto save: debounced write while editing. Manual tier confirms
-  // each save, so auto save is unavailable there (menu says why).
+  // Auto save: debounced write of every dirty tab. Manual tier
+  // confirms each save, so auto save is unavailable there.
   const autoSaveAvailable = Boolean(loader?.write) && permissionMode !== 'manual';
+  const dirtyPaths = tabs.filter(isDirty).map((tab) => tab.file.path);
+  const dirtyKey = dirtyPaths.join('\n');
+  const draftKey = tabs.map((tab) => tab.draft).join('\0');
   useEffect(() => {
-    if (!autoSave || !autoSaveAvailable || !dirty) return;
-    const timer = setTimeout(() => { void save(false); }, 800);
+    if (!autoSave || !autoSaveAvailable || dirtyPaths.length === 0) return;
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const path of dirtyPaths) await saveTab(path, false);
+      })();
+    }, 800);
     return () => clearTimeout(timer);
-  }, [autoSave, autoSaveAvailable, dirty, active?.draft, save]);
+    // draftKey re-arms the debounce while typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSave, autoSaveAvailable, dirtyKey, draftKey, saveTab]);
+
+  const closeTabNow = useCallback((path: string) => {
+    setConfirmClosePath(null);
+    setTabs((prev) => {
+      const next = prev.filter((tab) => tab.file.path !== path);
+      setActiveId((active) => {
+        if (active !== path) return active;
+        return neighborAfterClose(
+          prev.map((tab) => tab.file.path), path,
+        ) ?? (showAttachment ? ATTACHMENT_TAB_ID : null);
+      });
+      return next;
+    });
+    scrollMemoryRef.current.delete(path);
+    panelRefs.current.delete(path);
+  }, [showAttachment]);
+
+  const requestCloseTab = useCallback((path: string) => {
+    const tab = tabs.find((item) => item.file.path === path);
+    // A dirty tab never closes silently: the confirm bar offers
+    // save-and-close or discard, so a draft cannot vanish by misclick.
+    if (tab && isDirty(tab) && loader?.write) {
+      setConfirmClosePath(path);
+      setActiveId(path);
+      return;
+    }
+    closeTabNow(path);
+  }, [tabs, isDirty, loader, closeTabNow]);
+
+  const closeAttachmentTab = useCallback(() => {
+    if (attachmentKey) setDismissedAttachmentKey(attachmentKey);
+    onCloseAttachment?.();
+    setActiveId((current) => (current === ATTACHMENT_TAB_ID
+      ? previousFileIdRef.current
+        ?? tabs[tabs.length - 1]?.file.path ?? null
+      : current));
+  }, [attachmentKey, onCloseAttachment, tabs]);
 
   const runSearch = useCallback(async () => {
     if (!loader || !searchQuery.trim()) return;
@@ -177,10 +473,12 @@ export function FilePane({
         && results.length < SEARCH_MAX_RESULTS) {
         const dir = queue.shift()!;
         visited += 1;
-        const entries = dirs[dir] ?? (await loader.list(dir)).entries;
-        for (const entry of entries) {
-          if (entry.kind === 'directory') queue.push(entry.path);
-          else if (entry.path.toLowerCase().includes(needle)) {
+        const raw = dirs[dir] ?? (await loader.list(dir)).entries;
+        for (const entry of visibleEntries(raw, { showDotFiles })) {
+          if (entry.kind === 'directory' && !isPackageDirName(entry.name)) {
+            queue.push(entry.path);
+          } else if (entry.kind !== 'directory'
+            && entry.path.toLowerCase().includes(needle)) {
             results.push(entry.path);
             if (results.length >= SEARCH_MAX_RESULTS) break;
           }
@@ -192,13 +490,7 @@ export function FilePane({
     } finally {
       setSearching(false);
     }
-  }, [loader, searchQuery, dirs]);
-
-  if (!loader) {
-    return <div className="mt-1 text-xs text-muted-foreground">
-      {t('chat.local.panes.empty_file')}
-    </div>;
-  }
+  }, [loader, searchQuery, dirs, showDotFiles]);
 
   const menuItems: PaneMenuItem[] = [
     {
@@ -230,6 +522,11 @@ export function FilePane({
       onSelect: () => setExpanded(new Set([''])),
     },
     {
+      id: 'show-dot-files', label: t('chat.files.menu_show_dot_files'),
+      checked: showDotFiles,
+      onSelect: () => setShowDotFiles((value) => !value),
+    },
+    {
       id: 'word-wrap', label: t('chat.files.menu_word_wrap'),
       separatorBefore: true, checked: wrap,
       onSelect: () => setWrap((value) => !value),
@@ -237,7 +534,7 @@ export function FilePane({
     {
       id: 'auto-save', label: t('chat.files.menu_auto_save'),
       checked: autoSave, disabled: !autoSaveAvailable,
-      reason: !loader.write
+      reason: !loader?.write
         ? t('chat.files.auto_save_readonly')
         : t('chat.files.auto_save_manual'),
       onSelect: () => setAutoSave((value) => !value),
@@ -251,52 +548,373 @@ export function FilePane({
     })),
   ];
 
-  const renderEntries = (path: string, depth: number): React.ReactNode => (
-    <ul className="space-y-0.5">
-      {(dirs[path] ?? []).map((entry) => (
-        <li key={entry.path} style={{ paddingLeft: depth * 12 }}>
-          {entry.kind === 'directory' ? (
-            <>
-              <button type="button" onClick={() => toggleDir(entry.path)}
-                aria-expanded={expanded.has(entry.path)}
-                className="flex items-center gap-0.5 font-mono text-xs hover:underline">
-                {expanded.has(entry.path)
-                  ? <ChevronDown className="size-3" />
-                  : <ChevronRight className="size-3" />}
-                {entry.name}/
+  const emptyReasonText = (reason: FilesEmptyReason): string => {
+    switch (reason) {
+      case 'unbound-local': return t('chat.files.empty_unbound_local');
+      case 'unbound-cloud': return t('chat.files.empty_unbound_cloud');
+      case 'empty-directory': return t('chat.files.empty_directory_root');
+      case 'no-permission': return t('chat.files.empty_no_permission');
+      case 'not-found': return t('chat.files.empty_not_found');
+      default: return t('chat.files.empty_load_failed');
+    }
+  };
+
+  const renderEntries = (path: string, depth: number): React.ReactNode => {
+    const raw = dirs[path];
+    if (!raw) {
+      return dirErrors[path] ? (
+        <div className="flex items-center gap-2 px-2 py-1 text-xs text-status-warning"
+          style={{ paddingLeft: depth * 14 + 8 }}>
+          <span className="min-w-0 truncate">{dirErrors[path]}</span>
+          <button type="button" onClick={() => void loadDir(path)}
+            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted">
+            {t('chat.files.retry')}
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground"
+          style={{ paddingLeft: depth * 14 + 8 }}>
+          <LoaderCircle className="size-3 animate-spin" />
+          {t('chat.files.loading')}
+        </div>
+      );
+    }
+    const entries = visibleEntries(raw, { showDotFiles });
+    if (entries.length === 0) {
+      return (
+        <p className="px-2 py-1 text-xs italic text-muted-foreground"
+          style={{ paddingLeft: depth * 14 + 8 }}>
+          {raw.length > 0
+            ? t('chat.files.empty_filtered')
+            : t('chat.files.empty_directory')}
+        </p>
+      );
+    }
+    return (
+      <ul role={depth === 0 ? 'tree' : 'group'}
+        aria-label={depth === 0 ? t('chat.files.tree_label') : undefined}
+        className="space-y-px">
+        {entries.map((entry) => {
+          const isDir = entry.kind === 'directory';
+          const isPackage = isDir && isPackageDirName(entry.name);
+          const isExpanded = expanded.has(entry.path);
+          const isActive = activeId === entry.path;
+          const dot = isDotEntryName(entry.name);
+          return (
+            <li key={entry.path} role="treeitem"
+              aria-expanded={isDir && !isPackage ? isExpanded : undefined}
+              aria-selected={isActive}>
+              <button type="button"
+                data-file-entry={entry.path}
+                data-entry-kind={entry.kind}
+                disabled={entry.kind === 'other'}
+                title={isPackage
+                  ? `${entry.path} · ${t('chat.files.package_dir')}`
+                  : entry.kind === 'symlink'
+                    ? `${entry.path} · ${t('chat.files.symlink')}`
+                    : entry.path}
+                onClick={() => {
+                  if (isPackage) {
+                    setNotice(`${entry.name} · ${t('chat.files.package_dir')}`);
+                  } else if (isDir) {
+                    toggleDir(entry.path);
+                  } else {
+                    void openFile(entry.path);
+                  }
+                }}
+                style={{ paddingLeft: depth * 14 + 4 }}
+                className={cn(
+                  'flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-[13px] leading-5',
+                  'hover:bg-muted/70 disabled:opacity-50',
+                  isActive && 'bg-muted font-medium text-foreground',
+                  !isActive && 'text-foreground/85',
+                  dot && 'opacity-70',
+                )}>
+                {isDir && !isPackage ? (
+                  isExpanded
+                    ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                ) : (
+                  <span className="size-3.5 shrink-0" aria-hidden />
+                )}
+                <FileKindIcon
+                  kind={entryIconKind(entry, isExpanded)}
+                  className={isDir && !isPackage
+                    ? 'text-muted-foreground' : 'text-muted-foreground/80'} />
+                <span className="min-w-0 truncate">{entry.name}</span>
               </button>
-              {expanded.has(entry.path) && renderEntries(entry.path, depth + 1)}
-            </>
-          ) : (
-            <button type="button" disabled={entry.kind !== 'file'}
-              data-file-entry={entry.path}
-              onClick={() => void openFile(entry.path)}
-              className={cn('font-mono text-xs hover:underline disabled:opacity-50',
-                activePath === entry.path && 'font-semibold')}>
-              {entry.name}{entry.kind === 'symlink' ? ' →' : ''}
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
+              {isDir && !isPackage && isExpanded
+                && renderEntries(entry.path, depth + 1)}
+            </li>
+          );
+        })}
+        {truncatedDirs[path] && (
+          <li className="px-2 py-1 text-[11px] text-muted-foreground"
+            style={{ paddingLeft: depth * 14 + 8 }}>
+            {t('chat.files.truncated_listing', { count: entries.length })}
+          </li>
+        )}
+      </ul>
+    );
+  };
+
+  const rootEntries = dirs['']
+    ? visibleEntries(dirs[''], { showDotFiles }) : null;
 
   const tree = showTree && (
-    <div data-file-tree
+    <div ref={treeRef} data-file-tree
       className={cn('shrink-0 overflow-auto',
         treePosition === 'left'
-          ? 'w-36 border-r border-border/60 pr-2'
-          : 'max-h-48')}>
-      {renderEntries('', 0)}
+          ? 'w-52 border-r border-border/60 pr-1'
+          : 'max-h-56')}>
+      {!loader ? (
+        <div data-files-empty
+          className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
+          <FolderOpen className="size-4" aria-hidden />
+          <p>{emptyReasonText(emptyReason
+            ?? (surface === 'cloud' ? 'unbound-cloud' : 'unbound-local'))}</p>
+        </div>
+      ) : rootError ? (
+        <div data-files-empty role="alert"
+          className="flex flex-col items-start gap-1.5 px-2 py-3 text-xs">
+          <p className="text-foreground">{emptyReasonText(rootError.reason)}</p>
+          <p className="break-all text-muted-foreground">{rootError.message}</p>
+          <button type="button" onClick={() => void loadDir('')}
+            className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
+            {t('chat.files.retry')}
+          </button>
+        </div>
+      ) : !rootLoaded || !rootEntries ? (
+        <div className="flex items-center gap-1.5 px-2 py-3 text-xs text-muted-foreground">
+          <LoaderCircle className="size-3.5 animate-spin" />
+          {t('chat.files.loading')}
+        </div>
+      ) : rootEntries.length === 0 ? (
+        <div data-files-empty
+          className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
+          <FolderOpen className="size-4" aria-hidden />
+          <p>{dirs[''].length > 0
+            ? t('chat.files.empty_filtered')
+            : t('chat.files.empty_directory_root')}</p>
+        </div>
+      ) : renderEntries('', 0)}
     </div>
   );
 
-  const setActiveTab = (patch: Partial<OpenFileTab>) => {
-    if (!active) return;
-    setTabs((prev) => prev.map((tab) => tab.file.path === active.file.path
-      ? { ...tab, ...patch }
-      : tab));
+  const setTabPatch = (path: string, patch: Partial<OpenFileTab>) => {
+    setTabs((prev) => prev.map((tab) => tab.file.path === path
+      ? { ...tab, ...patch } : tab));
   };
+
+  const renderTabPanel = (tab: OpenFileTab) => {
+    const { file } = tab;
+    const previewKind = filePreviewKind(file.path, file.binary);
+    const dirty = isDirty(tab);
+    const isSvg = /\.svg$/i.test(file.path);
+    const prettyJson = (() => {
+      if (!/\.jsonc?$/i.test(file.path)) return null;
+      try {
+        return JSON.stringify(JSON.parse(tab.draft), null, tabSize);
+      } catch {
+        return null;
+      }
+    })();
+    const previewContent = prettyJson ?? tab.draft;
+
+    return (
+      <div key={file.path} role="tabpanel"
+        data-file-panel={file.path}
+        hidden={activeId !== file.path}
+        className={cn('min-h-0 flex-1 flex-col',
+          activeId === file.path ? 'flex' : 'hidden')}>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 pb-1.5 text-xs">
+          <span className="flex min-w-0 items-center gap-1 font-mono font-medium"
+            title={file.path}>
+            <FileKindIcon kind={fileIconKind(baseName(file.path))} />
+            <span className="truncate">{file.path}</span>
+          </span>
+          {!loader?.write && (
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              {t('chat.local.panes.file_readonly')}
+            </span>
+          )}
+          {dirty && (
+            <span className="text-[11px] text-status-warning">
+              {t('chat.files.dirty')}
+            </span>
+          )}
+          {file.truncated && (
+            <span className="text-[11px] text-status-warning">
+              {t('chat.local.panes.file_truncated')}
+            </span>
+          )}
+          {tab.saved && !dirty && (
+            <span className="text-[11px] text-muted-foreground">
+              {t('chat.local.panes.file_saved')}
+            </span>
+          )}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {dirty && loader?.write
+              && !(autoSave && autoSaveAvailable) && (
+              <button type="button"
+                onClick={() => (permissionMode === 'manual'
+                  ? setConfirmingSavePath(file.path)
+                  : void saveTab(file.path, false))}
+                className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
+                {t('chat.local.panes.file_save')}
+              </button>
+            )}
+            {!loader?.write && onAskModify && !file.binary && (
+              <button type="button" onClick={() => onAskModify(file.path)}
+                className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
+                {t('chat.cloud.ask_modify')}
+              </button>
+            )}
+            {previewKind !== 'binary' && (
+              <span className="flex overflow-hidden rounded-full border border-border"
+                role="group" aria-label={t('chat.files.tabs_label')}>
+                {(['preview', 'source'] as const).map((mode) => (
+                  <button key={mode} type="button"
+                    aria-pressed={tab.mode === mode}
+                    data-file-mode={mode}
+                    onClick={() => setTabPatch(file.path, { mode })}
+                    className={cn('px-2 py-0.5 text-[11px]',
+                      tab.mode === mode
+                        ? 'bg-muted font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-muted/60')}>
+                    {t(`chat.files.mode_${mode}`)}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
+        </div>
+
+        {confirmingSavePath === file.path && (
+          <div className="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 text-xs">
+            <span>{t('chat.local.panes.file_save_confirm', { path: file.path })}</span>
+            <button type="button"
+              onClick={() => void saveTab(file.path, true)}
+              className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">
+              {t('chat.local.panes.confirm')}
+            </button>
+            <button type="button" onClick={() => setConfirmingSavePath(null)}
+              className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">
+              {t('chat.local.panes.cancel')}
+            </button>
+          </div>
+        )}
+        {confirmClosePath === file.path && (
+          <div role="alert"
+            className="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2 py-1.5 text-xs">
+            <span>{t('chat.files.close_dirty_confirm', { name: baseName(file.path) })}</span>
+            <button type="button"
+              onClick={() => void saveTab(file.path, true).then((ok) => {
+                if (ok) closeTabNow(file.path);
+              })}
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              {t('chat.files.close_save')}
+            </button>
+            <button type="button" onClick={() => closeTabNow(file.path)}
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              {t('chat.files.close_discard')}
+            </button>
+            <button type="button" onClick={() => setConfirmClosePath(null)}
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              {t('chat.local.panes.cancel')}
+            </button>
+          </div>
+        )}
+
+        <div
+          ref={(el) => {
+            if (el) panelRefs.current.set(file.path, el);
+          }}
+          onScroll={(event) => {
+            scrollMemoryRef.current.set(
+              file.path, event.currentTarget.scrollTop,
+            );
+          }}
+          className="min-h-0 flex-1 overflow-auto">
+          {previewKind === 'binary' ? (
+            <p className="py-2 text-xs text-muted-foreground">
+              {t('chat.files.binary_no_preview', { size: file.sizeBytes })}
+            </p>
+          ) : previewKind === 'image' && tab.mode === 'preview' ? (
+            file.dataUrl || isSvg ? (
+              <div data-file-image-preview
+                className="flex min-h-full items-start justify-center p-3">
+                <img src={isSvg && tab.draft
+                  ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(tab.draft)}`
+                  : file.dataUrl}
+                  alt={t('chat.files.image_preview_alt', { name: baseName(file.path) })}
+                  className="max-h-full max-w-full rounded-lg border border-border object-contain" />
+              </div>
+            ) : (
+              <p className="py-2 text-xs text-muted-foreground">
+                {t('chat.files.image_no_preview')}
+                {' · '}
+                {t('chat.files.file_size', { size: file.sizeBytes })}
+              </p>
+            )
+          ) : tab.mode === 'preview' ? (
+            previewKind === 'markdown' ? (
+              <div data-file-markdown-preview
+                className="prose prose-sm max-w-none px-1 py-1 text-sm">
+                <ChatMarkdown text={tab.draft} readOnly />
+              </div>
+            ) : (
+              <div data-file-preview className="rounded-lg bg-muted/50">
+                <CodePreview content={previewContent} path={file.path}
+                  wrap={wrap} tabSize={tabSize} t={t} />
+              </div>
+            )
+          ) : previewKind === 'image' && !isSvg ? (
+            <div className="space-y-1 py-2 text-xs text-muted-foreground">
+              <p>{t('chat.files.source_unavailable_image')}</p>
+              <p className="font-mono">
+                {file.path} · {file.mediaType ?? ''}
+                {' · '}{t('chat.files.file_size', { size: file.sizeBytes })}
+              </p>
+            </div>
+          ) : loader?.write && !file.truncated ? (
+            <textarea value={tab.draft}
+              onChange={(event) => setTabPatch(file.path, {
+                draft: event.target.value, saved: false,
+              })}
+              onKeyDown={(event) => {
+                if (event.key !== 'Tab') return;
+                event.preventDefault();
+                const target = event.currentTarget;
+                const { selectionStart, selectionEnd } = target;
+                const next = tab.draft.slice(0, selectionStart)
+                  + ' '.repeat(tabSize)
+                  + tab.draft.slice(selectionEnd);
+                setTabPatch(file.path, { draft: next, saved: false });
+                requestAnimationFrame(() => {
+                  target.selectionStart = selectionStart + tabSize;
+                  target.selectionEnd = selectionStart + tabSize;
+                });
+              }}
+              aria-label={file.path} spellCheck={false}
+              style={{ tabSize }}
+              className={cn(
+                'h-full min-h-40 w-full resize-none rounded-lg border border-border bg-background p-2 font-mono text-xs leading-5 outline-none focus:ring-1 focus:ring-ring',
+                wrap ? 'whitespace-pre-wrap' : 'whitespace-pre',
+              )} />
+          ) : (
+            <div data-file-source className="rounded-lg bg-muted/50">
+              <CodePreview content={tab.draft} path={file.path}
+                wrap={wrap} tabSize={tabSize} t={t} />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const tabPaths = tabs.map((tab) => tab.file.path);
+  const hasAnyTab = tabs.length > 0 || showAttachment;
 
   return (
     <div data-file-pane className="flex h-full min-h-0 flex-col">
@@ -304,30 +922,76 @@ export function FilePane({
         <div role="tablist" aria-label={t('chat.files.tabs_label')}
           className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((tab) => {
-            const isActive = tab.file.path === activePath;
-            const tabDirty = !tab.file.binary && tab.draft !== tab.file.content;
+            const isActive = tab.file.path === activeId;
+            const dirty = isDirty(tab);
+            const title = tabTitle(tab.file.path, tabPaths);
             return (
               <div key={tab.file.path}
-                className={cn('group flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs',
+                className={cn(
+                  'group flex shrink-0 items-center gap-1 rounded-full py-1 pl-2 pr-1 text-xs',
                   isActive
                     ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60')}>
+                    : 'text-muted-foreground hover:bg-muted/60',
+                )}>
+                <FileKindIcon kind={fileIconKind(title.name)} />
                 <button type="button" role="tab" aria-selected={isActive}
                   data-file-tab={tab.file.path} title={tab.file.path}
-                  onClick={() => setActivePath(tab.file.path)}
-                  className="max-w-28 truncate">
-                  {baseName(tab.file.path)}{tabDirty ? ' •' : ''}
+                  onClick={() => setActiveId(tab.file.path)}
+                  onMouseDown={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault();
+                      requestCloseTab(tab.file.path);
+                    }
+                  }}
+                  className="max-w-36 truncate text-left">
+                  {title.name}
+                  {title.parent && (
+                    <span className="text-muted-foreground"> · {title.parent}</span>
+                  )}
                 </button>
+                {dirty && (
+                  <span role="img" aria-label={t('chat.files.dirty')}
+                    title={t('chat.files.dirty')}
+                    className="size-1.5 shrink-0 rounded-full bg-status-warning" />
+                )}
                 <button type="button"
-                  aria-label={t('chat.files.close_tab', { name: baseName(tab.file.path) })}
-                  onClick={() => closeTab(tab.file.path)}
+                  aria-label={t('chat.files.close_tab', { name: title.name })}
+                  onClick={() => requestCloseTab(tab.file.path)}
                   className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
                   <X className="size-3" />
                 </button>
               </div>
             );
           })}
-          {tabs.length === 0 && (
+          {showAttachment && attachment && (
+            <div className={cn(
+              'group flex shrink-0 items-center gap-1 rounded-full py-1 pl-2 pr-1 text-xs',
+              activeId === ATTACHMENT_TAB_ID
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:bg-muted/60',
+            )}>
+              <FileKindIcon kind={attachment.contentType?.startsWith('image/')
+                ? 'image'
+                : fileIconKind(attachment.name ?? '')} />
+              <button type="button" role="tab"
+                aria-selected={activeId === ATTACHMENT_TAB_ID}
+                data-file-tab="attachment"
+                title={attachment.name ?? t('chat.files.attachment_tab')}
+                onClick={() => setActiveId(ATTACHMENT_TAB_ID)}
+                className="max-w-36 truncate text-left">
+                {attachment.name || t('chat.files.attachment_tab')}
+              </button>
+              <button type="button"
+                aria-label={t('chat.files.close_tab', {
+                  name: attachment.name || t('chat.files.attachment_tab'),
+                })}
+                onClick={closeAttachmentTab}
+                className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
+          {!hasAnyTab && (
             <span className="text-xs text-muted-foreground">
               {t('chat.files.no_open_file')}
             </span>
@@ -336,6 +1000,23 @@ export function FilePane({
         <PaneMenu label={t('chat.files.menu')} items={menuItems}
           dataAttr="data-files-menu" />
       </div>
+
+      {surface === 'cloud' && loader && !loader.write && (
+        <p className="shrink-0 px-3 pt-1.5 text-[11px] text-muted-foreground">
+          {t('chat.files.readonly_cloud')}
+        </p>
+      )}
+      {notice && (
+        <div className="mx-3 mt-1.5 flex shrink-0 items-center gap-2 rounded-lg bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">{notice}</span>
+          <button type="button" aria-label={t('chat.changes.close')}
+            onClick={() => setNotice(null)}
+            className="rounded p-0.5 hover:bg-muted">
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
       {searchOpen && (
         <div className="mx-3 mt-2 shrink-0 rounded-lg border border-border p-2">
           <div className="flex items-center gap-1">
@@ -369,9 +1050,13 @@ export function FilePane({
                 {searchResults.map((path) => (
                   <li key={path}>
                     <button type="button"
-                      onClick={() => { setSearchOpen(false); void openFile(path); }}
-                      className="w-full truncate rounded-md px-1.5 py-1 text-left font-mono text-xs hover:bg-muted">
-                      {path}
+                      onClick={() => {
+                        setSearchOpen(false);
+                        void openFile(path, true);
+                      }}
+                      className="flex w-full items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted">
+                      <FileKindIcon kind={fileIconKind(baseName(path))} />
+                      <span className="min-w-0 truncate font-mono">{path}</span>
                     </button>
                   </li>
                 ))}
@@ -380,130 +1065,48 @@ export function FilePane({
           )}
         </div>
       )}
+
       <div className={cn('flex min-h-0 flex-1 gap-2 px-3 pb-3 pt-2',
         treePosition === 'left' ? 'flex-row' : 'flex-col')}>
         {tree}
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-          {active && (
-            <div>
-              <div className="flex flex-wrap items-center gap-1 text-xs">
-                <span className="min-w-0 truncate font-mono font-medium">
-                  {active.file.path}
-                </span>
-                {!loader.write && (
-                  <span className="text-muted-foreground">{t('chat.local.panes.file_readonly')}</span>
-                )}
-                {active.file.truncated && (
-                  <span className="text-status-warning">{t('chat.local.panes.file_truncated')}</span>
-                )}
-                {active.saved && !dirty && (
-                  <span className="text-muted-foreground">{t('chat.local.panes.file_saved')}</span>
-                )}
-                {!active.file.binary && (
-                  <span className="ml-auto flex shrink-0 overflow-hidden rounded-full border border-border">
-                    {(['preview', 'source'] as const).map((mode) => (
-                      <button key={mode} type="button"
-                        aria-pressed={active.mode === mode}
-                        data-file-mode={mode}
-                        onClick={() => setActiveTab({ mode })}
-                        className={cn('px-2 py-0.5 text-[11px]',
-                          active.mode === mode
-                            ? 'bg-muted font-medium text-foreground'
-                            : 'text-muted-foreground hover:bg-muted/60')}>
-                        {t(`chat.files.mode_${mode}`)}
-                      </button>
-                    ))}
-                  </span>
-                )}
-                {!loader.write && onAskModify && !active.file.binary && (
-                  <button type="button"
-                    onClick={() => onAskModify(active.file.path)}
-                    className="rounded-md border px-2 py-0.5 hover:bg-muted">
-                    {t('chat.cloud.ask_modify')}
-                  </button>
-                )}
-              </div>
-              {!loader.write && onAskModify && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t('chat.cloud.readonly_note')}
-                </p>
-              )}
-              {active.file.binary ? (
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {t('chat.local.panes.file_binary', { size: active.file.sizeBytes })}
-                </div>
-              ) : active.mode === 'preview' ? (
-                isMarkdown(active.file.path) ? (
-                  <div data-file-markdown-preview
-                    className="prose prose-sm mt-2 max-w-none text-sm">
-                    <ChatMarkdown text={active.draft} readOnly />
-                  </div>
-                ) : (
-                  <pre data-file-preview
-                    style={{ tabSize }}
-                    className={cn('mt-1 overflow-auto rounded bg-muted p-2 font-mono text-xs',
-                      wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
-                    {active.draft}
-                  </pre>
-                )
-              ) : loader.write && !active.file.truncated ? (
-                <>
-                  <textarea value={active.draft}
-                    onChange={(event) => setActiveTab({
-                      draft: event.target.value, saved: false,
-                    })}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Tab') return;
-                      event.preventDefault();
-                      const target = event.currentTarget;
-                      const { selectionStart, selectionEnd } = target;
-                      const next = active.draft.slice(0, selectionStart)
-                        + ' '.repeat(tabSize)
-                        + active.draft.slice(selectionEnd);
-                      setActiveTab({ draft: next, saved: false });
-                      requestAnimationFrame(() => {
-                        target.selectionStart = selectionStart + tabSize;
-                        target.selectionEnd = selectionStart + tabSize;
-                      });
-                    }}
-                    aria-label={active.file.path} spellCheck={false}
-                    style={{ tabSize }}
-                    className={cn('mt-1 h-64 w-full rounded-md border bg-background p-2 font-mono text-xs',
-                      wrap ? 'whitespace-pre-wrap' : 'whitespace-pre')} />
-                  {dirty && !confirmingSave && !(autoSave && autoSaveAvailable) && (
-                    <button type="button"
-                      onClick={() => (permissionMode === 'manual'
-                        ? setConfirmingSave(true) : void save(false))}
-                      className="mt-1 rounded-md border px-2 py-0.5 text-xs hover:bg-muted">
-                      {t('chat.local.panes.file_save')}
-                    </button>
-                  )}
-                  {confirmingSave && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
-                      <span>{t('chat.local.panes.file_save_confirm', { path: active.file.path })}</span>
-                      <button type="button" onClick={() => void save(true)}
-                        className="rounded-md border px-2 py-0.5 hover:bg-muted">
-                        {t('chat.local.panes.confirm')}
-                      </button>
-                      <button type="button" onClick={() => setConfirmingSave(false)}
-                        className="rounded-md border px-2 py-0.5 hover:bg-muted">
-                        {t('chat.local.panes.cancel')}
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <pre style={{ tabSize }}
-                  className={cn('mt-1 overflow-auto rounded bg-muted p-2 font-mono text-xs',
-                    wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
-                  {active.file.content}
-                </pre>
-              )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {tabs.map(renderTabPanel)}
+          {showAttachment && attachment && (
+            <div role="tabpanel" data-attachment-preview
+              hidden={activeId !== ATTACHMENT_TAB_ID}
+              className={cn('min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/60',
+                activeId === ATTACHMENT_TAB_ID ? 'flex' : 'hidden')}>
+              <SkillPreviewPanel attachment={attachment} embedded
+                onClose={closeAttachmentTab} onSaveSkill={onSaveSkill} t={t} />
+            </div>
+          )}
+          {!activeTab && activeId !== ATTACHMENT_TAB_ID && (
+            <div data-files-no-open
+              className="flex min-h-0 flex-1 flex-col items-start justify-center gap-1 px-2 text-xs text-muted-foreground">
+              <p className="text-sm text-foreground">
+                {t('chat.files.no_open_file')}
+              </p>
+              <p>{!loader
+                ? emptyReasonText(emptyReason
+                    ?? (surface === 'cloud' ? 'unbound-cloud' : 'unbound-local'))
+                : rootError
+                  ? emptyReasonText(rootError.reason)
+                  : rootEntries && rootEntries.length === 0 && rootLoaded
+                    ? t('chat.files.empty_directory_root')
+                    : t('chat.files.no_open_hint')}</p>
             </div>
           )}
         </div>
       </div>
-      {error && <div className="mt-1 shrink-0 text-xs text-status-warning">{error}</div>}
+      {error && (
+        <div role="alert"
+          className="shrink-0 px-3 pb-2 text-xs text-status-warning">
+          {error}
+        </div>
+      )}
     </div>
   );
 }
+
+// Referenced for icon-map completeness checks in tests.
+export const FILE_ICON_KINDS = Object.keys(ICONS) as FileIconKind[];
