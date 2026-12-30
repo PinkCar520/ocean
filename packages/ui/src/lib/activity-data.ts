@@ -185,6 +185,7 @@ export interface SideChatApproval {
   toolName: string;
   args: Record<string, unknown>;
   expiresAt?: number;
+  rulePattern?: string;
 }
 
 export interface SideChatInquiry {
@@ -250,6 +251,8 @@ export function parseSideChatChunk(line: string): {
             ? data.args : {},
           ...(typeof data.expiresAt === 'number'
             ? { expiresAt: data.expiresAt } : {}),
+          ...(typeof data.rulePattern === 'string'
+            ? { rulePattern: data.rulePattern } : {}),
         },
       };
     }

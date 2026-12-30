@@ -1,0 +1,114 @@
+import {
+  baseName, callLineDelta, presentToolCall, type ToolPresentation,
+} from './approval-presentation';
+
+export type ToolPartStatus = 'running' | 'done' | 'failed';
+
+export interface ToolPartInfo {
+  part: any;
+  toolName: string;
+  presentation: ToolPresentation;
+  status: ToolPartStatus;
+  errorText?: string;
+  result: unknown;
+}
+
+export function toolPartName(part: any): string {
+  const inner = part?.toolInvocation || part?.invocation || part;
+  return inner?.toolName || part?.toolName
+    || part?.type?.replace(/^tool-/, '') || 'unknown';
+}
+
+export function toolPartArgs(part: any): Record<string, unknown> | undefined {
+  const inner = part?.toolInvocation || part?.invocation || part;
+  let args = inner?.input ?? inner?.args ?? part?.input ?? part?.args;
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args); } catch { return undefined; }
+  }
+  return args && typeof args === 'object' && !Array.isArray(args)
+    ? args as Record<string, unknown> : undefined;
+}
+
+export function toolPartError(part: any): string | undefined {
+  const result = part?.output ?? part?.result;
+  if (typeof part?.errorText === 'string' && part.errorText) return part.errorText;
+  if (result && typeof result === 'object'
+      && typeof (result as { error?: unknown }).error === 'string'
+      && (result as { error: string }).error) {
+    return (result as { error: string }).error;
+  }
+  if (typeof result === 'string' && part?.state === 'output-error') return result;
+  return undefined;
+}
+
+export function describeToolPart(part: any): ToolPartInfo {
+  const toolName = toolPartName(part);
+  const result = part?.output ?? part?.result;
+  const errorText = toolPartError(part);
+  const failed = part?.state === 'input-error' || part?.state === 'output-error'
+    || part?.state === 'output-denied' || errorText !== undefined;
+  const completed = failed || part?.state === 'output-available'
+    || part?.output !== undefined || part?.result !== undefined;
+  return {
+    part, toolName, result, errorText,
+    presentation: presentToolCall(toolName, toolPartArgs(part)),
+    status: failed ? 'failed' : completed ? 'done' : 'running',
+  };
+}
+
+export interface ToolActivitySummary {
+  editedFiles: string[];
+  writtenFiles: string[];
+  readCount: number;
+  commandCount: number;
+  searchCount: number;
+  otherCount: number;
+  additions: number;
+  deletions: number;
+  failedCount: number;
+  running?: ToolPartInfo;
+}
+
+export function summarizeToolActivity(infos: ToolPartInfo[]): ToolActivitySummary {
+  const edited = new Set<string>();
+  const written = new Set<string>();
+  const summary: ToolActivitySummary = {
+    editedFiles: [], writtenFiles: [], readCount: 0, commandCount: 0,
+    searchCount: 0, otherCount: 0, additions: 0, deletions: 0,
+    failedCount: 0,
+  };
+  for (const info of infos) {
+    if (info.status === 'running') summary.running = info;
+    if (info.status === 'failed') summary.failedCount += 1;
+    const { kind, path, target } = info.presentation;
+    if (info.status === 'done') {
+      if (kind === 'edit' && (path || target)) edited.add(baseName(path ?? target!));
+      else if (kind === 'write' && (path || target)) written.add(baseName(path ?? target!));
+      else if (kind === 'read') summary.readCount += 1;
+      else if (kind === 'command') summary.commandCount += 1;
+      else if (kind === 'search') summary.searchCount += 1;
+      else summary.otherCount += 1;
+      const delta = callLineDelta(info.presentation, info.result);
+      summary.additions += delta.additions;
+      summary.deletions += delta.deletions;
+    }
+  }
+  summary.editedFiles = [...edited];
+  summary.writtenFiles = [...written];
+  return summary;
+}
+
+/** Group consecutive tool parts; text/reasoning parts break a group. */
+export function groupToolParts<T>(
+  parts: T[],
+  isTool: (part: T) => boolean,
+): Array<{ kind: 'tools'; parts: T[]; start: number } | { kind: 'part'; part: T; start: number }> {
+  const groups: Array<{ kind: 'tools'; parts: T[]; start: number } | { kind: 'part'; part: T; start: number }> = [];
+  parts.forEach((part, index) => {
+    const last = groups[groups.length - 1];
+    if (isTool(part) && last?.kind === 'tools') last.parts.push(part);
+    else if (isTool(part)) groups.push({ kind: 'tools', parts: [part], start: index });
+    else groups.push({ kind: 'part', part, start: index });
+  });
+  return groups;
+}

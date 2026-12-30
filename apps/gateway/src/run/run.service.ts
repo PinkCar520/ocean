@@ -408,8 +408,11 @@ export class RunService {
       orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true, expiresAt: true },
     });
     // expiresAt as epoch ms, the ApprovalCard countdown input (A8).
+    const rulePattern = approval
+      ? preciseAllowRulePattern(approval.toolName, approval.args) : undefined;
     return approval ? { kind: 'approval', data: { runId: run.id, id: approval.id,
       toolName: approval.toolName, args: approval.args,
+      ...(rulePattern ? { rulePattern } : {}),
       ...(approval.expiresAt ? { expiresAt: approval.expiresAt.getTime() } : {}) } } : null;
   }
 
@@ -1384,19 +1387,24 @@ export class RunService {
     approvalId: string,
     userId: string,
     decision: 'approved' | 'rejected',
-    scope: 'once' | 'session' | 'persistent' = 'once',
+    scope: 'once' | 'auto' | 'session' | 'persistent' = 'once',
     updatedInput?: Record<string, unknown>,
     continueOnDeny = false,
     feedback?: string,
   ): Promise<RunSnapshot> {
-    const denyFeedback = feedback?.trim() ? feedback.trim().slice(0, 2000) : undefined;
-    if (feedback !== undefined && !denyFeedback)
+    const note = feedback?.trim() ? feedback.trim().slice(0, 2000) : undefined;
+    if (feedback !== undefined && !note)
       throw new BadRequestException('Approval feedback must not be empty.');
-    if (denyFeedback && (decision !== 'rejected' || scope !== 'once' || updatedInput !== undefined))
+    // A note on approval is kept in the approval record; on rejection it
+    // is the reason delivered to the model.
+    const denyFeedback = decision === 'rejected' ? note : undefined;
+    if (note && updatedInput !== undefined)
+      throw new BadRequestException('Approval feedback cannot accompany replacement input.');
+    if (denyFeedback && scope !== 'once')
       throw new BadRequestException('Approval feedback requires a rejected one-time decision.');
-    if (scope !== 'once' && scope !== 'session' && scope !== 'persistent') throw new BadRequestException('Invalid approval scope');
-    if (scope === 'persistent' && decision !== 'approved')
-      throw new BadRequestException('Persistent approval scope requires an approved decision');
+    if (scope !== 'once' && scope !== 'auto' && scope !== 'session' && scope !== 'persistent') throw new BadRequestException('Invalid approval scope');
+    if ((scope === 'persistent' || scope === 'auto') && decision !== 'approved')
+      throw new BadRequestException('This approval scope requires an approved decision');
     const run = await this.prisma.agentRun.findUnique({
       where: { id: runId },
       select: { id: true, userId: true, priority: true, status: true, metadata: true, spaceId: true },
@@ -1482,7 +1490,7 @@ export class RunService {
       const claimed = await transaction.runApproval.updateMany({
         where: { id: approvalId, runId, userId, status: 'pending' },
         data: { status: decision, scope, decidedBy: userId, decidedAt: now,
-          ...(denyFeedback ? { feedback: denyFeedback } : {}) },
+          ...(note ? { feedback: note } : {}) },
       });
       if (!claimed.count) throw new Error('Approval changed during decision.');
 
@@ -1494,6 +1502,27 @@ export class RunService {
         await this.appendPersistentAllowRule(transaction, userId, current.toolName, current.args, {
           spaceId: run.spaceId, runId, approvalId,
         });
+      }
+      if (scope === 'auto') {
+        // Approve and switch this session to the auto tier: the Run's
+        // frozen mode and the session row move together so the current
+        // call and later turns share one tier.
+        const freshRun = await transaction.agentRun.findUnique({
+          where: { id: runId }, select: { metadata: true },
+        });
+        const freshMetadata = (freshRun?.metadata ?? {}) as Prisma.JsonObject;
+        await transaction.agentRun.update({
+          where: { id: runId },
+          data: { metadata: { ...freshMetadata, interactionMode: 'auto', interactionModeSource: 'approval' } as Prisma.InputJsonObject },
+        });
+        const sessionId = typeof freshMetadata.sessionId === 'string' && freshMetadata.sessionId
+          ? freshMetadata.sessionId : current.sessionId;
+        if (sessionId) {
+          await transaction.session.updateMany({
+            where: { id: sessionId, userId },
+            data: { permissionMode: 'auto' },
+          });
+        }
       }
 
       // approval 步骤收尾（step id = approval id）+ checkpoint（resume 数据基础）
@@ -1507,7 +1536,7 @@ export class RunService {
             approval: decision,
             scope,
             ...((continueOnDeny || denyFeedback) && { continueOnDeny: true }),
-            ...(denyFeedback ? { feedback: denyFeedback } : {}),
+            ...(note ? { feedback: note } : {}),
             ...(updatedInput !== undefined && { updatedInput: updatedInput as Prisma.InputJsonObject }),
             policyVersion: approval.policyVersion ?? null,
             ruleId: approval.policyRuleId ?? null,
@@ -1747,10 +1776,11 @@ export class RunService {
     feedback?: string,
   ) {
     if (scope !== 'once' && scope !== 'session') throw new BadRequestException('Invalid approval scope');
-    const denyFeedback = feedback?.trim() ? feedback.trim().slice(0, 2000) : undefined;
-    if (feedback !== undefined && !denyFeedback)
+    const note = feedback?.trim() ? feedback.trim().slice(0, 2000) : undefined;
+    if (feedback !== undefined && !note)
       throw new BadRequestException('Approval feedback must not be empty.');
-    if (denyFeedback && (decision !== 'rejected' || scope !== 'once'))
+    const denyFeedback = decision === 'rejected' ? note : undefined;
+    if (denyFeedback && scope !== 'once')
       throw new BadRequestException('Approval feedback requires a rejected one-time decision.');
     const approval = await this.prisma.runApproval.findUnique({
       where: { id: approvalId },
@@ -1759,7 +1789,7 @@ export class RunService {
       throw new NotFoundException(`Approval ${approvalId} not found`);
     }
     if (approval.runId) {
-      await this.decideApproval(approval.runId, approvalId, userId, decision, scope, undefined, false, denyFeedback);
+      await this.decideApproval(approval.runId, approvalId, userId, decision, scope, undefined, false, note);
       return this.getExternalApproval(approvalId, userId);
     }
     if (scope === 'session' && approval.policyVersion?.startsWith('skill-cli-v1:'))
@@ -1785,7 +1815,7 @@ export class RunService {
         scope,
         decidedBy: userId,
         decidedAt: now,
-        ...(denyFeedback ? { feedback: denyFeedback } : {}),
+        ...(note ? { feedback: note } : {}),
       },
     });
     if (changed.count) recordApprovalLifecycle('gateway', undefined, decision === 'approved' ? 'approved' : 'rejected', approvalId, approval.createdAt, now);

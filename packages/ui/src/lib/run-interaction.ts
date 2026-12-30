@@ -1,7 +1,7 @@
 import type { UIInquiryStep } from '../types/ui-protocol';
 import type { api } from './api-client';
 
-export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown>; expiresAt?: number };
+export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown>; expiresAt?: number; rulePattern?: string };
 export type RunInquiry = { interactionMode?: 'manual' | 'auto' | 'bypass'; planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
 export type RunInteraction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
 export type InteractionApi = Pick<typeof api, 'get' | 'post'>;
@@ -45,10 +45,10 @@ export function createResponseGate() {
   };
 }
 export function decideApproval(client: InteractionApi, approval: RunApproval, status: 'approved' | 'denied',
-  scope: 'once' | 'session' | 'persistent' = 'once', feedback?: string) {
+  scope: 'once' | 'auto' | 'session' | 'persistent' = 'once', feedback?: string) {
   return client.post('/api/runs/' + encodeURIComponent(approval.runId) + '/approvals/' + encodeURIComponent(approval.id) + '/decide', {
     decision: status === 'approved' ? 'approved' : 'rejected', scope,
-    ...(status === 'denied' && feedback?.trim() ? { feedback: feedback.trim().slice(0, 2000) } : {}),
+    ...(feedback?.trim() ? { feedback: feedback.trim().slice(0, 2000) } : {}),
   });
 }
 

@@ -6,9 +6,11 @@ import { InquiryWizardCard } from '../InquiryWizardCard';
 import type { useRunInteractions } from '../../lib/useRunInteractions';
 import { formatApprovalCountdown } from '../../lib/run-interaction';
 
-export function RunInteractionPanel({ interaction, t }: {
+export function RunInteractionPanel({ interaction, t, onPermissionModeChange }: {
   interaction: ReturnType<typeof useRunInteractions>;
   t: (key: string, options?: any) => string;
+  /** Reflect an approve-and-switch-to-auto decision in the composer. */
+  onPermissionModeChange?: (mode: 'auto') => void;
 }) {
   const { pendingInquiry, pendingApproval, inquiryState, approvalState, submitInquiry, handleApprovalResponse } = interaction;
   return <>
@@ -39,18 +41,18 @@ export function RunInteractionPanel({ interaction, t }: {
               <ApprovalCard
                 requestId={pendingApproval.id}
                 toolName={pendingApproval.toolName}
-                description={t('chat.run_approval.description')}
                 args={pendingApproval.args}
                 status="pending"
-                approveLabel={t('chat.run_approval.approve')}
+                rulePattern={pendingApproval.rulePattern}
+                ruleUnavailableScopes={pendingApproval.rulePattern ? [] : ['persistent']}
                 submitting={approvalState === 'sending' || approvalState === 'sent'}
                 responseError={approvalState === 'error'}
-                onApprove={() => void handleApprovalResponse('approved')}
-                approveAlwaysLabel={t('chat.run_approval.approve_always')}
-                approveRulePersistentLabel={t('chat.run_approval.approve_persistent')}
-                approveAlwaysScopes={['persistent']}
-                onApproveAlways={(ruleScope) => void handleApprovalResponse('approved', ruleScope)}
-                rejectFeedbackLabel={t('chat.run_approval.feedback')}
+                onApprove={(note) => void handleApprovalResponse('approved', 'once', note)}
+                onApproveAuto={(note) => {
+                  void handleApprovalResponse('approved', 'auto', note);
+                  onPermissionModeChange?.('auto');
+                }}
+                onApproveAlways={(ruleScope, note) => void handleApprovalResponse('approved', ruleScope, note)}
                 expiresAt={pendingApproval.expiresAt}
                 expiredLabel={t('chat.run_approval.expired')}
                 countdownLabel={(seconds) => t('chat.run_approval.countdown', { time: formatApprovalCountdown(seconds) })}

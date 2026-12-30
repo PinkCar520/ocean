@@ -228,7 +228,7 @@ describe('shared tool authorization pipeline', () => {
  it('rechecks policy after approval', async () => {
   let checks = 0;
   const { runtime, calls } = await make(async () => (++checks === 1 ? 'ask' : 'deny'), async () => true);
-  await expect(runtime.invoke('r', 'x', descriptor, {})).rejects.toThrow('denied after approval');
+  await expect(runtime.invoke('r', 'x', descriptor, {})).rejects.toThrow('denied by policy');
   expect(calls()).toBe(0);
  });
  it('executes an allowed invocation through the shared host', async () => {
@@ -254,19 +254,58 @@ describe('tool approval integrity', () => {
   expect(applied).toBe(1);
   expect(calls).toBe(1);
  });
- it('does not use a permission update as approval when the new policy still asks or denies', async () => {
+ it('executes the approved call even when the written rule still asks on re-evaluation', async () => {
+  // Regression: choosing a session/persistent rule writes the rule, then
+  // execution-safety checks may still ask for this exact command. The
+  // approval authorizes this invocation; the rule governs future calls.
+  const store = new MemoryRuntimeEventStore();
+  const agent = new AgentRuntime(store, { execute: async () => 'unused' });
+  await agent.create('r');
+  for (const state of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const) await agent.transition('r', state);
+  let version = 'v1', calls = 0, applied = 0;
+  const runtime = new ToolRuntime(store, { execute: async () => { calls++; return 'ok'; } }, {
+   evaluate: async () => 'ask',
+   approve: async () => ({ kind: 'permission_update_allow', apply: async () => { applied++; version = 'v2'; } }),
+   policyVersion: async () => version,
+  });
+  await expect(runtime.invoke('r', 'x', { name: 'bash', host: 'local', validate: x => x }, { command: 'npm test' })).resolves.toBe('ok');
+  expect(applied).toBe(1);
+  expect(calls).toBe(1);
+ });
+ it('refuses explicitly when the updated policy hard-denies the approved call', async () => {
   const store = new MemoryRuntimeEventStore();
   const agent = new AgentRuntime(store, { execute: async () => 'unused' });
   await agent.create('r');
   for (const state of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const) await agent.transition('r', state);
   let version = 'v1', calls = 0;
   const runtime = new ToolRuntime(store, { execute: async () => { calls++; return 'bad'; } }, {
-   evaluate: async () => 'ask',
+   evaluate: async () => version === 'v1' ? 'ask' : 'deny',
    approve: async () => ({ kind: 'permission_update_allow', apply: async () => { version = 'v2'; } }),
    policyVersion: async () => version,
   });
-  await expect(runtime.invoke('r', 'x', { name: 'file_write', host: 'local', validate: x => x }, {})).rejects.toThrow('did not authorize');
+  await expect(runtime.invoke('r', 'x', { name: 'bash', host: 'local', validate: x => x }, { command: 'rm -rf /' }))
+   .rejects.toThrow('denied by policy');
   expect(calls).toBe(0);
+ });
+ it('allow-once executes without writing a rule, and denial feedback reaches the caller', async () => {
+  const store = new MemoryRuntimeEventStore();
+  const agent = new AgentRuntime(store, { execute: async () => 'unused' });
+  await agent.create('r');
+  for (const state of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const) await agent.transition('r', state);
+  let calls = 0;
+  const once = new ToolRuntime(store, { execute: async () => { calls++; return 'ok'; } }, {
+   evaluate: async () => 'ask', approve: async () => true, policyVersion: async () => 'v1',
+  });
+  await expect(once.invoke('r', 'x', { name: 'bash', host: 'local', validate: x => x }, { command: 'ls' })).resolves.toBe('ok');
+  expect(calls).toBe(1);
+  const denied = new ToolRuntime(store, { execute: async () => { calls++; return 'bad'; } }, {
+   evaluate: async () => 'ask',
+   approve: async () => ({ kind: 'explicit_denial', feedback: 'use the staging database instead' }),
+   policyVersion: async () => 'v1',
+  });
+  await expect(denied.invoke('r', 'y', { name: 'bash', host: 'local', validate: x => x }, { command: 'ls' }))
+   .rejects.toThrow('use the staging database instead');
+  expect(calls).toBe(1);
  });
  it('rejects policy drift after an approval prompt', async () => {
   const store = new MemoryRuntimeEventStore();

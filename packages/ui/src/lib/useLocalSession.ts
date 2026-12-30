@@ -582,7 +582,7 @@ export function useLocalSession({
       spaceId: spaceId ?? 'work', sessionId, runId: requestId,
       events: [{ kind: 'approval', toolName, approved,
         ruleScope: approved ? options?.ruleScope : undefined,
-        feedbackPresent: !approved && !!options?.feedback?.trim() }],
+        feedbackPresent: !!options?.feedback?.trim() }],
     });
     setRunState((previous) => answerApproval(previous, approvalId));
     void bridge.respondLocalApproval(requestId, approvalId, approved, {

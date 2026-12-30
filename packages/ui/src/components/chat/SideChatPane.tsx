@@ -89,6 +89,8 @@ interface LocalApproval {
   input: unknown;
   expiresAt?: number;
   planReview?: { text: string; digest: string };
+  workspacePath?: string;
+  rulePattern?: string;
 }
 
 async function fileToBase64(file: File): Promise<string> {
@@ -327,6 +329,8 @@ export function SideChatPane({
           input: event.input,
           expiresAt: event.expiresAt,
           planReview: event.planReview,
+          workspacePath: event.workspacePath,
+          rulePattern: event.rulePattern,
         });
       } else if (event.type === 'error') {
         setError(t('chat.side_chat.failed', { message: event.message }));
@@ -438,7 +442,7 @@ export function SideChatPane({
 
   const decideCloud = async (
     status: 'approved' | 'denied',
-    scope: 'once' | 'session' | 'persistent' = 'once',
+    scope: 'once' | 'auto' | 'session' | 'persistent' = 'once',
     feedback?: string,
   ) => {
     if (!cloudApproval || interactionState === 'sending') return;
@@ -597,19 +601,19 @@ export function SideChatPane({
             <ApprovalCard
               requestId={cloudApproval.id}
               toolName={cloudApproval.toolName}
-              description={t('chat.run_approval.description')}
               args={cloudApproval.args}
               status="pending"
-              approveLabel={t('chat.run_approval.approve')}
+              rulePattern={cloudApproval.rulePattern}
+              ruleUnavailableScopes={cloudApproval.rulePattern ? [] : ['persistent']}
               submitting={interactionState === 'sending'}
               responseError={interactionState === 'error'}
-              onApprove={() => void decideCloud('approved')}
-              approveAlwaysLabel={t('chat.run_approval.approve_always')}
-              approveRulePersistentLabel={
-                t('chat.run_approval.approve_persistent')}
-              approveAlwaysScopes={['persistent']}
-              onApproveAlways={(scope) => void decideCloud('approved', scope)}
-              rejectFeedbackLabel={t('chat.run_approval.feedback')}
+              onApprove={(note) => void decideCloud('approved', 'once', note)}
+              onApproveAuto={(note) => {
+                void decideCloud('approved', 'auto', note);
+                onPermissionModeChange?.('auto');
+              }}
+              onApproveAlways={(scope, note) =>
+                void decideCloud('approved', scope, note)}
               expiresAt={cloudApproval.expiresAt}
               expiredLabel={t('chat.run_approval.expired')}
               countdownLabel={(seconds) => t(
@@ -652,26 +656,26 @@ export function SideChatPane({
               <ApprovalCard
                 requestId={localApproval.approvalId}
                 toolName={localApproval.toolName}
-                description={t('chat.local.approval')}
                 args={localApproval.input
                   && typeof localApproval.input === 'object'
                   ? localApproval.input as Record<string, unknown>
                   : undefined}
                 status="pending"
-                approveLabel={t('chat.local.approval_once')}
-                approveAlwaysLabel={t('chat.local.approval_always')}
-                approveRuleSessionLabel={
-                  t('chat.local.approval_rule_session')}
-                approveRulePersistentLabel={
-                  t('chat.local.approval_rule_persistent')}
-                rejectFeedbackLabel={t('chat.local.approval_feedback')}
+                workspacePath={localApproval.workspacePath}
+                rulePattern={localApproval.rulePattern}
+                ruleUnavailableScopes={localApproval.rulePattern
+                  ? [] : ['session', 'persistent']}
                 expiresAt={localApproval.expiresAt}
                 expiredLabel={t('chat.local.approval_expired')}
                 countdownLabel={(seconds) => t(
                   'chat.local.approval_countdown', { seconds })}
-                onApprove={() => answerLocal(true)}
-                onApproveAlways={(ruleScope) =>
-                  answerLocal(true, { ruleScope })}
+                onApprove={(note) => answerLocal(true, { feedback: note })}
+                onApproveAuto={(note) => {
+                  answerLocal(true, { feedback: note, mode: 'auto' });
+                  onPermissionModeChange?.('auto');
+                }}
+                onApproveAlways={(ruleScope, note) =>
+                  answerLocal(true, { ruleScope, feedback: note })}
                 onReject={(feedback) => answerLocal(false, { feedback })}
                 className="mt-0 max-w-none shadow-none"
               />

@@ -51,11 +51,15 @@ export type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
       checkpointId?: string;
+      input?: Record<string, string>;
+      error?: string;
     }
   | {
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown
       expiresAt?: number
       planReview?: { text: string; digest: string }
+      workspacePath?: string
+      rulePattern?: string
     }
   | {
       type: 'classifier';

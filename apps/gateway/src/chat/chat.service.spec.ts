@@ -153,7 +153,7 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
       { type: 'text-delta', id: 'run-output', delta: 'Found file' },
       { type: 'data-conversation-escalation', transient: true, data: { kind: 'escalate', from: 'chat', to: 'work', trigger: 'model', sessionId: 'session', runId, toolName: toolCall.name } },
       { type: 'text-end', id: 'run-output' },
-      { type: 'data-run-approval', transient: true, data: { id: 'approval', runId, toolName: toolCall.name, args: toolCall.input } },
+      { type: 'data-run-approval', transient: true, data: { id: 'approval', runId, toolName: toolCall.name, args: toolCall.input, rulePattern: 'local_file_patch(demo.tsx)' } },
       { type: 'data-run-approval', transient: true, data: null },
       { type: 'text-start', id: 'run-output' },
       { type: 'text-delta', id: 'run-output', delta: 'Edited' },

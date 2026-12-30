@@ -7,13 +7,14 @@ import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
 import { cn } from '../../lib/utils';
 import { OVERLAY_TITLE } from '../ui/overlay-styles';
-import { 
-  parseReasoningToSteps, 
-  getFriendlyToolName,
+import {
+  parseReasoningToSteps,
   type ThinkingStep
 } from '../../lib/chat-utils';
 import { ThinkingList } from '../ThinkingList';
-import { ToolAccordion } from './ToolAccordion';
+import { ToolActivity } from './ToolActivity';
+import { groupToolParts } from '../../lib/tool-activity';
+import { diffCardFromToolResult } from '../../lib/diff-card';
 import { CapsuleAnchor } from '../CapsuleAnchor';
 import { TypingCursor } from './ChatHelpers';
 import { ToolInvocationRenderer } from './ToolInvocationRenderer';
@@ -235,22 +236,29 @@ export const ChatMessage = React.memo(({
                       <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
                     )}
                     <div className="relative clear-both overflow-hidden flex flex-col gap-1">
-                      {m.parts.map((part: any, i: number) => {
-                        const isTool = part.type === 'tool-invocation' || part.toolName || part.type?.startsWith('tool-');
-                        const isReasoning = part.type === 'reasoning';
+                      {groupToolParts(m.parts, (part: any) => part.type === 'tool-invocation' || part.toolName || part.type?.startsWith('tool-')).map((group) => {
+                        const part = group.kind === 'part' ? group.part : null;
+                        const i = group.start;
+                        const isReasoning = part?.type === 'reasoning';
 
                         if (isReasoning) {
                           return null;
                         }
 
-                        if (isTool) {
+                        if (group.kind === 'tools') {
                           return (
-                            <ToolAccordion
+                            <ToolActivity
                               key={i}
-                              part={part}
+                              parts={group.parts}
                               t={t}
                               getLocalizedName={getLocalizedName}
                               isStreaming={isStreaming}
+                              client={client}
+                              sendMessage={sendMessage}
+                              setPreviewAttachment={setPreviewAttachment}
+                              onExtract={onExtract}
+                              onRevertCheckpoint={onRevertCheckpoint}
+                              revertUnavailable={revertUnavailable}
                               onOpenSidebar={(content, fileName) => {
                                 const b64 = btoa(unescape(encodeURIComponent(content)));
                                 setPreviewAttachment({
@@ -263,7 +271,7 @@ export const ChatMessage = React.memo(({
                           );
                         }
 
-                        if (part.type === 'skill') {
+                        if (part?.type === 'skill') {
                           const SYSTEM_SKILLS: Record<string, { name: string, description: string }> = {
                             'clear': { name: 'clear', description: 'Clear conversation context' },
                             'prompt': { name: 'prompt', description: 'Insert prompt template' },
@@ -296,7 +304,7 @@ export const ChatMessage = React.memo(({
                           );
                         }
                         
-                        if (part.type === 'text') {
+                        if (part?.type === 'text') {
                           return (
                             <div key={i} data-conversation-text className={cn(
                               "max-w-none",
@@ -314,6 +322,9 @@ export const ChatMessage = React.memo(({
                     {isStreaming && <TypingCursor />}
                     {completedTools.map((part: any, index: number) => {
                       const result = part.output || part.result;
+                      // Diff cards live inside the expanded tool activity.
+                      if (diffCardFromToolResult(
+                        part.toolName || part.type?.replace('tool-', '') || '', result)) return null;
                       if (result?.mcpApp) {
                         return (
                           <CapsuleAnchor

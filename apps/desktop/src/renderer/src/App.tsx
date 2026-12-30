@@ -94,6 +94,8 @@ type LocalChatEvent =
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
       expiresAt?: number;
       planReview?: { text: string; digest: string };
+      workspacePath?: string;
+      rulePattern?: string;
     }
   | {
       type: 'classifier';
