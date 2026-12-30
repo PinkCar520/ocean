@@ -381,12 +381,14 @@ const api = {
     ipcRenderer.invoke('local-dev-server-info', workspace),
   startLocalDevServer: (request: {
     workspace: string
+    name?: string
     permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('local-dev-server-start', request),
-  stopLocalDevServer: (workspace: string): Promise<unknown> =>
+  stopLocalDevServer: (workspace: string | { workspace: string; name: string }): Promise<unknown> =>
     ipcRenderer.invoke('local-dev-server-stop', workspace),
   restartLocalDevServer: (request: {
     workspace: string
+    name?: string
     permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
   }): Promise<unknown> =>
     ipcRenderer.invoke('local-dev-server-restart', request),

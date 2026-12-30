@@ -734,8 +734,15 @@ export function ChatSession({
             changesCount={changesCount}
             onOpenConfigFile={local.isLocal && localWorkspacePath
               && localBridge?.writeLocalFile
-              ? ({ confirmed, template }) => {
+              ? ({ confirmed, template, editor }) => {
                   const openConfig = () => {
+                    if (editor && localBridge.openLocalFileInEditor) {
+                      void localBridge.openLocalFileInEditor(localWorkspacePath,
+                        '.ocean/launch.json', editor).catch((error: unknown) => {
+                        globalToast(error instanceof Error ? error.message : String(error));
+                      });
+                      return;
+                    }
                     fileOpenNonceRef.current += 1;
                     setFileOpenRequest({
                       path: '.ocean/launch.json',
@@ -760,6 +767,19 @@ export function ChatSession({
                   });
                 }
               : undefined}
+            onRequestServers={local.isLocal && localWorkspacePath ? () => {
+              setLocalInput((prev: string) => prev
+                ? `${prev}\n${t('chat.browser_tab.add_server_prompt')}`
+                : t('chat.browser_tab.add_server_prompt'));
+              textAreaRef.current?.focus();
+            } : undefined}
+            onScreenshot={(dataUrl) => {
+              try {
+                const binary = atob(dataUrl.split(',')[1]);
+                const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+                addFiles([new File([bytes], `browser-${Date.now()}.png`, { type: 'image/png' })]);
+              } catch { globalToast(t('chat.browser_tab.failed', { message: 'Invalid screenshot' })); }
+            }}
             onPickElement={(html) => {
               setLocalInput((prev: string) => prev
                 ? `${prev}\n${html}` : html);

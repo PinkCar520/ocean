@@ -283,3 +283,30 @@ test('valid launch.json values are not partially trusted on error', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('named launch configurations validate and manage independent processes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-launch-'))
+  const manager = new mod.DevServerManager()
+  try {
+    mkdirSync(join(root, '.ocean'))
+    writeFileSync(join(root, '.ocean', 'launch.json'), JSON.stringify({
+      version: '0.0.1',
+      configurations: ['web', 'api'].map((name, i) => ({
+        name, runtimeExecutable: process.execPath,
+        runtimeArgs: ['-e', 'setInterval(() => {}, 1000)'], port: 55000 + i
+      }))
+    }))
+    assert.equal(mod.readNamedLaunchConfigs(root).length, 2)
+    await manager.start({ workspace: root, name: 'web', permissionMode: 'auto' })
+    const info = await manager.start({ workspace: root, name: 'api', permissionMode: 'auto' })
+    assert.ok(info.servers.every(server => server.running))
+    const stopped = await manager.stop(root, 'web')
+    assert.equal(stopped.servers[0].running, null)
+    assert.ok(stopped.servers[1].running)
+    await manager.stop(root, 'api')
+  } finally {
+    await manager.stop(root, 'web')
+    await manager.stop(root, 'api')
+    rmSync(root, { recursive: true, force: true })
+  }
+})

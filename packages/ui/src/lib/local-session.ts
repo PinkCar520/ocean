@@ -491,12 +491,14 @@ export interface LocalSessionBridge {
   getLocalDevServer?: (workspace: string) => Promise<LocalDevServerInfo>;
   startLocalDevServer?: (request: {
     workspace: string;
+    name?: string;
     permissionMode: 'manual' | 'auto' | 'bypass';
     confirmed?: boolean;
   }) => Promise<LocalDevServerInfo>;
-  stopLocalDevServer?: (workspace: string) => Promise<LocalDevServerInfo>;
+  stopLocalDevServer?: (workspace: string | { workspace: string; name: string }) => Promise<LocalDevServerInfo>;
   restartLocalDevServer?: (request: {
     workspace: string;
+    name?: string;
     permissionMode: 'manual' | 'auto' | 'bypass';
     confirmed?: boolean;
   }) => Promise<LocalDevServerInfo>;
@@ -546,6 +548,7 @@ export interface LocalDevServerInfo {
    *  ignoring the file the Edit configuration menu opens. */
   configError?: string | null;
   candidates: LocalDevServerCandidate[];
+  servers?: Array<{ name: string; port?: number; running: LocalDevServerInfo['running'] }>;
   running: {
     pid: number;
     script: string;

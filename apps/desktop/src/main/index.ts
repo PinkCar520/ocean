@@ -537,9 +537,10 @@ function createWindow(): void {
   const simulator = new SimulatorManager()
   const devRequest = (request: unknown) => {
     const req = request as {
-      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown
+      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown; name?: unknown
     } | null
     if (!req || !validWorkspace(req.workspace)
+        || (req.name !== undefined && (typeof req.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(req.name)))
         || !validMode(req.permissionMode)
         || (req.confirmed !== undefined
           && typeof req.confirmed !== 'boolean')) {
@@ -547,7 +548,7 @@ function createWindow(): void {
     }
     return {
       workspace: req.workspace, permissionMode: req.permissionMode,
-      confirmed: req.confirmed
+      confirmed: req.confirmed, name: req.name as string | undefined
     }
   }
   const udidRequest = (value: unknown): string => {
@@ -567,12 +568,14 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
     return devServers.start(devRequest(request))
   })
-  ipcMain.handle('local-dev-server-stop', (event, workspace: unknown) => {
+  ipcMain.handle('local-dev-server-stop', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
-    if (!validWorkspace(workspace)) {
+    const value = typeof request === 'string' ? { workspace: request } : request as { workspace?: unknown; name?: unknown } | null
+    if (!value || !validWorkspace(value.workspace)
+        || (value.name !== undefined && (typeof value.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(value.name)))) {
       throw new Error('Invalid dev server request.')
     }
-    return devServers.stop(workspace)
+    return devServers.stop(value.workspace, value.name as string | undefined)
   })
   ipcMain.handle('local-dev-server-restart', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
