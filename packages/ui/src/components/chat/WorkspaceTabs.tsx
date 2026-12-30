@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  FileDiff, FolderOpen, Globe, MessagesSquare, Plus, Smartphone,
-  Terminal, X,
+  FileDiff, FolderOpen, Globe, Maximize2, MessagesSquare, Minimize2,
+  Plus, Smartphone, Terminal, X,
 } from 'lucide-react';
+import { FileKindIcon, type FileTabSummary } from './FilePane';
+import { fileIconKind } from '../../lib/files-pane';
 import { cn } from '../../lib/utils';
 import { UI_LAYER } from '../ui/layers';
 import {
@@ -77,6 +79,19 @@ export interface WorkspaceTabsProps {
    *  host can end per-tab resources — e.g. the terminal shell —
    *  exactly on close. */
   onCloseTabs?: (kinds: WorkspaceTabKind[]) => void;
+  /**
+   * One tab layer (DESIGN.md §5.2): open files are workspace tabs.
+   * When the Files tab is open and files are open inside it, the
+   * single "Files" pill is replaced by one pill per open file in
+   * this same bar — no second tab strip inside the pane. Selecting
+   * or closing a file pill is delegated to the host/FilePane, which
+   * owns drafts and the dirty-close confirmation.
+   */
+  fileTabs?: FileTabSummary[];
+  activeFileTabId?: string | null;
+  onSelectFileTab?: (id: string) => void;
+  onCloseFileTab?: (id: string) => void;
+  onReorderFileTab?: (id: string, targetId: string) => void;
   t: Translate;
 }
 
@@ -94,17 +109,18 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
 /**
  * Right-sidebar workspace (DESIGN.md §5.2): with no tab open it shows
  * the default entry list, vertically centered as one group; opening an
- * entry turns it into a closable, reorderable tab. The sidebar toggle
- * itself lives in the session header at a fixed position — this
- * component only renders the expanded column, and there is no
- * fullscreen button.
+ * entry turns it into a closable, reorderable tab. Open files are
+ * tabs in this same bar (one layer). The sidebar toggle itself lives
+ * in the session header at a fixed position; the fullscreen button
+ * expands this column over the whole window and Esc exits.
  */
 export function WorkspaceTabs({
   open = true, changesCount = 0, changesAdditions = 0,
   changesDeletions = 0, openRequest, findRequest, closeRequest,
   availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
   emptyGuide, onNewSideChat, sideChatTitles, renderContent,
-  onCloseTabs, t,
+  onCloseTabs, fileTabs = [], activeFileTabId, onSelectFileTab,
+  onCloseFileTab, onReorderFileTab, t,
 }: WorkspaceTabsProps) {
   const [state, setState] = useState<WorkspaceTabsState>(
     initialWorkspaceTabsState);
@@ -124,6 +140,13 @@ export function WorkspaceTabs({
     tab: WorkspaceTab; x: number; y: number;
   } | null>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dragFileTabId, setDragFileTabId] = useState<string | null>(null);
+  // Fullscreen: the column covers the window; width/dock state is
+  // untouched underneath, so exiting restores the exact prior layout.
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    if (!open) setFullscreen(false);
+  }, [open]);
   const [dock, setDock] = useState<'left' | 'top' | 'bottom' | 'right'>(
     'right');
   const [findFor, setFindFor] = useState<string | null>(null);
@@ -132,6 +155,20 @@ export function WorkspaceTabs({
   const [reloadNonces, setReloadNonces] = useState<
     Record<string, number>>({});
   const [moveSubOpen, setMoveSubOpen] = useState(false);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const escape = (event: KeyboardEvent) => {
+      // Menus and the find bar consume Esc first (their own
+      // handlers); only a bare Esc exits fullscreen.
+      if (event.key === 'Escape' && !plusOpen && !contextMenu
+        && !findFor) {
+        setFullscreen(false);
+      }
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [fullscreen, plusOpen, contextMenu, findFor]);
+
   // User width survives collapse/expand (state) and reloads (storage).
   const viewportWidth = () => (typeof window === 'undefined'
     ? undefined : window.innerWidth);
@@ -340,24 +377,48 @@ export function WorkspaceTabs({
     </button>
   );
 
+  const fullscreenButton = (
+    <button type="button" data-workspace-fullscreen-button
+      aria-pressed={fullscreen}
+      aria-label={t(fullscreen
+        ? 'chat.workspace_tabs.fullscreen_exit'
+        : 'chat.workspace_tabs.fullscreen_enter')}
+      title={t(fullscreen
+        ? 'chat.workspace_tabs.fullscreen_exit'
+        : 'chat.workspace_tabs.fullscreen_enter')}
+      onClick={() => setFullscreen((value) => !value)}
+      className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+      {fullscreen
+        ? <Minimize2 className="size-4" />
+        : <Maximize2 className="size-4" />}
+    </button>
+  );
+
   return (
     <aside ref={rootRef} data-workspace-tabs aria-hidden={!open}
       data-workspace-width={width}
-      style={open && (dock === 'left' || dock === 'right')
+      data-workspace-fullscreen={fullscreen || undefined}
+      style={open && !fullscreen && (dock === 'left' || dock === 'right')
         ? { width } : undefined}
       data-workspace-dock={dock}
       className={cn('flex-col bg-background',
         open ? 'hidden lg:flex' : 'hidden',
-        dock === 'right'
-          && 'relative h-full shrink-0 border-l border-border/60',
-        dock === 'left'
-          && 'relative order-first h-full shrink-0 border-r border-border/60',
-        dock === 'top'
-          && 'absolute inset-x-0 top-14 z-40 h-[360px] border-b border-border shadow-xl',
-        dock === 'bottom'
-          && 'absolute inset-x-0 bottom-0 z-40 h-[360px] border-t border-border shadow-xl')}>
+        fullscreen
+          ? 'fixed inset-0 z-[190] h-full w-full'
+          : cn(
+            dock === 'right'
+              && 'relative h-full shrink-0 border-l border-border/60',
+            dock === 'left'
+              && 'relative order-first h-full shrink-0 border-r border-border/60',
+            dock === 'top'
+              && 'absolute inset-x-0 top-14 z-40 h-[360px] border-b border-border shadow-xl',
+            dock === 'bottom'
+              && 'absolute inset-x-0 bottom-0 z-40 h-[360px] border-t border-border shadow-xl',
+          ))}>
       {/* Left-edge drag handle: resize only, the header collapse
-          toggle stays fixed. Double-click resets the default width. */}
+          toggle stays fixed. Double-click resets the default width.
+          Hidden in fullscreen, where width does not apply. */}
+      {!fullscreen && (
       <div role="separator" aria-orientation="vertical"
         aria-label={t('chat.workspace_tabs.resize')}
         aria-valuenow={width} aria-valuemin={WORKSPACE_WIDTH_MIN}
@@ -377,8 +438,13 @@ export function WorkspaceTabs({
         <span aria-hidden="true"
           className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-transparent group-hover:bg-primary/40 group-focus:bg-primary/40" />
       </div>
+      )}
       {state.tabs.length === 0 ? (
-        availableKinds.length === 0 ? (
+        <>
+          <div className="titlebar-no-drag pointer-events-auto relative z-[201] flex min-h-14 shrink-0 items-center justify-end py-2 pl-2.5 pr-14">
+            {fullscreenButton}
+          </div>
+          {availableKinds.length === 0 ? (
           <div data-workspace-entry-guide
             className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-[22px]">
             <p className="max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground">
@@ -390,7 +456,8 @@ export function WorkspaceTabs({
             className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">
             {availableKinds.map(entryRow)}
           </div>
-        )
+          )}
+        </>
       ) : (
         <>
           {/* Tab bar is the top row (preview form); right padding
@@ -409,6 +476,91 @@ export function WorkspaceTabs({
               const { kind } = tab;
               const Icon = WORKSPACE_TAB_ICONS[kind];
               const active = state.active === tab.id;
+              // One tab layer: open files replace the single Files
+              // pill in this bar. Closing the last file brings the
+              // Files pill back (the pane itself stays open).
+              if (kind === 'files' && fileTabs.length > 0) {
+                return (
+                  <React.Fragment key={tab.id}>
+                    {fileTabs.map((fileTab) => {
+                      const fileActive = active
+                        && activeFileTabId === fileTab.id;
+                      return (
+                        <div key={fileTab.id} draggable
+                          onDragStart={() => setDragFileTabId(fileTab.id)}
+                          onDragOver={(event) => event.preventDefault()}
+                          onDrop={() => {
+                            if (dragFileTabId
+                              && dragFileTabId !== fileTab.id) {
+                              onReorderFileTab?.(dragFileTabId, fileTab.id);
+                            }
+                            setDragFileTabId(null);
+                          }}
+                          className={cn(
+                            'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-full py-1 pl-3 pr-2 text-[13px] font-medium',
+                            fileActive
+                              ? 'bg-muted text-foreground'
+                              : 'text-muted-foreground hover:bg-muted/60')}>
+                          <button type="button" role="tab"
+                            aria-selected={fileActive}
+                            data-workspace-file-tab={fileTab.id}
+                            title={fileTab.title}
+                            onClick={() => {
+                              setState((prev) => ({
+                                ...prev, active: tab.id,
+                              }));
+                              onSelectFileTab?.(fileTab.id);
+                            }}
+                            onMouseDown={(event) => {
+                              if (event.button === 1) {
+                                event.preventDefault();
+                                setState((prev) => ({
+                                  ...prev, active: tab.id,
+                                }));
+                                onCloseFileTab?.(fileTab.id);
+                              }
+                            }}
+                            className="flex min-w-0 items-center gap-1.5">
+                            <FileKindIcon
+                              kind={fileIconKind(fileTab.iconName)}
+                              name={fileTab.iconName}
+                              className="size-4" />
+                            <span className="max-w-32 truncate">
+                              {fileTab.label}
+                              {fileTab.parent && (
+                                <span className="text-muted-foreground">
+                                  {' · '}{fileTab.parent}
+                                </span>
+                              )}
+                            </span>
+                            {fileTab.dirty && (
+                              <span role="img"
+                                aria-label={t('chat.files.dirty')}
+                                title={t('chat.files.dirty')}
+                                className="size-1.5 shrink-0 rounded-full bg-status-warning" />
+                            )}
+                          </button>
+                          <button type="button"
+                            aria-label={t(
+                              'chat.workspace_tabs.close_tab',
+                              { name: fileTab.label })}
+                            onClick={() => {
+                              // Activate the pane first so a dirty
+                              // close confirmation is visible.
+                              setState((prev) => ({
+                                ...prev, active: tab.id,
+                              }));
+                              onCloseFileTab?.(fileTab.id);
+                            }}
+                            className="rounded-md p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
+                );
+              }
               return (
                 <div key={tab.id} draggable
                   onDragStart={() => setDragTabId(tab.id)}
@@ -479,6 +631,9 @@ export function WorkspaceTabs({
                 )}
               </div>
             )}
+          </div>
+          <div className="titlebar-no-drag pointer-events-auto relative z-[201] shrink-0">
+            {fullscreenButton}
           </div>
           </div>
           {findFor && findFor === state.active && (

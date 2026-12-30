@@ -237,6 +237,8 @@ function getWorkspaceHostBridge() {
       listLocalFiles?: LocalSessionBridge['listLocalFiles'];
       readLocalFile?: LocalSessionBridge['readLocalFile'];
       writeLocalFile?: LocalSessionBridge['writeLocalFile'];
+      openLocalFileExternal?: LocalSessionBridge['openLocalFileExternal'];
+      revealLocalFile?: LocalSessionBridge['revealLocalFile'];
       checkLocalWorkspaceTrust?: LocalSessionBridge['checkLocalWorkspaceTrust'];
       getLocalDevServer?: LocalSessionBridge['getLocalDevServer'];
       startLocalDevServer?: LocalSessionBridge['startLocalDevServer'];
@@ -617,6 +619,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           listLocalFiles: bridge.listLocalFiles,
           readLocalFile: bridge.readLocalFile,
           writeLocalFile: bridge.writeLocalFile,
+          openLocalFileExternal: bridge.openLocalFileExternal,
+          revealLocalFile: bridge.revealLocalFile,
           checkLocalWorkspaceTrust:
             bridge.checkLocalWorkspaceTrust,
           getLocalDevServer: bridge.getLocalDevServer,

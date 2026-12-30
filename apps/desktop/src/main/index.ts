@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
 import {
   TerminalManager, listWorkspaceDir, readWorkspaceFile, writeWorkspaceFile,
-  type PermissionMode
+  resolveWorkspacePath, type PermissionMode
 } from './terminal-file'
 import { loadNodePtyFactory } from './terminal-pty'
 import {
@@ -496,6 +496,28 @@ function createWindow(): void {
       create: req.create
     })
   })
+  // Files open menu: external editor (OS default association) and
+  // reveal in the file manager. The user's own click, confined to
+  // the bound workspace by resolveWorkspacePath (traversal and
+  // symlink escapes rejected) — never an arbitrary path opener.
+  const fileActionRequest = (request: unknown) => {
+    const req = request as { workspace?: unknown; path?: unknown } | null
+    if (!req || !validWorkspace(req.workspace) ||
+        !validRelPath(req.path) || !req.path) {
+      throw new Error('Invalid file request.')
+    }
+    return resolveWorkspacePath(req.workspace, req.path)
+  }
+  ipcMain.handle('local-file-open-external', async (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const target = fileActionRequest(request)
+    const failure = await shell.openPath(target)
+    if (failure) throw new Error(failure)
+  })
+  ipcMain.handle('local-file-reveal', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    shell.showItemInFolder(fileActionRequest(request))
+  })
 
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
   // real host probes and owned processes (workspace-surfaces.ts).
@@ -684,6 +706,8 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-list')
     ipcMain.removeHandler('local-file-read')
     ipcMain.removeHandler('local-file-write')
+    ipcMain.removeHandler('local-file-open-external')
+    ipcMain.removeHandler('local-file-reveal')
     ipcMain.removeHandler('local-dev-server-info')
     ipcMain.removeHandler('local-dev-server-start')
     ipcMain.removeHandler('local-dev-server-stop')

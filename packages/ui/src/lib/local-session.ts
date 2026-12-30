@@ -440,6 +440,12 @@ export interface LocalSessionBridge {
   ) => () => void;
   listLocalFiles?: (workspace: string, path: string) => Promise<LocalWorkspaceDirListing>;
   readLocalFile?: (workspace: string, path: string) => Promise<LocalWorkspaceFileContent>;
+  /** Open a workspace file in the OS default application (external
+   *  editor association); host confines the path to the workspace.
+   *  Absent on Web/cloud, where the Files open menu says so. */
+  openLocalFileExternal?: (workspace: string, path: string) => Promise<void>;
+  /** Reveal a workspace file in the OS file manager. */
+  revealLocalFile?: (workspace: string, path: string) => Promise<void>;
   writeLocalFile?: (request: {
     workspace: string; path: string; content: string;
     permissionMode: 'manual' | 'auto' | 'bypass';

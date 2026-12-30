@@ -28,10 +28,11 @@ describe('WorkspaceTabs entry list', () => {
     expect(html).toContain('data-changes-count');
     expect(html).toContain('+17');
     expect(html).toContain('−2');
-    // Vertically centered as one group; no fullscreen affordance.
+    // Vertically centered as one group; fullscreen button on the
+    // entry-list top row (2026-12-30: fullscreen exists).
     expect(html).toContain('justify-center');
-    expect(html.toLowerCase()).not.toContain('fullscreen');
-    expect(html).not.toContain('全屏');
+    expect(html).toContain('data-workspace-fullscreen-button');
+    expect(html).toContain('全屏展开右侧栏');
   });
 
   it('left-edge resize handle with width bounds, default 600', () => {
@@ -264,5 +265,16 @@ describe('WorkspaceTabs draft entry set (§5.2)', () => {
     ]);
     expect(html).toContain('⇧⌘D');
     expect(html).toContain('⌘;');
+  });
+});
+
+describe('WorkspaceTabs fullscreen and file tabs', () => {
+  it('fullscreen button renders on the entry list', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs renderContent={() => null} t={t} />,
+    );
+    expect(html).toContain('data-workspace-fullscreen-button');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('全屏展开右侧栏');
   });
 });

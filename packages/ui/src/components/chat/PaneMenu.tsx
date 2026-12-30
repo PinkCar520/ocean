@@ -20,11 +20,15 @@ export interface PaneMenuItem {
   children?: PaneMenuItem[];
 }
 
-/** "…" menu shared by the workspace tab panes (DESIGN.md §3 surface). */
-export function PaneMenu({ label, items, dataAttr }: {
+/** "…" menu shared by the workspace tab panes (DESIGN.md §3 surface).
+ *  `trigger` replaces the default "…" glyph (e.g. a labeled dropdown
+ *  button); menu behavior and surface stay identical. */
+export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName }: {
   label: string;
   items: PaneMenuItem[];
   dataAttr: string;
+  trigger?: React.ReactNode;
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [submenuId, setSubmenuId] = useState<string | null>(null);
@@ -54,8 +58,9 @@ export function PaneMenu({ label, items, dataAttr }: {
       <button type="button" aria-haspopup="menu" aria-expanded={open}
         aria-label={label} title={label}
         onClick={() => { setOpen((value) => !value); setSubmenuId(null); }}
-        className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-        <MoreHorizontal className="size-4" />
+        className={triggerClassName
+          ?? 'rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground'}>
+        {trigger ?? <MoreHorizontal className="size-4" />}
       </button>
       {open && (
         <div role="menu" {...{ [dataAttr]: true }}

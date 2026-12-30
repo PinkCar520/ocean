@@ -7,19 +7,24 @@ import {
   ChevronDown, ChevronRight, Database, File,
   FileArchive, FileAudio, FileCode2, FileCog, FileImage,
   FileLock2, FileSpreadsheet, FileSymlink, FileTerminal, FileText,
-  FileVideo, Folder, FolderGit2, FolderOpen, KeyRound, LoaderCircle,
-  Package, Palette, Presentation, Search, X,
+  FileVideo, Folder, FolderGit2, FolderOpen, GitCompareArrows,
+  KeyRound, LoaderCircle,
+  Package, Palette, Presentation, RefreshCw, Search, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { baseName } from '../../lib/changes-pane';
 import {
-  ancestorDirs, classifyFilesError, DEFAULT_FILE_TREE_POSITION,
-  entryIconKind, FILE_TREE_POSITIONS, fileIconKind,
+  baseName, numberDiffLines, type ChangesFileEntry,
+} from '../../lib/changes-pane';
+import {
+  ancestorDirs, breadcrumbSegments, classifyFilesError,
+  compactDiffLines, DEFAULT_FILE_TREE_POSITION, draftDiffLines,
+  entryIconKind, FILE_TREE_POSITIONS, fileIconColor, fileIconKind,
   fileLanguage, filePreviewKind, filterTreePaths, firstTreeFilterMatch,
-  hasVisibleTreeChild,
-  isDotEntryName, isPackageDirName,
+  hasVisibleTreeChild, joinWorkspacePath, lineReference,
+  isDotEntryName, isPackageDirName, normalizeLineRange,
   neighborAfterClose, tabTitle, visibleEntries,
-  type FileIconKind, type FilesEmptyReason, type FileTreePosition,
+  type DraftDiffLine, type FileIconKind, type FilesEmptyReason,
+  type FileTreePosition,
 } from '../../lib/files-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceEntry, LocalWorkspaceFileContent,
@@ -64,7 +69,46 @@ export interface FilePaneProps {
   attachment?: SkillPreviewAttachment | null;
   onCloseAttachment?: () => void;
   onSaveSkill?: (content: string) => Promise<{ name: string }>;
+  /**
+   * One tab layer (DESIGN.md §5.2): the host renders open files as
+   * workspace tabs and this pane drops its inner tab strip. The pane
+   * reports its tabs up and takes activate/close/reorder commands
+   * back; drafts, dirty-close confirmation and scroll stay here.
+   */
+  embeddedTabs?: boolean;
+  onTabsChange?: (tabs: FileTabSummary[], activeId: string | null) => void;
+  tabCommand?: {
+    type: 'activate' | 'close' | 'reorder';
+    path: string;
+    targetPath?: string;
+    nonce: number;
+  } | null;
+  /** Session changes per file (same aggregation as the Changes tab);
+   *  backs the per-file "show changes" toggle. Local and cloud share
+   *  the source, so the toggle behaves identically on both. */
+  fileChanges?: ChangesFileEntry[];
+  /** Local workspace absolute path: copy-path gives the absolute
+   *  path locally; cloud has none and copies the relative path. */
+  workspacePath?: string;
+  /** External open / reveal in the OS file manager. Absent = the
+   *  surface has no local capability (cloud, Web): the menu items
+   *  stay visible, disabled with the reason stated. */
+  onOpenExternal?: (path: string) => Promise<void>;
+  onRevealInFolder?: (path: string) => Promise<void>;
+  /** Line-range reference into the conversation composer. The text
+   *  lands in the input and is sent with the message. */
+  onReferenceLines?: (reference: string) => void;
   t: Translate;
+}
+
+/** Open-file summary the host renders as a workspace tab. */
+export interface FileTabSummary {
+  id: string;
+  label: string;
+  parent: string | null;
+  title: string;
+  dirty: boolean;
+  iconName: string;
 }
 
 interface OpenFileTab {
@@ -72,6 +116,7 @@ interface OpenFileTab {
   draft: string;
   saved: boolean;
   mode: 'preview' | 'source';
+  showChanges: boolean;
 }
 
 const ATTACHMENT_TAB_ID = '__attachment__';
@@ -84,7 +129,11 @@ const PREVIEW_MAX_LINES = 2000;
 const HIGHLIGHT_MAX_CHARS = 100_000;
 const HIGHLIGHT_MAX_LINES = 600;
 
-const ICONS: Record<FileIconKind, React.ComponentType<{ className?: string }>> = {
+const ICONS: Record<FileIconKind, React.ComponentType<{
+  className?: string;
+  style?: React.CSSProperties;
+  'aria-hidden'?: boolean;
+}>> = {
   folder: Folder,
   'folder-open': FolderOpen,
   package: Package,
@@ -109,19 +158,70 @@ const ICONS: Record<FileIconKind, React.ComponentType<{ className?: string }>> =
   generic: File,
 };
 
-export function FileKindIcon({ kind, className }: {
-  kind: FileIconKind; className?: string;
+export function FileKindIcon({ kind, name, className }: {
+  kind: FileIconKind; name?: string; className?: string;
 }) {
   const Icon = ICONS[kind] ?? File;
-  return <Icon className={cn('size-3.5 shrink-0', className)} aria-hidden />;
+  return (
+    <Icon aria-hidden
+      style={{ color: fileIconColor(name ?? '', kind) }}
+      className={cn('size-3.5 shrink-0', className)} />
+  );
+}
+
+/** Line-number selection shared by the read-only preview and the
+ *  editable source gutter: click picks one line, Shift+click extends
+ *  from the anchor, dragging across numbers sweeps a range. */
+export interface LineSelection {
+  anchor: number;
+  focus: number;
+}
+
+function LineNumberButton({ line, selected, onPick, onDragTo, label }: {
+  line: number;
+  selected: boolean;
+  onPick: (line: number, extend: boolean) => void;
+  onDragTo: (line: number) => void;
+  label: string;
+}) {
+  return (
+    <button type="button" data-line-number={line}
+      aria-label={label} aria-pressed={selected}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        onPick(line, event.shiftKey);
+      }}
+      onMouseEnter={(event) => {
+        if (event.buttons === 1) onDragTo(line);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onPick(line, event.shiftKey);
+        }
+      }}
+      className={cn(
+        'w-10 shrink-0 cursor-pointer select-none pr-3 text-right tabular-nums',
+        selected
+          ? 'bg-primary/20 font-semibold text-foreground'
+          : 'text-muted-foreground/60 hover:text-foreground',
+      )}>
+      {line}
+    </button>
+  );
 }
 
 /** Read-only code/text preview with line numbers and syntax highlight. */
-function CodePreview({ content, path, wrap, tabSize, t }: {
+function CodePreview({
+  content, path, wrap, tabSize, selection, onPickLine, onDragLine, t,
+}: {
   content: string;
   path: string;
   wrap: boolean;
   tabSize: number;
+  selection?: LineSelection | null;
+  onPickLine?: (line: number, extend: boolean) => void;
+  onDragLine?: (line: number) => void;
   t: Translate;
 }) {
   const { highlighter, isReady } = useShiki();
@@ -150,12 +250,25 @@ function CodePreview({ content, path, wrap, tabSize, t }: {
     <div data-file-code-preview className="py-1 font-mono text-xs leading-5">
       {shown.map((line, index) => {
         const html = highlight(line);
+        const lineNo = index + 1;
+        const range = selection
+          ? normalizeLineRange(selection.anchor, selection.focus) : null;
+        const selected = Boolean(range
+          && lineNo >= range.start && lineNo <= range.end);
         return (
-          <div key={index} className="flex">
-            <span aria-hidden
-              className="w-10 shrink-0 select-none pr-3 text-right text-muted-foreground/60 tabular-nums">
-              {index + 1}
-            </span>
+          <div key={index}
+            data-code-line={lineNo}
+            className={cn('flex', selected && 'bg-primary/10')}>
+            {onPickLine && onDragLine ? (
+              <LineNumberButton line={lineNo} selected={selected}
+                onPick={onPickLine} onDragTo={onDragLine}
+                label={t('chat.files.line_select', { line: lineNo })} />
+            ) : (
+              <span aria-hidden
+                className="w-10 shrink-0 select-none pr-3 text-right text-muted-foreground/60 tabular-nums">
+                {lineNo}
+              </span>
+            )}
             {html ? (
               <span style={{ tabSize }}
                 className={cn('min-w-0 flex-1',
@@ -181,6 +294,127 @@ function CodePreview({ content, path, wrap, tabSize, t }: {
 }
 
 /**
+ * "Show changes" face of one file (DESIGN.md §5.2 Files): unsaved
+ * draft diff first, then this session's recorded change for the file
+ * (same aggregation as the Changes tab, local and cloud alike), else
+ * an explicit no-changes state naming the scope. Never a blank pane
+ * pretending to be a diff.
+ */
+function FileChangesView({
+  tab, dirty, sessionChange, wrap, onBack, t,
+}: {
+  tab: OpenFileTab;
+  dirty: boolean;
+  sessionChange: ChangesFileEntry | null;
+  wrap: boolean;
+  onBack: () => void;
+  t: Translate;
+}) {
+  const renderLines = (lines: DraftDiffLine[]) => (
+    <div data-file-changes-diff
+      className="rounded-lg bg-muted/50 py-1 font-mono text-xs leading-5">
+      {lines.map((line, index) => (
+        <div key={index} className={cn('flex',
+          line.type === 'addition' && 'bg-status-success/10',
+          line.type === 'deletion' && 'bg-status-danger/10')}>
+          <span aria-hidden
+            className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground/60 tabular-nums">
+            {line.oldLineNumber ?? ''}
+          </span>
+          <span aria-hidden
+            className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground/60 tabular-nums">
+            {line.newLineNumber ?? ''}
+          </span>
+          <span aria-hidden className={cn('w-4 shrink-0 select-none',
+            line.type === 'addition' && 'text-status-success',
+            line.type === 'deletion' && 'text-status-danger')}>
+            {line.type === 'addition' ? '+'
+              : line.type === 'deletion' ? '−' : ' '}
+          </span>
+          <span className={cn('min-w-0 flex-1',
+            wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
+            {line.content || ' '}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+
+  if (tab.file.binary) {
+    return (
+      <div data-file-changes className="space-y-2 py-2 text-xs">
+        <p className="text-muted-foreground">
+          {sessionChange
+            ? t('chat.files.changes_binary')
+            : t('chat.files.changes_none')}
+        </p>
+        <button type="button" onClick={onBack}
+          className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">
+          {t('chat.files.changes_back')}
+        </button>
+      </div>
+    );
+  }
+  if (dirty) {
+    const diff = draftDiffLines(tab.file.content, tab.draft);
+    return (
+      <div data-file-changes className="space-y-1.5">
+        <p className="text-[11px] text-status-warning">
+          {t('chat.files.changes_unsaved')}
+        </p>
+        {diff.truncated ? (
+          <p className="text-xs text-muted-foreground">
+            {t('chat.files.changes_too_large')}
+          </p>
+        ) : renderLines(compactDiffLines(diff.lines))}
+      </div>
+    );
+  }
+  if (sessionChange) {
+    const lines: DraftDiffLine[] = numberDiffLines(sessionChange.file)
+      .map(({ line, oldLine, newLine }) => ({
+        type: line.type,
+        content: line.content,
+        oldLineNumber: oldLine,
+        newLineNumber: newLine,
+      }));
+    return (
+      <div data-file-changes className="space-y-1.5">
+        <p className="text-[11px] text-muted-foreground">
+          {t('chat.files.changes_session', {
+            additions: sessionChange.additions,
+            deletions: sessionChange.deletions,
+            occurrences: sessionChange.occurrences,
+          })}
+          {sessionChange.truncated
+            && ` ${t('chat.files.changes_truncated')}`}
+        </p>
+        {sessionChange.binary ? (
+          <p className="text-xs text-muted-foreground">
+            {t('chat.files.changes_binary')}
+          </p>
+        ) : renderLines(lines)}
+      </div>
+    );
+  }
+  return (
+    <div data-file-changes data-file-changes-none
+      className="flex flex-col items-start gap-1.5 py-3 text-xs">
+      <p className="text-sm text-foreground">
+        {t('chat.files.changes_none_title')}
+      </p>
+      <p className="text-muted-foreground">
+        {t('chat.files.changes_none')}
+      </p>
+      <button type="button" onClick={onBack}
+        className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">
+        {t('chat.files.changes_back')}
+      </button>
+    </div>
+  );
+}
+
+/**
  * Workspace file tree + file tabs (DESIGN.md §5.2 Files). Local
  * sessions edit and save in place; the cloud bound workspace reuses
  * the identical pane read-only. Attachment/skill preview is a tab in
@@ -188,7 +422,9 @@ function CodePreview({ content, path, wrap, tabSize, t }: {
  */
 export function FilePane({
   loader, loaderKey, surface = 'local', emptyReason, permissionMode = 'auto',
-  onAskModify, openRequest, attachment, onCloseAttachment, onSaveSkill, t,
+  onAskModify, openRequest, attachment, onCloseAttachment, onSaveSkill,
+  embeddedTabs = false, onTabsChange, tabCommand, fileChanges,
+  workspacePath, onOpenExternal, onRevealInFolder, onReferenceLines, t,
 }: FilePaneProps) {
   const [dirs, setDirs] = useState<Record<string, LocalWorkspaceEntry[]>>({});
   const [truncatedDirs, setTruncatedDirs] = useState<Record<string, boolean>>({});
@@ -214,7 +450,15 @@ export function FilePane({
     DEFAULT_FILE_TREE_POSITION,
   );
   const [showDotFiles, setShowDotFiles] = useState(true);
-  const [wrap, setWrap] = useState(true);
+  // Code does not wrap by default; the … menu toggle opts in.
+  const [wrap, setWrap] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  // Directory picked from the breadcrumb: highlighted in the tree
+  // until another row is chosen. Not a filter; the tree stays whole.
+  const [selectedDir, setSelectedDir] = useState<string | null>(null);
+  // Per-file line selection for referencing into the composer.
+  const [lineSelections, setLineSelections] = useState<
+    Record<string, LineSelection>>({});
   const [autoSave, setAutoSave] = useState(false);
   const [tabSize, setTabSize] = useState(2);
   // Tree name filter (search box above the tree). Filtering never
@@ -236,6 +480,7 @@ export function FilePane({
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
   const panelRefs = useRef(new Map<string, HTMLDivElement>());
+  const gutterRefs = useRef(new Map<string, HTMLDivElement>());
   const scrollMemoryRef = useRef(new Map<string, number>());
   const revealPathRef = useRef<string | null>(null);
 
@@ -320,6 +565,8 @@ export function FilePane({
     setFilterLoading(false);
     setFilterIncomplete(false);
     setFilterCollapsed(new Set());
+    setSelectedDir(null);
+    setLineSelections({});
     previousFileIdRef.current = null;
     scrollMemoryRef.current.clear();
     panelRefs.current.clear();
@@ -473,6 +720,7 @@ export function FilePane({
             file, draft: file.content, saved: false,
             mode: previewKind === 'markdown' || previewKind === 'image'
               ? 'preview' : 'source',
+            showChanges: false,
           }]);
       setActiveId(path);
     } catch (err) {
@@ -572,6 +820,202 @@ export function FilePane({
         ?? tabs[tabs.length - 1]?.file.path ?? null
       : current));
   }, [attachmentKey, onCloseAttachment, tabs]);
+
+  // One tab layer: report open files (and the attachment tab) to the
+  // host, which renders them as workspace tabs. Reporting is pure
+  // state mirroring; activation/close come back as tabCommand.
+  const tabPathsForSummary = tabs.map((tab) => tab.file.path);
+  const tabSummaries: FileTabSummary[] = [
+    ...tabs.map((tab) => {
+      const title = tabTitle(tab.file.path, tabPathsForSummary);
+      return {
+        id: tab.file.path,
+        label: title.name,
+        parent: title.parent,
+        title: tab.file.path,
+        dirty: isDirty(tab),
+        iconName: title.name,
+      };
+    }),
+    ...(showAttachment && attachment ? [{
+      id: ATTACHMENT_TAB_ID,
+      label: attachment.name || t('chat.files.attachment_tab'),
+      parent: null,
+      title: attachment.name ?? t('chat.files.attachment_tab'),
+      dirty: false,
+      iconName: attachment.name ?? '',
+    }] : []),
+  ];
+  const tabSummariesKey = JSON.stringify(tabSummaries);
+  const onTabsChangeRef = useRef(onTabsChange);
+  onTabsChangeRef.current = onTabsChange;
+  useEffect(() => {
+    onTabsChangeRef.current?.(
+      JSON.parse(tabSummariesKey) as FileTabSummary[], activeId,
+    );
+  }, [tabSummariesKey, activeId]);
+
+  const handledTabCommandRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!tabCommand
+      || handledTabCommandRef.current === tabCommand.nonce) return;
+    handledTabCommandRef.current = tabCommand.nonce;
+    if (tabCommand.type === 'activate') {
+      setActiveId(tabCommand.path);
+      if (tabCommand.path !== ATTACHMENT_TAB_ID) {
+        // Tab ↔ tree linkage: switching to a file tab reveals and
+        // highlights its tree row.
+        revealPathRef.current = tabCommand.path;
+        setSelectedDir(null);
+        void revealAncestors(tabCommand.path);
+      }
+    } else if (tabCommand.type === 'close') {
+      if (tabCommand.path === ATTACHMENT_TAB_ID) closeAttachmentTab();
+      else requestCloseTab(tabCommand.path);
+    } else if (tabCommand.type === 'reorder' && tabCommand.targetPath) {
+      setTabs((prev) => {
+        const from = prev.findIndex(
+          (tab) => tab.file.path === tabCommand.path);
+        const to = prev.findIndex(
+          (tab) => tab.file.path === tabCommand.targetPath);
+        if (from < 0 || to < 0 || from === to) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        return next;
+      });
+    }
+  }, [tabCommand, closeAttachmentTab, requestCloseTab, revealAncestors]);
+
+  // Tree-top refresh: reload every loaded directory and re-read open
+  // files that have no unsaved draft. Dirty drafts are never
+  // clobbered; the notice says which file was kept.
+  const refreshTree = useCallback(async () => {
+    if (!loader || refreshing) return;
+    setRefreshing(true);
+    setError(null);
+    try {
+      const loaded = Object.keys(dirsRef.current);
+      await Promise.all(loaded.map((dir) => loadDir(dir)));
+      if (!loaded.includes('')) await loadDir('');
+      const keptDirty: string[] = [];
+      for (const tab of tabs) {
+        if (isDirty(tab)) {
+          keptDirty.push(baseName(tab.file.path));
+          continue;
+        }
+        try {
+          const file = await loader.read(tab.file.path);
+          setTabs((prev) => prev.map((item) => (
+            item.file.path === tab.file.path && !isDirty(item)
+              ? { ...item, file, draft: file.content, saved: false }
+              : item)));
+        } catch {
+          keptDirty.push(baseName(tab.file.path));
+        }
+      }
+      setNotice(keptDirty.length > 0
+        ? t('chat.files.refresh_kept_dirty', {
+            names: keptDirty.join(', '),
+          })
+        : t('chat.files.refreshed'));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loader, refreshing, loadDir, tabs, isDirty, t]);
+
+  // Breadcrumb level click: reveal that directory in the tree
+  // (expand its chain, highlight the row, scroll it into view).
+  const pickBreadcrumbDir = useCallback((dirPath: string) => {
+    setShowTree(true);
+    setSelectedDir(dirPath);
+    if (dirPath === '') {
+      setExpanded((prev) => new Set([...prev, '']));
+      treeRef.current?.scrollTo({ top: 0 });
+      return;
+    }
+    revealPathRef.current = dirPath;
+    setExpanded((prev) => new Set([
+      ...prev, '', ...ancestorDirs(`${dirPath}/x`), dirPath,
+    ]));
+    if (!dirsRef.current[dirPath]) void loadDir(dirPath);
+    void revealAncestors(`${dirPath}/x`);
+  }, [loadDir, revealAncestors]);
+
+  const pickLine = useCallback((
+    path: string, line: number, extend: boolean,
+  ) => {
+    setLineSelections((prev) => {
+      const current = prev[path];
+      return {
+        ...prev,
+        [path]: extend && current
+          ? { anchor: current.anchor, focus: line }
+          : { anchor: line, focus: line },
+      };
+    });
+  }, []);
+  const dragLine = useCallback((path: string, line: number) => {
+    setLineSelections((prev) => {
+      const current = prev[path];
+      if (!current || current.focus === line) return prev;
+      return { ...prev, [path]: { anchor: current.anchor, focus: line } };
+    });
+  }, []);
+
+  const copyPath = useCallback(async (path: string) => {
+    const text = workspacePath
+      ? joinWorkspacePath(workspacePath, path) : path;
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(t(workspacePath
+        ? 'chat.files.path_copied'
+        : 'chat.files.path_copied_relative', { path: text }));
+    } catch {
+      setError(t('chat.files.path_copy_failed', { path: text }));
+    }
+  }, [workspacePath, t]);
+
+  // "Open" dropdown: external editor / file manager need local
+  // capability; without it the items stay, disabled with the reason.
+  // Copy path works on both surfaces (absolute local, relative cloud).
+  const openMenuItems = (path: string): PaneMenuItem[] => {
+    const unavailableReason = surface === 'cloud'
+      ? t('chat.files.open_unavailable_cloud')
+      : t('chat.files.open_unavailable_local');
+    return [
+      {
+        id: 'open-external',
+        label: t('chat.files.open_external'),
+        disabled: !onOpenExternal,
+        reason: unavailableReason,
+        onSelect: () => {
+          void onOpenExternal?.(path).catch((err: unknown) => {
+            setError(err instanceof Error ? err.message : String(err));
+          });
+        },
+      },
+      {
+        id: 'reveal-in-folder',
+        label: t('chat.files.reveal_in_folder'),
+        disabled: !onRevealInFolder,
+        reason: unavailableReason,
+        onSelect: () => {
+          void onRevealInFolder?.(path).catch((err: unknown) => {
+            setError(err instanceof Error ? err.message : String(err));
+          });
+        },
+      },
+      {
+        id: 'copy-path',
+        label: t(workspacePath
+          ? 'chat.files.copy_path'
+          : 'chat.files.copy_relative_path'),
+        separatorBefore: true,
+        onSelect: () => void copyPath(path),
+      },
+    ];
+  };
 
   const menuItems: PaneMenuItem[] = [
     {
@@ -714,8 +1158,10 @@ export function FilePane({
                   if (isPackage) {
                     setNotice(`${entry.name} · ${t('chat.files.package_dir')}`);
                   } else if (isDir) {
+                    setSelectedDir(entry.path);
                     toggleDir(entry.path);
                   } else {
+                    setSelectedDir(null);
                     void openFile(entry.path);
                   }
                 }}
@@ -723,8 +1169,14 @@ export function FilePane({
                 className={cn(
                   'flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-[13px] leading-5',
                   'hover:bg-muted/70 disabled:opacity-50',
-                  isActive && 'bg-muted font-medium text-foreground',
-                  !isActive && 'text-foreground/85',
+                  // Selected row (the open file's row, or the
+                  // breadcrumb-picked directory) is unmistakable.
+                  isActive
+                    && 'bg-primary/15 font-medium text-foreground',
+                  !isActive && selectedDir === entry.path
+                    && 'bg-muted font-medium text-foreground',
+                  !isActive && selectedDir !== entry.path
+                    && 'text-foreground/85',
                   dot && 'opacity-70',
                 )}>
                 {isDir && !isPackage ? (
@@ -736,8 +1188,7 @@ export function FilePane({
                 )}
                 <FileKindIcon
                   kind={entryIconKind(entry, isExpanded)}
-                  className={isDir && !isPackage
-                    ? 'text-muted-foreground' : 'text-muted-foreground/80'} />
+                  name={entry.name} />
                 <span className="min-w-0 truncate">{entry.name}</span>
               </button>
               {isDir && !isPackage && isExpanded
@@ -757,6 +1208,39 @@ export function FilePane({
 
   const rootEntries = dirs['']
     ? visibleEntries(dirs[''], { showDotFiles }) : null;
+  const rootLabel = workspacePath
+    ? baseName(workspacePath)
+    : t(surface === 'cloud'
+      ? 'chat.files.root_label_cloud' : 'chat.files.root_label_local');
+  const rootExpanded = expanded.has('');
+  // Root node: the whole workspace collapses/expands from its row,
+  // like any directory. Filtering keeps its own expansion caliber.
+  const rootRow = loader && rootLoaded && !rootError && !treeFilter ? (
+    <button type="button" data-file-tree-root
+      aria-expanded={rootExpanded}
+      aria-selected={selectedDir === ''}
+      title={workspacePath ?? rootLabel}
+      onClick={() => {
+        setSelectedDir('');
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          if (next.has('')) next.delete('');
+          else next.add('');
+          return next;
+        });
+      }}
+      className={cn(
+        'flex w-full items-center gap-1 rounded-md py-1 pl-1 pr-2 text-left text-[13px] font-medium leading-5 hover:bg-muted/70',
+        selectedDir === '' && 'bg-muted text-foreground',
+      )}>
+      {rootExpanded
+        ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
+      <FileKindIcon kind={rootExpanded ? 'folder-open' : 'folder'}
+        name={rootLabel} />
+      <span className="min-w-0 truncate">{rootLabel}</span>
+    </button>
+  ) : null;
 
   const tree = showTree && (
     <div data-file-tree-column data-tree-position={treePosition}
@@ -767,8 +1251,9 @@ export function FilePane({
           : 'order-2 border-l border-border/60 pl-2',
       )}>
       {loader && (
+        <div className="mb-1.5 flex shrink-0 items-center gap-1">
         <div data-file-tree-search
-          className="mb-1.5 flex shrink-0 items-center gap-1 rounded-lg border border-border px-1.5 py-1">
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-lg border border-border px-1.5 py-1">
           <Search className="size-3.5 shrink-0 text-muted-foreground"
             aria-hidden />
           <input ref={treeFilterInputRef} value={treeFilterQuery}
@@ -806,6 +1291,19 @@ export function FilePane({
             </button>
           )}
         </div>
+        <button type="button" data-file-tree-refresh
+          aria-label={t('chat.files.refresh')}
+          title={t('chat.files.refresh')}
+          disabled={refreshing}
+          onClick={() => void refreshTree()}
+          className="shrink-0 rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+          <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
+        </button>
+        {embeddedTabs && (
+          <PaneMenu label={t('chat.files.menu')} items={menuItems}
+            dataAttr="data-files-menu" />
+        )}
+        </div>
       )}
       <div ref={treeRef} data-file-tree
         className="min-h-0 flex-1 overflow-auto">
@@ -832,12 +1330,17 @@ export function FilePane({
             {t('chat.files.loading')}
           </div>
         ) : rootEntries.length === 0 ? (
-          <div data-files-empty
-            className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
-            <FolderOpen className="size-4" aria-hidden />
-            <p>{dirs[''].length > 0
-              ? t('chat.files.empty_filtered')
-              : t('chat.files.empty_directory_root')}</p>
+          <div>
+            {rootRow}
+            {rootExpanded && (
+              <div data-files-empty
+                className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
+                <FolderOpen className="size-4" aria-hidden />
+                <p>{dirs[''].length > 0
+                  ? t('chat.files.empty_filtered')
+                  : t('chat.files.empty_directory_root')}</p>
+              </div>
+            )}
           </div>
         ) : treeFilter && treeFilter.matchCount === 0 ? (
           filterLoading ? (
@@ -868,7 +1371,12 @@ export function FilePane({
                 {t('chat.files.tree_filter_incomplete')}
               </p>
             )}
-            {renderEntries('', 0)}
+            {rootRow}
+            {(treeFilter || rootExpanded) && (
+              <div className={treeFilter ? undefined : 'pl-3.5'}>
+                {renderEntries('', 0)}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -894,6 +1402,13 @@ export function FilePane({
       }
     })();
     const previewContent = prettyJson ?? tab.draft;
+    const selection = lineSelections[file.path] ?? null;
+    const selectionRange = selection
+      ? normalizeLineRange(selection.anchor, selection.focus) : null;
+    const sessionChange = (fileChanges ?? []).find(
+      (entry) => entry.path === file.path
+        || entry.previousPath === file.path,
+    ) ?? null;
 
     return (
       <div key={file.path} role="tabpanel"
@@ -902,11 +1417,50 @@ export function FilePane({
         className={cn('min-h-0 flex-1 flex-col',
           activeId === file.path ? 'flex' : 'hidden')}>
         <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 pb-1.5 text-xs">
-          <span className="flex min-w-0 items-center gap-1 font-mono font-medium"
-            title={file.path}>
-            <FileKindIcon kind={fileIconKind(baseName(file.path))} />
-            <span className="truncate">{file.path}</span>
-          </span>
+          {/* Breadcrumb pills: every level is clickable — a directory
+              level reveals/highlights it in the tree, the file level
+              is the current file. */}
+          <nav aria-label={t('chat.files.breadcrumb_label')}
+            data-file-breadcrumb
+            className="flex min-w-0 flex-wrap items-center gap-0.5">
+            {breadcrumbSegments(file.path, rootLabel).map((segment) => (
+              <span key={segment.path || '__root__'}
+                className="flex items-center gap-0.5">
+                <button type="button"
+                  data-breadcrumb={segment.path}
+                  aria-current={segment.isFile ? 'page' : undefined}
+                  title={segment.isFile
+                    ? file.path
+                    : segment.path || (workspacePath ?? rootLabel)}
+                  onClick={() => {
+                    if (segment.isFile) {
+                      setSelectedDir(null);
+                      revealPathRef.current = file.path;
+                      void revealAncestors(file.path);
+                    } else {
+                      pickBreadcrumbDir(segment.path);
+                    }
+                  }}
+                  className={cn(
+                    'flex max-w-40 items-center gap-1 truncate rounded-full px-2 py-0.5',
+                    segment.isFile
+                      ? 'bg-muted font-medium text-foreground'
+                      : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+                  )}>
+                  {segment.isFile && (
+                    <FileKindIcon
+                      kind={fileIconKind(baseName(file.path))}
+                      name={baseName(file.path)} />
+                  )}
+                  <span className="truncate">{segment.label}</span>
+                </button>
+                {!segment.isFile && (
+                  <ChevronRight aria-hidden
+                    className="size-3 shrink-0 text-muted-foreground/60" />
+                )}
+              </span>
+            ))}
+          </nav>
           {!loader?.write && (
             <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
               {t('chat.local.panes.file_readonly')}
@@ -944,7 +1498,32 @@ export function FilePane({
                 {t('chat.cloud.ask_modify')}
               </button>
             )}
-            {previewKind !== 'binary' && (
+            <button type="button" data-file-show-changes
+              aria-pressed={tab.showChanges}
+              title={t('chat.files.show_changes_hint')}
+              onClick={() => setTabPatch(file.path, {
+                showChanges: !tab.showChanges,
+              })}
+              className={cn(
+                'flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
+                tab.showChanges
+                  ? 'border-transparent bg-muted font-medium text-foreground'
+                  : 'border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+              )}>
+              <GitCompareArrows className="size-3.5" aria-hidden />
+              {t('chat.files.show_changes')}
+            </button>
+            <PaneMenu label={t('chat.files.open_menu')}
+              items={openMenuItems(file.path)}
+              dataAttr="data-file-open-menu"
+              trigger={(
+                <span className="flex items-center gap-0.5">
+                  {t('chat.files.open')}
+                  <ChevronDown className="size-3" aria-hidden />
+                </span>
+              )}
+              triggerClassName="flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground" />
+            {previewKind !== 'binary' && !tab.showChanges && (
               <span className="flex overflow-hidden rounded-full border border-border"
                 role="group" aria-label={t('chat.files.tabs_label')}>
                 {(['preview', 'source'] as const).map((mode) => (
@@ -960,6 +1539,10 @@ export function FilePane({
                   </button>
                 ))}
               </span>
+            )}
+            {embeddedTabs && !showTree && (
+              <PaneMenu label={t('chat.files.menu')} items={menuItems}
+                dataAttr="data-files-menu" />
             )}
           </span>
         </div>
@@ -999,6 +1582,44 @@ export function FilePane({
             </button>
           </div>
         )}
+        {selectionRange && !tab.showChanges && (
+          <div data-line-selection-bar
+            className="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-primary/10 px-2 py-1.5 text-xs">
+            <span className="font-mono">
+              {lineReference(
+                file.path, selectionRange.start, selectionRange.end)}
+            </span>
+            <button type="button" data-reference-lines
+              disabled={!onReferenceLines}
+              title={onReferenceLines
+                ? undefined : t('chat.files.reference_unavailable')}
+              onClick={() => {
+                onReferenceLines?.(lineReference(
+                  file.path, selectionRange.start, selectionRange.end));
+                setNotice(t('chat.files.reference_added', {
+                  reference: lineReference(
+                    file.path, selectionRange.start, selectionRange.end),
+                }));
+              }}
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted disabled:opacity-50">
+              {t('chat.files.reference_to_chat')}
+            </button>
+            {!onReferenceLines && (
+              <span className="text-muted-foreground">
+                {t('chat.files.reference_unavailable')}
+              </span>
+            )}
+            <button type="button"
+              onClick={() => setLineSelections((prev) => {
+                const next = { ...prev };
+                delete next[file.path];
+                return next;
+              })}
+              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+              {t('chat.files.line_selection_clear')}
+            </button>
+          </div>
+        )}
 
         <div
           ref={(el) => {
@@ -1010,7 +1631,12 @@ export function FilePane({
             );
           }}
           className="min-h-0 flex-1 overflow-auto">
-          {previewKind === 'binary' ? (
+          {tab.showChanges ? (
+            <FileChangesView tab={tab} dirty={dirty}
+              sessionChange={sessionChange} wrap={wrap}
+              onBack={() => setTabPatch(file.path, { showChanges: false })}
+              t={t} />
+          ) : previewKind === 'binary' ? (
             <p className="py-2 text-xs text-muted-foreground">
               {t('chat.files.binary_no_preview', { size: file.sizeBytes })}
             </p>
@@ -1040,7 +1666,10 @@ export function FilePane({
             ) : (
               <div data-file-preview className="rounded-lg bg-muted/50">
                 <CodePreview content={previewContent} path={file.path}
-                  wrap={wrap} tabSize={tabSize} t={t} />
+                  wrap={wrap} tabSize={tabSize} selection={selection}
+                  onPickLine={(line, extend) => pickLine(file.path, line, extend)}
+                  onDragLine={(line) => dragLine(file.path, line)}
+                  t={t} />
               </div>
             )
           ) : previewKind === 'image' && !isSvg ? (
@@ -1052,7 +1681,39 @@ export function FilePane({
               </p>
             </div>
           ) : loader?.write && !file.truncated ? (
+            <div data-file-editor className="flex h-full min-h-40">
+              {/* Line-number gutter for the editable source: same
+                  pick/drag/Shift selection as the read-only preview,
+                  scroll-synced with the textarea. */}
+              <div ref={(el) => {
+                  if (el) gutterRefs.current.set(file.path, el);
+                }}
+                aria-hidden={false}
+                className="shrink-0 overflow-hidden rounded-l-lg border border-r-0 border-border bg-muted/50 py-2 font-mono text-xs leading-5">
+                {tab.draft.split('\n').map((_, index) => {
+                  const lineNo = index + 1;
+                  const selected = Boolean(selectionRange
+                    && lineNo >= selectionRange.start
+                    && lineNo <= selectionRange.end);
+                  return (
+                    <div key={index} className={cn('flex',
+                      selected && 'bg-primary/10')}>
+                      <LineNumberButton line={lineNo} selected={selected}
+                        onPick={(line, extend) => pickLine(
+                          file.path, line, extend)}
+                        onDragTo={(line) => dragLine(file.path, line)}
+                        label={t('chat.files.line_select', {
+                          line: lineNo,
+                        })} />
+                    </div>
+                  );
+                })}
+              </div>
             <textarea value={tab.draft}
+              onScroll={(event) => {
+                const gutter = gutterRefs.current.get(file.path);
+                if (gutter) gutter.scrollTop = event.currentTarget.scrollTop;
+              }}
               onChange={(event) => setTabPatch(file.path, {
                 draft: event.target.value, saved: false,
               })}
@@ -1073,13 +1734,17 @@ export function FilePane({
               aria-label={file.path} spellCheck={false}
               style={{ tabSize }}
               className={cn(
-                'h-full min-h-40 w-full resize-none rounded-lg border border-border bg-background p-2 font-mono text-xs leading-5 outline-none focus:ring-1 focus:ring-ring',
+                'h-full min-h-40 min-w-0 flex-1 resize-none rounded-r-lg border border-border bg-background p-2 font-mono text-xs leading-5 outline-none focus:ring-1 focus:ring-ring',
                 wrap ? 'whitespace-pre-wrap' : 'whitespace-pre',
               )} />
+            </div>
           ) : (
             <div data-file-source className="rounded-lg bg-muted/50">
               <CodePreview content={tab.draft} path={file.path}
-                wrap={wrap} tabSize={tabSize} t={t} />
+                wrap={wrap} tabSize={tabSize} selection={selection}
+                onPickLine={(line, extend) => pickLine(file.path, line, extend)}
+                onDragLine={(line) => dragLine(file.path, line)}
+                t={t} />
             </div>
           )}
         </div>
@@ -1092,6 +1757,10 @@ export function FilePane({
 
   return (
     <div data-file-pane className="flex h-full min-h-0 flex-col">
+      {/* One tab layer: embedded in the workspace tab bar, open files
+          are workspace tabs and this inner strip does not render.
+          Standalone use keeps the strip. */}
+      {!embeddedTabs && (
       <div className="flex min-h-[46px] shrink-0 items-center gap-1 border-b border-border/60 px-3 py-2">
         <div role="tablist" aria-label={t('chat.files.tabs_label')}
           className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -1107,7 +1776,7 @@ export function FilePane({
                     ? 'bg-muted text-foreground'
                     : 'text-muted-foreground hover:bg-muted/60',
                 )}>
-                <FileKindIcon kind={fileIconKind(title.name)} />
+                <FileKindIcon kind={fileIconKind(title.name)} name={title.name} />
                 <button type="button" role="tab" aria-selected={isActive}
                   data-file-tab={tab.file.path} title={tab.file.path}
                   onClick={() => setActiveId(tab.file.path)}
@@ -1146,7 +1815,8 @@ export function FilePane({
             )}>
               <FileKindIcon kind={attachment.contentType?.startsWith('image/')
                 ? 'image'
-                : fileIconKind(attachment.name ?? '')} />
+                : fileIconKind(attachment.name ?? '')}
+                name={attachment.name ?? ''} />
               <button type="button" role="tab"
                 aria-selected={activeId === ATTACHMENT_TAB_ID}
                 data-file-tab="attachment"
@@ -1174,6 +1844,7 @@ export function FilePane({
         <PaneMenu label={t('chat.files.menu')} items={menuItems}
           dataAttr="data-files-menu" />
       </div>
+      )}
 
       {surface === 'cloud' && loader && !loader.write && (
         <p className="shrink-0 px-3 pt-1.5 text-[11px] text-muted-foreground">
@@ -1219,6 +1890,12 @@ export function FilePane({
                   : rootEntries && rootEntries.length === 0 && rootLoaded
                     ? t('chat.files.empty_directory_root')
                     : t('chat.files.no_open_hint')}</p>
+              {!showTree && loader && (
+                <button type="button" onClick={() => setShowTree(true)}
+                  className="mt-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground hover:bg-muted">
+                  {t('chat.files.menu_show_tree')}
+                </button>
+              )}
             </div>
           )}
         </div>
