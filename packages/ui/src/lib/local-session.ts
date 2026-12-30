@@ -160,9 +160,24 @@ export type LocalChatEvent =
   | { type: 'error'; message: string };
 
 export type LocalTerminalEvent =
-  | { type: 'data'; data: string }
-  | { type: 'exit'; exitCode: number | null; signal: string | null }
-  | { type: 'error'; message: string };
+  | { type: 'data'; data: string; generation?: number }
+  | { type: 'exit'; exitCode: number | null; signal: string | null; generation?: number }
+  | { type: 'error'; message: string; generation?: number };
+
+/** Host-side view of one PTY session, for reattach after a renderer
+ *  reload: the shell and its scrollback survive in the host. */
+export interface LocalTerminalSnapshot {
+  id: string;
+  status: 'running' | 'exited';
+  shell: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+  buffer: string;
+  exitCode: number | null;
+  signal: string | null;
+  generation?: number;
+}
 
 export interface LocalWorkspaceEntry {
   name: string;
@@ -404,14 +419,22 @@ export interface LocalSessionBridge {
   applyLocalRewind?: (
     sessionId: string, workspace: string, target: LocalRewindTarget,
   ) => Promise<LocalRewindPreview>;
-  /** User terminal/file surface (A7); absent on hosts without it. */
+  /** User terminal (real PTY in the bound workspace) and workspace
+   *  files; absent on hosts without a local terminal (Web/cloud).
+   *  Opening the terminal is the user's own action, so start takes
+   *  no permission tier: tiers gate agent tool calls, not the
+   *  user's shell. Start is idempotent per id — a running PTY is
+   *  reattached (buffer returned), an exited one is replaced. */
   startLocalTerminal?: (request: {
-    id: string; workspace: string;
-    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean;
-  }) => Promise<{ id: string; shell: string; cwd: string }>;
+    id: string; workspace: string; cols?: number; rows?: number;
+  }) => Promise<{
+    id: string; shell: string; cwd: string; buffer?: string; generation?: number;
+  }>;
   writeLocalTerminal?: (id: string, data: string) => Promise<void>;
+  resizeLocalTerminal?: (id: string, cols: number, rows: number) => Promise<void>;
   interruptLocalTerminal?: (id: string) => Promise<void>;
   killLocalTerminal?: (id: string) => Promise<void>;
+  snapshotLocalTerminal?: (id: string) => Promise<LocalTerminalSnapshot | null>;
   onLocalTerminalEvent?: (
     listener: (payload: { id: string; event: LocalTerminalEvent }) => void,
   ) => () => void;

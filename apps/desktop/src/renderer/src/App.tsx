@@ -229,8 +229,10 @@ function getWorkspaceHostBridge() {
       ) => () => void;
       startLocalTerminal?: LocalSessionBridge['startLocalTerminal'];
       writeLocalTerminal?: LocalSessionBridge['writeLocalTerminal'];
+      resizeLocalTerminal?: LocalSessionBridge['resizeLocalTerminal'];
       interruptLocalTerminal?: LocalSessionBridge['interruptLocalTerminal'];
       killLocalTerminal?: LocalSessionBridge['killLocalTerminal'];
+      snapshotLocalTerminal?: LocalSessionBridge['snapshotLocalTerminal'];
       onLocalTerminalEvent?: LocalSessionBridge['onLocalTerminalEvent'];
       listLocalFiles?: LocalSessionBridge['listLocalFiles'];
       readLocalFile?: LocalSessionBridge['readLocalFile'];
@@ -607,8 +609,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           applyLocalRewind: bridge.applyLocalRewind,
           startLocalTerminal: bridge.startLocalTerminal,
           writeLocalTerminal: bridge.writeLocalTerminal,
+          resizeLocalTerminal: bridge.resizeLocalTerminal,
           interruptLocalTerminal: bridge.interruptLocalTerminal,
           killLocalTerminal: bridge.killLocalTerminal,
+          snapshotLocalTerminal: bridge.snapshotLocalTerminal,
           onLocalTerminalEvent: bridge.onLocalTerminalEvent,
           listLocalFiles: bridge.listLocalFiles,
           readLocalFile: bridge.readLocalFile,

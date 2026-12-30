@@ -22,6 +22,14 @@ export default defineConfig(({ mode }) => {
   return {
   main: {
     define: { '__OCEAN_GATEWAY_URL__': JSON.stringify(workspaceHostGateway) },
+    build: {
+      rollupOptions: {
+        // Native PTY backend: resolved from node_modules at runtime
+        // (optionalDependency, so it is not externalized by default;
+        // bundling its JS would break the native binding lookup).
+        external: ['node-pty']
+      }
+    },
     plugins: [{
       name: 'ocean-workspace-host',
       async buildStart() {

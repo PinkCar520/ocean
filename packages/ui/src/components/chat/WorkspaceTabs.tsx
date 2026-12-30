@@ -72,6 +72,11 @@ export interface WorkspaceTabsProps {
   sideChatTitles?: Record<string, string>;
   /** Real content per tab instance, supplied by the session host. */
   renderContent: (tab: WorkspaceTab) => React.ReactNode;
+  /** Tabs the user explicitly closed (close / close others / close
+   *  to the right). Hiding or switching never reports here, so the
+   *  host can end per-tab resources — e.g. the terminal shell —
+   *  exactly on close. */
+  onCloseTabs?: (kinds: WorkspaceTabKind[]) => void;
   t: Translate;
 }
 
@@ -98,10 +103,22 @@ export function WorkspaceTabs({
   open = true, changesCount = 0, changesAdditions = 0,
   changesDeletions = 0, openRequest, findRequest, closeRequest,
   availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
-  emptyGuide, onNewSideChat, sideChatTitles, renderContent, t,
+  emptyGuide, onNewSideChat, sideChatTitles, renderContent,
+  onCloseTabs, t,
 }: WorkspaceTabsProps) {
   const [state, setState] = useState<WorkspaceTabsState>(
     initialWorkspaceTabsState);
+  const closeTabs = (
+    next: (prev: WorkspaceTabsState) => WorkspaceTabsState,
+  ) => {
+    const before = state.tabs;
+    const after = next(state);
+    const closed = before
+      .filter((tab) => !after.tabs.some((entry) => entry.id === tab.id))
+      .map((tab) => tab.kind);
+    setState(after);
+    if (closed.length) onCloseTabs?.(closed);
+  };
   const [plusOpen, setPlusOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     tab: WorkspaceTab; x: number; y: number;
@@ -401,7 +418,7 @@ export function WorkspaceTabs({
                     setContextMenu({ tab, x: event.clientX, y: event.clientY });
                   }}
                   className={cn(
-                    'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl py-1 pl-3 pr-2 text-[13px] font-medium',
+                    'group flex min-h-9 shrink-0 items-center gap-1.5 rounded-full py-1 pl-3 pr-2 text-[13px] font-medium',
                     active
                       ? 'bg-muted text-foreground'
                       : 'text-muted-foreground hover:bg-muted/60')}>
@@ -427,7 +444,7 @@ export function WorkspaceTabs({
                   </button>
                   <button type="button"
                     aria-label={t('chat.workspace_tabs.close_tab', { name: tabLabel(tab) })}
-                    onClick={() => setState((prev) => closeWorkspaceTab(prev, tab.id))}
+                    onClick={() => closeTabs((prev) => closeWorkspaceTab(prev, tab.id))}
                     className="rounded-md p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
                     <X className="size-3.5" />
                   </button>
@@ -509,12 +526,12 @@ export function WorkspaceTabs({
           className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
             'fixed w-56 border p-1.5')}>
           {contextItem('close', t('chat.workspace_tabs.menu_close'),
-            () => setState((prev) => closeWorkspaceTab(prev, contextMenu.tab.id)))}
+            () => closeTabs((prev) => closeWorkspaceTab(prev, contextMenu.tab.id)))}
           {contextItem('close-others', t('chat.workspace_tabs.menu_close_others'),
-            () => setState((prev) => closeOtherWorkspaceTabs(prev, contextMenu.tab.id)),
+            () => closeTabs((prev) => closeOtherWorkspaceTabs(prev, contextMenu.tab.id)),
             state.tabs.length < 2)}
           {contextItem('close-right', t('chat.workspace_tabs.menu_close_right'),
-            () => setState((prev) => closeWorkspaceTabsToRight(prev, contextMenu.tab.id)),
+            () => closeTabs((prev) => closeWorkspaceTabsToRight(prev, contextMenu.tab.id)),
             state.tabs.findIndex((tab) => tab.id === contextMenu.tab.id) === state.tabs.length - 1)}
           <div role="separator" className="my-1 border-t border-border" />
           {contextItem('find',
