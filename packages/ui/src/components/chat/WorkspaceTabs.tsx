@@ -372,7 +372,7 @@ export function WorkspaceTabs({
             event.preventDefault(); applyWidth(width - 16);
           }
         }}
-        className="group absolute inset-y-0 left-0 z-10 w-[9px] -translate-x-1/2 cursor-col-resize touch-none focus:outline-none">
+        className="group titlebar-no-drag absolute inset-y-0 left-0 z-[201] w-[9px] -translate-x-1/2 cursor-col-resize touch-none focus:outline-none">
         {/* 9px hot zone, 2px visible line on hover/focus. */}
         <span aria-hidden="true"
           className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-transparent group-hover:bg-primary/40 group-focus:bg-primary/40" />
@@ -394,10 +394,17 @@ export function WorkspaceTabs({
       ) : (
         <>
           {/* Tab bar is the top row (preview form); right padding
-              reserves the fixed header collapse toggle. */}
+              reserves the fixed header collapse toggle. In a draft
+              (no conversation header) this row sits in the window
+              titlebar strip, under the fixed drag region: the
+              interactive zones must carve themselves out of it
+              (no-drag) and stack above it, or tab/close/+ clicks
+              are swallowed by window dragging. The zones stop
+              before the reserved toggle slot, so the toggle stays
+              reachable. */}
           <div className="flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-2 pl-2.5 pr-14">
           <div role="tablist" aria-label={t('chat.workspace_tabs.label')}
-            className="flex min-w-0 items-center gap-1 overflow-x-auto">
+            className="titlebar-no-drag pointer-events-auto relative z-[201] flex min-w-0 items-center gap-1 overflow-x-auto">
             {state.tabs.map((tab) => {
               const { kind } = tab;
               const Icon = WORKSPACE_TAB_ICONS[kind];
@@ -452,7 +459,7 @@ export function WorkspaceTabs({
               );
             })}
           </div>
-          <div className="relative shrink-0">
+          <div className="titlebar-no-drag pointer-events-auto relative z-[201] shrink-0">
             <button type="button" aria-haspopup="menu" aria-expanded={plusOpen}
               aria-label={t('chat.workspace_tabs.new_tab')}
               onClick={() => { setContextMenu(null); setPlusOpen((open) => !open); }}
