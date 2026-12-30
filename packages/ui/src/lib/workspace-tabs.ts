@@ -31,6 +31,57 @@ export const WORKSPACE_TAB_SHORTCUTS: Record<WorkspaceTabKind, string | null> = 
 
 export const ACTIVITY_PANEL_SHORTCUT = '⇧⌘A';
 
+/**
+ * Entry set for the current conversation state (DESIGN.md §5.2).
+ * A started conversation shows the full entry list. A new-chat draft
+ * shows workspace tools only: Changes and Side chat join after the
+ * first message is sent. A bound local folder gets Files / Terminal /
+ * Browser, plus iOS Simulator only when an iOS project or a usable
+ * simulator is detected; a bound cloud repository gets read-only
+ * Files and Browser (Terminal / iOS Simulator are absent, not
+ * disabled). An unbound draft shows no entry group at all — the
+ * caller renders the pick-a-folder/repository guidance instead.
+ */
+export function workspaceEntryKinds(input: {
+  started: boolean;
+  environment: 'local' | 'cloud';
+  bound: boolean;
+  iosDetected?: boolean;
+}): WorkspaceTabKind[] {
+  if (input.started) return [...WORKSPACE_ENTRY_ORDER];
+  if (!input.bound) return [];
+  const kinds: WorkspaceTabKind[] = input.environment === 'local'
+    ? ['browser', 'files', 'terminal']
+    : ['browser', 'files'];
+  if (input.environment === 'local' && input.iosDetected) {
+    kinds.push('ios-simulator');
+  }
+  return WORKSPACE_ENTRY_ORDER.filter((kind) => kinds.includes(kind));
+}
+
+/** "+" menu rows for an entry set, preserving the §5.2 menu order;
+ *  the separator row exists only when Side chat is in the set. */
+export function workspacePlusKinds(
+  available: readonly WorkspaceTabKind[],
+): { kinds: WorkspaceTabKind[]; separatorKind: WorkspaceTabKind | null } {
+  return {
+    kinds: WORKSPACE_PLUS_ORDER.filter((kind) => available.includes(kind)),
+    separatorKind: available.includes(WORKSPACE_PLUS_SEPARATOR_KIND)
+      ? WORKSPACE_PLUS_SEPARATOR_KIND : null,
+  };
+}
+
+/** Root / `ios/` entry names that mark a workspace as an iOS project. */
+export function isIosProjectEntryName(name: string): boolean {
+  return name.endsWith('.xcodeproj') || name.endsWith('.xcworkspace')
+    || name === 'Podfile' || name === 'Package.swift'
+    || name === 'project.yml' || name === 'Project.swift';
+}
+
+export function hasIosProjectMarkers(names: readonly string[]): boolean {
+  return names.some(isIosProjectEntryName);
+}
+
 export interface WorkspaceTabsState {
   tabs: WorkspaceTabKind[];
   active: WorkspaceTabKind | null;
@@ -92,6 +143,28 @@ export function moveWorkspaceTab(
   return { tabs, active: state.active };
 }
 
+/**
+ * Drop open tabs that left the entry set (draft environment switch,
+ * folder/repository unbound, iOS detection lost) so a hidden kind
+ * never stays on screen. `keep` exempts kinds hosting content that
+ * is not an entry (the attachment preview in Files). Returns the
+ * same state object when nothing is pruned.
+ */
+export function pruneWorkspaceTabs(
+  state: WorkspaceTabsState,
+  available: readonly WorkspaceTabKind[],
+  keep: readonly WorkspaceTabKind[] = [],
+): WorkspaceTabsState {
+  const tabs = state.tabs.filter(
+    (kind) => available.includes(kind) || keep.includes(kind));
+  if (tabs.length === state.tabs.length) return state;
+  return {
+    tabs,
+    active: state.active && tabs.includes(state.active)
+      ? state.active : tabs.at(-1) ?? null,
+  };
+}
+
 export interface ShortcutEventLike {
   key: string;
   metaKey: boolean;
@@ -131,6 +204,25 @@ export function matchWorkspaceShortcut(
   if (key === 'j') return { type: 'open-tab', kind: 'terminal' };
   if (key === ';') return { type: 'open-tab', kind: 'side-chat' };
   return null;
+}
+
+/**
+ * Whether a matched chord may trigger now: the activity panel only
+ * once the conversation has started (§5.1), a tab only while its
+ * kind is in the current entry set (§5.2 draft rules) — a draft
+ * ⇧⌘D / ⌘; (or cloud-draft ⌘J) is not intercepted, so the browser
+ * and composer keep the chord.
+ */
+export function workspaceShortcutAllowed(
+  action: WorkspaceShortcutAction,
+  input: {
+    activityAvailable: boolean;
+    availableKinds: readonly WorkspaceTabKind[];
+  },
+): boolean {
+  return action.type === 'activity-panel'
+    ? input.activityAvailable
+    : input.availableKinds.includes(action.kind);
 }
 
 /** Right-sidebar width: default 600px, user-draggable from the left

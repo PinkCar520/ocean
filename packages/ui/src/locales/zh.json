@@ -254,7 +254,9 @@
       "menu_move_new_window": "移到新窗口",
       "find_placeholder": "查找",
       "find_count": "{{count}} 处",
-      "reload_unavailable": "重新加载会丢弃这个页签的状态。"
+      "reload_unavailable": "重新加载会丢弃这个页签的状态。",
+      "draft_unbound_local": "先选择文件夹，选定后这里会出现文件、终端与浏览器等工作区工具。",
+      "draft_unbound_cloud": "先选择仓库，选定后这里会出现文件与浏览器等工作区工具。"
     },
     "changes": {
       "menu": "改动菜单",

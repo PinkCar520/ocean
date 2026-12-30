@@ -162,3 +162,66 @@ describe('ActivityPanel batch-A honesty', () => {
     expect(html).not.toContain('+0');
   });
 });
+
+describe('WorkspaceTabs draft entry set (§5.2)', () => {
+  const entriesOf = (html: string) => [
+    ...html.matchAll(/data-workspace-entry="([^"]+)"/g),
+  ].map((match) => match[1]);
+
+  it('bound local draft lists workspace tools, iOS only when detected', () => {
+    const plain = renderToStaticMarkup(
+      <WorkspaceTabs availableKinds={['browser', 'files', 'terminal']}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(plain)).toEqual(['browser', 'files', 'terminal']);
+    expect(plain).not.toContain('⇧⌘D');
+    expect(plain).not.toContain('⌘;');
+    const ios = renderToStaticMarkup(
+      <WorkspaceTabs
+        availableKinds={['browser', 'files', 'terminal', 'ios-simulator']}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(ios))
+      .toEqual(['browser', 'files', 'terminal', 'ios-simulator']);
+  });
+
+  it('bound cloud draft lists Files + Browser, Terminal absent not disabled', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs availableKinds={['browser', 'files']}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(html)).toEqual(['browser', 'files']);
+    expect(html).not.toContain('终端');
+    expect(html).not.toContain('iOS 模拟器');
+    expect(html).not.toContain('⌘J');
+  });
+
+  it('unbound draft shows only the localized guidance, no entry group', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs availableKinds={[]}
+        emptyGuide="先选择文件夹，选定后这里会出现文件、终端与浏览器等工作区工具。"
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(html)).toEqual([]);
+    expect(html).toContain('data-workspace-entry-guide');
+    expect(html).toContain('先选择文件夹');
+    expect(html).not.toContain('data-workspace-entry-list');
+  });
+
+  it('started conversation completes Changes and Side chat', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs changesCount={1}
+        availableKinds={[
+          'changes', 'browser', 'files', 'terminal', 'side-chat',
+          'ios-simulator',
+        ]}
+        renderContent={() => null} t={t} />,
+    );
+    expect(entriesOf(html)).toEqual([
+      'changes', 'browser', 'files', 'terminal', 'side-chat',
+      'ios-simulator',
+    ]);
+    expect(html).toContain('⇧⌘D');
+    expect(html).toContain('⌘;');
+  });
+});

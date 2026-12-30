@@ -55,7 +55,8 @@ import {
 import type { LocalPrStatus } from '../lib/local-session';
 import { FilePane, type FilePaneLoader } from './chat/FilePane';
 import {
-  matchWorkspaceShortcut, type WorkspaceTabKind,
+  hasIosProjectMarkers, matchWorkspaceShortcut, workspaceEntryKinds,
+  workspaceShortcutAllowed, type WorkspaceTabKind,
 } from '../lib/workspace-tabs';
 import { CloudFilePane } from './chat/CloudFilePane';
 import {
@@ -63,7 +64,8 @@ import {
   mergeChangesEntries,
 } from '../lib/changes-pane';
 import {
-  activityPanelAvailable, shouldResetSessionScopedState,
+  activityPanelAvailable, conversationStarted,
+  shouldResetSessionScopedState,
 } from '../lib/session-scope';
 import { saveSkillContent } from '../lib/skill-save';
 import { ApprovalCard } from './ApprovalCard';
@@ -550,6 +552,17 @@ export function ChatSession({
             permissionMode={permissionMode} openRequest={fileOpenRequest} t={t} />
         ) : cloudFilesBound ? (
           <CloudFilePane sessionId={sessionId!}
+            apiGet={host.transport.api.get} t={t}
+            openRequest={fileOpenRequest}
+            onAskModify={(path) => {
+              setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
+              textAreaRef.current?.focus();
+            }} />
+        ) : draftRepository ? (
+          // Draft pick, session not created yet: the picked
+          // repository (and branch) reads read-only, same pane.
+          <CloudFilePane repositoryId={draftRepository.repositoryId}
+            branch={draftRepository.branch}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
             onAskModify={(path) => {
@@ -1164,12 +1177,93 @@ export function ChatSession({
         },
       }
     : null;
+  // Workspace entry set (DESIGN.md §5.2): a started conversation
+  // shows the full list; a draft shows workspace tools only —
+  // Changes / Side chat join after the first message, cloud drafts
+  // never list Terminal / iOS Simulator, and an unbound draft lists
+  // nothing (guidance instead). Bound means a local folder is
+  // resolved, or a cloud repository is picked for the draft.
+  const started = conversationStarted({
+    sessionId,
+    messageCount: messages.length,
+    submitted: status === 'submitted',
+  });
+  const workspaceBound = local.isLocal
+    ? Boolean(localWorkspacePath) : Boolean(draftRepository);
+  // iOS Simulator joins a local draft only on detection: iOS
+  // project markers in the folder (root or ios/) or a usable host
+  // simulator. Probed when the sidebar opens; the simulator answer
+  // is host-level and cached, the project answer is per folder.
+  const [iosDetected, setIosDetected] = useState<{
+    workspace: string; detected: boolean;
+  } | null>(null);
+  const simulatorDetectedRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (started || !local.isLocal || !localWorkspacePath
+        || !isRightSidebarOpen) return;
+    if (iosDetected?.workspace === localWorkspacePath) return;
+    let live = true;
+    const workspace = localWorkspacePath;
+    void (async () => {
+      let detected = simulatorDetectedRef.current ?? false;
+      let probeFailed = false;
+      const probes: Array<Promise<void>> = [];
+      if (localBridge?.listLocalFiles) {
+        probes.push((async () => {
+          try {
+            const root = await localBridge.listLocalFiles!(workspace, '');
+            const names = root.entries.map((entry) => entry.name);
+            if (hasIosProjectMarkers(names)) { detected = true; return; }
+            if (root.entries.some((entry) =>
+              entry.name === 'ios' && entry.kind === 'directory')) {
+              const ios = await localBridge.listLocalFiles!(workspace, 'ios');
+              if (hasIosProjectMarkers(
+                ios.entries.map((entry) => entry.name))) detected = true;
+            }
+          } catch { probeFailed = true; }
+        })());
+      }
+      if (simulatorDetectedRef.current === null
+          && localBridge?.getLocalSimulator) {
+        probes.push((async () => {
+          try {
+            const info = await localBridge.getLocalSimulator!();
+            simulatorDetectedRef.current = info.available;
+            if (info.available) detected = true;
+          } catch {
+            // Not cached: a transient host failure retries on the
+            // next sidebar open instead of hiding the entry for good.
+            probeFailed = true;
+          }
+        })());
+      }
+      await Promise.all(probes);
+      // A failed probe with no positive detection is not an answer:
+      // leave the entry hidden now, retry on the next open.
+      if (live && (detected || !probeFailed)) {
+        setIosDetected({ workspace, detected });
+      }
+    })();
+    return () => { live = false; };
+    // localBridge identity is unstable across renders; the probe
+    // keys are the draft state, folder and sidebar visibility.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started, local.isLocal, localWorkspacePath, isRightSidebarOpen,
+    iosDetected?.workspace]);
+  const availableKinds = useMemo(() => workspaceEntryKinds({
+    started,
+    environment: local.isLocal ? 'local' : 'cloud',
+    bound: workspaceBound,
+    iosDetected: iosDetected?.workspace === localWorkspacePath
+      && iosDetected.detected,
+  }), [started, local.isLocal, workspaceBound, iosDetected,
+    localWorkspacePath]);
   // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind
   // identically on Desktop and Web, so the labels in the entry list
-  // and "+" menu are true on both surfaces. The activity panel is
-  // the one gate: in a new-chat draft (and in incognito, where the
-  // panel does not exist) ⇧⌘A does not trigger and the browser
-  // keeps the chord.
+  // and "+" menu are true on both surfaces. Gates: the activity
+  // panel only once started (and never in incognito), a tab only
+  // while its kind is in the entry set — draft ⇧⌘D / ⌘; and
+  // cloud-draft ⌘J are not intercepted.
   const activityAvailable = activityPanelAvailable({
     sessionId,
     messageCount: messages.length,
@@ -1179,7 +1273,9 @@ export function ChatSession({
     const onWorkspaceKey = (event: KeyboardEvent) => {
       const action = matchWorkspaceShortcut(event);
       if (!action) return;
-      if (action.type === 'activity-panel' && !activityAvailable) return;
+      if (!workspaceShortcutAllowed(action, {
+        activityAvailable, availableKinds,
+      })) return;
       event.preventDefault();
       if (action.type === 'activity-panel') {
         setActivityPanelOpen((open) => !open);
@@ -1189,7 +1285,7 @@ export function ChatSession({
     };
     window.addEventListener('keydown', onWorkspaceKey);
     return () => window.removeEventListener('keydown', onWorkspaceKey);
-  }, [activityAvailable, openWorkspaceTabKind]);
+  }, [activityAvailable, availableKinds, openWorkspaceTabKind]);
 
   // ── Branching Metadata Calculation ──
   const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
@@ -1543,6 +1639,7 @@ export function ChatSession({
             prError={prError}
             prResult={prResult}
             permissionMode={permissionMode}
+            sessionScopeKey={workspaceResetNonce}
             onCreatePr={(input) => void createPrFromPanel(input)}
             sideChats={sideChats
               .filter((chat) => chat.messages.length > 0)
@@ -2162,6 +2259,13 @@ export function ChatSession({
           changesDeletions={changesTotals.deletions}
           openRequest={workspaceTabRequest}
           findRequest={workspaceFindRequest}
+          availableKinds={availableKinds}
+          keepKinds={previewAttachment ? ['files'] : []}
+          emptyGuide={!started && !workspaceBound
+            ? t(local.isLocal
+              ? 'chat.workspace_tabs.draft_unbound_local'
+              : 'chat.workspace_tabs.draft_unbound_cloud')
+            : null}
           renderContent={renderWorkspaceTab}
           t={t}
         />

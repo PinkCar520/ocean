@@ -15,17 +15,31 @@ export function shouldResetSessionScopedState(
 }
 
 /**
- * The activity panel entry exists only once the conversation has
- * started: a new-chat draft (no session, no messages, nothing
- * submitted) hides the header icon and the ⇧⌘A shortcut does not
- * trigger. Sending the first message — or opening an existing
- * session — shows it.
+ * Whether the conversation has started. A new-chat draft (no
+ * session, no messages, nothing submitted) is not started; sending
+ * the first message — or opening an existing session — starts it.
+ * This one boundary drives the activity panel entry (§5.1) and the
+ * workspace entry set (§5.2: Changes / Side chat join only after
+ * the first message).
  */
-export function activityPanelAvailable(input: {
+export function conversationStarted(input: {
   sessionId: string | null;
   messageCount: number;
   submitted: boolean;
 }): boolean {
   return Boolean(input.sessionId) || input.messageCount > 0
     || input.submitted;
+}
+
+/**
+ * The activity panel entry exists only once the conversation has
+ * started: a draft hides the header icon and the ⇧⌘A shortcut does
+ * not trigger.
+ */
+export function activityPanelAvailable(input: {
+  sessionId: string | null;
+  messageCount: number;
+  submitted: boolean;
+}): boolean {
+  return conversationStarted(input);
 }

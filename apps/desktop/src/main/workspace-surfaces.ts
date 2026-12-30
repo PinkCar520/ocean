@@ -140,8 +140,9 @@ const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9:_-]+$/
 
 export interface LaunchConfig {
   script?: string
-  /** The file named a script that cannot run; starting fails closed. */
-  scriptInvalid: boolean
+  /** The file exists but is invalid in any way; starting fails
+   *  closed and no value from the file is trusted. */
+  invalid: boolean
   port?: number
   url?: string
   error: string | null
@@ -152,10 +153,12 @@ export interface LaunchConfig {
  * `.ocean/launch.json` with optional `script` (a package.json script
  * name overriding dev/start/preview detection), `port` (preview port
  * hint) and `url` (explicit preview URL candidate). Anything invalid
- * — bad JSON, unknown keys, a script that does not exist — comes
- * back as a stated error instead of being silently ignored, and an
- * invalid script override disables starting rather than launching a
- * different server than the user configured.
+ * — unreadable file, bad JSON, a non-object document, unknown keys,
+ * a script that does not exist, a bad port or url — comes back as a
+ * stated error and fails closed: no script is planned and starting
+ * is refused, rather than silently launching a different server
+ * than the user configured. Only a genuinely absent file is not an
+ * error.
  */
 export function parseLaunchConfig(
   workspace: string,
@@ -164,20 +167,28 @@ export function parseLaunchConfig(
   let raw: string
   try {
     raw = readFileSync(join(workspace, LAUNCH_CONFIG_RELATIVE_PATH), 'utf8')
-  } catch {
-    return { scriptInvalid: false, error: null }
+  } catch (error) {
+    // Absent is the normal no-config case; anything else (a
+    // directory in its place, no permission, …) is a stated error.
+    if ((error as { code?: unknown }).code === 'ENOENT') {
+      return { invalid: false, error: null }
+    }
+    return {
+      invalid: true,
+      error: `could not be read (${error instanceof Error ? error.message : String(error)})`
+    }
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch (error) {
     return {
-      scriptInvalid: false,
+      invalid: true,
       error: `not valid JSON (${error instanceof Error ? error.message : String(error)})`
     }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { scriptInvalid: false, error: 'must contain a JSON object' }
+    return { invalid: true, error: 'must contain a JSON object' }
   }
   const record = parsed as Record<string, unknown>
   const errors: string[] = []
@@ -187,7 +198,7 @@ export function parseLaunchConfig(
     errors.push(
       `unknown key(s) ${unknownKeys.join(', ')}; supported keys are script, port, url`)
   }
-  const config: LaunchConfig = { scriptInvalid: false, error: null }
+  const config: LaunchConfig = { invalid: false, error: null }
   if (record.script !== undefined) {
     if (typeof record.script !== 'string' || !record.script) {
       errors.push('script must be a non-empty string')
@@ -199,7 +210,6 @@ export function parseLaunchConfig(
     } else {
       config.script = record.script
     }
-    config.scriptInvalid = config.script === undefined
   }
   if (record.port !== undefined) {
     if (typeof record.port !== 'number' || !Number.isInteger(record.port)
@@ -223,6 +233,14 @@ export function parseLaunchConfig(
     if (!valid) errors.push('url must be an http(s) URL')
   }
   config.error = errors.length > 0 ? errors.join('; ') : null
+  config.invalid = config.error !== null
+  if (config.invalid) {
+    // No partial trust: a file with any problem contributes no
+    // script, port or url, even the fields that parsed cleanly.
+    delete config.script
+    delete config.port
+    delete config.url
+  }
   return config
 }
 
@@ -238,9 +256,10 @@ export function planDevServer(workspace: string): DevServerPlan {
     }
   } catch { scripts = {} }
   const launch = parseLaunchConfig(workspace, scripts)
-  // An invalid script override fails closed: no script, no start,
-  // with the reason stated — never a silently different server.
-  const script = launch.scriptInvalid
+  // Any launch.json problem fails closed: no script, no start,
+  // with the reason stated — never a silently different server
+  // than the user configured, and never a fallback to detection.
+  const script = launch.invalid
     ? null
     : launch.script
       ?? DEV_SCRIPT_ORDER.find((name) => scripts[name]) ?? null
@@ -360,12 +379,15 @@ export class DevServerManager {
       return this.info(root)
     }
     const plan = planDevServer(root)
+    if (plan.configError) {
+      throw new SurfaceError(
+        'INVALID_LAUNCH_CONFIG',
+        `Invalid ${LAUNCH_CONFIG_RELATIVE_PATH}: ${plan.configError}`)
+    }
     if (!plan.script && !options.commandOverride) {
       throw new SurfaceError(
         'NO_DEV_SCRIPT',
-        plan.configError
-          ? `Invalid ${LAUNCH_CONFIG_RELATIVE_PATH}: ${plan.configError}`
-          : 'No dev/start/preview script in the workspace package.json.')
+        'No dev/start/preview script in the workspace package.json.')
     }
     const pm = detectPackageManager(root)
     const command = options.commandOverride?.command ?? pm

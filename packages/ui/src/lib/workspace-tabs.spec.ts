@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   closeOtherWorkspaceTabs, closeWorkspaceTab, closeWorkspaceTabsToRight,
-  initialWorkspaceTabsState, matchWorkspaceShortcut, moveWorkspaceTab,
-  clampWorkspaceWidth, loadWorkspaceWidth, openWorkspaceTab,
-  saveWorkspaceWidth, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
+  hasIosProjectMarkers, initialWorkspaceTabsState, matchWorkspaceShortcut,
+  moveWorkspaceTab, clampWorkspaceWidth, loadWorkspaceWidth,
+  openWorkspaceTab, pruneWorkspaceTabs, saveWorkspaceWidth,
+  workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
+  workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
   WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN, workspaceWidthMax,
 } from './workspace-tabs';
@@ -117,5 +119,100 @@ describe('workspace width', () => {
     saveWorkspaceWidth(storage, 9999);
     expect(loadWorkspaceWidth(storage)).toBe(WORKSPACE_WIDTH_MAX);
     expect(loadWorkspaceWidth(undefined)).toBe(WORKSPACE_WIDTH_DEFAULT);
+  });
+});
+
+describe('draft workspace entry set (§5.2)', () => {
+  it('bound local draft: workspace tools only, iOS on detection', () => {
+    expect(workspaceEntryKinds({
+      started: false, environment: 'local', bound: true,
+    })).toEqual(['browser', 'files', 'terminal']);
+    expect(workspaceEntryKinds({
+      started: false, environment: 'local', bound: true,
+      iosDetected: true,
+    })).toEqual(['browser', 'files', 'terminal', 'ios-simulator']);
+  });
+
+  it('bound cloud draft: read-only Files + Browser, no Terminal/Simulator', () => {
+    expect(workspaceEntryKinds({
+      started: false, environment: 'cloud', bound: true,
+      iosDetected: true,
+    })).toEqual(['browser', 'files']);
+  });
+
+  it('unbound draft lists nothing; started completes the full set', () => {
+    expect(workspaceEntryKinds({
+      started: false, environment: 'local', bound: false,
+    })).toEqual([]);
+    expect(workspaceEntryKinds({
+      started: false, environment: 'cloud', bound: false,
+    })).toEqual([]);
+    for (const environment of ['local', 'cloud'] as const) {
+      expect(workspaceEntryKinds({
+        started: true, environment, bound: false,
+      })).toEqual([...WORKSPACE_ENTRY_ORDER]);
+    }
+  });
+
+  it('"+" menu follows the entry set, separator only with Side chat', () => {
+    expect(workspacePlusKinds(['browser', 'files', 'terminal']))
+      .toEqual({ kinds: ['browser', 'files', 'terminal'], separatorKind: null });
+    expect(workspacePlusKinds(['browser', 'files']))
+      .toEqual({ kinds: ['browser', 'files'], separatorKind: null });
+    expect(workspacePlusKinds([...WORKSPACE_ENTRY_ORDER])).toEqual({
+      kinds: [...WORKSPACE_PLUS_ORDER], separatorKind: 'side-chat',
+    });
+    expect(workspacePlusKinds([]))
+      .toEqual({ kinds: [], separatorKind: null });
+  });
+
+  it('draft shortcuts: ⇧⌘D / ⌘; never, cloud ⌘J never, tools yes', () => {
+    const localDraft = workspaceEntryKinds({
+      started: false, environment: 'local', bound: true,
+    });
+    const cloudDraft = workspaceEntryKinds({
+      started: false, environment: 'cloud', bound: true,
+    });
+    const gate = (kind: Parameters<typeof workspaceShortcutAllowed>[0],
+      availableKinds: typeof localDraft) => workspaceShortcutAllowed(
+      kind, { activityAvailable: false, availableKinds });
+    expect(gate({ type: 'open-tab', kind: 'changes' }, localDraft)).toBe(false);
+    expect(gate({ type: 'open-tab', kind: 'side-chat' }, localDraft)).toBe(false);
+    expect(gate({ type: 'open-tab', kind: 'terminal' }, localDraft)).toBe(true);
+    expect(gate({ type: 'open-tab', kind: 'terminal' }, cloudDraft)).toBe(false);
+    expect(gate({ type: 'open-tab', kind: 'ios-simulator' }, cloudDraft)).toBe(false);
+    expect(gate({ type: 'open-tab', kind: 'files' }, cloudDraft)).toBe(true);
+    expect(gate({ type: 'open-tab', kind: 'browser' }, [])).toBe(false);
+    expect(workspaceShortcutAllowed(
+      { type: 'activity-panel' },
+      { activityAvailable: false, availableKinds: localDraft })).toBe(false);
+    expect(workspaceShortcutAllowed(
+      { type: 'activity-panel' },
+      { activityAvailable: true, availableKinds: localDraft })).toBe(true);
+  });
+
+  it('prunes open tabs that leave the set, keeps the preview exemption', () => {
+    let state = initialWorkspaceTabsState;
+    for (const kind of ['files', 'terminal', 'ios-simulator'] as const) {
+      state = openWorkspaceTab(state, kind);
+    }
+    // Local draft → cloud draft switch closes Terminal / Simulator.
+    expect(pruneWorkspaceTabs(state, ['browser', 'files']))
+      .toEqual({ tabs: ['files'], active: 'files' });
+    // Unbound draft closes everything except a kept preview Files.
+    expect(pruneWorkspaceTabs(state, [], ['files']))
+      .toEqual({ tabs: ['files'], active: 'files' });
+    expect(pruneWorkspaceTabs(state, []))
+      .toEqual({ tabs: [], active: null });
+    // Nothing to prune returns the same state.
+    expect(pruneWorkspaceTabs(state, [...WORKSPACE_ENTRY_ORDER])).toBe(state);
+  });
+
+  it('iOS project markers are root/ios entry names', () => {
+    expect(hasIosProjectMarkers(['App.xcodeproj', 'src'])).toBe(true);
+    expect(hasIosProjectMarkers(['App.xcworkspace'])).toBe(true);
+    expect(hasIosProjectMarkers(['Podfile'])).toBe(true);
+    expect(hasIosProjectMarkers(['package.json', 'src', 'ios'])).toBe(false);
+    expect(hasIosProjectMarkers([])).toBe(false);
   });
 });

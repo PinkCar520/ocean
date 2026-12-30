@@ -258,7 +258,9 @@
       "menu_move_new_window": "Move to new window",
       "find_placeholder": "Find",
       "find_count": "{{count}} matches",
-      "reload_unavailable": "Reload would drop this tab state."
+      "reload_unavailable": "Reload would drop this tab state.",
+      "draft_unbound_local": "Pick a folder first — Files, Terminal, Browser and the other workspace tools appear here once one is chosen.",
+      "draft_unbound_cloud": "Pick a repository first — Files, Browser and the other workspace tools appear here once one is chosen."
     },
     "changes": {
       "menu": "Changes menu",

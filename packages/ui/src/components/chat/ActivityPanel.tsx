@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
 import {
   ChevronRight, FileDiff, FileText, Folder, GitBranch, GitPullRequest,
   Laptop, List, MessagesSquare, Plug, Radar, TriangleAlert,
@@ -16,6 +16,9 @@ import type {
 import type { ConnectorStatus, SourceFile } from '../../lib/activity-data';
 import type { SessionTokenUsage } from './TokenUsageIndicators';
 import type { WorkspaceTabKind } from '../../lib/workspace-tabs';
+import {
+  initialPrFormState, prFormReducer,
+} from '../../lib/activity-pr-form';
 
 type Translate = (key: string, options?: any) => string;
 
@@ -45,6 +48,12 @@ export interface ActivityPanelProps {
   prError?: string | null;
   prResult?: { url: string; existing: boolean } | null;
   permissionMode?: 'manual' | 'auto' | 'bypass';
+  /** Conversation scope identity: when it changes (session switch,
+   *  back to a draft) every panel-local state — the Create PR form
+   *  above all — resets, so nothing typed for one conversation
+   *  surfaces in the next. The workspace path is part of the scope
+   *  too: retargeting the folder resets the form. */
+  sessionScopeKey?: string | number;
   onCreatePr?: (input: {
     title: string; body: string; draft: boolean;
   }) => void;
@@ -100,7 +109,7 @@ export function ActivityPanel({
   changesCount, changesAdditions = 0, changesDeletions = 0,
   onOpenSource, onAddSourceFiles,
   prStatus, prUnavailableReason, prBusy = false, prError, prResult,
-  permissionMode = 'auto', onCreatePr, sideChats,
+  permissionMode = 'auto', sessionScopeKey, onCreatePr, sideChats,
   onOpenSideChat, sources, contextUsage, contextEstimate = false,
   worktrees = [],
   worktreeError = null, currentWorktreeBranch, running = false,
@@ -108,13 +117,27 @@ export function ActivityPanel({
   onOpenTab, shortcutLabel, t,
 }: ActivityPanelProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const [prFormOpen, setPrFormOpen] = useState(false);
-  const [prTitle, setPrTitle] = useState('');
-  const [prBody, setPrBody] = useState('');
-  const [prDraft, setPrDraft] = useState(false);
-  const [prConfirming, setPrConfirming] = useState(false);
+  const [prForm, dispatchPrForm] = useReducer(
+    prFormReducer, initialPrFormState);
+  const {
+    open: prFormOpen, title: prTitle, body: prBody,
+    draft: prDraft, confirming: prConfirming,
+  } = prForm;
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [sourcesAll, setSourcesAll] = useState(false);
+  // Session isolation for panel-local state: the parent resets the
+  // Create PR chain data it owns, but the form draft lives here, so
+  // a scope change resets it here — render-phase, so the previous
+  // conversation's title/body/draft/confirm state is never painted
+  // (or submittable) in the next conversation.
+  const scopeKey = `${sessionScopeKey ?? ''}\0${workspacePath ?? ''}`;
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey);
+    dispatchPrForm({ type: 'reset' });
+    setConnectorsOpen(false);
+    setSourcesAll(false);
+  }
   const prReason = prUnavailableReason
     ?? (prStatus && !prStatus.available && !prStatus.existingPrUrl
       ? t(`chat.activity.create_pr_reason_${(prStatus.reason
@@ -125,10 +148,10 @@ export function ActivityPanel({
   const submitPr = () => {
     if (!prTitle.trim() || prBusy) return;
     if (permissionMode === 'manual' && !prConfirming) {
-      setPrConfirming(true);
+      dispatchPrForm({ type: 'set-confirming', confirming: true });
       return;
     }
-    setPrConfirming(false);
+    dispatchPrForm({ type: 'set-confirming', confirming: false });
     onCreatePr?.({ title: prTitle.trim(), body: prBody, draft: prDraft });
   };
 
@@ -381,7 +404,7 @@ export function ActivityPanel({
               <>
                 <button type="button" data-activity-create-pr
                   disabled={!prStatus?.available || prBusy}
-                  onClick={() => setPrFormOpen((value) => !value)}
+                  onClick={() => dispatchPrForm({ type: 'toggle-open' })}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
                   <GitPullRequest className="size-4" />
                   {t('chat.activity.create_pr')}
@@ -403,14 +426,14 @@ export function ActivityPanel({
                 {prFormOpen && prStatus?.available && (
                   <div data-activity-pr-form className="mt-2 space-y-2">
                     <input value={prTitle}
-                      onChange={(event) => setPrTitle(event.target.value)}
+                      onChange={(event) => dispatchPrForm({ type: 'set-title', title: event.target.value })}
                       placeholder={t(
                         'chat.activity.create_pr_title_placeholder')}
                       aria-label={t(
                         'chat.activity.create_pr_title_placeholder')}
                       className="w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none" />
                     <textarea value={prBody} rows={3}
-                      onChange={(event) => setPrBody(event.target.value)}
+                      onChange={(event) => dispatchPrForm({ type: 'set-body', body: event.target.value })}
                       placeholder={t(
                         'chat.activity.create_pr_body_placeholder')}
                       aria-label={t(
@@ -418,8 +441,9 @@ export function ActivityPanel({
                       className="w-full resize-none rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none" />
                     <label className="flex items-center gap-2 text-xs">
                       <input type="checkbox" checked={prDraft}
-                        onChange={(event) =>
-                          setPrDraft(event.target.checked)} />
+                        onChange={(event) => dispatchPrForm({
+                          type: 'set-draft', draft: event.target.checked,
+                        })} />
                       {t('chat.activity.create_pr_draft')}
                     </label>
                     {prConfirming && (
@@ -434,10 +458,7 @@ export function ActivityPanel({
                         {t('chat.activity.create_pr_submit')}
                       </button>
                       <button type="button"
-                        onClick={() => {
-                          setPrFormOpen(false);
-                          setPrConfirming(false);
-                        }}
+                        onClick={() => dispatchPrForm({ type: 'close' })}
                         className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">
                         {t('chat.activity.create_pr_cancel')}
                       </button>

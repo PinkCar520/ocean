@@ -580,7 +580,7 @@ export function BrowserPane({
                 command: info.command,
               })}
             </p>
-          ) : info ? (
+          ) : info && !info.configError ? (
             <p className="text-xs text-muted-foreground">
               {t('chat.browser_tab.dev_none')}
             </p>
@@ -603,7 +603,7 @@ export function BrowserPane({
             )}
             {running && (
               <>
-                <button type="button" disabled={busy}
+                <button type="button" disabled={busy || Boolean(info?.configError)}
                   onClick={() => void devAction('restart')}
                   className="rounded-lg bg-muted px-3 py-1 text-sm hover:bg-muted/70 disabled:opacity-40">
                   {t('chat.browser_tab.dev_restart')}
