@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { FilePane, type FilePaneLoader } from './FilePane';
+import {
+  FilePane, type FilePaneLoader, type FileTabSummary,
+} from './FilePane';
+import type { ChangesFileEntry } from '../../lib/changes-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceFileContent,
 } from '../../lib/local-session';
@@ -28,6 +31,16 @@ export interface CloudFilePaneProps {
   attachment?: SkillPreviewAttachment | null;
   onCloseAttachment?: () => void;
   onSaveSkill?: (content: string) => Promise<{ name: string }>;
+  embeddedTabs?: boolean;
+  onTabsChange?: (tabs: FileTabSummary[], activeId: string | null) => void;
+  tabCommand?: {
+    type: 'activate' | 'close' | 'reorder';
+    path: string;
+    targetPath?: string;
+    nonce: number;
+  } | null;
+  fileChanges?: ChangesFileEntry[];
+  onReferenceLines?: (reference: string) => void;
   t: Translate;
 }
 
@@ -41,7 +54,8 @@ export interface CloudFilePaneProps {
  */
 export function CloudFilePane({
   sessionId, repositoryId, branch, apiGet, onAskModify, openRequest,
-  attachment, onCloseAttachment, onSaveSkill, t,
+  attachment, onCloseAttachment, onSaveSkill, embeddedTabs, onTabsChange,
+  tabCommand, fileChanges, onReferenceLines, t,
 }: CloudFilePaneProps) {
   const loader = useMemo<FilePaneLoader>(() => {
     const unwrap = async <T,>(url: string): Promise<T> => {
@@ -81,7 +95,10 @@ export function CloudFilePane({
         surface="cloud"
         onAskModify={onAskModify} openRequest={openRequest}
         attachment={attachment} onCloseAttachment={onCloseAttachment}
-        onSaveSkill={onSaveSkill} t={t} />
+        onSaveSkill={onSaveSkill} embeddedTabs={embeddedTabs}
+        onTabsChange={onTabsChange} tabCommand={tabCommand}
+        fileChanges={fileChanges} onReferenceLines={onReferenceLines}
+        t={t} />
     </section>
   );
 }

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalWorkspaceEntry } from './local-session';
 import {
-  ancestorDirs, classifyFilesError, DEFAULT_FILE_TREE_POSITION,
-  entryIconKind, FILE_TREE_POSITIONS, fileIconKind,
+  ancestorDirs, breadcrumbSegments, classifyFilesError,
+  compactDiffLines, DEFAULT_FILE_TREE_POSITION, draftDiffLines,
+  entryIconKind, FILE_TREE_POSITIONS, fileIconColor, fileIconKind,
   fileLanguage, filePreviewKind, filterTreePaths, firstTreeFilterMatch,
   hasVisibleTreeChild, isDotEntryName, isPackageDirName,
-  isSystemEntryName, neighborAfterClose, tabTitle,
+  isSystemEntryName, joinWorkspacePath, lineReference,
+  neighborAfterClose, normalizeLineRange, tabTitle,
   visibleEntries,
 } from './files-pane';
 
@@ -187,5 +189,71 @@ describe('file tree position and name filter', () => {
       .toBe('src/components/ChangesPane.tsx');
     expect(firstTreeFilterMatch(dirs, 'components')).toBeNull();
     expect(firstTreeFilterMatch(dirs, '')).toBeNull();
+  });
+});
+
+describe('files absorb batch caliber', () => {
+  it('colors icons by special name, extension, then kind', () => {
+    expect(fileIconColor('app.tsx')).toBe('#3178c6');
+    expect(fileIconColor('main.py')).not.toBe(fileIconColor('main.go'));
+    expect(fileIconColor('package.json')).toBe('#cb3837');
+    expect(fileIconColor('.env.local')).toBe('#c2255c');
+    expect(fileIconColor('Dockerfile')).toBe('#2496ed');
+    expect(fileIconColor('photo.png')).toBe('#a371f7');
+    expect(fileIconColor('mystery.zzz')).toBe('#adb5bd');
+    expect(fileIconColor('src', 'folder')).toBe('#d9a514');
+    // Path input resolves by base name, same on both surfaces.
+    expect(fileIconColor('src/deep/app.tsx')).toBe('#3178c6');
+  });
+
+  it('builds clickable breadcrumb levels root to file', () => {
+    expect(breadcrumbSegments('src/components/App.tsx', 'ocean')).toEqual([
+      { label: 'ocean', path: '', isFile: false },
+      { label: 'src', path: 'src', isFile: false },
+      { label: 'components', path: 'src/components', isFile: false },
+      { label: 'App.tsx', path: 'src/components/App.tsx', isFile: true },
+    ]);
+    expect(breadcrumbSegments('README.md', 'ocean')).toEqual([
+      { label: 'ocean', path: '', isFile: false },
+      { label: 'README.md', path: 'README.md', isFile: true },
+    ]);
+  });
+
+  it('formats line references with path and range', () => {
+    expect(lineReference('src/a.ts', 3, 3)).toBe('@src/a.ts#L3');
+    expect(lineReference('src/a.ts', 3, 9)).toBe('@src/a.ts#L3-L9');
+    // Dragging upward normalizes the range.
+    expect(lineReference('src/a.ts', 9, 3)).toBe('@src/a.ts#L3-L9');
+    expect(normalizeLineRange(5, 2)).toEqual({ start: 2, end: 5 });
+  });
+
+  it('joins copy paths with the workspace separator', () => {
+    expect(joinWorkspacePath('/Users/w/ocean', 'src/a.ts'))
+      .toBe('/Users/w/ocean/src/a.ts');
+    expect(joinWorkspacePath('/Users/w/ocean/', 'src/a.ts'))
+      .toBe('/Users/w/ocean/src/a.ts');
+    expect(joinWorkspacePath('C:\\work\\ocean', 'src/a.ts'))
+      .toBe('C:\\work\\ocean\\src\\a.ts');
+  });
+
+  it('diffs an unsaved draft line by line with dual numbers', () => {
+    const { lines, truncated } = draftDiffLines(
+      'a\nb\nc', 'a\nB\nc\nd');
+    expect(truncated).toBe(false);
+    expect(lines.map((l) => [l.type, l.content])).toEqual([
+      ['context', 'a'], ['deletion', 'b'], ['addition', 'B'],
+      ['context', 'c'], ['addition', 'd'],
+    ]);
+    expect(lines[1].oldLineNumber).toBe(2);
+    expect(lines[2].newLineNumber).toBe(2);
+    const compact = compactDiffLines(
+      draftDiffLines(
+        Array.from({ length: 30 }, (_, i) => `l${i}`).join('\n'),
+        Array.from({ length: 30 }, (_, i) => i === 15 ? 'X' : `l${i}`)
+          .join('\n'),
+      ).lines,
+    );
+    expect(compact.length).toBeLessThan(12);
+    expect(compact.some((l) => l.content === 'X')).toBe(true);
   });
 });

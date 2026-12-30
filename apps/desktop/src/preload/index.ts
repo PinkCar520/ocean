@@ -367,6 +367,10 @@ const api = {
     confirmed?: boolean; expectedMtimeMs?: number; create?: boolean
   }): Promise<{ path: string; sizeBytes: number; mtimeMs: number }> =>
     ipcRenderer.invoke('local-file-write', request),
+  openLocalFileExternal: (workspace: string, path: string): Promise<void> =>
+    ipcRenderer.invoke('local-file-open-external', { workspace, path }),
+  revealLocalFile: (workspace: string, path: string): Promise<void> =>
+    ipcRenderer.invoke('local-file-reveal', { workspace, path }),
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
   // real host probes and processes (workspace-surfaces.ts in main).
   getLocalDevServer: (workspace: string): Promise<unknown> =>

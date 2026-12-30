@@ -126,3 +126,54 @@ describe('Files pane', () => {
     }
   });
 });
+
+describe('Files absorb batch', () => {
+  const loader = {
+    list: async (path: string) => ({ path, entries: [], truncated: false }),
+    read: async () => {
+      throw new Error('not read in static render');
+    },
+  };
+
+  it('embedded tabs drop the inner strip (one tab layer)', () => {
+    const html = renderToStaticMarkup(
+      <FilePane loader={loader} embeddedTabs
+        workspacePath="/Users/w/ocean" t={t} />,
+    );
+    // No inner tab strip and no "未打开文件" strip label; the tree
+    // top carries search, refresh and the … menu instead.
+    expect(html).not.toContain('role="tablist"');
+    expect(html).toContain('data-file-tree-refresh');
+    expect(html).toContain('刷新文件树');
+    expect(html).toContain('aria-label="文件菜单"');
+  });
+
+  it('standalone keeps its strip with the no-open-file label', () => {
+    const html = renderToStaticMarkup(
+      <FilePane loader={loader} t={t} />,
+    );
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('未打开文件');
+    expect(html).toContain('data-file-tree-refresh');
+  });
+
+  it('absorb batch copy exists in both locales', () => {
+    for (const locale of [zh, en]) {
+      const files = (locale as any).chat.files;
+      for (const key of [
+        'show_changes', 'open_external', 'reveal_in_folder',
+        'copy_path', 'copy_relative_path', 'changes_none',
+        'reference_to_chat', 'refresh', 'breadcrumb_label',
+      ]) {
+        expect(files[key], key).toBeTruthy();
+      }
+      expect((locale as any).chat.workspace_tabs.fullscreen_enter)
+        .toBeTruthy();
+      expect((locale as any).chat.workspace_tabs.fullscreen_exit)
+        .toBeTruthy();
+    }
+    expect(zh.chat.files.show_changes).toBe('显示更改');
+    expect(zh.chat.files.open_external).toContain('外部编辑器');
+    expect(zh.chat.files.changes_none).toContain('不含工作区实时对比');
+  });
+});

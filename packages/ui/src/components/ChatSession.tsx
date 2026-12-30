@@ -54,7 +54,9 @@ import {
   type ConnectorStatus, type SideChat,
 } from '../lib/activity-data';
 import type { LocalPrStatus } from '../lib/local-session';
-import { FilePane, type FilePaneLoader } from './chat/FilePane';
+import {
+  FilePane, type FilePaneLoader, type FileTabSummary,
+} from './chat/FilePane';
 import {
   hasIosProjectMarkers, matchWorkspaceShortcut, iosDetectionApplies, sideChatTabId,
   workspaceEntryKinds, workspaceShortcutAllowed,
@@ -62,6 +64,7 @@ import {
 } from '../lib/workspace-tabs';
 import { CloudFilePane } from './chat/CloudFilePane';
 import {
+  aggregateChangesFiles,
   changesTotals as computeChangesTotals, diffCardEntriesFromMessages,
   mergeChangesEntries,
 } from '../lib/changes-pane';
@@ -509,6 +512,48 @@ export function ChatSession({
     path: string; nonce: number;
   } | null>(null);
   const fileOpenNonceRef = useRef(0);
+  // One tab layer: FilePane reports open files, WorkspaceTabs renders
+  // them as workspace tabs, clicks come back as tab commands.
+  const [fileTabSummaries, setFileTabSummaries] = useState<
+    FileTabSummary[]>([]);
+  const [activeFileTabId, setActiveFileTabId] = useState<string | null>(
+    null);
+  const [fileTabCommand, setFileTabCommand] = useState<{
+    type: 'activate' | 'close' | 'reorder';
+    path: string;
+    targetPath?: string;
+    nonce: number;
+  } | null>(null);
+  const fileTabCommandNonceRef = useRef(0);
+  const sendFileTabCommand = useCallback((
+    type: 'activate' | 'close' | 'reorder',
+    path: string,
+    targetPath?: string,
+  ) => {
+    fileTabCommandNonceRef.current += 1;
+    setFileTabCommand({
+      type, path, targetPath, nonce: fileTabCommandNonceRef.current,
+    });
+  }, []);
+  const handleFileTabsChange = useCallback((
+    tabs: FileTabSummary[], activeId: string | null,
+  ) => {
+    setFileTabSummaries((prev) => (
+      JSON.stringify(prev) === JSON.stringify(tabs) ? prev : tabs));
+    setActiveFileTabId(activeId);
+  }, []);
+  // Per-file session changes for the Files "show changes" toggle —
+  // the same aggregation the Changes tab renders.
+  const fileChanges = useMemo(
+    () => aggregateChangesFiles(changesEntries, 'all'),
+    [changesEntries],
+  );
+  const referenceLinesToComposer = useCallback((reference: string) => {
+    setLocalInput((prev: string) => (prev
+      ? `${prev.replace(/\s+$/, '')} ${reference} `
+      : `${reference} `));
+    textAreaRef.current?.focus();
+  }, []);
   // One PTY per chat session, owned by the terminal store so tab
   // and session switches keep the shell (and its scrollback) alive;
   // a draft's shell follows it into the created session.
@@ -558,16 +603,40 @@ export function ChatSession({
           onCloseAttachment: () => setPreviewAttachment(null),
           onSaveSkill: saveSkill,
         };
+        // One tab layer + show-changes + line references: identical
+        // wiring on local and cloud; only local capability (external
+        // open / reveal / absolute copy path) differs, and the pane
+        // states that difference instead of faking the controls.
+        const filePaneProps = {
+          embeddedTabs: true,
+          onTabsChange: handleFileTabsChange,
+          tabCommand: fileTabCommand,
+          fileChanges,
+          onReferenceLines: referenceLinesToComposer,
+        };
         return local.isLocal ? (
           <FilePane loader={localFileLoader}
             loaderKey={localWorkspacePath ?? undefined} surface="local"
             emptyReason="unbound-local"
             permissionMode={permissionMode} openRequest={fileOpenRequest}
+            workspacePath={localWorkspacePath ?? undefined}
+            onOpenExternal={localBridge?.openLocalFileExternal
+              && localWorkspacePath
+              ? (path) => localBridge.openLocalFileExternal!(
+                  localWorkspacePath, path)
+              : undefined}
+            onRevealInFolder={localBridge?.revealLocalFile
+              && localWorkspacePath
+              ? (path) => localBridge.revealLocalFile!(
+                  localWorkspacePath, path)
+              : undefined}
+            {...filePaneProps}
             {...attachmentProps} t={t} />
         ) : cloudFilesBound ? (
           <CloudFilePane sessionId={sessionId!}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
+            {...filePaneProps}
             {...attachmentProps}
             onAskModify={(path) => {
               setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
@@ -580,6 +649,7 @@ export function ChatSession({
             branch={draftRepository.branch}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
+            {...filePaneProps}
             {...attachmentProps}
             onAskModify={(path) => {
               setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
@@ -587,7 +657,8 @@ export function ChatSession({
             }} />
         ) : (
           <FilePane loader={undefined} surface="cloud"
-            emptyReason="unbound-cloud" {...attachmentProps} t={t} />
+            emptyReason="unbound-cloud" {...filePaneProps}
+            {...attachmentProps} t={t} />
         );
       }
       case 'terminal':
@@ -1359,6 +1430,9 @@ export function ChatSession({
     setActivityPanelOpen(false);
     setPreviewAttachment(null);
     setFileOpenRequest(null);
+    setFileTabSummaries([]);
+    setActiveFileTabId(null);
+    setFileTabCommand(null);
     setWorkspaceTabRequest(null);
     setWorkspaceResetNonce((nonce) => nonce + 1);
   }, [sessionId]);
@@ -2527,11 +2601,24 @@ export function ChatSession({
           sideChatTitles={Object.fromEntries(
             sideChats.map((chat) => [chat.id, chat.title]))}
           renderContent={renderWorkspaceTab}
+          fileTabs={fileTabSummaries}
+          activeFileTabId={activeFileTabId}
+          onSelectFileTab={(id) => sendFileTabCommand('activate', id)}
+          onCloseFileTab={(id) => sendFileTabCommand('close', id)}
+          onReorderFileTab={(id, targetId) => sendFileTabCommand(
+            'reorder', id, targetId)}
           onCloseTabs={(kinds) => {
             // Closing the terminal tab is the explicit end of the
             // shell; hiding/switching keeps it running.
             if (kinds.includes('terminal')) {
               terminalSessions.close(terminalSessionKey);
+            }
+            if (kinds.includes('files')) {
+              // The pane unmounts with its file tabs; drop the
+              // summaries so reopening Files never flashes stale
+              // file pills from the closed pane.
+              setFileTabSummaries([]);
+              setActiveFileTabId(null);
             }
           }}
           t={t}
