@@ -75,6 +75,9 @@ export class SessionService {
       where: {
         userId,
         status: 'active',
+        // Side chats are owned by their main session and listed only
+        // under it (DESIGN.md §5.2), never in the main list.
+        kind: 'main',
         spaceId: spaceScope,
         ...(options.includeUnsyncedCli
           ? {}
@@ -292,6 +295,8 @@ export class SessionService {
       channel,
       title,
       status: 'active',
+      kind: 'main',
+      parentSessionId: null,
       activeSkillId,
       spaceId,
       permissionMode: stamps.permissionMode ?? null,
@@ -399,6 +404,10 @@ export class SessionService {
           spaceId: source.spaceId,
           title: syncedSource ? `${source.title} (Fork)` : source.title,
           channel: syncedSource ? 'web' : source.channel,
+          // A fork is always a main session: forking a side chat
+          // promotes the copy out from under its parent.
+          kind: 'main',
+          parentSessionId: null,
           cliSessionId: null,
           cliSyncEnabled: false,
           cliSyncedAt: null,
@@ -492,8 +501,122 @@ export class SessionService {
   }
 
   async deleteAllSessions(userId: string) {
+    // Side chats cascade from their main session; the userId scope
+    // also covers them directly.
     await this.prisma.session.deleteMany({ where: { userId } });
     return { success: true };
+  }
+
+  // ── Side chats (DESIGN.md §5.2) ───────────────────────────────
+  // A side chat is an independent persisted session owned by one
+  // main session: same space, cloud execution, no memory, title
+  // from the first question. It never appears in the main list and
+  // cannot own side chats of its own.
+
+  async createSideChat(
+    parentSessionId: string,
+    userId: string,
+    input: { title?: string } = {},
+  ) {
+    const title = input.title?.trim();
+    if (title !== undefined && (!title || title.length > 200)) {
+      throw new BadRequestException('Invalid side chat title');
+    }
+    const parent = await this.prisma.session.findFirst({
+      where: { id: parentSessionId, userId },
+      select: {
+        id: true, spaceId: true, kind: true,
+        executionEnvironment: true, cliSessionId: true,
+        cliSyncEnabled: true, permissionMode: true,
+      },
+    });
+    if (!parent || isHiddenCliSyncSession(parent)) {
+      throw new NotFoundException(`Session ${parentSessionId} not found`);
+    }
+    await this.spaceService.assertAccess(userId, parent.spaceId);
+    if (parent.kind !== 'main') {
+      throw new BadRequestException(
+        'A side chat cannot own side chats; open it from its main session',
+      );
+    }
+    if (parent.executionEnvironment === 'local') {
+      throw new BadRequestException(
+        'A local session keeps its side chats on the local host',
+      );
+    }
+    if (parent.cliSessionId && parent.cliSyncEnabled) {
+      throw new BadRequestException(
+        'Synced CLI sessions are read-only and cannot own side chats',
+      );
+    }
+    const created = await this.prisma.session.create({
+      data: {
+        userId,
+        channel: 'web',
+        title: title ?? 'Side chat',
+        status: 'active',
+        kind: 'side-chat',
+        parentSessionId: parent.id,
+        spaceId: parent.spaceId,
+        // Permission follows the main session's current mode at turn
+        // time (chat controller); the stamp records creation state.
+        permissionMode: parent.permissionMode ?? null,
+        executionEnvironment: 'cloud',
+        memoryEnabled: false,
+      },
+    });
+    return {
+      id: created.id,
+      title: created.title,
+      kind: created.kind,
+      parentSessionId: created.parentSessionId,
+      spaceId: created.spaceId,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+      messageCount: 0,
+    };
+  }
+
+  async listSideChats(parentSessionId: string, userId: string) {
+    const parent = await this.prisma.session.findFirst({
+      where: { id: parentSessionId, userId },
+      select: {
+        id: true, spaceId: true, kind: true,
+        cliSessionId: true, cliSyncEnabled: true,
+      },
+    });
+    if (!parent || isHiddenCliSyncSession(parent)) {
+      throw new NotFoundException(`Session ${parentSessionId} not found`);
+    }
+    await this.spaceService.assertAccess(userId, parent.spaceId);
+    if (parent.kind !== 'main') {
+      throw new BadRequestException(
+        'A side chat cannot own side chats; open it from its main session',
+      );
+    }
+    const rows = await this.prisma.session.findMany({
+      where: {
+        userId,
+        kind: 'side-chat',
+        parentSessionId: parent.id,
+        status: 'active',
+      },
+      select: {
+        id: true, title: true, kind: true, parentSessionId: true,
+        createdAt: true, updatedAt: true,
+        _count: { select: { messages: true } },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      kind: row.kind,
+      parentSessionId: row.parentSessionId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      messageCount: row._count.messages,
+    }));
   }
 
   // ── Message CRUD ──────────────────────────────────────────────
@@ -580,6 +703,8 @@ export class SessionService {
       select: {
         userId: true,
         spaceId: true,
+        kind: true,
+        parentSessionId: true,
         cliSessionId: true,
         cliSyncEnabled: true,
       },

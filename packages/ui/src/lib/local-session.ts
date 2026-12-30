@@ -299,12 +299,24 @@ export async function saveMemorySensitiveTopics(input: {
   }
 }
 
+export interface LocalSideChatRecord {
+  id: string;
+  title: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  additionalDirectories: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
     prompt: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     sessionId?: string;
+    /** Side chat ownership (DESIGN.md §5.2): main session id; the
+     *  turn persists as the side chat's own local session. */
+    parentSessionId?: string;
     workspace?: string;
     permissionMode?: 'manual' | 'auto' | 'bypass';
     /** Explicit model pick for this turn; absent = host routing. */
@@ -360,6 +372,20 @@ export interface LocalSessionBridge {
     LocalMemorySensitiveTopicsBridge['getLocalMemorySensitiveTopics'];
   setLocalMemorySensitiveTopics?:
     LocalMemorySensitiveTopicsBridge['setLocalMemorySensitiveTopics'];
+  /** Persisted side chats owned by one main session; absent on
+   *  older hosts, where the side chat surface says so. */
+  listLocalSideChats?: (
+    parentSessionId: string,
+  ) => Promise<LocalSideChatRecord[]>;
+  deleteLocalSideChat?: (
+    id: string, parentSessionId: string,
+  ) => Promise<boolean>;
+  clearLocalSideChat?: (
+    id: string, parentSessionId: string,
+  ) => Promise<boolean>;
+  updateLocalSideChatDirectories?: (
+    id: string, parentSessionId: string, directories: string[],
+  ) => Promise<boolean>;
   /** Stored local turns for a session (~/.ocean/sessions); never synced. */
   loadLocalHistory?: (
     sessionId: string, workspace?: string,

@@ -488,3 +488,65 @@ it('does not attach a terminal journal to a different call input', async () => {
     expect((await store.load(session.id, root)).messages).toEqual(messages);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+describe('side chat sessions (DESIGN.md §5.2)', () => {
+  it('persists ownership, lists by parent, clears and deletes only side chats', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-side-chat-'));
+    try {
+      const store = new SessionStore(path.join(root, 'sessions'));
+      const main = await store.create(root);
+      await store.save(main.id, root, [{ role: 'user', content: 'main q' }]);
+      const side = store.createDraft(root, 'Side chat', 'side-1');
+      await store.save(side.id, root, [
+        { role: 'user', content: 'side q' },
+        { role: 'assistant', content: 'side a' },
+      ], {
+        sideChat: { parentSessionId: main.id, additionalDirectories: [root] },
+        title: 'side q',
+      });
+      const other = store.createDraft(root, 'Side chat', 'side-2');
+      await store.save(other.id, root, [{ role: 'user', content: 'other' }], {
+        sideChat: { parentSessionId: 'someone-else' },
+      });
+
+      const listed = await new SessionStore(path.join(root, 'sessions'))
+        .listSideChats(main.id);
+      expect(listed.map((row) => row.id)).toEqual(['side-1']);
+      expect(listed[0].title).toBe('side q');
+      expect(listed[0].sideChat?.additionalDirectories).toEqual([root]);
+      expect(listed[0].messages).toHaveLength(2);
+
+      // Root-session surfaces refuse side chats.
+      await expect(store.fork('side-1', root)).rejects.toThrow('child');
+      await expect(store.saveSyncState('side-1', root, { enabled: true }))
+        .rejects.toThrow('cannot be synced');
+      const catalog = await store.listResumeCatalog(root, [], false);
+      expect(catalog.map((row) => row.id)).not.toContain('side-1');
+      expect(catalog.map((row) => row.id)).toContain(main.id);
+
+      // Identity guards: wrong parent and main session are refused.
+      await expect(store.deleteSideChat('side-1', 'someone-else'))
+        .rejects.toThrow('not a side chat');
+      await expect(store.deleteSideChat(main.id, main.id))
+        .rejects.toThrow('not a side chat');
+      await expect(store.save('side-1', root, [], {
+        sideChat: { parentSessionId: 'someone-else' },
+      })).rejects.toThrow('different main session');
+
+      // /clear keeps the session and ownership, drops messages.
+      expect(await store.clearSideChat('side-1', main.id)).toBe(true);
+      const cleared = await store.listSideChats(main.id);
+      expect(cleared).toHaveLength(1);
+      expect(cleared[0].messages).toEqual([]);
+
+      expect(await store.deleteSideChat('side-1', main.id)).toBe(true);
+      expect(await store.deleteSideChat('side-1', main.id)).toBe(false);
+      expect(await store.listSideChats(main.id)).toEqual([]);
+      // The main session is untouched throughout.
+      expect((await store.load(main.id, root)).messages)
+        .toEqual([{ role: 'user', content: 'main q' }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

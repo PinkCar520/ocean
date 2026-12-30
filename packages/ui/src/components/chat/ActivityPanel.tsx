@@ -1,7 +1,7 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import {
   ChevronRight, FileDiff, FileText, Folder, GitBranch, GitPullRequest,
-  Laptop, List, MessagesSquare, Plug, Radar, TriangleAlert,
+  Laptop, List, MessagesSquare, Plug, Radar, Trash2, TriangleAlert,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { UI_LAYER } from '../ui/layers';
@@ -57,9 +57,15 @@ export interface ActivityPanelProps {
   onCreatePr?: (input: {
     title: string; body: string; draft: boolean;
   }) => void;
-  /** Existing side chats; the entry row itself always opens the tab. */
-  sideChats?: Array<{ id: string; title: string }>;
+  /** This main session's persisted side chats; the entry row creates
+   *  or reuses the empty draft. */
+  sideChats?: Array<{ id: string; title: string; running?: boolean }>;
   onOpenSideChat?: (id: string) => void;
+  onNewSideChat?: () => void;
+  /** Delete the side chat session itself (not just its tab). */
+  onDeleteSideChat?: (id: string) => void;
+  sideChatsLoading?: boolean;
+  sideChatsError?: string | null;
   /** Source files; section is hidden when there is no data. */
   sources?: SourceFile[];
   contextUsage?: SessionTokenUsage | null;
@@ -110,7 +116,9 @@ export function ActivityPanel({
   onOpenSource, onAddSourceFiles,
   prStatus, prUnavailableReason, prBusy = false, prError, prResult,
   permissionMode = 'auto', sessionScopeKey, onCreatePr, sideChats,
-  onOpenSideChat, sources, contextUsage, contextEstimate = false,
+  onOpenSideChat, onNewSideChat, onDeleteSideChat,
+  sideChatsLoading = false, sideChatsError,
+  sources, contextUsage, contextEstimate = false,
   worktrees = [],
   worktreeError = null, currentWorktreeBranch, running = false,
   onRemoveWorktree, sandboxUnavailable = false, sandboxWarnings = [],
@@ -125,11 +133,20 @@ export function ActivityPanel({
   } = prForm;
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [sourcesAll, setSourcesAll] = useState(false);
+  const [confirmDeleteSideChatId, setConfirmDeleteSideChatId] =
+    useState<string | null>(null);
+  const [envSaved, setEnvSaved] = useState(() => {
+    try {
+      return window.localStorage.getItem('ocean.saved-environment')
+        === environmentLabel;
+    } catch { return false; }
+  });
   // Session isolation for panel-local state: the parent resets the
   // Create PR chain data it owns, but the form draft lives here, so
   // a scope change resets it here — render-phase, so the previous
   // conversation's title/body/draft/confirm state is never painted
-  // (or submittable) in the next conversation.
+  // (or submittable) in the next conversation. The side chat
+  // delete confirmation is panel-local too and resets with it.
   const scopeKey = `${sessionScopeKey ?? ''}\0${workspacePath ?? ''}`;
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
   if (prevScopeKey !== scopeKey) {
@@ -137,6 +154,7 @@ export function ActivityPanel({
     dispatchPrForm({ type: 'reset' });
     setConnectorsOpen(false);
     setSourcesAll(false);
+    setConfirmDeleteSideChatId(null);
   }
   const prReason = prUnavailableReason
     ?? (prStatus && !prStatus.available && !prStatus.existingPrUrl
@@ -478,25 +496,81 @@ export function ActivityPanel({
 
           <Section title={t('chat.activity.side_chats')}>
           <button type="button" data-activity-side-chat
-            onClick={() => { onOpenChange(false); onOpenTab('side-chat'); }}
+            onClick={() => {
+              onOpenChange(false);
+              if (onNewSideChat) onNewSideChat();
+              else onOpenTab('side-chat');
+            }}
             className={`${ROW} hover:bg-muted`}>
             <MessagesSquare className="size-4 shrink-0 text-muted-foreground" />
-            <span>{t('chat.workspace_tabs.side_chat')}</span>
+            <span>{t('chat.side_chat.new')}</span>
           </button>
+          {sideChatsLoading && (
+            <p data-activity-side-chats-loading
+              className="px-1.5 py-1 text-xs text-muted-foreground">
+              {t('chat.side_chat.loading')}
+            </p>
+          )}
+          {sideChatsError && (
+            <p role="alert" data-activity-side-chats-error
+              className="px-1.5 py-1 text-xs text-status-warning">
+              {sideChatsError}
+            </p>
+          )}
+          {!sideChatsLoading && !sideChatsError
+            && (!sideChats || sideChats.length === 0) && (
+            <p data-activity-side-chats-empty
+              className="px-1.5 py-1 text-xs text-muted-foreground">
+              {t('chat.activity.side_chats_empty')}
+            </p>
+          )}
           {sideChats && sideChats.length > 0 && (
             <ul>
               {sideChats.map((chat) => (
-                <li key={chat.id}>
-                  <button type="button"
+                <li key={chat.id} className="group flex items-center">
+                  <button type="button" data-activity-side-chat-item={chat.id}
                     onClick={() => {
                       onOpenChange(false);
                       if (onOpenSideChat) onOpenSideChat(chat.id);
                       else onOpenTab('side-chat');
                     }}
                     className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-                      'flex w-full items-center text-left')}>
+                      'flex min-w-0 flex-1 items-center text-left')}>
                     <span className="min-w-0 truncate">{chat.title}</span>
                   </button>
+                  {onDeleteSideChat && (
+                    confirmDeleteSideChatId === chat.id ? (
+                      <span className="flex shrink-0 items-center gap-1">
+                        <button type="button"
+                          data-activity-side-chat-delete-confirm={chat.id}
+                          onClick={() => {
+                            setConfirmDeleteSideChatId(null);
+                            onDeleteSideChat(chat.id);
+                          }}
+                          className="rounded-md px-1.5 py-1 text-xs text-status-danger hover:bg-muted">
+                          {t('chat.side_chat.delete_confirm')}
+                        </button>
+                        <button type="button"
+                          onClick={() => setConfirmDeleteSideChatId(null)}
+                          className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted">
+                          {t('chat.side_chat.delete_cancel')}
+                        </button>
+                      </span>
+                    ) : (
+                      <button type="button" disabled={chat.running}
+                        data-activity-side-chat-delete={chat.id}
+                        aria-label={t('chat.side_chat.delete', {
+                          name: chat.title,
+                        })}
+                        title={t('chat.side_chat.delete', {
+                          name: chat.title,
+                        })}
+                        onClick={() => setConfirmDeleteSideChatId(chat.id)}
+                        className="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 hover:bg-muted hover:text-status-danger focus:opacity-100 group-hover:opacity-100 disabled:opacity-30">
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )
+                  )}
                 </li>
               ))}
             </ul>

@@ -94,24 +94,121 @@ export interface SideChatMessage {
   attachmentNames?: string[];
 }
 
+/**
+ * One side chat (DESIGN.md §5.2): an independent persisted session
+ * owned by the main session. `id` is the tab/chat identity; for a
+ * persisted chat it is the session id itself (cloud session row or
+ * local session file). An empty draft has a client id and
+ * `persisted: false` until its first question creates the session —
+ * empty drafts never become session rows.
+ */
 export interface SideChat {
+  /** Stable tab/chat identity across the draft-to-session step. */
   id: string;
+  /** Persisted session id; null for a cloud draft not yet sent.
+   *  Local drafts use their own id as the future session id. */
+  sessionId: string | null;
   title: string;
   messages: SideChatMessage[];
   /** Local only: extra folders added through the "+" menu. */
   additionalDirectories: string[];
+  persisted: boolean;
+  /** Cloud only: messages load lazily on first open. */
+  messagesLoaded: boolean;
+  loadError?: string;
+  /** A turn is streaming in this chat's tab; deletion waits. */
+  running?: boolean;
+}
+
+export function newSideChatDraft(id: string): SideChat {
+  return {
+    id, sessionId: null, title: '', messages: [],
+    additionalDirectories: [], persisted: false, messagesLoaded: true,
+  };
+}
+
+/** The one reusable empty draft, if any: creating a side chat
+ *  reuses it instead of stacking empty chats. A persisted chat with
+ *  cleared messages is not a draft and is never reused. */
+export function findEmptySideChatDraft(
+  chats: readonly SideChat[],
+): SideChat | undefined {
+  return chats.find((chat) => !chat.persisted && chat.messages.length === 0);
+}
+
+/** Map stored session messages (cloud message rows) to side chat
+ *  messages. Only user/assistant text turns restore; attachment
+ *  names ride along. */
+export function sideChatMessagesFromStored(
+  rows: unknown,
+): SideChatMessage[] {
+  if (!Array.isArray(rows)) return [];
+  const messages: SideChatMessage[] = [];
+  for (const raw of rows) {
+    const row = raw as {
+      role?: unknown; content?: unknown;
+      experimental_attachments?: unknown; attachments?: unknown;
+      parts?: unknown;
+    };
+    if (row?.role !== 'user' && row?.role !== 'assistant') continue;
+    let content = typeof row.content === 'string' ? row.content : '';
+    if (!content && Array.isArray(row.parts)) {
+      content = row.parts
+        .filter((part): part is { type: 'text'; text: string } =>
+          Boolean(part) && typeof part === 'object'
+          && (part as { type?: unknown }).type === 'text'
+          && typeof (part as { text?: unknown }).text === 'string')
+        .map((part) => part.text)
+        .join('');
+    }
+    const attachments = Array.isArray(row.experimental_attachments)
+      ? row.experimental_attachments
+      : Array.isArray(row.attachments) ? row.attachments : [];
+    const attachmentNames = attachments
+      .map((entry) => (entry as { name?: unknown })?.name)
+      .filter((name): name is string =>
+        typeof name === 'string' && name.length > 0);
+    messages.push({
+      role: row.role,
+      content,
+      ...(attachmentNames.length ? { attachmentNames } : {}),
+    });
+  }
+  return messages;
+}
+
+import type { UIInquiryStep } from '../types/ui-protocol';
+
+export interface SideChatApproval {
+  id: string;
+  runId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  expiresAt?: number;
+}
+
+export interface SideChatInquiry {
+  runId: string;
+  toolCallId: string;
+  description?: string;
+  inquiries: UIInquiryStep[];
+  planReview?: { text: string; digest: string };
+  interactionMode?: 'manual' | 'auto' | 'bypass';
 }
 
 /**
- * One chunk of the cloud chat UI-message stream (SSE `data:` lines):
- * returns the text delta and any tool name that started, so the side
- * chat can stream text and show tool activity without entering the
- * main session.
+ * One chunk of the cloud chat UI-message stream (SSE `data:` lines).
+ * Approval and inquiry chunks are system interactions: they parse
+ * into the same shapes the main surface renders as approval /
+ * inquiry cards, never dropped. A null data payload clears the
+ * pending interaction (the run settled it).
  */
 export function parseSideChatChunk(line: string): {
   textDelta?: string;
   toolName?: string;
   error?: string;
+  approval?: SideChatApproval | null;
+  inquiry?: SideChatInquiry | null;
 } {
   const trimmed = line.trim();
   if (!trimmed.startsWith('data:')) return {};
@@ -119,7 +216,7 @@ export function parseSideChatChunk(line: string): {
   if (!payload || payload === '[DONE]') return {};
   let part: {
     type?: unknown; delta?: unknown; toolName?: unknown;
-    errorText?: unknown;
+    errorText?: unknown; data?: unknown;
   };
   try {
     part = JSON.parse(payload) as typeof part;
@@ -136,6 +233,50 @@ export function parseSideChatChunk(line: string): {
   }
   if (part.type === 'error' && typeof part.errorText === 'string') {
     return { error: part.errorText };
+  }
+  if (part.type === 'data-run-approval') {
+    if (part.data === null || part.data === undefined) {
+      return { approval: null };
+    }
+    const data = part.data as Partial<SideChatApproval>;
+    if (typeof data.id === 'string' && typeof data.runId === 'string'
+        && typeof data.toolName === 'string') {
+      return {
+        approval: {
+          id: data.id,
+          runId: data.runId,
+          toolName: data.toolName,
+          args: data.args && typeof data.args === 'object'
+            ? data.args : {},
+          ...(typeof data.expiresAt === 'number'
+            ? { expiresAt: data.expiresAt } : {}),
+        },
+      };
+    }
+    return {};
+  }
+  if (part.type === 'data-run-inquiry') {
+    if (part.data === null || part.data === undefined) {
+      return { inquiry: null };
+    }
+    const data = part.data as Partial<SideChatInquiry>;
+    if (typeof data.runId === 'string'
+        && typeof data.toolCallId === 'string'
+        && Array.isArray(data.inquiries)) {
+      return {
+        inquiry: {
+          runId: data.runId,
+          toolCallId: data.toolCallId,
+          inquiries: data.inquiries as UIInquiryStep[],
+          ...(typeof data.description === 'string'
+            ? { description: data.description } : {}),
+          ...(data.planReview ? { planReview: data.planReview } : {}),
+          ...(data.interactionMode
+            ? { interactionMode: data.interactionMode } : {}),
+        },
+      };
+    }
+    return {};
   }
   return {};
 }

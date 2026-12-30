@@ -739,3 +739,80 @@ describe('SessionService fork of synced CLI session (#1) + stamps (#2/#3)', () =
     });
   });
 });
+
+describe('SessionService side chats (DESIGN.md §5.2)', () => {
+  const parent = {
+    id: 'main-1', spaceId: 'work', kind: 'main',
+    executionEnvironment: 'cloud', cliSessionId: null,
+    cliSyncEnabled: false, permissionMode: 'manual',
+  };
+
+  it('creates a persisted side chat owned by the main session', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue(parent);
+    const created = await service.createSideChat('main-1', 'user-1', {
+      title: '这段代码什么意思',
+    });
+    expect(prisma.session.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user-1', kind: 'side-chat', parentSessionId: 'main-1',
+        spaceId: 'work', executionEnvironment: 'cloud',
+        memoryEnabled: false, title: '这段代码什么意思',
+      }),
+    });
+    expect(created).toMatchObject({
+      kind: 'side-chat', parentSessionId: 'main-1', messageCount: 0,
+    });
+  });
+
+  it('rejects nesting, local parents, synced parents and foreign parents', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue({ ...parent, kind: 'side-chat' });
+    await expect(service.createSideChat('side-1', 'user-1'))
+      .rejects.toThrow('cannot own side chats');
+    prisma.session.findFirst.mockResolvedValue({
+      ...parent, executionEnvironment: 'local',
+    });
+    await expect(service.createSideChat('main-1', 'user-1'))
+      .rejects.toThrow('local host');
+    prisma.session.findFirst.mockResolvedValue({
+      ...parent, cliSessionId: 'cli-1', cliSyncEnabled: true,
+    });
+    await expect(service.createSideChat('main-1', 'user-1'))
+      .rejects.toThrow('read-only');
+    prisma.session.findFirst.mockResolvedValue(null);
+    await expect(service.createSideChat('nope', 'user-1'))
+      .rejects.toThrow('not found');
+    expect(prisma.session.create).not.toHaveBeenCalled();
+  });
+
+  it('lists only the main session side chats in creation order', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findFirst.mockResolvedValue(parent);
+    prisma.session.findMany.mockResolvedValue([{
+      id: 'side-1', title: 'q', kind: 'side-chat',
+      parentSessionId: 'main-1', createdAt: new Date(1),
+      updatedAt: new Date(2), _count: { messages: 2 },
+    }]);
+    const rows = await service.listSideChats('main-1', 'user-1');
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: 'user-1', kind: 'side-chat', parentSessionId: 'main-1',
+        }),
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }));
+    expect(rows).toEqual([expect.objectContaining({
+      id: 'side-1', messageCount: 2,
+    })]);
+  });
+
+  it('keeps side chats out of the main session list', async () => {
+    const { service, prisma } = createService();
+    await service.getSessions('user-1', 'work');
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ kind: 'main' }),
+      }));
+  });
+});

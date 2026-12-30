@@ -687,3 +687,55 @@ describe('auto model normalization (A2)', () => {
     expect(normalizeAutoModelId('deepseek-flash')).toBe('deepseek-flash');
   });
 });
+
+describe('ChatController side chat turns (DESIGN.md §5.2)', () => {
+  it('runs in the side chat history with the main session mode and memory off', async () => {
+    const side = {
+      id: 'side-1', spaceId: 'work', kind: 'side-chat',
+      parentSessionId: 'main-1', permissionMode: 'bypass',
+      memoryEnabled: true, executionEnvironment: 'cloud',
+    };
+    const parent = {
+      id: 'main-1', spaceId: 'work', kind: 'main',
+      permissionMode: 'manual', executionEnvironment: 'cloud',
+    };
+    const sessionService = {
+      getSessionById: jest.fn(async (id: string) =>
+        id === 'side-1' ? side : parent),
+      getMessages: jest.fn().mockResolvedValue([]),
+      addMessage: jest.fn().mockResolvedValue('user-1'),
+      updateSession: jest.fn(),
+    };
+    const chatService = {
+      runChatStream: jest.fn(async (...args: any[]) => {
+        args[4]({ type: 'finish', finishReason: 'stop' });
+        return '';
+      }),
+    };
+    const controller = new ChatController(
+      {} as never, {} as never, {} as never,
+      sessionService as never, chatService as never,
+    );
+    const response = {
+      setHeaders: jest.fn(), writeHead: jest.fn(), once: jest.fn(),
+      off: jest.fn(), destroyed: false, writableFinished: false,
+      write: jest.fn(() => true), end: jest.fn(),
+    };
+    await controller.handleChatStream(
+      {
+        sessionId: 'side-1', interactionMode: 'bypass',
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'q' }] }],
+      },
+      { user: { dbId: 'user-db', workId: 'user-work' } },
+      response as never,
+    );
+    // Parent mode wins over both the forged body mode and the side
+    // chat's creation stamp; memory stays off for side chats.
+    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({
+      interactionMode: 'manual', memoryEnabled: false,
+    });
+    expect(chatService.runChatStream.mock.calls[0][3]).toBe('side-1');
+    expect(sessionService.addMessage).toHaveBeenCalledWith(
+      'side-1', expect.objectContaining({ role: 'user', content: 'q' }));
+  });
+});

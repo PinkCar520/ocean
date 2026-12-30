@@ -1,7 +1,8 @@
 /**
  * Workspace tab bar state (DESIGN.md §5.2): the right sidebar is a
- * multi-tab workspace. Tab kinds are singletons — opening a kind that
- * is already open focuses its tab instead of duplicating it.
+ * multi-tab workspace. Tabs are instances: side chat is
+ * multi-instance (one tab per side chat session), every other kind
+ * is a singleton — opening it again focuses its tab.
  */
 
 export type WorkspaceTabKind =
@@ -82,64 +83,122 @@ export function hasIosProjectMarkers(names: readonly string[]): boolean {
   return names.some(isIosProjectEntryName);
 }
 
+/**
+ * One open tab instance. Singleton kinds use their kind as the id;
+ * side chat tabs are multi-instance, one per side chat session,
+ * id `side-chat:<chatId>` with the chat title carried on the tab.
+ */
+export interface WorkspaceTab {
+  id: string;
+  kind: WorkspaceTabKind;
+  /** Side chat tabs only: the chat this tab instance shows. */
+  sideChatId?: string;
+  /** Side chat tabs only: first-question title ('' = untitled). */
+  title?: string;
+}
+
 export interface WorkspaceTabsState {
-  tabs: WorkspaceTabKind[];
-  active: WorkspaceTabKind | null;
+  tabs: WorkspaceTab[];
+  /** Active tab id, not kind: side chat instances share a kind. */
+  active: string | null;
 }
 
 export const initialWorkspaceTabsState: WorkspaceTabsState = {
   tabs: [], active: null,
 };
 
+export function sideChatTabId(chatId: string): string {
+  return `side-chat:${chatId}`;
+}
+
+/** Open (or focus) a singleton kind tab. Side chat goes through
+ *  openSideChatTab: it is the one multi-instance kind. */
 export function openWorkspaceTab(
   state: WorkspaceTabsState, kind: WorkspaceTabKind,
 ): WorkspaceTabsState {
-  return state.tabs.includes(kind)
+  if (kind === 'side-chat') return state;
+  return state.tabs.some((tab) => tab.id === kind)
     ? { tabs: state.tabs, active: kind }
-    : { tabs: [...state.tabs, kind], active: kind };
+    : { tabs: [...state.tabs, { id: kind, kind }], active: kind };
+}
+
+/** Open (or focus) the tab instance for one side chat. */
+export function openSideChatTab(
+  state: WorkspaceTabsState, chatId: string, title = '',
+): WorkspaceTabsState {
+  const id = sideChatTabId(chatId);
+  const existing = state.tabs.find((tab) => tab.id === id);
+  if (existing) {
+    return {
+      tabs: title && existing.title !== title
+        ? state.tabs.map((tab) => (tab.id === id ? { ...tab, title } : tab))
+        : state.tabs,
+      active: id,
+    };
+  }
+  return {
+    tabs: [...state.tabs, { id, kind: 'side-chat', sideChatId: chatId, title }],
+    active: id,
+  };
+}
+
+/** Retitle a side chat tab when its first question lands. */
+export function retitleSideChatTab(
+  state: WorkspaceTabsState, chatId: string, title: string,
+): WorkspaceTabsState {
+  const id = sideChatTabId(chatId);
+  if (!state.tabs.some((tab) => tab.id === id && tab.title !== title)) {
+    return state;
+  }
+  return {
+    ...state,
+    tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, title } : tab)),
+  };
 }
 
 export function closeWorkspaceTab(
-  state: WorkspaceTabsState, kind: WorkspaceTabKind,
+  state: WorkspaceTabsState, tabId: string,
 ): WorkspaceTabsState {
-  const index = state.tabs.indexOf(kind);
+  const index = state.tabs.findIndex((tab) => tab.id === tabId);
   if (index === -1) return state;
-  const tabs = state.tabs.filter((tab) => tab !== kind);
-  const active = state.active !== kind
+  const tabs = state.tabs.filter((tab) => tab.id !== tabId);
+  const active = state.active !== tabId
     ? state.active
-    : tabs[Math.min(index, tabs.length - 1)] ?? null;
+    : tabs[Math.min(index, tabs.length - 1)]?.id ?? null;
   return { tabs, active };
 }
 
 export function closeOtherWorkspaceTabs(
-  state: WorkspaceTabsState, kind: WorkspaceTabKind,
+  state: WorkspaceTabsState, tabId: string,
 ): WorkspaceTabsState {
-  return state.tabs.includes(kind) ? { tabs: [kind], active: kind } : state;
+  const tab = state.tabs.find((entry) => entry.id === tabId);
+  return tab ? { tabs: [tab], active: tabId } : state;
 }
 
 export function closeWorkspaceTabsToRight(
-  state: WorkspaceTabsState, kind: WorkspaceTabKind,
+  state: WorkspaceTabsState, tabId: string,
 ): WorkspaceTabsState {
-  const index = state.tabs.indexOf(kind);
+  const index = state.tabs.findIndex((tab) => tab.id === tabId);
   if (index === -1) return state;
   const tabs = state.tabs.slice(0, index + 1);
   return {
     tabs,
-    active: state.active && tabs.includes(state.active) ? state.active : kind,
+    active: state.active && tabs.some((tab) => tab.id === state.active)
+      ? state.active : tabId,
   };
 }
 
 export function moveWorkspaceTab(
   state: WorkspaceTabsState,
-  kind: WorkspaceTabKind,
-  target: WorkspaceTabKind,
+  tabId: string,
+  targetTabId: string,
 ): WorkspaceTabsState {
-  const from = state.tabs.indexOf(kind);
-  const to = state.tabs.indexOf(target);
+  const from = state.tabs.findIndex((tab) => tab.id === tabId);
+  const to = state.tabs.findIndex((tab) => tab.id === targetTabId);
   if (from === -1 || to === -1 || from === to) return state;
   const tabs = [...state.tabs];
-  tabs.splice(from, 1);
-  tabs.splice(to, 0, kind);
+  const [moved] = tabs.splice(from, 1);
+  tabs.splice(to, 0, moved);
   return { tabs, active: state.active };
 }
 
@@ -156,12 +215,12 @@ export function pruneWorkspaceTabs(
   keep: readonly WorkspaceTabKind[] = [],
 ): WorkspaceTabsState {
   const tabs = state.tabs.filter(
-    (kind) => available.includes(kind) || keep.includes(kind));
+    (tab) => available.includes(tab.kind) || keep.includes(tab.kind));
   if (tabs.length === state.tabs.length) return state;
   return {
     tabs,
-    active: state.active && tabs.includes(state.active)
-      ? state.active : tabs.at(-1) ?? null,
+    active: state.active && tabs.some((tab) => tab.id === state.active)
+      ? state.active : tabs.at(-1)?.id ?? null,
   };
 }
 

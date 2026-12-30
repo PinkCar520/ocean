@@ -114,6 +114,28 @@ describe('ActivityPanel', () => {
     expect(html).toContain('FOO 已透传');
   });
 
+  it('lists side chats with delete affordance and an empty state', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel
+        {...baseProps}
+        sideChats={[{ id: 'side-1', title: '第一个问题' }]}
+        onOpenSideChat={() => undefined}
+        onNewSideChat={() => undefined}
+        onDeleteSideChat={() => undefined}
+        t={t}
+      />,
+    );
+    expect(html).toContain('data-activity-side-chat-item="side-1"');
+    expect(html).toContain('第一个问题');
+    expect(html).toContain('data-activity-side-chat-delete="side-1"');
+    expect(html).toContain('新建侧边聊天');
+    const empty = renderToStaticMarkup(
+      <ActivityPanel {...baseProps} sideChats={[]} t={t} />,
+    );
+    expect(empty).toContain('data-activity-side-chats-empty');
+    expect(empty).toContain('还没有侧边聊天');
+  });
+
   it('renders only the trigger when closed', () => {
     const html = renderToStaticMarkup(
       <ActivityPanel {...baseProps} open={false} t={t} />,
