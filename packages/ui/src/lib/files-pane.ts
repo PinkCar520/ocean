@@ -547,7 +547,10 @@ export function joinWorkspacePath(workspace: string, relPath: string): string {
   if (!relPath) return workspace;
   const sep = workspace.includes('\\') && !workspace.includes('/')
     ? '\\' : '/';
-  const root = workspace.replace(/[\\/]+$/, '');
+  let root = workspace;
+  while (root.endsWith('/') || root.endsWith('\\')) {
+    root = root.slice(0, -1);
+  }
   const rel = sep === '\\' ? relPath.replace(/\//g, '\\') : relPath;
   return `${root}${sep}${rel}`;
 }
