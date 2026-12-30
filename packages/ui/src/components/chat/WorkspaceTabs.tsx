@@ -90,9 +90,15 @@ export function WorkspaceTabs({
   // User width survives collapse/expand (state) and reloads (storage).
   const viewportWidth = () => (typeof window === 'undefined'
     ? undefined : window.innerWidth);
-  const [width, setWidth] = useState<number>(() => loadWorkspaceWidth(
-    typeof window === 'undefined' ? undefined : window.localStorage,
-    viewportWidth()));
+  // Server and first client render must agree: stored width and the
+  // viewport-derived maximum load after mount, never during render.
+  const [viewport, setViewport] = useState<number | undefined>(undefined);
+  const [width, setWidth] = useState<number>(() =>
+    loadWorkspaceWidth(undefined, undefined));
+  useEffect(() => {
+    setViewport(window.innerWidth);
+    setWidth(loadWorkspaceWidth(window.localStorage, window.innerWidth));
+  }, []);
   const widthDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const applyWidth = (next: number) => {
@@ -106,8 +112,10 @@ export function WorkspaceTabs({
   // Window shrink re-clamps to 60% without losing the stored width
   // beyond the bound.
   useEffect(() => {
-    const onResize = () => setWidth((prev) =>
-      clampWorkspaceWidth(prev, viewportWidth()));
+    const onResize = () => {
+      setViewport(window.innerWidth);
+      setWidth((prev) => clampWorkspaceWidth(prev, viewportWidth()));
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -241,7 +249,7 @@ export function WorkspaceTabs({
       <div role="separator" aria-orientation="vertical"
         aria-label={t('chat.workspace_tabs.resize')}
         aria-valuenow={width} aria-valuemin={WORKSPACE_WIDTH_MIN}
-        aria-valuemax={workspaceWidthMax(viewportWidth())}
+        aria-valuemax={workspaceWidthMax(viewport)}
         tabIndex={0} data-workspace-resize-handle
         onPointerDown={onResizePointerDown}
         onDoubleClick={() => applyWidth(WORKSPACE_WIDTH_DEFAULT)}
