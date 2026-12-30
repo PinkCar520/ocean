@@ -3,8 +3,9 @@ import {
   closeOtherWorkspaceTabs, closeWorkspaceTab, closeWorkspaceTabsToRight,
   hasIosProjectMarkers, initialWorkspaceTabsState, matchWorkspaceShortcut,
   moveWorkspaceTab, clampWorkspaceWidth, loadWorkspaceWidth,
-  openWorkspaceTab, pruneWorkspaceTabs, saveWorkspaceWidth,
-  iosDetectionApplies, workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
+  iosDetectionApplies, openSideChatTab, openWorkspaceTab, pruneWorkspaceTabs,
+  retitleSideChatTab, saveWorkspaceWidth, sideChatTabId,
+  workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
   workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
   WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN, workspaceWidthMax,
@@ -24,34 +25,63 @@ describe('workspace tabs state', () => {
     });
   });
 
-  it('opening focuses an existing tab instead of duplicating it', () => {
+  it('opening a singleton kind focuses its tab instead of duplicating it', () => {
     let state = openWorkspaceTab(initialWorkspaceTabsState, 'files');
     state = openWorkspaceTab(state, 'terminal');
     state = openWorkspaceTab(state, 'files');
-    expect(state).toEqual({ tabs: ['files', 'terminal'], active: 'files' });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(['files', 'terminal']);
+    expect(state.active).toBe('files');
+  });
+
+  it('side chat is multi-instance: one tab per chat, titled by first question', () => {
+    let state = openSideChatTab(initialWorkspaceTabsState, 'chat-1');
+    state = openSideChatTab(state, 'chat-2', '第二个问题');
+    state = openWorkspaceTab(state, 'files');
+    // Reopening a chat focuses its instance, never duplicates it.
+    state = openSideChatTab(state, 'chat-1', '第一个问题');
+    expect(state.tabs.map((tab) => tab.id)).toEqual([
+      sideChatTabId('chat-1'), sideChatTabId('chat-2'), 'files',
+    ]);
+    expect(state.active).toBe(sideChatTabId('chat-1'));
+    expect(state.tabs[0]).toMatchObject({
+      kind: 'side-chat', sideChatId: 'chat-1', title: '第一个问题',
+    });
+    // The singleton opener never creates a side chat tab.
+    expect(openWorkspaceTab(state, 'side-chat')).toBe(state);
+    // First question retitles in place.
+    state = retitleSideChatTab(state, 'chat-2', '改名后的问题');
+    expect(state.tabs[1].title).toBe('改名后的问题');
   });
 
   it('closing the active tab activates its neighbour', () => {
     let state = openWorkspaceTab(initialWorkspaceTabsState, 'changes');
     state = openWorkspaceTab(state, 'files');
-    state = openWorkspaceTab(state, 'terminal');
-    state = closeWorkspaceTab(state, 'terminal');
-    expect(state).toEqual({ tabs: ['changes', 'files'], active: 'files' });
+    state = openSideChatTab(state, 'chat-1');
+    state = closeWorkspaceTab(state, sideChatTabId('chat-1'));
+    expect(state.tabs.map((tab) => tab.id)).toEqual(['changes', 'files']);
+    expect(state.active).toBe('files');
     state = closeWorkspaceTab(state, 'changes');
-    expect(state).toEqual({ tabs: ['files'], active: 'files' });
+    expect(state.active).toBe('files');
     state = closeWorkspaceTab(state, 'files');
     expect(state).toEqual({ tabs: [], active: null });
   });
 
   it('close others / close right / move keep a valid active tab', () => {
     let state = initialWorkspaceTabsState;
-    for (const kind of WORKSPACE_ENTRY_ORDER) state = openWorkspaceTab(state, kind);
-    expect(closeOtherWorkspaceTabs(state, 'files'))
-      .toEqual({ tabs: ['files'], active: 'files' });
-    expect(closeWorkspaceTabsToRight(state, 'files').tabs)
+    for (const kind of WORKSPACE_ENTRY_ORDER) {
+      state = kind === 'side-chat'
+        ? openSideChatTab(state, 'chat-1')
+        : openWorkspaceTab(state, kind);
+    }
+    expect(closeOtherWorkspaceTabs(state, 'files').tabs.map((tab) => tab.id))
+      .toEqual(['files']);
+    expect(closeWorkspaceTabsToRight(state, 'files').tabs.map((tab) => tab.id))
       .toEqual(['changes', 'browser', 'files']);
-    expect(moveWorkspaceTab(state, 'ios-simulator', 'changes').tabs[0])
+    expect(moveWorkspaceTab(state, 'ios-simulator', 'changes').tabs[0].id)
       .toBe('ios-simulator');
+    expect(moveWorkspaceTab(
+      state, sideChatTabId('chat-1'), 'changes').tabs[0].sideChatId)
+      .toBe('chat-1');
   });
 });
 
@@ -198,14 +228,22 @@ describe('draft workspace entry set (§5.2)', () => {
     }
     // Local draft → cloud draft switch closes Terminal / Simulator.
     expect(pruneWorkspaceTabs(state, ['browser', 'files']))
-      .toEqual({ tabs: ['files'], active: 'files' });
+      .toEqual({ tabs: [{ id: 'files', kind: 'files' }], active: 'files' });
     // Unbound draft closes everything except a kept preview Files.
     expect(pruneWorkspaceTabs(state, [], ['files']))
-      .toEqual({ tabs: ['files'], active: 'files' });
+      .toEqual({ tabs: [{ id: 'files', kind: 'files' }], active: 'files' });
     expect(pruneWorkspaceTabs(state, []))
       .toEqual({ tabs: [], active: null });
     // Nothing to prune returns the same state.
     expect(pruneWorkspaceTabs(state, [...WORKSPACE_ENTRY_ORDER])).toBe(state);
+    // Side chat instances prune with their kind (draft shrink).
+    const withSideChats = openSideChatTab(
+      openSideChatTab(state, 'chat-a', 'A'), 'chat-b', 'B');
+    const pruned = pruneWorkspaceTabs(
+      withSideChats, ['browser', 'files', 'terminal', 'ios-simulator']);
+    expect(pruned.tabs.map((tab) => tab.id))
+      .toEqual(['files', 'terminal', 'ios-simulator']);
+    expect(pruned.active).toBe('ios-simulator');
   });
 
   it('iOS project markers are root/ios entry names', () => {

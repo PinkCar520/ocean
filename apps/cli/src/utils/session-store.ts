@@ -136,6 +136,18 @@ export interface StoredSession {
   };
   gitBranch?: string;
   tag?: string;
+  /**
+   * Side chat ownership (DESIGN.md §5.2): present only on a side
+   * chat session, pointing at its main session. Side chats are
+   * independent persisted sessions: they never enter the resume
+   * catalog, cannot be forked/renamed/tagged/synced as root
+   * sessions, and are listed/deleted only through their parent.
+   */
+  sideChat?: {
+    parentSessionId: string;
+    /** Extra folders added in the side chat; restored on reopen. */
+    additionalDirectories?: string[];
+  };
 }
 
 /** Read-only picker projection. Foreign project transcripts are never returned. */
@@ -328,6 +340,123 @@ export class SessionStore {
     return this.scanSessions(session => session.workspace === path.resolve(workspace));
   }
 
+  /** Side chats owned by one main session, oldest first. Workspace
+   *  is not part of the identity: the parent session id is. */
+  async listSideChats(parentSessionId: string): Promise<StoredSession[]> {
+    const rows = await this.scanSessions(
+      session => session.sideChat?.parentSessionId === parentSessionId);
+    return rows.sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  }
+
+  /** Delete one side chat session file. Refuses root/subagent
+   *  sessions and a parent mismatch, so this path can never delete
+   *  a main session. Missing file is already-deleted (idempotent). */
+  async deleteSideChat(id: string, parentSessionId: string): Promise<boolean> {
+    await this.ensureDirectory();
+    const file = this.filePath(id);
+    let session: StoredSession;
+    try {
+      session = await this.readFile(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+    if (!session.sideChat
+        || session.sideChat.parentSessionId !== parentSessionId) {
+      throw new Error('Session is not a side chat of this main session.');
+    }
+    if (session.coreTurn?.ownerPid !== undefined) {
+      try {
+        process.kill(session.coreTurn.ownerPid, 0);
+        throw new Error('Side chat has an active turn; stop it before deleting.');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+    }
+    const release = await acquireProcessLock(`${file}.lock`).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new Error('Side chat is being written; retry after the turn ends.');
+      }
+      throw error;
+    });
+    try {
+      // Re-check under the writer lock: identity cannot have changed
+      // hands between the read above and the unlink.
+      const current = await this.readFile(file);
+      if (!current.sideChat
+          || current.sideChat.parentSessionId !== parentSessionId) {
+        throw new Error('Session is not a side chat of this main session.');
+      }
+      await fs.unlink(file);
+      this.drafts.delete(id);
+      return true;
+    } finally {
+      await release();
+    }
+  }
+
+  /** Clear a side chat's messages, keeping the session and its
+   *  ownership (the side chat /clear). Same identity guards as
+   *  deleteSideChat; a missing file is already clear. */
+  async clearSideChat(id: string, parentSessionId: string): Promise<boolean> {
+    await this.ensureDirectory();
+    const file = this.filePath(id);
+    let session: StoredSession;
+    try {
+      session = await this.readFile(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+    if (!session.sideChat
+        || session.sideChat.parentSessionId !== parentSessionId) {
+      throw new Error('Session is not a side chat of this main session.');
+    }
+    if (session.coreTurn?.ownerPid !== undefined) {
+      try {
+        process.kill(session.coreTurn.ownerPid, 0);
+        throw new Error('Side chat has an active turn; stop it before clearing.');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+    }
+    session.messages = [];
+    session.title = 'Side chat';
+    session.updatedAt = new Date().toISOString();
+    delete session.usage;
+    await this.write(session);
+    return true;
+  }
+
+  /** Persist a side chat's extra folders immediately, so adding a
+   *  folder survives refresh even before the next turn. */
+  async updateSideChatDirectories(
+    id: string, parentSessionId: string, directories: string[],
+  ): Promise<boolean> {
+    await this.ensureDirectory();
+    const file = this.filePath(id);
+    let session: StoredSession;
+    try {
+      session = await this.readFile(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+    if (!session.sideChat
+        || session.sideChat.parentSessionId !== parentSessionId) {
+      throw new Error('Session is not a side chat of this main session.');
+    }
+    session.sideChat = {
+      parentSessionId,
+      ...(directories.length
+        ? { additionalDirectories: [...directories] } : {}),
+    };
+    session.updatedAt = new Date().toISOString();
+    await this.write(session);
+    return true;
+  }
+
   /** Explicit user-facing discovery only; no unscoped load or mutation API. */
   async listResumeCatalog(workspace: string, related: readonly string[], allProjects: boolean, currentId?: string): Promise<ResumeCatalogEntry[]> {
     const root = path.resolve(workspace);
@@ -417,7 +546,7 @@ export class SessionStore {
 
   async fork(id: string, workspace: string, newId: string = randomUUID()): Promise<StoredSession> {
     const original = await this.load(id, workspace);
-    if (original.subagent) throw new Error('Cannot fork a child session.');
+    if (original.subagent || original.sideChat) throw new Error('Cannot fork a child session.');
     // Reference copyPlanForFork: copy the document, never the source identity
     // or any permission context/approval. Missing local plans stay missing.
     const plan = (await this.openPlanFile(id, workspace)).read();
@@ -446,7 +575,7 @@ export class SessionStore {
     const value = title.trim();
     if (!value || value.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test(value)) throw new Error('Invalid session title.');
     const session = await this.loadPersisted(id, workspace);
-    if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
+    if (session.subagent || session.sideChat || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
       throw new Error('Cannot rename an empty, child, or active session.');
     session.title = value;
     await this.write(session);
@@ -457,7 +586,7 @@ export class SessionStore {
     const value = tag.trim();
     if (value.length > 40 || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value)) throw new Error('Invalid session tag.');
     const session = await this.loadPersisted(id, workspace);
-    if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
+    if (session.subagent || session.sideChat || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
       throw new Error('Cannot tag an empty, child, or active session.');
     session.tag = value || undefined;
     await this.write(session);
@@ -685,8 +814,31 @@ export class SessionStore {
     }
   }
 
-  async save(id: string, workspace: string, messages: ModelMessage[], options: { resetPlanFile?: boolean } = {}): Promise<StoredSession> {
+  async save(id: string, workspace: string, messages: ModelMessage[], options: {
+    resetPlanFile?: boolean;
+    /** Side chat ownership to stamp on first save; a conflicting
+     *  parent on an existing side chat is an identity error. */
+    sideChat?: StoredSession['sideChat'];
+    title?: string;
+  } = {}): Promise<StoredSession> {
     const session = await this.load(id, workspace);
+    if (options.sideChat) {
+      if (session.subagent) throw new Error('A child session cannot be a side chat.');
+      if (session.sideChat
+          && session.sideChat.parentSessionId !== options.sideChat.parentSessionId) {
+        throw new Error('Side chat belongs to a different main session.');
+      }
+      if (session.id === options.sideChat.parentSessionId) {
+        throw new Error('A side chat cannot be its own main session.');
+      }
+      session.sideChat = {
+        parentSessionId: options.sideChat.parentSessionId,
+        ...(options.sideChat.additionalDirectories?.length
+          ? { additionalDirectories: [...options.sideChat.additionalDirectories] }
+          : {}),
+      };
+    }
+    if (options.title?.trim()) session.title = options.title.trim().slice(0, 200);
     if (options.resetPlanFile) {
       if (messages.length || session.subagent || session.coreTurn?.ownerPid !== undefined)
         throw new Error('Cannot reset plan identity for an active, child or nonempty session.');
@@ -720,7 +872,7 @@ export class SessionStore {
 
   async saveSyncState(id: string, workspace: string, sync: StoredSession['sync']): Promise<StoredSession> {
     const session = await this.load(id, workspace);
-    if (session.subagent) throw new Error('Child sessions cannot be synced.');
+    if (session.subagent || session.sideChat) throw new Error('Child sessions cannot be synced.');
     session.sync = sync;
     // An untouched draft stays in memory; its sync choice rides along and
     // persists with the first saved turn.
@@ -845,6 +997,19 @@ export class SessionStore {
       || (session.sync.gatewaySessionId !== undefined && typeof session.sync.gatewaySessionId !== 'string')
       || (session.sync.lastSyncedAt !== undefined && typeof session.sync.lastSyncedAt !== 'string'))) {
       throw new Error('Invalid session sync state.');
+    }
+    if (session.sideChat !== undefined && (!session.sideChat
+      || typeof session.sideChat !== 'object'
+      || typeof session.sideChat.parentSessionId !== 'string'
+      || !/^[a-zA-Z0-9_-]{1,64}$/.test(session.sideChat.parentSessionId)
+      || session.sideChat.parentSessionId === session.id
+      || (session.sideChat.additionalDirectories !== undefined
+        && (!Array.isArray(session.sideChat.additionalDirectories)
+          || session.sideChat.additionalDirectories.length > 16
+          || session.sideChat.additionalDirectories.some(directory =>
+            typeof directory !== 'string' || !directory
+            || directory.length > 4096 || !path.isAbsolute(directory)))))) {
+      throw new Error('Invalid side chat ownership.');
     }
     if (session.plan !== undefined && !isSessionTodoState(session.plan)) {
       throw new Error('Invalid session task plan.');

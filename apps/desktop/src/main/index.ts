@@ -85,6 +85,9 @@ function createWindow(): void {
     if (!chat || typeof chat.requestId !== 'string' || !chat.requestId || chat.requestId.length > 128 ||
         typeof chat.prompt !== 'string' || !chat.prompt.trim() || chat.prompt.length > 200_000 ||
         (chat.sessionId !== undefined && (typeof chat.sessionId !== 'string' || chat.sessionId.length > 128)) ||
+        (chat.parentSessionId !== undefined && (typeof chat.parentSessionId !== 'string' ||
+          !chat.parentSessionId || chat.parentSessionId.length > 128 ||
+          chat.sessionId === undefined || chat.parentSessionId === chat.sessionId)) ||
         (chat.workspace !== undefined && (typeof chat.workspace !== 'string' || !chat.workspace ||
           chat.workspace.length > 4096 || !isAbsolute(chat.workspace))) ||
         (chat.permissionMode !== undefined && chat.permissionMode !== 'manual' && chat.permissionMode !== 'auto' && chat.permissionMode !== 'bypass') ||
@@ -134,6 +137,7 @@ function createWindow(): void {
         prompt: chat.prompt,
         history: chat.history,
         sessionId: chat.sessionId,
+        parentSessionId: chat.parentSessionId,
         workspace: chat.workspace,
         permissionMode: chat.permissionMode,
         modelId: chat.modelId,
@@ -169,6 +173,42 @@ function createWindow(): void {
     }
     return workspaceHost.localHistory(query.sessionId, query.workspace)
   })
+  for (const [channel, run] of [
+    ['workspace-host-local-side-chats',
+      (query: { parentSessionId: string }) =>
+        workspaceHost.localSideChats(query.parentSessionId)],
+    ['workspace-host-local-side-chat-delete',
+      (query: { id: string; parentSessionId: string }) =>
+        workspaceHost.deleteLocalSideChat(query.id, query.parentSessionId)],
+    ['workspace-host-local-side-chat-clear',
+      (query: { id: string; parentSessionId: string }) =>
+        workspaceHost.clearLocalSideChat(query.id, query.parentSessionId)],
+    ['workspace-host-local-side-chat-directories',
+      (query: { id: string; parentSessionId: string; directories: string[] }) =>
+        workspaceHost.updateLocalSideChatDirectories(
+          query.id, query.parentSessionId, query.directories)]
+  ] as const) {
+    ipcMain.handle(channel, (event, request: unknown) => {
+      if (!trusted(event)) throw new Error('Untrusted side chat request.')
+      const query = request as {
+        id?: unknown; parentSessionId?: unknown; directories?: unknown
+      } | null
+      if (!query || typeof query.parentSessionId !== 'string'
+          || !query.parentSessionId || query.parentSessionId.length > 128
+          || (channel !== 'workspace-host-local-side-chats'
+            && (typeof query.id !== 'string' || !query.id
+              || query.id.length > 128))
+          || (channel === 'workspace-host-local-side-chat-directories'
+            && (!Array.isArray(query.directories)
+              || query.directories.length > 16
+              || query.directories.some((directory) =>
+                typeof directory !== 'string' || !directory
+                || directory.length > 4096 || !isAbsolute(directory))))) {
+        throw new Error('Invalid side chat request.')
+      }
+      return run(query as never)
+    })
+  }
   ipcMain.handle('workspace-host-local-workspace-trust', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted workspace trust request.')
     const query = request as { workspacePath?: unknown; confirm?: unknown } | null

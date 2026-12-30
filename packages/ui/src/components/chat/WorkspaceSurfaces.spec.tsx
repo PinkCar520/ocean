@@ -22,28 +22,34 @@ const transport = {
 } as never;
 
 describe('Side chat tab', () => {
-  it('renders independent messages, input, plus and voice', () => {
+  const base = {
+    onChatChange: () => undefined,
+    parentSessionId: 'main-1',
+    onCreateSession: async () => 'side-1',
+    onClearChat: async () => undefined,
+    permissionMode: 'auto' as const,
+    selectedModelId: 'auto',
+    token: null,
+    transport,
+    search: false,
+    knowledge: false,
+    t,
+  };
+
+  it('renders one chat with no pill row and no internal new button', () => {
     const html = renderToStaticMarkup(
       <SideChatPane
-        chats={[{
-          id: 's1', title: '快速问题',
+        {...base}
+        chat={{
+          id: 's1', sessionId: 's1', title: '快速问题',
           messages: [
             { role: 'user', content: '这是什么？' },
             { role: 'assistant', content: '这是侧边回答。' },
           ],
-          additionalDirectories: [],
-        }]}
-        activeId="s1"
-        onChatsChange={() => undefined}
-        onActiveChange={() => undefined}
+          additionalDirectories: [], persisted: true,
+          messagesLoaded: true,
+        }}
         isLocal={false}
-        permissionMode="auto"
-        selectedModelId="auto"
-        token={null}
-        transport={transport}
-        search={false}
-        knowledge={false}
-        t={t}
       />,
     );
     expect(html).toContain('data-side-chat-pane');
@@ -52,20 +58,74 @@ describe('Side chat tab', () => {
     expect(html).toContain('快速提问');
     expect(html).toContain('data-side-chat-voice');
     expect(html).toContain('添加上下文');
+    // One pane, one chat: no switcher pills, no new-chat button.
+    expect(html).not.toContain('data-side-chat-item');
+    expect(html).not.toContain('新建侧边聊天');
   });
 
-  it('empty state says it never enters the main session', () => {
+  it('empty state explains independence and persistence', () => {
     const html = renderToStaticMarkup(
       <SideChatPane
-        chats={[]} activeId={null}
-        onChatsChange={() => undefined}
-        onActiveChange={() => undefined}
-        isLocal permissionMode="manual" selectedModelId="auto"
-        token={null} transport={transport} search={false}
-        knowledge={false} t={t}
+        {...base}
+        chat={{
+          id: 'draft-1', sessionId: null, title: '', messages: [],
+          additionalDirectories: [], persisted: false,
+          messagesLoaded: true,
+        }}
+        isLocal
       />,
     );
+    expect(html).toContain('data-side-chat-empty');
     expect(html).toContain('不会进入主会话');
+    expect(html).toContain('活动面板恢复');
+  });
+
+  it('without a main session it is unavailable and says why', () => {
+    const html = renderToStaticMarkup(
+      <SideChatPane
+        {...base}
+        parentSessionId={null}
+        chat={{
+          id: 'draft-1', sessionId: null, title: '', messages: [],
+          additionalDirectories: [], persisted: false,
+          messagesLoaded: true,
+        }}
+        isLocal={false}
+      />,
+    );
+    expect(html).toContain('data-side-chat-unavailable');
+    expect(html).toContain('先发送主会话的第一条消息');
+    expect(html).toContain('disabled=""');
+  });
+
+  it('loading and load-error states are explicit', () => {
+    const loading = renderToStaticMarkup(
+      <SideChatPane
+        {...base}
+        chat={{
+          id: 's1', sessionId: 's1', title: 'q', messages: [],
+          additionalDirectories: [], persisted: true,
+          messagesLoaded: false,
+        }}
+        isLocal={false}
+      />,
+    );
+    expect(loading).toContain('data-side-chat-loading');
+    const failed = renderToStaticMarkup(
+      <SideChatPane
+        {...base}
+        onRetryLoad={() => undefined}
+        chat={{
+          id: 's1', sessionId: 's1', title: 'q', messages: [],
+          additionalDirectories: [], persisted: true,
+          messagesLoaded: false, loadError: 'boom',
+        }}
+        isLocal={false}
+      />,
+    );
+    expect(failed).toContain('data-side-chat-load-error');
+    expect(failed).toContain('boom');
+    expect(failed).toContain('重试');
   });
 });
 

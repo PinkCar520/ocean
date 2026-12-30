@@ -73,7 +73,7 @@ export class UserController {
 
     // 动态计算统计信息
     const [sessionCount, messageCount] = await Promise.all([
-      this.prisma.session.count({ where: { userId: req.user.dbId } }),
+      this.prisma.session.count({ where: { userId: req.user.dbId, kind: 'main' } }),
       this.prisma.message.count({
         where: {
           session: { userId: req.user.dbId },
