@@ -739,6 +739,52 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('knowledge toggle registers rag_search locally; off or unconnected never pretends (18A)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const seen: Record<string, unknown> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        seen.tools = Object.keys(options.tools);
+        if (options.tools.rag_search) {
+          seen.result = await options.tools.rag_search.execute(
+            { query: 'limit', limit: 2 }, { toolCallId: 'k1' });
+        }
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const knowledgeSearch = vi.fn(async () => ({ status: 'Success', results: [] }));
+      const runtime = await createDesktopLocalRuntime({
+        env: {}, home: mkdtempSync(join(tmpdir(), 'ocean-desktop-home-')),
+        router: fakeRouter(),
+        classify: vi.fn(async () => ({ verdict: 'allow', reason: 'ok' })) as never,
+        runEphemeral: runEphemeral as never, now: () => OFF_PEAK,
+        userId: 'tester', knowledgeSearch,
+      });
+      await runtime.runChat(
+        { prompt: 'ask kb', workspace, knowledge: true, webSearch: false,
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(seen.tools).toContain('rag_search');
+      expect(seen.tools).not.toContain('web_search');
+      expect(knowledgeSearch.mock.calls[0].slice(0, 2)).toEqual(['limit', 2]);
+      await runtime.runChat(
+        { prompt: 'plain', workspace, knowledge: false,
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(seen.tools).not.toContain('rag_search');
+      const unconnected = await workspaceRuntime(runEphemeral);
+      await expect(unconnected.runChat(
+        { prompt: 'ask kb', workspace, knowledge: true,
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      )).rejects.toThrow(/Gateway connection/);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('skill discovery failure surfaces its cause; delegate_task is visible when definitions exist', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     const home = mkdtempSync(join(tmpdir(), 'ocean-desktop-home-'));

@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "description": "Visual-compare surface manifest. Baseline screenshots (approved preview) and candidate screenshots (implementation) use the same file name per surface in their own directories. Surfaces marked target-not-migrated are spec targets whose implementation has not landed yet; a missing candidate screenshot is reported as a deviation, not silently skipped.",
+  "surfaces": [
+    {
+      "id": "activity-panel-popover",
+      "name": "活动面板弹窗",
+      "file": "activity-panel-popover.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.1"
+    },
+    {
+      "id": "workspace-entry-list",
+      "name": "工作区入口列表",
+      "file": "workspace-entry-list.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "changes-tab",
+      "name": "Changes 页签",
+      "file": "changes-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "workspace-tabs",
+      "name": "工作区多页签",
+      "file": "workspace-tabs.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "permission-picker",
+      "name": "权限弹窗",
+      "file": "permission-picker.png",
+      "status": "current",
+      "spec": "DESIGN.md §3"
+    },
+    {
+      "id": "composer-bottom-row",
+      "name": "输入框底部行",
+      "file": "composer-bottom-row.png",
+      "status": "current",
+      "spec": "DESIGN.md §2.3"
+    },
+    {
+      "id": "files-tab",
+      "name": "Files 页签",
+      "file": "files-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "terminal-tab",
+      "name": "Terminal 页签",
+      "file": "terminal-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "side-chat-tab",
+      "name": "Side chat 页签",
+      "file": "side-chat-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "browser-tab",
+      "name": "Browser 页签",
+      "file": "browser-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    },
+    {
+      "id": "ios-simulator-tab",
+      "name": "iOS Simulator 页签",
+      "file": "ios-simulator-tab.png",
+      "status": "current",
+      "spec": "DESIGN.md §5.2"
+    }
+  ]
+}

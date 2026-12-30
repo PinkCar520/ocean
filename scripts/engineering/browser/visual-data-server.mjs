@@ -15,7 +15,7 @@ const readOnly=new Map([
  ['/api/chat/models',{models:[model]}],
  ['/api/knowledge-projects',data([project])],
  ['/api/knowledge-projects/visual-project',data(project)],
- ['/api/rag/documents',data([])],['/api/rag/stats',data({dataIndexedMb:0})],
+ ['/api/rag/documents',data([])],['/api/rag/stats',data({dataIndexedMb:0})],['/api/rag/search',data({status:'Success',results:[]})],
  ['/api/skills',data([])],['/api/skills/stats',data({total:0,newThisWeek:0})],
  ['/api/mcp-servers',data([])],
  ['/api/spaces',data([{id:'work',name:'Work',type:'work',role:'owner'}])],

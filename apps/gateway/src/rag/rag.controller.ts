@@ -1,9 +1,27 @@
-import { Controller, Get, Delete, Param, Req, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Query,
+  Req,
+  SetMetadata,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { RAGService } from './rag.service';
+import { WorkspaceHostService } from '../workspace/workspace-host.service';
+import { IS_PUBLIC_KEY } from '../auth/sso.guard';
 
 @Controller('api/rag')
 export class RAGController {
-  constructor(private readonly ragService: RAGService) {}
+  constructor(
+    private readonly ragService: RAGService,
+    private readonly hosts: WorkspaceHostService,
+  ) {}
 
   @Get('documents')
   async getDocuments(@Req() req: any, @Query('projectId') projectId?: string) {
@@ -22,5 +40,55 @@ export class RAGController {
   async deleteDocument(@Param('id') id: string) {
     await this.ragService.deleteDocument(id);
     return { success: true };
+  }
+
+  /**
+   * Knowledge retrieval for the rag_search tool (18A). Cloud runs call
+   * RAGService in-process; a Desktop local turn calls this endpoint with
+   * its workspace-host credential (host主动连出, same trust as device
+   * RPC). Owner isolation is by workId,
+   * matching document upload.
+   */
+  // Own auth below (user JWT via guard would reject host credential).
+  @SetMetadata(IS_PUBLIC_KEY, true)
+  @Post('search')
+  async search(
+    @Req() req: any,
+    @Body() body: { query?: unknown; limit?: unknown },
+    @Headers('x-ocean-host-id') hostId?: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const query = typeof body?.query === 'string' ? body.query.trim() : '';
+    if (!query || query.length > 2000) {
+      throw new BadRequestException('query is required');
+    }
+    const limit = typeof body?.limit === 'number'
+      ? Math.max(1, Math.min(20, Math.trunc(body.limit)))
+      : 5;
+    // Identity comes from the authenticated user or, absent that,
+    // unconditionally from host-credential verification below.
+    let workId: string | undefined = req.user?.workId;
+    if (!workId) {
+      const credential = authorization?.startsWith('Bearer ')
+        ? authorization.slice('Bearer '.length)
+        : '';
+      const host = await this.hosts.authenticate(hostId, credential);
+      if (!host) {
+        throw new UnauthorizedException('knowledge search requires authentication');
+      }
+      workId = host.workId;
+    }
+    const results = await this.ragService.searchSimilarity(query, limit, workId);
+    return {
+      success: true,
+      data: {
+        status: 'Success',
+        results: results.map((r: any) => ({
+          title: r.title,
+          content: r.content,
+          score: r.rrf_score ?? r.distance,
+        })),
+      },
+    };
   }
 }

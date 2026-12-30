@@ -1,0 +1,177 @@
+/* Ocean design tokens: the single source for token values.
+ *
+ * This file contains token definitions only. `index.css` imports it and
+ * bridges the values into Tailwind's `@theme` namespace; standalone
+ * consumers (for example a design preview) can import
+ * `@ocean/ui/styles/tokens.css` directly and reference the same variables.
+ *
+ * Naming: core colors keep their raw names (`--background`, bridged to
+ * `--color-background`). Specialized colors follow the same pattern
+ * (`--terminal-surface`, bridged to `--color-terminal-surface`). Shadows
+ * and font families use `--ocean-shadow-*` / `--ocean-font-*` raw names
+ * because the `@theme` bridge owns `--shadow-*` / `--font-*`; a bridge
+ * entry cannot reference itself.
+ *
+ * Status/category aliases reference Tailwind palette variables
+ * (`--color-emerald-700` and friends), which the host's Tailwind theme
+ * provides; they resolve only where that theme is loaded.
+ *
+ * The dark block intentionally keeps the combined selector: incognito
+ * surfaces share the dark token set, and `index.css` layers the
+ * `--color-*` alias re-resolution, the normal-theme restore for the
+ * chat pane, and the incognito overrides after this import.
+ */
+@layer base {
+  :root {
+    /* Kinetic Minimalism Core */
+    --background: 20 40% 98%; /* #fcf9f8 surface */
+    --foreground: 0 2% 11%;    /* #1c1b1b on-surface */
+
+    --card: 0 0% 100%;         /* white surface_container_lowest */
+    --card-foreground: 0 2% 11%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 2% 11%;
+
+    --primary: 20 86% 50%;     /* #EC5B14 Kinetic Orange */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 18 100% 90%;  /* #ffdbce secondary_fixed */
+    --secondary-foreground: 18 60% 30%;
+
+    --muted: 22 17% 96%;       /* #F6F3F2 sidebar / surface_container_low */
+    --muted-foreground: 24 5% 43%; /* #716B67 muted */
+
+    --accent: 20 17% 96%;
+    --accent-foreground: 0 2% 11%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 20 13% 90%;      /* #E8E4E2 Subtle Ghost borders */
+    --input: 20 13% 90%;
+    --ring: 20 86% 50%;        /* Primary orange glow on focus */
+
+    --status-success: var(--color-emerald-700);
+    --status-warning: var(--color-amber-700);
+    --permission-warning: #9a3412;
+    --status-info: var(--color-blue-700);
+    --status-danger: var(--color-red-700);
+    --thinking-active: #a33800;
+    --plan-premium: var(--color-indigo-600);
+    --category-legal: var(--color-purple-600);
+    --category-operations: var(--color-sky-600);
+    --category-hr: var(--color-orange-600);
+
+    --radius: 0.5rem;          /* 8px default */
+    --sidebar: 22 17% 96%;     /* #F6F3F2 */
+
+    /* Specialized colors, bridged to `--color-*` in index.css. */
+    --on-primary: #ffffff;
+    --status-success-action: #047857;
+    --status-warning-action: #b45309;
+    --status-info-action: #0369a1;
+    --status-danger-action: #be123c;
+    --incognito-chrome: #171717;
+    --incognito-foreground: #e5e5e5;
+    --incognito-muted: #a3a3a3;
+    --context-hover: #e9e7e6;
+    --code-surface: #1e1e1e;
+    --code-foreground: #cbd5e1;
+    --terminal-surface: #171716;
+    --terminal-header: #0f172a;
+    --terminal-border: #1e293b;
+    --terminal-control: #334155;
+    --terminal-muted: #94a3b8;
+    --terminal-subtle: #64748b;
+    --terminal-info: #60a5fa;
+    --terminal-foreground: #f6f3f2;
+    --terminal-error: #f87171;
+    --terminal-success: #6ee7b7;
+    --terminal-syntax-string: #facc15;
+    --terminal-syntax-keyword: #22d3ee;
+    --space-work: #6366f1;
+    --space-life: #10b981;
+    --plan-highlight-start: #fbbf24;
+    --plan-highlight-end: #f97316;
+    --avatar-warm-start: #f5c6a0;
+    --avatar-warm-end: #e8a87c;
+    --ink-cyan: #22d3ee;
+    --ink-magenta: #f472b6;
+    --ink-yellow: #facc15;
+    --ink-black: #1e293b;
+    --preview-paper: #1c1b1b;
+    --diff-surface: #0d0d0d;
+    --diff-header: #1a1b1e;
+    --diff-label: #e2e8f0;
+    --diff-muted: #94a3b8;
+    --diff-subtle: #64748b;
+    --diff-line-number: #475569;
+    --diff-add: #10b981;
+    --diff-add-text: #ecfdf5;
+    --diff-remove: #f43f5e;
+    --diff-remove-text: #fecdd3;
+    --diff-action-hover: #ff6a1a;
+    --brand-action: #cc4900;
+    --brand-action-hover: #a33800;
+    --brand-gradient-start: #a33800;
+    --brand-gradient-end: #cc4900;
+    --brand-gradient-hover-start: #c24200;
+    --brand-gradient-hover-end: #e65200;
+    --brand-primary-hover: #d44a0d;
+
+    /* Shadows, bridged to `--shadow-ocean-*` in index.css. */
+    --ocean-shadow-overlay: 0 10px 30px rgba(0,0,0,0.1);
+    --ocean-shadow-toast: 0 4px 24px rgba(0,0,0,0.06);
+    --ocean-shadow-focus: 0 0 15px rgba(236,91,20,0.15);
+
+    /* Font families, bridged to `--font-sans` / `--font-display`. */
+    --ocean-font-sans: "Inter", sans-serif;
+    --ocean-font-display: "Manrope", sans-serif;
+  }
+
+  :root.dark,
+  [data-incognito-theme],
+  [data-incognito-theme] [data-chat-pane] {
+    --background: 60 2% 12%;      /* #1f1f1e */
+    --foreground: 0 0% 98%;
+
+    --card: 60 2% 16%;            /* #2a2a29 */
+    --card-foreground: 0 0% 98%;
+
+    --popover: 60 2% 16%;
+    --popover-foreground: 0 0% 98%;
+
+    --primary: 20 86% 50%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 60 2% 22%;
+    --secondary-foreground: 0 0% 98%;
+
+    --muted: 60 2% 22%;
+    --muted-foreground: 60 2% 70%;
+
+    --accent: 60 2% 22%;
+    --accent-foreground: 0 0% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 60 2% 28%;
+    --input: 60 2% 28%;
+    --ring: 20 86% 50%;
+
+    --status-success: var(--color-emerald-400);
+    --status-warning: var(--color-amber-400);
+    --permission-warning: #fdba74;
+    --status-info: var(--color-blue-400);
+    --status-danger: var(--color-red-400);
+    --thinking-active: var(--color-orange-400);
+    --plan-premium: var(--color-indigo-400);
+    --category-legal: var(--color-purple-400);
+    --category-operations: var(--color-sky-400);
+    --category-hr: var(--color-orange-400);
+
+    --sidebar: 60 2% 9%;          /* #171716 */
+  }
+}
