@@ -44,6 +44,7 @@ import { WorkspaceTabs } from './chat/WorkspaceTabs';
 import { ActivityPanel } from './chat/ActivityPanel';
 import { ChangesPane } from './chat/ChangesPane';
 import { TerminalPane } from './chat/TerminalPane';
+import { terminalSessions } from '../lib/terminal-session';
 import { SideChatPane } from './chat/SideChatPane';
 import { BrowserPane } from './chat/BrowserPane';
 import { SimulatorPane } from './chat/SimulatorPane';
@@ -508,6 +509,21 @@ export function ChatSession({
     path: string; nonce: number;
   } | null>(null);
   const fileOpenNonceRef = useRef(0);
+  // One PTY per chat session, owned by the terminal store so tab
+  // and session switches keep the shell (and its scrollback) alive;
+  // a draft's shell follows it into the created session.
+  const terminalSessionKey = sessionId
+    ?? `draft:${localWorkspacePath ?? ''}`;
+  const previousTerminalKeyRef = useRef(terminalSessionKey);
+  useEffect(() => {
+    const previous = previousTerminalKeyRef.current;
+    if (previous !== terminalSessionKey) {
+      if (previous.startsWith('draft:')) {
+        terminalSessions.renameKey(previous, terminalSessionKey);
+      }
+      previousTerminalKeyRef.current = terminalSessionKey;
+    }
+  }, [terminalSessionKey, sessionId]);
   const renderWorkspaceTab = (tab: WorkspaceTab) => {
     switch (tab.kind) {
       case 'changes':
@@ -578,7 +594,7 @@ export function ChatSession({
         return (
           <TerminalPane bridge={localBridge}
             workspacePath={local.isLocal ? localWorkspacePath : undefined}
-            permissionMode={permissionMode} t={t} />
+            sessionKey={terminalSessionKey} t={t} />
         );
       case 'side-chat': {
         const chat = sideChats.find((entry) => entry.id === tab.sideChatId);
@@ -2502,6 +2518,13 @@ export function ChatSession({
           sideChatTitles={Object.fromEntries(
             sideChats.map((chat) => [chat.id, chat.title]))}
           renderContent={renderWorkspaceTab}
+          onCloseTabs={(kinds) => {
+            // Closing the terminal tab is the explicit end of the
+            // shell; hiding/switching keeps it running.
+            if (kinds.includes('terminal')) {
+              terminalSessions.close(terminalSessionKey);
+            }
+          }}
           t={t}
         />
       )}

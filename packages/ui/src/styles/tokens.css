@@ -90,6 +90,35 @@
     --terminal-success: #6ee7b7;
     --terminal-syntax-string: #facc15;
     --terminal-syntax-keyword: #22d3ee;
+    /* Workspace terminal pane: always light with black text, in
+     * both themes and incognito, so these live only in :root and
+     * the dark block never overrides them. */
+    --terminal-pane-surface: #ffffff;
+    --terminal-pane-foreground: #1c1b1b;
+    --terminal-pane-cursor: #1c1b1b;
+    --terminal-pane-selection: #dbeafe;
+    --terminal-pane-control: #737373;
+    --terminal-pane-control-hover: #171717;
+    /* ANSI palette for the always-light pane: standard hues
+     * darkened to stay readable on white. Consumed by reading the
+     * token values into the emulator theme, not as utilities, so
+     * these are not bridged to `--color-*` in index.css. */
+    --terminal-pane-ansi-black: #1c1b1b;
+    --terminal-pane-ansi-red: #b91c1c;
+    --terminal-pane-ansi-green: #15803d;
+    --terminal-pane-ansi-yellow: #a16207;
+    --terminal-pane-ansi-blue: #1d4ed8;
+    --terminal-pane-ansi-magenta: #a21caf;
+    --terminal-pane-ansi-cyan: #0e7490;
+    --terminal-pane-ansi-white: #e7e5e4;
+    --terminal-pane-ansi-bright-black: #57534e;
+    --terminal-pane-ansi-bright-red: #dc2626;
+    --terminal-pane-ansi-bright-green: #16a34a;
+    --terminal-pane-ansi-bright-yellow: #ca8a04;
+    --terminal-pane-ansi-bright-blue: #2563eb;
+    --terminal-pane-ansi-bright-magenta: #c026d3;
+    --terminal-pane-ansi-bright-cyan: #0891b2;
+    --terminal-pane-ansi-bright-white: #fafaf9;
     --space-work: #6366f1;
     --space-life: #10b981;
     --plan-highlight-start: #fbbf24;

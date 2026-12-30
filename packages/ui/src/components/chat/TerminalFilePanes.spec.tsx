@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TerminalPane, stripAnsi } from './TerminalPane';
+import { TerminalPane } from './TerminalPane';
 import { FilePane } from './FilePane';
 import { CloudFilePane } from './CloudFilePane';
 import zh from '../../locales/zh.json';
+import en from '../../locales/en.json';
 
 const t = (key: string, options?: Record<string, unknown>) => {
   const value = key.split('.').reduce<unknown>(
@@ -12,39 +13,51 @@ const t = (key: string, options?: Record<string, unknown>) => {
     (text, [name, v]) => text.replace(`{{${name}}}`, String(v)), value ?? key);
 };
 
-describe('A7 terminal/file panes', () => {
-  it('stripAnsi removes escapes and normalizes newlines', () => {
-    expect(stripAnsi('\u001b[31mred\u001b[0m\r\nnext\r')).toBe('red\nnext\n');
+const bridge = {
+  localChat: async () => undefined,
+  cancelLocalChat: async () => undefined,
+  respondLocalApproval: async () => true,
+  onLocalChatEvent: () => () => undefined,
+  startLocalTerminal: async () => ({ id: 't', shell: '/bin/zsh', cwd: '/tmp/repo' }),
+  onLocalTerminalEvent: () => () => undefined,
+};
+
+describe('terminal/file panes', () => {
+  it('terminal opens straight into the shell: no start button, no input box, no header', () => {
+    const html = renderToStaticMarkup(
+      <TerminalPane bridge={bridge} workspacePath="/tmp/repo"
+        sessionKey="s1" t={t} />,
+    );
+    expect(html).toContain('data-terminal-pane');
+    expect(html).toContain('data-terminal-host');
+    // Always-light surface with black text, in both themes.
+    expect(html).toContain('bg-terminal-pane-surface');
+    expect(html).toContain('text-terminal-pane-foreground');
+    expect(html).not.toContain('>启动终端<');
+    expect(html).not.toContain('无 TTY');
+    expect(html).not.toContain('<input');
+    expect(html).not.toContain('/bin/zsh');
+    expect(html).not.toContain('/tmp/repo');
   });
 
-  it('terminal pane offers a real start when bridge and workspace exist', () => {
-    const html = renderToStaticMarkup(
-      <TerminalPane
-        bridge={{
-          localChat: async () => undefined,
-          cancelLocalChat: async () => undefined,
-          respondLocalApproval: async () => true,
-          onLocalChatEvent: () => () => undefined,
-          startLocalTerminal: async () => ({ id: 't', shell: '/bin/sh', cwd: '/tmp/repo' }),
-          onLocalTerminalEvent: () => () => undefined,
-        }}
-        workspacePath="/tmp/repo"
-        permissionMode="manual"
-        t={t}
-      />,
-    );
-    expect(html).toContain('启动终端');
-    expect(html).toContain('无 TTY');
-  });
-
-  it('terminal pane is explicit when unavailable (web / unbound)', () => {
-    const html = renderToStaticMarkup(
-      <TerminalPane permissionMode="auto" t={t} />,
-    );
+  it('terminal pane is explicit when unavailable (web / cloud / unbound)', () => {
+    const html = renderToStaticMarkup(<TerminalPane t={t} />);
     expect(html).toContain('终端需要 Desktop');
     expect(html).toContain('云端会话没有本地终端');
     expect(html).toContain('data-terminal-unavailable');
-    expect(html).not.toContain('启动终端');
+    expect(html).not.toContain('data-terminal-host');
+  });
+
+  it('terminal copy exists in both locales with no start/no-TTY remnants', () => {
+    for (const locale of [zh, en]) {
+      const panes = (locale as any).chat.local.panes;
+      expect(panes.terminal_exited).toContain('{{code}}');
+      expect(panes.terminal_restart).toBeTruthy();
+      expect(panes.terminal_error).toContain('{{message}}');
+      expect(panes.terminal_start).toBeUndefined();
+      expect(panes.terminal_no_pty).toBeUndefined();
+      expect(panes.terminal_confirm).toBeUndefined();
+    }
   });
 
   it('file pane without a loader states the unbound reason, no editor', () => {
