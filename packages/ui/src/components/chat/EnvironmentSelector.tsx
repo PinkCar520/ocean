@@ -84,8 +84,8 @@ function EnvironmentOptionItems({ environment, options, onChange, t }: {
 
 /**
  * Desktop environment selector (#12): resident single selector at the
- * head of the bottom context bar (environment -> folder -> permission
- * -> model), like the permission/model controls beside it. The
+ * head of the bottom context bar (environment -> folder -> branch,
+ * model at the right of the same row). The
  * trigger shows the current environment (cloud / this machine) and
  * opens a menu to pick; switchable only before the first message
  * (onChange present), afterwards a single locked chip explains why.

@@ -42,7 +42,7 @@
       "name": "输入框底部行",
       "file": "composer-bottom-row.png",
       "status": "current",
-      "spec": "DESIGN.md §2.3"
+      "spec": "DESIGN.md §4.1"
     },
     {
       "id": "files-tab",

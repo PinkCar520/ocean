@@ -160,7 +160,7 @@ Tailwind 调色板别名定义（别名引用宿主 Tailwind 主题的
   `apps/web/package.json:53`、`apps/desktop/package.json:59`
   均为 `tailwindcss ^4.3.5`）。
 - 已成惯例的锚点值：权限弹窗内边距 `p-4`（16px，
-  `packages/ui/src/components/chat/ChatInput.tsx:1314`）；
+  `packages/ui/src/components/chat/ChatInput.tsx:1077`）；
   菜单行 `min-h-9 gap-2.5 px-2.5 py-1.5`
   （`overlay-styles.ts:5`）；子菜单间隙 `SUBMENU_GAP = 4`
   （`overlay-styles.ts:14`）；按钮高 `h-9`/`h-8`/`h-10`
@@ -218,7 +218,7 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
   新浮层必须同样补 `border`，只引用 `CHAT_OVERLAY_SURFACE`
   本身没有边框宽度。
 - 权限弹窗本体：锚定权限按钮向上弹出、`w-[340px] p-4 mb-2`
-  （`ChatInput.tsx:1311-1314`），内容为 `ApprovalCenter`。
+  （`ChatInput.tsx:1074-1077`），内容为 `ApprovalCenter`。
 - **差距（未定）**：现行卡面是 `bg-card` 不透明底，blur 在其上
   不产生半透效果；带透明度的现成类只有 `.glass-morphism`
   （`bg-card/80 backdrop-blur-xl border border-border/40`，
@@ -266,6 +266,19 @@ tooltip 500 / toast 600。浮层一律引用该表，不写裸 `z-*`。
 归属：新组件先放 `@ocean/ui` 共用，不在 Web/Desktop 各写一份；
 审批卡、计划批准、权限档位、todo 条、环境选择是宿主拥有的系统
 组件，生成式 UI 不得伪造系统卡。
+
+### 4.1 输入框底部行与上下文栏位置
+
+- 权限按钮固定在输入框底部行左侧、「+」按钮右侧，紧凑与展开
+  两种布局下位置一致；本地与云端同一位置、同一形态。按钮文案、
+  图标、弹窗形态与切档行为按 §3 与现行实现，不随位置变化。
+- 模型按钮位置不变：输入框下方上下文栏右侧。上下文栏左侧为
+  环境（Desktop 常驻）→ 文件夹 → 分支，Web 环境不常驻、走「+」
+  菜单入口；发送第一条消息后环境/文件夹/分支隐藏，权限与模型
+  仍可见、可改。
+- 无痕会话中权限按钮与环境/文件夹/分支一同隐藏，模型仍展示。
+  语音输入时底部行切换为语音控件，权限按钮随「+」一同不展示，
+  退出语音后恢复原位置。
 
 ## 5. 右侧双面形态（已定版，已迁移）
 
