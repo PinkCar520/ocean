@@ -34,6 +34,12 @@ describe('terminal/file panes', () => {
     expect(html).toContain('bg-terminal-pane-surface');
     expect(html).toContain('text-terminal-pane-foreground');
     expect(html).not.toContain('>启动终端<');
+    // No clear/restart ghost buttons and no substitute controls:
+    // those actions live in the context menu / clear shortcut, so
+    // the resting pane renders no button at all.
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('aria-label="清屏"');
+    expect(html).not.toContain('aria-label="重新启动终端"');
     expect(html).not.toContain('无 TTY');
     expect(html).not.toContain('<input');
     expect(html).not.toContain('/bin/zsh');

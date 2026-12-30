@@ -13,10 +13,13 @@ import {
 import { cn } from '../../lib/utils';
 import { baseName } from '../../lib/changes-pane';
 import {
-  ancestorDirs, classifyFilesError, entryIconKind, fileIconKind,
-  fileLanguage, filePreviewKind, isDotEntryName, isPackageDirName,
+  ancestorDirs, classifyFilesError, DEFAULT_FILE_TREE_POSITION,
+  entryIconKind, FILE_TREE_POSITIONS, fileIconKind,
+  fileLanguage, filePreviewKind, filterTreePaths, firstTreeFilterMatch,
+  hasVisibleTreeChild,
+  isDotEntryName, isPackageDirName,
   neighborAfterClose, tabTitle, visibleEntries,
-  type FileIconKind, type FilesEmptyReason,
+  type FileIconKind, type FilesEmptyReason, type FileTreePosition,
 } from '../../lib/files-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceEntry, LocalWorkspaceFileContent,
@@ -72,8 +75,11 @@ interface OpenFileTab {
 }
 
 const ATTACHMENT_TAB_ID = '__attachment__';
-const SEARCH_MAX_DIRS = 400;
-const SEARCH_MAX_RESULTS = 50;
+/** Tree filter loads unloaded directories up to this cap; beyond it
+ *  the pane states the filter may be incomplete instead of silently
+ *  presenting a partial tree as the whole workspace. */
+const FILTER_MAX_DIRS = 400;
+const FILTER_DEBOUNCE_MS = 200;
 const PREVIEW_MAX_LINES = 2000;
 const HIGHLIGHT_MAX_CHARS = 100_000;
 const HIGHLIGHT_MAX_LINES = 600;
@@ -201,19 +207,34 @@ export function FilePane({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showTree, setShowTree] = useState(true);
-  const [treePosition, setTreePosition] = useState<'top' | 'left'>('top');
+  // Tree sits left or right of the preview, left by default; there
+  // is no top position. Switching only flips flex order, so open
+  // tabs, drafts, preview mode and scroll survive untouched.
+  const [treePosition, setTreePosition] = useState<FileTreePosition>(
+    DEFAULT_FILE_TREE_POSITION,
+  );
   const [showDotFiles, setShowDotFiles] = useState(true);
   const [wrap, setWrap] = useState(true);
   const [autoSave, setAutoSave] = useState(false);
   const [tabSize, setTabSize] = useState(2);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<string[] | null>(null);
-  const [searching, setSearching] = useState(false);
+  // Tree name filter (search box above the tree). Filtering never
+  // mutates `expanded` or the open tabs: clearing the query restores
+  // the full tree with the expansion state from before the search.
+  const [treeFilterQuery, setTreeFilterQuery] = useState('');
+  const [filterLoading, setFilterLoading] = useState(false);
+  const [filterIncomplete, setFilterIncomplete] = useState(false);
+  const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(
+    new Set(),
+  );
   const [dismissedAttachmentKey, setDismissedAttachmentKey] = useState<string | null>(null);
   const handledNonceRef = useRef<number | null>(null);
   const previousFileIdRef = useRef<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
+  const treeFilterInputRef = useRef<HTMLInputElement>(null);
+  const pendingFilterFocusRef = useRef(false);
+  const filterLoadTokenRef = useRef(0);
+  const dirsRef = useRef(dirs);
+  dirsRef.current = dirs;
   const panelRefs = useRef(new Map<string, HTMLDivElement>());
   const scrollMemoryRef = useRef(new Map<string, number>());
   const revealPathRef = useRef<string | null>(null);
@@ -223,8 +244,10 @@ export function FilePane({
   const showAttachment = Boolean(attachment)
     && attachmentKey !== dismissedAttachmentKey;
 
-  const loadDir = useCallback(async (path: string) => {
-    if (!loader) return;
+  const loadDir = useCallback(async (
+    path: string,
+  ): Promise<LocalWorkspaceEntry[] | null> => {
+    if (!loader) return null;
     try {
       const listing = await loader.list(path);
       setDirs((prev) => ({ ...prev, [path]: listing.entries }));
@@ -239,6 +262,7 @@ export function FilePane({
         setRootLoaded(true);
         setRootError(null);
       }
+      return listing.entries;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (path === '') {
@@ -247,6 +271,7 @@ export function FilePane({
       } else {
         setDirErrors((prev) => ({ ...prev, [path]: message }));
       }
+      return null;
     }
   }, [loader]);
 
@@ -290,7 +315,11 @@ export function FilePane({
     setTabs([]);
     setConfirmClosePath(null);
     setConfirmingSavePath(null);
-    setSearchResults(null);
+    filterLoadTokenRef.current += 1;
+    setTreeFilterQuery('');
+    setFilterLoading(false);
+    setFilterIncomplete(false);
+    setFilterCollapsed(new Set());
     previousFileIdRef.current = null;
     scrollMemoryRef.current.clear();
     panelRefs.current.clear();
@@ -320,7 +349,91 @@ export function FilePane({
     }
   }, [dirs, expanded, activeId]);
 
+  // Filter result over the directories loaded so far; the effect
+  // below loads the rest of the workspace so a match in a directory
+  // nobody expanded yet still surfaces with its ancestor chain.
+  const treeFilter = useMemo(
+    () => filterTreePaths(dirs, treeFilterQuery, { showDotFiles }),
+    [dirs, treeFilterQuery, showDotFiles],
+  );
+  const filtering = treeFilter !== null;
+
+  useEffect(() => {
+    if (!loader || !treeFilterQuery.trim()) {
+      filterLoadTokenRef.current += 1;
+      setFilterLoading(false);
+      setFilterIncomplete(false);
+      return;
+    }
+    const token = filterLoadTokenRef.current + 1;
+    filterLoadTokenRef.current = token;
+    setFilterCollapsed(new Set());
+    const timer = setTimeout(() => {
+      void (async () => {
+        setFilterLoading(true);
+        let incomplete = false;
+        const queue = [''];
+        const queued = new Set(queue);
+        let visited = 0;
+        while (queue.length > 0) {
+          if (filterLoadTokenRef.current !== token) return;
+          if (visited >= FILTER_MAX_DIRS) {
+            incomplete = true;
+            break;
+          }
+          const dir = queue.shift()!;
+          visited += 1;
+          const raw = dirsRef.current[dir] ?? await loadDir(dir);
+          if (raw === null) {
+            // A directory that fails to load may hide matches; say
+            // the filter is incomplete rather than claim no match.
+            incomplete = true;
+            continue;
+          }
+          for (const entry of visibleEntries(raw, { showDotFiles })) {
+            if (entry.kind === 'directory'
+              && !isPackageDirName(entry.name)
+              && !queued.has(entry.path)) {
+              queued.add(entry.path);
+              queue.push(entry.path);
+            }
+          }
+        }
+        if (filterLoadTokenRef.current !== token) return;
+        setFilterIncomplete(incomplete);
+        setFilterLoading(false);
+      })();
+    }, FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [loader, treeFilterQuery, showDotFiles, loadDir]);
+
+  // "Go to file or search" reveals the tree and focuses its filter
+  // box; the input may mount only after the tree becomes visible.
+  useEffect(() => {
+    if (showTree && pendingFilterFocusRef.current) {
+      pendingFilterFocusRef.current = false;
+      treeFilterInputRef.current?.focus();
+      treeFilterInputRef.current?.select();
+    }
+  }, [showTree]);
+
+  const clearTreeFilter = useCallback(() => {
+    setTreeFilterQuery('');
+    setFilterCollapsed(new Set());
+  }, []);
+
   const toggleDir = useCallback((path: string) => {
+    if (filtering) {
+      // Collapse/expand inside the filter is filter-local; the
+      // pre-search expansion state stays untouched for clearing.
+      setFilterCollapsed((prev) => {
+        const next = new Set(prev);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        return next;
+      });
+      return;
+    }
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
@@ -330,7 +443,7 @@ export function FilePane({
       }
       return next;
     });
-  }, [dirs, loadDir]);
+  }, [dirs, loadDir, filtering]);
 
   const revealAncestors = useCallback(async (path: string) => {
     const ancestors = ancestorDirs(path);
@@ -460,43 +573,17 @@ export function FilePane({
       : current));
   }, [attachmentKey, onCloseAttachment, tabs]);
 
-  const runSearch = useCallback(async () => {
-    if (!loader || !searchQuery.trim()) return;
-    setSearching(true);
-    setError(null);
-    const needle = searchQuery.trim().toLowerCase();
-    const results: string[] = [];
-    const queue = [''];
-    let visited = 0;
-    try {
-      while (queue.length > 0 && visited < SEARCH_MAX_DIRS
-        && results.length < SEARCH_MAX_RESULTS) {
-        const dir = queue.shift()!;
-        visited += 1;
-        const raw = dirs[dir] ?? (await loader.list(dir)).entries;
-        for (const entry of visibleEntries(raw, { showDotFiles })) {
-          if (entry.kind === 'directory' && !isPackageDirName(entry.name)) {
-            queue.push(entry.path);
-          } else if (entry.kind !== 'directory'
-            && entry.path.toLowerCase().includes(needle)) {
-            results.push(entry.path);
-            if (results.length >= SEARCH_MAX_RESULTS) break;
-          }
-        }
-      }
-      setSearchResults(results);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSearching(false);
-    }
-  }, [loader, searchQuery, dirs, showDotFiles]);
-
   const menuItems: PaneMenuItem[] = [
     {
       id: 'go-to-or-search', label: t('chat.files.menu_go_to_or_search'),
-      checked: searchOpen,
-      onSelect: () => setSearchOpen((value) => !value),
+      onSelect: () => {
+        pendingFilterFocusRef.current = true;
+        setShowTree(true);
+        // Tree already visible: focus now; the effect covers the
+        // reveal case where the input mounts after this handler.
+        treeFilterInputRef.current?.focus();
+        treeFilterInputRef.current?.select();
+      },
     },
     {
       id: 'show-tree', label: t('chat.files.menu_show_tree'),
@@ -504,22 +591,22 @@ export function FilePane({
     },
     {
       id: 'tree-position', label: t('chat.files.menu_tree_position'),
-      children: [
-        {
-          id: 'tree-top', label: t('chat.files.menu_tree_top'),
-          checked: treePosition === 'top',
-          onSelect: () => { setTreePosition('top'); setShowTree(true); },
-        },
-        {
-          id: 'tree-left', label: t('chat.files.menu_tree_left'),
-          checked: treePosition === 'left',
-          onSelect: () => { setTreePosition('left'); setShowTree(true); },
-        },
-      ],
+      children: FILE_TREE_POSITIONS.map((position): PaneMenuItem => ({
+        id: `tree-${position}`,
+        label: t(`chat.files.menu_tree_${position}`),
+        checked: treePosition === position,
+        onSelect: () => { setTreePosition(position); setShowTree(true); },
+      })),
     },
     {
       id: 'collapse-folders', label: t('chat.files.menu_collapse_folders'),
-      onSelect: () => setExpanded(new Set([''])),
+      onSelect: () => {
+        if (treeFilter) {
+          setFilterCollapsed(new Set(treeFilter.visible));
+        } else {
+          setExpanded(new Set(['']));
+        }
+      },
     },
     {
       id: 'show-dot-files', label: t('chat.files.menu_show_dot_files'),
@@ -579,7 +666,10 @@ export function FilePane({
         </div>
       );
     }
-    const entries = visibleEntries(raw, { showDotFiles });
+    const allEntries = visibleEntries(raw, { showDotFiles });
+    const entries = treeFilter
+      ? allEntries.filter((entry) => treeFilter.visible.has(entry.path))
+      : allEntries;
     if (entries.length === 0) {
       return (
         <p className="px-2 py-1 text-xs italic text-muted-foreground"
@@ -597,7 +687,14 @@ export function FilePane({
         {entries.map((entry) => {
           const isDir = entry.kind === 'directory';
           const isPackage = isDir && isPackageDirName(entry.name);
-          const isExpanded = expanded.has(entry.path);
+          // Filtering auto-expands the ancestor chain of every
+          // match (path context); a filter-local collapse wins.
+          const isExpanded = treeFilter
+            ? !filterCollapsed.has(entry.path)
+              && hasVisibleTreeChild(
+                dirs, treeFilter.visible, entry.path, { showDotFiles },
+              )
+            : expanded.has(entry.path);
           const isActive = activeId === entry.path;
           const dot = isDotEntryName(entry.name);
           return (
@@ -651,7 +748,7 @@ export function FilePane({
         {truncatedDirs[path] && (
           <li className="px-2 py-1 text-[11px] text-muted-foreground"
             style={{ paddingLeft: depth * 14 + 8 }}>
-            {t('chat.files.truncated_listing', { count: entries.length })}
+            {t('chat.files.truncated_listing', { count: allEntries.length })}
           </li>
         )}
       </ul>
@@ -662,42 +759,119 @@ export function FilePane({
     ? visibleEntries(dirs[''], { showDotFiles }) : null;
 
   const tree = showTree && (
-    <div ref={treeRef} data-file-tree
-      className={cn('shrink-0 overflow-auto',
+    <div data-file-tree-column data-tree-position={treePosition}
+      className={cn(
+        'flex w-52 max-w-[55%] shrink-0 flex-col',
         treePosition === 'left'
-          ? 'w-52 border-r border-border/60 pr-1'
-          : 'max-h-56')}>
-      {!loader ? (
-        <div data-files-empty
-          className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
-          <FolderOpen className="size-4" aria-hidden />
-          <p>{emptyReasonText(emptyReason
-            ?? (surface === 'cloud' ? 'unbound-cloud' : 'unbound-local'))}</p>
+          ? 'order-1 border-r border-border/60 pr-2'
+          : 'order-2 border-l border-border/60 pl-2',
+      )}>
+      {loader && (
+        <div data-file-tree-search
+          className="mb-1.5 flex shrink-0 items-center gap-1 rounded-lg border border-border px-1.5 py-1">
+          <Search className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden />
+          <input ref={treeFilterInputRef} value={treeFilterQuery}
+            autoComplete="off" spellCheck={false}
+            onChange={(event) => setTreeFilterQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && treeFilterQuery) {
+                event.preventDefault();
+                clearTreeFilter();
+              } else if (event.key === 'Enter') {
+                const target = firstTreeFilterMatch(
+                  dirs, treeFilterQuery, { showDotFiles },
+                );
+                if (target) void openFile(target, true);
+              }
+            }}
+            placeholder={t('chat.files.tree_filter_placeholder')}
+            aria-label={t('chat.files.tree_filter_label')}
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
+          {filterLoading && (
+            <LoaderCircle
+              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+              aria-label={t('chat.files.tree_filter_searching')} />
+          )}
+          {treeFilterQuery && (
+            <button type="button"
+              aria-label={t('chat.files.tree_filter_clear')}
+              title={t('chat.files.tree_filter_clear')}
+              onClick={() => {
+                clearTreeFilter();
+                treeFilterInputRef.current?.focus();
+              }}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
-      ) : rootError ? (
-        <div data-files-empty role="alert"
-          className="flex flex-col items-start gap-1.5 px-2 py-3 text-xs">
-          <p className="text-foreground">{emptyReasonText(rootError.reason)}</p>
-          <p className="break-all text-muted-foreground">{rootError.message}</p>
-          <button type="button" onClick={() => void loadDir('')}
-            className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
-            {t('chat.files.retry')}
-          </button>
-        </div>
-      ) : !rootLoaded || !rootEntries ? (
-        <div className="flex items-center gap-1.5 px-2 py-3 text-xs text-muted-foreground">
-          <LoaderCircle className="size-3.5 animate-spin" />
-          {t('chat.files.loading')}
-        </div>
-      ) : rootEntries.length === 0 ? (
-        <div data-files-empty
-          className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
-          <FolderOpen className="size-4" aria-hidden />
-          <p>{dirs[''].length > 0
-            ? t('chat.files.empty_filtered')
-            : t('chat.files.empty_directory_root')}</p>
-        </div>
-      ) : renderEntries('', 0)}
+      )}
+      <div ref={treeRef} data-file-tree
+        className="min-h-0 flex-1 overflow-auto">
+        {!loader ? (
+          <div data-files-empty
+            className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
+            <FolderOpen className="size-4" aria-hidden />
+            <p>{emptyReasonText(emptyReason
+              ?? (surface === 'cloud' ? 'unbound-cloud' : 'unbound-local'))}</p>
+          </div>
+        ) : rootError ? (
+          <div data-files-empty role="alert"
+            className="flex flex-col items-start gap-1.5 px-2 py-3 text-xs">
+            <p className="text-foreground">{emptyReasonText(rootError.reason)}</p>
+            <p className="break-all text-muted-foreground">{rootError.message}</p>
+            <button type="button" onClick={() => void loadDir('')}
+              className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted">
+              {t('chat.files.retry')}
+            </button>
+          </div>
+        ) : !rootLoaded || !rootEntries ? (
+          <div className="flex items-center gap-1.5 px-2 py-3 text-xs text-muted-foreground">
+            <LoaderCircle className="size-3.5 animate-spin" />
+            {t('chat.files.loading')}
+          </div>
+        ) : rootEntries.length === 0 ? (
+          <div data-files-empty
+            className="flex flex-col items-start gap-1 px-2 py-3 text-xs text-muted-foreground">
+            <FolderOpen className="size-4" aria-hidden />
+            <p>{dirs[''].length > 0
+              ? t('chat.files.empty_filtered')
+              : t('chat.files.empty_directory_root')}</p>
+          </div>
+        ) : treeFilter && treeFilter.matchCount === 0 ? (
+          filterLoading ? (
+            <div className="flex items-center gap-1.5 px-2 py-3 text-xs text-muted-foreground">
+              <LoaderCircle className="size-3.5 animate-spin" />
+              {t('chat.files.tree_filter_searching')}
+            </div>
+          ) : (
+            <div data-file-tree-filter-empty
+              className="flex flex-col items-start gap-1.5 px-2 py-3 text-xs text-muted-foreground">
+              <p>{t('chat.files.tree_filter_none', {
+                query: treeFilterQuery.trim(),
+              })}</p>
+              {filterIncomplete && (
+                <p>{t('chat.files.tree_filter_incomplete')}</p>
+              )}
+              <button type="button" onClick={clearTreeFilter}
+                className="rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground hover:bg-muted">
+                {t('chat.files.tree_filter_clear')}
+              </button>
+            </div>
+          )
+        ) : (
+          <>
+            {treeFilter && filterIncomplete && !filterLoading && (
+              <p data-file-tree-filter-incomplete
+                className="px-2 py-1 text-[11px] text-muted-foreground">
+                {t('chat.files.tree_filter_incomplete')}
+              </p>
+            )}
+            {renderEntries('', 0)}
+          </>
+        )}
+      </div>
     </div>
   );
 
@@ -1017,59 +1191,10 @@ export function FilePane({
         </div>
       )}
 
-      {searchOpen && (
-        <div className="mx-3 mt-2 shrink-0 rounded-lg border border-border p-2">
-          <div className="flex items-center gap-1">
-            <Search className="size-3.5 shrink-0 text-muted-foreground" />
-            <input autoFocus value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void runSearch();
-              }}
-              placeholder={t('chat.files.search_placeholder')}
-              aria-label={t('chat.files.menu_go_to_or_search')}
-              className="min-w-0 flex-1 bg-transparent text-xs outline-none" />
-            <button type="button" disabled={searching || !searchQuery.trim()}
-              onClick={() => void runSearch()}
-              className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50">
-              {searching ? t('chat.files.searching') : t('chat.files.search')}
-            </button>
-            <button type="button" aria-label={t('chat.changes.close')}
-              onClick={() => { setSearchOpen(false); setSearchResults(null); }}
-              className="rounded-md p-0.5 text-muted-foreground hover:bg-muted">
-              <X className="size-3.5" />
-            </button>
-          </div>
-          {searchResults !== null && (
-            searchResults.length === 0 ? (
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                {t('chat.files.search_none')}
-              </p>
-            ) : (
-              <ul className="mt-1 max-h-36 overflow-auto">
-                {searchResults.map((path) => (
-                  <li key={path}>
-                    <button type="button"
-                      onClick={() => {
-                        setSearchOpen(false);
-                        void openFile(path, true);
-                      }}
-                      className="flex w-full items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted">
-                      <FileKindIcon kind={fileIconKind(baseName(path))} />
-                      <span className="min-w-0 truncate font-mono">{path}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )
-          )}
-        </div>
-      )}
-
-      <div className={cn('flex min-h-0 flex-1 gap-2 px-3 pb-3 pt-2',
-        treePosition === 'left' ? 'flex-row' : 'flex-col')}>
+      <div className="flex min-h-0 flex-1 flex-row gap-2 px-3 pb-3 pt-2">
         {tree}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col',
+          treePosition === 'left' ? 'order-2' : 'order-1')}>
           {tabs.map(renderTabPanel)}
           {showAttachment && attachment && (
             <div role="tabpanel" data-attachment-preview

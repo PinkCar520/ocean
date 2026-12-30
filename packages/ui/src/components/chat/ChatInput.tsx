@@ -104,6 +104,15 @@ interface ChatInputProps {
   composerDisabled?: boolean;
   /** Placeholder shown while disabled; defaults to the CLI-sync text. */
   composerDisabledPlaceholder?: string;
+  /** Placeholder override for hosts whose empty/reply state differs
+   *  from the main conversation's; the disabled placeholder and
+   *  ghost text still win. Same composer, same form either way. */
+  composerPlaceholder?: string;
+  /** Hosted inside a pane (side chat) instead of the conversation
+   *  column: the composer box, controls and menus are identical;
+   *  only the page-level outer padding/gradient is dropped and the
+   *  host owns the surrounding spacing. */
+  embedded?: boolean;
   /** Local environment: skills/search/knowledge all run locally
    *  (knowledge via rag_search through the Gateway). */
   localEnvironment?: boolean;
@@ -121,8 +130,9 @@ interface ChatInputProps {
   hideContextControls?: boolean;
   /** After the first message (and on reopening a session) the
    * environment / folder / branch pickers hide entirely — no
-   * disabled read-only chips, no empty row. Permission and model
-   * stay visible and changeable. Drafts show all three. */
+   * disabled read-only chips, no empty row. Permission (composer
+   * bottom row, right of "+") and model (context bar right) stay
+   * visible and changeable. Drafts show all three pickers. */
   hideContextPickers?: boolean;
   /** No local host: menu shows the connect-Desktop hint. */
   environmentConnectHint?: boolean;
@@ -316,6 +326,8 @@ export const ChatInput = React.memo(({
   workspaceFolderEditable = false,
   composerDisabled = false,
   composerDisabledPlaceholder,
+  composerPlaceholder,
+  embedded = false,
   localEnvironment = false,
   environment = 'cloud',
   onEnvironmentChange,
@@ -504,9 +516,9 @@ export const ChatInput = React.memo(({
   // current render's values without recreating the editor during input/IME.
   const placeholder = composerDisabled
     ? composerDisabledPlaceholder ?? t('chat.cli_sync_readonly_placeholder')
-    : ghostText ? '' : isEmpty
+    : ghostText ? '' : composerPlaceholder ?? (isEmpty
       ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
-      : t('chat.placeholder_reply', 'Write a message...');
+      : t('chat.placeholder_reply', 'Write a message...'));
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
     setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit, localEnvironment,
@@ -716,9 +728,12 @@ export const ChatInput = React.memo(({
 
 
   return (
-    <div data-chat-composer className={cn(
-      "px-4 md:px-8 z-10 w-full font-sans transition-all duration-500",
-      isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
+    <div data-chat-composer data-composer-embedded={embedded || undefined} className={cn(
+      "z-10 w-full font-sans transition-all duration-500",
+      embedded
+        ? "shrink-0"
+        : cn("px-4 md:px-8",
+          isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto")
     )}>
       <div className="max-w-[800px] mx-auto relative">
         {(localSandbox?.warnings ?? []).map((warning) => (
@@ -1042,6 +1057,49 @@ export const ChatInput = React.memo(({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
+              {/* Permission: composer bottom row, left side, right of "+".
+                  Same trigger/popup/tier behavior local and cloud;
+                  hidden in incognito like the other context controls. */}
+              {!hideContextControls && (
+            <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
+    <DropdownMenuTrigger asChild>
+      <button
+        className={cn(
+          contextTriggerClass,
+          permissionMode === 'bypass'
+            ? "text-permission-warning"
+            : "text-muted-foreground",
+        )}
+        title={t('chat.approval_center')}
+      >
+        <PermissionIcon
+          className={cn(
+            'size-3.5',
+            permissionMode === 'bypass' && 'text-permission-warning',
+            (!permissionTier || (permissionTier.warn && permissionMode !== 'bypass')) && 'text-orange-500',
+          )}
+        />
+        <span className="hidden sm:inline text-[11px] font-medium whitespace-nowrap">
+          {t(`chat.permission_mode.${permissionMode}`, t('chat.permission_mode.unknown'))}
+        </span>
+      </button>
+    </DropdownMenuTrigger>
+    {/* 样式与位置对齐 + 号按钮：锚定按钮向上弹出，毛玻璃卡片 */}
+    <DropdownMenuContent
+      align="start"
+      side="top"
+      className={cn(CHAT_OVERLAY_SURFACE, "w-[340px] p-4 mb-2")}
+    >
+      <div className="max-h-[70vh] overflow-y-auto">
+        <ApprovalCenter
+          mode={permissionMode}
+          onSelectMode={handlePermissionModeChange}
+          onClose={() => setIsPermissionOpen(false)}
+        />
+      </div>
+    </DropdownMenuContent>
+  </DropdownMenu>
+              )}
 
             </div>
 
@@ -1141,13 +1199,15 @@ export const ChatInput = React.memo(({
 
         {/* Context bar (#12): one resident row under the composer.
             Desktop: environment (where it runs) -> folder
-            (workspace) -> branch (git folders) -> permission ->
-            model, environment a single
-            selector switchable only before the first message; after
-            sending, environment/folder/branch hide and only
-            permission -> model remain. Web: folder -> permission
-            -> model, environment
-            not resident (defaults to cloud, "+" menu entry). */}
+            (workspace) -> branch (git folders) on the left, model
+            at the right; environment a single selector switchable
+            only before the first message; after sending,
+            environment/folder/branch hide and only the model
+            remains in this row. Web: folder on the left, model at
+            the right, environment not resident (defaults to
+            cloud, "+" menu entry). Permission is not in this row:
+            it sits in the composer bottom row, left side, right
+            of "+". */}
         <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
           {!hideContextControls && (
             <>
@@ -1279,47 +1339,8 @@ export const ChatInput = React.memo(({
               </span>
             )
           )}
-          <span className="text-muted-foreground/50">/</span>
             </>
           )}
-            <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
-    <DropdownMenuTrigger asChild>
-      <button
-        className={cn(
-          contextTriggerClass,
-          permissionMode === 'bypass'
-            ? "text-permission-warning"
-            : "text-muted-foreground",
-        )}
-        title={t('chat.approval_center')}
-      >
-        <PermissionIcon
-          className={cn(
-            'size-3.5',
-            permissionMode === 'bypass' && 'text-permission-warning',
-            (!permissionTier || (permissionTier.warn && permissionMode !== 'bypass')) && 'text-orange-500',
-          )}
-        />
-        <span className="hidden sm:inline text-[11px] font-medium whitespace-nowrap">
-          {t(`chat.permission_mode.${permissionMode}`, t('chat.permission_mode.unknown'))}
-        </span>
-      </button>
-    </DropdownMenuTrigger>
-    {/* 样式与位置对齐 + 号按钮：锚定按钮向上弹出，毛玻璃卡片 */}
-    <DropdownMenuContent
-      align="start"
-      side="top"
-      className={cn(CHAT_OVERLAY_SURFACE, "w-[340px] p-4 mb-2")}
-    >
-      <div className="max-h-[70vh] overflow-y-auto">
-        <ApprovalCenter
-          mode={permissionMode}
-          onSelectMode={handlePermissionModeChange}
-          onClose={() => setIsPermissionOpen(false)}
-        />
-      </div>
-    </DropdownMenuContent>
-  </DropdownMenu>
             </>
           )}
           <div className="ml-auto shrink-0">

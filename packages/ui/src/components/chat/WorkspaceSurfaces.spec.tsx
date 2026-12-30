@@ -1,6 +1,9 @@
+import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SideChatPane } from './SideChatPane';
+import { ChatInput } from './ChatInput';
+import { WorkspaceProvider } from '../../contexts/WorkspaceContext';
 import { BrowserPane } from './BrowserPane';
 import { SimulatorPane } from './SimulatorPane';
 import zh from '../../locales/zh.json';
@@ -28,7 +31,9 @@ describe('Side chat tab', () => {
     onCreateSession: async () => 'side-1',
     onClearChat: async () => undefined,
     permissionMode: 'auto' as const,
-    selectedModelId: 'auto',
+    selectedModelId: 'model-one',
+    models: [{ id: 'model-one', name: 'model-one', provider: 'test' }],
+    onModelChange: () => undefined,
     token: null,
     transport,
     search: false,
@@ -38,7 +43,7 @@ describe('Side chat tab', () => {
 
   it('renders one chat with no pill row and no internal new button', () => {
     const html = renderToStaticMarkup(
-      <SideChatPane
+      <WorkspaceProvider token={null}><SideChatPane
         {...base}
         chat={{
           id: 's1', sessionId: 's1', title: '快速问题',
@@ -50,14 +55,24 @@ describe('Side chat tab', () => {
           messagesLoaded: true,
         }}
         isLocal={false}
-      />,
+      /></WorkspaceProvider>,
     );
     expect(html).toContain('data-side-chat-pane');
     expect(html).toContain('这是什么？');
     expect(html).toContain('这是侧边回答。');
-    expect(html).toContain('快速提问');
-    expect(html).toContain('data-side-chat-voice');
+    // The composer is the main chat's ChatInput itself: same box,
+    // "+" entry, context bar with permission and model — no second
+    // hand-rolled side-chat input, no side-only placeholder copy.
+    expect(html).toContain('data-side-chat-composer');
+    expect(html).toContain('data-chat-composer');
+    expect(html).toContain('data-composer-embedded');
+    expect(html).toContain('data-composer-layout');
+    expect(html).toContain('data-context-bar');
     expect(html).toContain('添加上下文');
+    expect(html).toContain('Model One');
+    expect(html).not.toContain('data-side-chat-voice');
+    expect(html).not.toContain('data-side-chat-plus-menu');
+    expect(html).not.toContain('快速提问');
     // One pane, one chat: no switcher pills, no new-chat button.
     expect(html).not.toContain('data-side-chat-item');
     expect(html).not.toContain('新建侧边聊天');
@@ -65,7 +80,7 @@ describe('Side chat tab', () => {
 
   it('empty state explains independence and persistence', () => {
     const html = renderToStaticMarkup(
-      <SideChatPane
+      <WorkspaceProvider token={null}><SideChatPane
         {...base}
         chat={{
           id: 'draft-1', sessionId: null, title: '', messages: [],
@@ -73,7 +88,7 @@ describe('Side chat tab', () => {
           messagesLoaded: true,
         }}
         isLocal
-      />,
+      /></WorkspaceProvider>,
     );
     expect(html).toContain('data-side-chat-empty');
     expect(html).toContain('不会进入主会话');
@@ -82,7 +97,7 @@ describe('Side chat tab', () => {
 
   it('without a main session it is unavailable and says why', () => {
     const html = renderToStaticMarkup(
-      <SideChatPane
+      <WorkspaceProvider token={null}><SideChatPane
         {...base}
         parentSessionId={null}
         chat={{
@@ -91,7 +106,7 @@ describe('Side chat tab', () => {
           messagesLoaded: true,
         }}
         isLocal={false}
-      />,
+      /></WorkspaceProvider>,
     );
     expect(html).toContain('data-side-chat-unavailable');
     expect(html).toContain('先发送主会话的第一条消息');
@@ -100,7 +115,7 @@ describe('Side chat tab', () => {
 
   it('loading and load-error states are explicit', () => {
     const loading = renderToStaticMarkup(
-      <SideChatPane
+      <WorkspaceProvider token={null}><SideChatPane
         {...base}
         chat={{
           id: 's1', sessionId: 's1', title: 'q', messages: [],
@@ -108,11 +123,11 @@ describe('Side chat tab', () => {
           messagesLoaded: false,
         }}
         isLocal={false}
-      />,
+      /></WorkspaceProvider>,
     );
     expect(loading).toContain('data-side-chat-loading');
     const failed = renderToStaticMarkup(
-      <SideChatPane
+      <WorkspaceProvider token={null}><SideChatPane
         {...base}
         onRetryLoad={() => undefined}
         chat={{
@@ -121,11 +136,65 @@ describe('Side chat tab', () => {
           messagesLoaded: false, loadError: 'boom',
         }}
         isLocal={false}
-      />,
+      /></WorkspaceProvider>,
     );
     expect(failed).toContain('data-side-chat-load-error');
     expect(failed).toContain('boom');
     expect(failed).toContain('重试');
+  });
+
+  it('side composer carries the same markers as the main composer', () => {
+    const markers = [
+      'data-chat-composer', 'data-composer-layout', 'data-composer-editor',
+      'data-composer-left', 'data-composer-right', 'data-context-bar',
+    ];
+    const main = renderToStaticMarkup(
+      <WorkspaceProvider token={null}>
+        <ChatInput
+          localInput="" setLocalInput={() => undefined}
+          attachments={[]} addFiles={() => undefined}
+          removeFile={() => undefined}
+          isModelDropdownOpen={false}
+          setIsModelDropdownOpen={() => undefined}
+          isSearchMode={false} setIsSearchMode={() => undefined}
+          isKnowledgeMode={false} setIsKnowledgeMode={() => undefined}
+          onFormSubmit={() => undefined} handleStop={() => undefined}
+          isLoading={false} models={base.models}
+          selectedModelId="model-one"
+          setSelectedModelId={() => undefined}
+          textAreaRef={React.createRef<HTMLTextAreaElement>()}
+          t={t} environment="cloud" hideContextPickers
+          initialPermissionMode="auto"
+        />
+      </WorkspaceProvider>);
+    const side = renderToStaticMarkup(
+      <WorkspaceProvider token={null}>
+        <SideChatPane
+          {...base}
+          chat={{
+            id: 's1', sessionId: 's1', title: 'q',
+            messages: [{ role: 'user', content: 'q' }],
+            additionalDirectories: [], persisted: true,
+            messagesLoaded: true,
+          }}
+          isLocal={false}
+        />
+      </WorkspaceProvider>);
+    for (const marker of markers) {
+      expect(main).toContain(marker);
+      expect(side).toContain(marker);
+    }
+    // Permission tier and model picker ride the context bar in both;
+    // environment/folder/branch pickers hide in both after sending.
+    for (const html of [main, side]) {
+      expect(html).toContain('Model One');
+      expect(html).not.toContain('data-environment-selector');
+      expect(html).not.toContain('data-branch-pill');
+    }
+    // Only the side composer is embedded in its pane; the main
+    // composer keeps the conversation-column layout.
+    expect(side).toContain('data-composer-embedded');
+    expect(main).not.toContain('data-composer-embedded');
   });
 });
 

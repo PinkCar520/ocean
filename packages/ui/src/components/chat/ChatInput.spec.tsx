@@ -177,7 +177,7 @@ describe('ChatInput context bar after sending', () => {
       (node, part) => (node as Record<string, unknown>)?.[part], en);
     return typeof value === 'string' ? value : fallback ?? key;
   };
-  const render = (hideContextPickers: boolean, cloud = false) =>
+  const render = (hideContextPickers: boolean, cloud = false, hideContextControls = false) =>
     renderToStaticMarkup(
       <WorkspaceProvider token={null}>
       <ChatInput
@@ -197,6 +197,7 @@ describe('ChatInput context bar after sending', () => {
         environmentInContextBar
         onEnvironmentChange={() => undefined}
         hideContextPickers={hideContextPickers}
+        hideContextControls={hideContextControls}
         workspacePath="/repo-b"
         cloudFolderControl={<span data-cloud-folder>repo-chip</span>}
         branchControl={{
@@ -226,6 +227,33 @@ describe('ChatInput context bar after sending', () => {
     expect(html).toContain(en.chat.model_auto);
     // No empty placeholder row for the hidden pickers.
     expect(html).toContain('data-context-bar');
+  });
+
+  it('permission sits in the composer bottom row right of "+", model stays in the context bar', () => {
+    // Local and cloud, draft and after sending: same position.
+    for (const html of [render(false), render(true), render(false, true), render(true, true)]) {
+      const permissionTitle = en.chat.approval_center.replaceAll('&', '&amp;');
+      const left = html.indexOf('data-composer-left');
+      const plus = html.indexOf(en.chat.add_context);
+      const permission = html.indexOf(permissionTitle);
+      const right = html.indexOf('data-composer-right');
+      const contextBar = html.indexOf('data-context-bar');
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(plus).toBeGreaterThan(left);
+      expect(permission).toBeGreaterThan(plus);
+      expect(right).toBeGreaterThan(permission);
+      expect(contextBar).toBeGreaterThan(right);
+      // Model picker remains in the context bar; permission does not.
+      const bar = html.slice(contextBar);
+      expect(bar).toContain(en.chat.model_auto);
+      expect(bar).not.toContain(permissionTitle);
+    }
+  });
+
+  it('incognito hides permission with the context controls; model remains', () => {
+    const html = render(false, false, true);
+    expect(html).not.toContain(en.chat.approval_center.replaceAll('&', '&amp;'));
+    expect(html.slice(html.indexOf('data-context-bar'))).toContain(en.chat.model_auto);
   });
 
   it('cloud folder chip hides after sending too', () => {

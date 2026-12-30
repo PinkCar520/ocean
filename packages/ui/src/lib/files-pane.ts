@@ -221,6 +221,108 @@ export function fileLanguage(path: string): string {
   return EXT_LANGUAGES[name.slice(dot + 1)] ?? 'text';
 }
 
+/**
+ * 文件树位置：只留左侧 / 右侧两档，默认左侧。位置菜单由这份
+ * 清单生成，不在组件里另写一份，避免菜单与布局口径漂移。
+ */
+export const FILE_TREE_POSITIONS = ['left', 'right'] as const;
+export type FileTreePosition = (typeof FILE_TREE_POSITIONS)[number];
+export const DEFAULT_FILE_TREE_POSITION: FileTreePosition = 'left';
+
+export interface TreeFilterResult {
+  /** 过滤后仍展示的条目路径（含根 '' 与匹配文件的祖先目录）。 */
+  visible: Set<string>;
+  /** 名称命中的条目数；0 即无匹配空态。 */
+  matchCount: number;
+}
+
+/**
+ * 文件树名称过滤（搜索框输入即过滤）：按条目名子串匹配、大小写
+ * 不敏感，不匹配路径。命中文件的祖先目录链保留并自动展开
+ * （路径上下文）；目录名命中时其已加载子树整体展示。系统文件与
+ * 点文件口径与 visibleEntries 一致，搜索不放行隐藏口径之外的
+ * 条目。query 为空返回 null，表示不过滤（全树 + 原展开态）。
+ * dirs 只含已加载目录，未加载目录的子树由组件层补加载后重算。
+ */
+export function filterTreePaths(
+  dirs: Readonly<Record<string, readonly LocalWorkspaceEntry[]>>,
+  query: string,
+  options: VisibleEntriesOptions = {},
+): TreeFilterResult | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  const visible = new Set<string>(['']);
+  let matchCount = 0;
+  const visited = new Set<string>();
+  const visit = (path: string, ancestorMatched: boolean): boolean => {
+    if (visited.has(path)) return false;
+    visited.add(path);
+    let anyVisible = false;
+    for (const entry of visibleEntries(dirs[path] ?? [], options)) {
+      const nameMatched = entry.name.toLowerCase().includes(needle);
+      if (nameMatched) matchCount += 1;
+      const isDir = entry.kind === 'directory'
+        && !isPackageDirName(entry.name);
+      if (isDir) {
+        const childVisible = visit(
+          entry.path, ancestorMatched || nameMatched,
+        );
+        if (ancestorMatched || nameMatched || childVisible) {
+          visible.add(entry.path);
+          anyVisible = true;
+        }
+      } else if (ancestorMatched || nameMatched) {
+        visible.add(entry.path);
+        anyVisible = true;
+      }
+    }
+    return anyVisible;
+  };
+  visit('', false);
+  return { visible, matchCount };
+}
+
+/** 过滤态下某目录是否有仍展示的直接子条目（决定自动展开）。 */
+export function hasVisibleTreeChild(
+  dirs: Readonly<Record<string, readonly LocalWorkspaceEntry[]>>,
+  visible: ReadonlySet<string>,
+  path: string,
+  options: VisibleEntriesOptions = {},
+): boolean {
+  return visibleEntries(dirs[path] ?? [], options)
+    .some((entry) => visible.has(entry.path));
+}
+
+/**
+ * 过滤态回车打开的目标：树序中第一个名称命中的文件（目录命中
+ * 不算打开目标）。无命中返回 null。
+ */
+export function firstTreeFilterMatch(
+  dirs: Readonly<Record<string, readonly LocalWorkspaceEntry[]>>,
+  query: string,
+  options: VisibleEntriesOptions = {},
+): string | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  const visited = new Set<string>();
+  const visit = (path: string): string | null => {
+    if (visited.has(path)) return null;
+    visited.add(path);
+    for (const entry of visibleEntries(dirs[path] ?? [], options)) {
+      const isDir = entry.kind === 'directory'
+        && !isPackageDirName(entry.name);
+      if (isDir) {
+        const found = visit(entry.path);
+        if (found) return found;
+      } else if (entry.name.toLowerCase().includes(needle)) {
+        return entry.path;
+      }
+    }
+    return null;
+  };
+  return visit('');
+}
+
 /** 打开文件时需要展开的祖先目录链（不含根 ''、不含文件本身）。 */
 export function ancestorDirs(path: string): string[] {
   const parts = path.split('/').filter(Boolean);

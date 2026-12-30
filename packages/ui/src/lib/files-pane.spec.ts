@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalWorkspaceEntry } from './local-session';
 import {
-  ancestorDirs, classifyFilesError, entryIconKind, fileIconKind,
-  fileLanguage, filePreviewKind, isDotEntryName, isPackageDirName,
+  ancestorDirs, classifyFilesError, DEFAULT_FILE_TREE_POSITION,
+  entryIconKind, FILE_TREE_POSITIONS, fileIconKind,
+  fileLanguage, filePreviewKind, filterTreePaths, firstTreeFilterMatch,
+  hasVisibleTreeChild, isDotEntryName, isPackageDirName,
   isSystemEntryName, neighborAfterClose, tabTitle,
   visibleEntries,
 } from './files-pane';
@@ -107,4 +109,83 @@ describe('files pane entry caliber', () => {
     expect(classifyFilesError(new Error('boom'))).toBe('load-failed');
   });
 
+});
+
+describe('file tree position and name filter', () => {
+  const at = (
+    path: string,
+    kind: LocalWorkspaceEntry['kind'] = 'file',
+  ): LocalWorkspaceEntry => ({
+    name: path.split('/').pop()!, path, kind,
+  });
+  const dirs: Record<string, LocalWorkspaceEntry[]> = {
+    '': [
+      at('src', 'directory'), at('docs', 'directory'),
+      at('README.md'), at('.DS_Store'), at('.gitignore'),
+    ],
+    src: [at('src/components', 'directory'), at('src/index.ts')],
+    'src/components': [
+      at('src/components/FilePane.tsx'),
+      at('src/components/ChangesPane.tsx'),
+    ],
+    docs: [at('docs/file-guide.md')],
+  };
+
+  it('offers left and right only, defaulting to left (no top)', () => {
+    expect(FILE_TREE_POSITIONS).toEqual(['left', 'right']);
+    expect(FILE_TREE_POSITIONS).not.toContain('top');
+    expect(DEFAULT_FILE_TREE_POSITION).toBe('left');
+  });
+
+  it('filters by file name, case-insensitive, keeping ancestor context', () => {
+    const result = filterTreePaths(dirs, 'filepane');
+    expect(result?.matchCount).toBe(1);
+    expect([...result!.visible].sort()).toEqual([
+      '', 'src', 'src/components', 'src/components/FilePane.tsx',
+    ]);
+    // Ancestor directories auto-expand; siblings stay hidden.
+    expect(hasVisibleTreeChild(dirs, result!.visible, 'src')).toBe(true);
+    expect(hasVisibleTreeChild(
+      dirs, result!.visible, 'src/components',
+    )).toBe(true);
+    expect(result!.visible.has('docs')).toBe(false);
+    expect(result!.visible.has('README.md')).toBe(false);
+  });
+
+  it('shows the subtree of a directory whose name matches', () => {
+    const result = filterTreePaths(dirs, 'components');
+    expect(result?.matchCount).toBe(1);
+    expect(result!.visible.has('src/components/FilePane.tsx')).toBe(true);
+    expect(result!.visible.has('src/components/ChangesPane.tsx')).toBe(true);
+    expect(result!.visible.has('src/index.ts')).toBe(false);
+  });
+
+  it('matches names only, never paths, and keeps the hidden caliber', () => {
+    // "src/index" is a path fragment, not a file name.
+    expect(filterTreePaths(dirs, 'src/index')?.matchCount).toBe(0);
+    // System files stay excluded from search.
+    expect(filterTreePaths(dirs, 'ds_store')?.matchCount).toBe(0);
+    // Dot files follow the toggle, same as the unfiltered tree.
+    expect(filterTreePaths(dirs, 'gitignore')?.matchCount).toBe(1);
+    expect(filterTreePaths(dirs, 'gitignore', { showDotFiles: false })
+      ?.matchCount).toBe(0);
+  });
+
+  it('reports no match as an empty result for the empty state', () => {
+    const result = filterTreePaths(dirs, 'no-such-file');
+    expect(result?.matchCount).toBe(0);
+    expect([...result!.visible]).toEqual(['']);
+  });
+
+  it('clearing the query restores the full tree (null filter)', () => {
+    expect(filterTreePaths(dirs, '')).toBeNull();
+    expect(filterTreePaths(dirs, '   ')).toBeNull();
+  });
+
+  it('picks the first matching file in tree order for Enter', () => {
+    expect(firstTreeFilterMatch(dirs, 'pane'))
+      .toBe('src/components/ChangesPane.tsx');
+    expect(firstTreeFilterMatch(dirs, 'components')).toBeNull();
+    expect(firstTreeFilterMatch(dirs, '')).toBeNull();
+  });
 });

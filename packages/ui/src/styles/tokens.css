@@ -92,16 +92,18 @@
     --terminal-syntax-keyword: #22d3ee;
     /* Workspace terminal pane: always light with black text, in
      * both themes and incognito, so these live only in :root and
-     * the dark block never overrides them. */
-    --terminal-pane-surface: #ffffff;
+     * the dark block never overrides them. The surface is the
+     * light --background value (#fcf9f8), the same surface the
+     * right sidebar and its other panes render on; it is pinned
+     * as a literal instead of referencing --background so the
+     * dark and incognito blocks cannot flip it. */
+    --terminal-pane-surface: #fcf9f8;
     --terminal-pane-foreground: #1c1b1b;
     --terminal-pane-cursor: #1c1b1b;
     --terminal-pane-selection: #dbeafe;
-    --terminal-pane-control: #737373;
-    --terminal-pane-control-hover: #171717;
     /* ANSI palette for the always-light pane: standard hues
-     * darkened to stay readable on white. Consumed by reading the
-     * token values into the emulator theme, not as utilities, so
+     * darkened to stay readable on the light surface. Consumed by
+     * reading the token values into the emulator theme, not as utilities, so
      * these are not bridged to `--color-*` in index.css. */
     --terminal-pane-ansi-black: #1c1b1b;
     --terminal-pane-ansi-red: #b91c1c;

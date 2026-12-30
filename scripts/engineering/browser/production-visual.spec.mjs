@@ -89,8 +89,9 @@ async function shell(page,host,lang,theme,info,records){
  const getPaneTop=()=>pane.evaluate(el=>el.getBoundingClientRect().top);
  const paneTop=await getPaneTop();
  // Since #245 the workspace-binding chip lives in the composer context
- // bar (Web: folder -> permission -> model, environment in the
- // new-session "+" menu; Desktop adds it at the head of the bar),
+ // bar (Web: folder on the left, model at the right, environment in
+ // the new-session "+" menu; Desktop adds it at the head of the bar;
+ // permission sits in the composer bottom row, right of "+"),
  // inside the
  // composer element itself; welcome and composer must stay flush,
  // no stray gap between them.
@@ -194,7 +195,7 @@ async function shell(page,host,lang,theme,info,records){
  }
 
 
- await composer.getByTitle(tr.chat.approval_center,{exact:true}).click();
+ await composer.locator('[data-composer-left]').getByTitle(tr.chat.approval_center,{exact:true}).click();
  const picker=page.getByRole('heading',{name:tr.approval_center.mode_title,exact:true});
  await capture(page,info,prefix+'-permission-picker',picker,records);
  await page.keyboard.press('Escape');

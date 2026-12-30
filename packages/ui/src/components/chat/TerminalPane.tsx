@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eraser, RotateCcw } from 'lucide-react';
 import type { LocalSessionBridge } from '../../lib/local-session';
 import {
   normalizeTerminalError, terminalSessions,
@@ -80,7 +79,9 @@ function openExternalLink(uri: string): void {
  * shell in the bound workspace and the prompt is the input — block
  * cursor, inline typing, Ctrl+C interrupts through the PTY line
  * discipline, Ctrl+D sends EOF. No start button, no header row, no
- * separate input box. Always light surface with black text.
+ * separate input box, and no clear/restart buttons: those actions
+ * live in the context menu and the clear shortcut only. Always
+ * light surface with black text, matching the right sidebar.
  *
  * The shell itself is owned by `terminalSessions`, not by this
  * component: unmounting (tab hide, session switch, StrictMode
@@ -294,7 +295,7 @@ export function TerminalPane({
 
   return (
     <div data-terminal-pane
-      className="group relative flex h-full min-h-0 flex-col bg-terminal-pane-surface text-terminal-pane-foreground"
+      className="relative flex h-full min-h-0 flex-col bg-terminal-pane-surface text-terminal-pane-foreground"
       onClick={() => termRef.current?.focus()}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -309,31 +310,6 @@ export function TerminalPane({
         aria-label={t('chat.local.panes.terminal_label')}
         aria-busy={state?.status === 'starting'}
         className="min-h-0 flex-1 px-3 py-2 [&_.xterm]:h-full" />
-      {/* Ghost actions only: no header row, no permanent controls. */}
-      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-        <button type="button"
-          aria-label={t('chat.local.panes.terminal_clear')}
-          title={t('chat.local.panes.terminal_clear')}
-          onClick={(event) => {
-            event.stopPropagation();
-            termRef.current?.clear();
-            termRef.current?.focus();
-          }}
-          className="rounded-md bg-terminal-pane-surface/90 p-1.5 text-terminal-pane-control shadow-sm ring-1 ring-terminal-pane-foreground/5 hover:text-terminal-pane-control-hover">
-          <Eraser className="size-3.5" />
-        </button>
-        <button type="button"
-          aria-label={t('chat.local.panes.terminal_restart')}
-          title={t('chat.local.panes.terminal_restart')}
-          onClick={(event) => {
-            event.stopPropagation();
-            terminalSessions.restart(key);
-            termRef.current?.focus();
-          }}
-          className="rounded-md bg-terminal-pane-surface/90 p-1.5 text-terminal-pane-control shadow-sm ring-1 ring-terminal-pane-foreground/5 hover:text-terminal-pane-control-hover">
-          <RotateCcw className="size-3.5" />
-        </button>
-      </div>
       {state?.status === 'error' && (
         <div data-terminal-error role="alert"
           className="absolute inset-x-3 bottom-3 rounded-xl border border-border bg-card px-3.5 py-3 font-sans text-[13px] leading-relaxed text-foreground shadow-ocean-overlay">
