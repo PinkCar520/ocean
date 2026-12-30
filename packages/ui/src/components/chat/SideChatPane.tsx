@@ -1,13 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  ArrowUp, FolderPlus, MessagesSquare, Mic, Paperclip, Plus, Puzzle,
-  Slash, Square,
-} from 'lucide-react';
-import { cn } from '../../lib/utils';
-import { UI_LAYER } from '../ui/layers';
-import {
-  CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
-} from '../ui/overlay-styles';
+import { MessagesSquare } from 'lucide-react';
+import type { ReasoningEffort } from '@ocean/contracts';
+import { ChatInput } from './ChatInput';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ApprovalCard } from '../ApprovalCard';
 import { InquiryWizardCard } from '../InquiryWizardCard';
@@ -22,8 +16,6 @@ import {
   selectPlanReviewMode,
 } from '../../lib/run-interaction';
 import { wireModelId } from '../../lib/model-selection';
-import { useInstalledSkills } from '../../lib/useInstalledSkills';
-import { useVoiceInput } from '../../lib/useVoiceInput';
 import {
   localInquirySteps, type LocalInquiryResponse,
   type LocalSessionBridge,
@@ -53,15 +45,39 @@ export interface SideChatPaneProps {
   bridge?: LocalSessionBridge;
   workspacePath?: string;
   permissionMode: 'manual' | 'auto' | 'bypass';
+  /** Same handler the main composer uses: the side chat follows the
+   *  main session's permission tier, so its composer shows and
+   *  changes that one tier — no second permission state. */
+  onPermissionModeChange?: (mode: string) => void;
   selectedModelId: string;
-  reasoningEffort?: string;
+  /** Model catalog and picker state are the main session's: the side
+   *  chat runs on the main session's current model. */
+  models: any[];
+  onModelChange: (id: string) => void;
+  reasoningEffort?: ReasoningEffort;
+  onReasoningEffortChange?: (effort: ReasoningEffort | undefined) => void;
   token: string | null;
   transport: ChatTransport;
   search: boolean;
   knowledge: boolean;
   /** Host-discovered skills for local sessions; cloud lists installed. */
   localSkills?: Array<{ name: string; description: string }>;
-  onManagePlugins?: () => void;
+  /** Skill catalog load failure, shown in the skills submenu exactly
+   *  as in the main composer instead of a silent empty list. */
+  skillsError?: string;
+  /** Local host sandbox status; warnings render above the composer
+   *  exactly as in the main composer. */
+  localSandbox?: {
+    enabled: boolean;
+    platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown';
+    available: boolean;
+    reason?: string;
+    warnings?: string[];
+  };
+  /** Skills-menu manage/add entries jump to the library, as in the
+   *  main composer. */
+  onMainTabChange?: (id: string) => void;
+  onOpenProject?: (id: string) => void;
   readOnly?: boolean;
   t: Translate;
 }
@@ -92,35 +108,34 @@ async function fileToBase64(file: File): Promise<string> {
  * session's current permission mode and no memory. Tool approvals
  * and questions render as the system approval/inquiry cards on both
  * surfaces — stream chunks are never dropped.
+ *
+ * The composer is the main chat's ChatInput itself (DESIGN.md §5.2):
+ * same box, "+" menu, slash/@ completion, voice, send/stop and
+ * context bar. Only the send target differs — turns go to this side
+ * chat's session, never the main one. Environment/folder/branch
+ * pickers stay hidden exactly as in the main composer after the
+ * first message (the side chat is bound to the main session's
+ * environment and workspace); permission and model remain, wired to
+ * the main session's state the side chat follows.
  */
 export function SideChatPane({
   chat, onChatChange, parentSessionId, onCreateSession, onClearChat,
   onRetryLoad, onDirectoriesChange, isLocal, bridge, workspacePath,
-  permissionMode,
-  selectedModelId, reasoningEffort, token, transport, search,
-  knowledge, localSkills, onManagePlugins, readOnly = false, t,
+  permissionMode, onPermissionModeChange,
+  selectedModelId, models, onModelChange,
+  reasoningEffort, onReasoningEffortChange, token, transport, search,
+  knowledge, localSkills, skillsError, localSandbox,
+  onMainTabChange, onOpenProject, readOnly = false, t,
 }: SideChatPaneProps) {
-  const { installedSkills } = useInstalledSkills(transport.api);
-  const skills = isLocal
-    ? (localSkills ?? []).map((skill) => ({
-        id: skill.name, name: skill.name, description: skill.description,
-      }))
-    : installedSkills;
   const [input, setInput] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
-  const [skillName, setSkillName] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [slashOpen, setSlashOpen] = useState(false);
-  const [pluginsOpen, setPluginsOpen] = useState(false);
-  const [pluginSearch, setPluginSearch] = useState(search);
-  const [pluginKnowledge, setPluginKnowledge] = useState(knowledge);
-  const voice = useVoiceInput({
-    onResult: (text) => setInput((prev) =>
-      prev ? `${prev} ${text}` : text),
-    onError: () => setError(t('chat.side_chat.failed', {
-      message: t('chat.side_chat.voice'),
-    })),
-  });
+  const [attachments, setAttachments] =
+    useState<Array<{ id: string; name: string; file: File }>>([]);
+  const [selectedSkill, setSelectedSkill] =
+    useState<{ name: string; provider: string; desc?: string } | null>(null);
+  const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
+  const [isSearchMode, setIsSearchMode] = useState(search);
+  const [isKnowledgeMode, setIsKnowledgeMode] = useState(knowledge);
+  const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const [running, setRunning] = useState(false);
   const [toolName, setToolName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,30 +149,21 @@ export function SideChatPane({
     useState<LocalApproval | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const localRequestRef = useRef<string | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const unavailable = !parentSessionId;
   const loading = chat.persisted && !chat.messagesLoaded && !chat.loadError;
   const composerDisabled = readOnly || unavailable || loading
     || Boolean(chat.loadError);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node
-        && !menuRef.current?.contains(event.target)) setMenuOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [menuOpen]);
+  const composerDisabledPlaceholder = unavailable
+    ? t('chat.side_chat.no_parent')
+    : loading
+      ? t('chat.side_chat.loading')
+      : chat.loadError
+        ? t('chat.side_chat.load_failed', { message: chat.loadError })
+        : readOnly
+          ? t('chat.side_chat.read_only')
+          : undefined;
 
   useEffect(() => {
     const list = listRef.current;
@@ -179,7 +185,6 @@ export function SideChatPane({
     });
 
   const addFolder = async () => {
-    setMenuOpen(false);
     if (!isLocal || !bridge?.pickLocalFolder) return;
     const path = await bridge.pickLocalFolder().catch(() => null);
     if (!path) return;
@@ -216,6 +221,7 @@ export function SideChatPane({
 
   const sendCloud = async (
     sessionId: string, prompt: string, pendingFiles: File[],
+    pendingSkillName: string | undefined,
   ) => {
     const attachments: Array<{
       id: string; name: string; contentType: string; url: string;
@@ -249,8 +255,8 @@ export function SideChatPane({
           id: `${sessionId}-${Date.now()}`,
           role: 'user',
           parts: [
-            ...(skillName
-              ? [{ type: 'skill', name: skillName, provider: 'ocean' }]
+            ...(pendingSkillName
+              ? [{ type: 'skill', name: pendingSkillName, provider: 'ocean' }]
               : []),
             { type: 'text', text: prompt },
           ],
@@ -260,8 +266,8 @@ export function SideChatPane({
         modelId: wireModelId(selectedModelId),
         reasoningEffort,
         sessionId,
-        search: pluginSearch,
-        knowledge: pluginKnowledge,
+        search: isSearchMode,
+        knowledge: isKnowledgeMode,
       }),
     });
     if (!response.ok || !response.body) {
@@ -297,6 +303,7 @@ export function SideChatPane({
 
   const sendLocal = async (
     history: SideChatMessage[], prompt: string, pendingFiles: File[],
+    pendingSkillName: string | undefined,
   ) => {
     if (!bridge) throw new Error('Local bridge unavailable');
     if (!parentSessionId) throw new Error('No main session');
@@ -342,9 +349,9 @@ export function SideChatPane({
         attachments: attachments.length ? attachments : undefined,
         additionalDirectories: chat.additionalDirectories.length
           ? chat.additionalDirectories : undefined,
-        skillName: skillName ?? undefined,
-        webSearch: pluginSearch,
-        knowledge: pluginKnowledge,
+        skillName: pendingSkillName,
+        webSearch: isSearchMode,
+        knowledge: isKnowledgeMode,
       });
     } finally {
       unsubscribe();
@@ -354,12 +361,27 @@ export function SideChatPane({
   };
 
   const send = async () => {
+    if (running || composerDisabled) return;
     const prompt = input.trim();
-    if ((!prompt && files.length === 0) || running || composerDisabled) {
+    const pendingSkill = selectedSkill;
+    // Slash commands keep the side chat's semantics under the shared
+    // composer: /clear clears this side chat (session and ownership
+    // kept), never the main session. /prompt mirrors the main
+    // composer — executed by the Gateway on cloud, explained instead
+    // of silently dropped on local.
+    if (pendingSkill?.name === 'clear') {
+      setInput('');
+      setSelectedSkill(null);
+      await clearChat();
       return;
     }
+    if (pendingSkill?.name === 'prompt' && isLocal) {
+      setError(t('chat.local.slash_unavailable'));
+      return;
+    }
+    if (!prompt && attachments.length === 0) return;
     const history = chat.messages;
-    const pendingFiles = files;
+    const pendingFiles = attachments.map((entry) => entry.file);
     setError(null);
     setToolName(null);
     setRunning(true);
@@ -373,7 +395,8 @@ export function SideChatPane({
           chat.title || sideChatTitle(prompt));
       }
       setInput('');
-      setFiles([]);
+      setAttachments([]);
+      setSelectedSkill(null);
       onChatChange((prev) => ({
         ...prev,
         sessionId: isLocal ? prev.id : sessionId,
@@ -386,9 +409,18 @@ export function SideChatPane({
           attachmentNames: pendingFiles.map((file) => file.name),
         }],
       }));
-      if (isLocal) await sendLocal(history, prompt, pendingFiles);
-      else await sendCloud(sessionId!, prompt, pendingFiles);
+      if (isLocal) {
+        await sendLocal(history, prompt, pendingFiles, pendingSkill?.name);
+      } else {
+        await sendCloud(sessionId!, prompt, pendingFiles, pendingSkill?.name);
+      }
     } catch (err) {
+      // A failed send keeps the skill chip selection (same as the
+      // main composer) so resending needs no re-pick; a newer pick
+      // made during the run wins.
+      if (pendingSkill) {
+        setSelectedSkill((previous) => previous ?? pendingSkill);
+      }
       if (!(err instanceof Error && err.name === 'AbortError')) {
         setError(t('chat.side_chat.failed', {
           message: err instanceof Error ? err.message : String(err),
@@ -459,8 +491,6 @@ export function SideChatPane({
   };
 
   const clearChat = async () => {
-    setMenuOpen(false);
-    setSlashOpen(false);
     if (running) return;
     try {
       await onClearChat();
@@ -471,27 +501,6 @@ export function SideChatPane({
       }));
     }
   };
-
-  const menuRow = (
-    id: string, icon: React.ReactNode, label: string,
-    onSelect?: () => void, disabledReason?: string,
-  ) => (
-    <button key={id} type="button" role="menuitem"
-      data-side-chat-menu={id} disabled={Boolean(disabledReason)}
-      onClick={onSelect}
-      className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-        'flex w-full items-center text-left text-foreground disabled:opacity-50')}>
-      {icon}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{label}</span>
-        {disabledReason && (
-          <span className="block text-xs text-muted-foreground">
-            {disabledReason}
-          </span>
-        )}
-      </span>
-    </button>
-  );
 
   const localInquiry = localApproval
     ? localInquirySteps(localApproval.toolName, localApproval.input)
@@ -676,158 +685,78 @@ export function SideChatPane({
         )}
       </div>
 
-      {(skillName || files.length > 0
-        || chat.additionalDirectories.length > 0) && (
+      {chat.additionalDirectories.length > 0 && (
         <div className="flex shrink-0 flex-wrap gap-1 px-3.5 pb-1 text-xs text-muted-foreground">
-          {skillName && (
-            <button type="button" onClick={() => setSkillName(null)}
-              className="rounded-full bg-muted px-2 py-0.5">
-              {t('chat.side_chat.skill_selected', { name: skillName })} ×
-            </button>
-          )}
-          {files.map((file) => (
-            <button key={file.name} type="button"
-              onClick={() => setFiles((prev) =>
-                prev.filter((entry) => entry !== file))}
-              className="rounded-full bg-muted px-2 py-0.5">
-              {file.name} ×
-            </button>
-          ))}
-          {chat.additionalDirectories.length > 0 && (
-            <span className="rounded-full bg-muted px-2 py-0.5">
-              {t('chat.side_chat.folders', {
-                count: chat.additionalDirectories.length,
-              })}
-            </span>
-          )}
+          <span data-side-chat-folders
+            className="rounded-full bg-muted px-2 py-0.5">
+            {t('chat.side_chat.folders', {
+              count: chat.additionalDirectories.length,
+            })}
+          </span>
         </div>
       )}
 
-      {readOnly && (
-        <p className="shrink-0 px-1 pb-1 text-xs text-muted-foreground">
-          {t('chat.side_chat.read_only')}
-        </p>
-      )}
-      <div className="mx-3.5 mb-3.5 flex shrink-0 items-end gap-1 rounded-2xl border border-border bg-card px-2 py-1.5 shadow-sm">
-        <div ref={menuRef} className="relative shrink-0">
-          <button type="button" aria-haspopup="menu" aria-expanded={menuOpen}
-            aria-label={t('chat.side_chat.add_context')}
-            disabled={composerDisabled}
-            onClick={() => setMenuOpen((open) => !open)}
-            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">
-            <Plus className="size-4" />
-          </button>
-          {menuOpen && (
-            <div role="menu" data-side-chat-plus-menu
-              className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
-                'absolute bottom-full left-0 mb-1 w-72 border p-1.5')}>
-              {menuRow('files',
-                <Paperclip className="size-4 shrink-0 text-muted-foreground" />,
-                t('chat.side_chat.add_files'),
-                () => {
-                  setMenuOpen(false);
-                  const picker = document.createElement('input');
-                  picker.type = 'file';
-                  picker.multiple = true;
-                  picker.onchange = () => {
-                    if (picker.files) {
-                      setFiles((prev) => [...prev, ...picker.files!]
-                        .slice(0, 10));
-                    }
-                  };
-                  picker.click();
-                })}
-              {menuRow('folder',
-                <FolderPlus className="size-4 shrink-0 text-muted-foreground" />,
-                t('chat.side_chat.add_folder'),
-                () => void addFolder(),
-                isLocal && bridge?.pickLocalFolder
-                  ? undefined
-                  : t('chat.side_chat.add_folder_cloud_unavailable'))}
-              {menuRow('slash',
-                <Slash className="size-4 shrink-0 text-muted-foreground" />,
-                t('chat.side_chat.slash_commands'),
-                () => setSlashOpen((open) => !open))}
-              {slashOpen && (
-                <div className="max-h-48 overflow-y-auto pl-4">
-                  {menuRow('slash-clear', null,
-                    `/clear · ${t('chat.side_chat.slash_clear')}`,
-                    () => void clearChat())}
-                  {skills.length === 0 && (
-                    <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                      {t('chat.side_chat.slash_none')}
-                    </p>
-                  )}
-                  {skills.map((skill) => menuRow(
-                    `slash-${skill.id}`, null, `/${skill.name}`,
-                    () => {
-                      setSkillName(skill.name);
-                      setMenuOpen(false);
-                      setSlashOpen(false);
-                    }))}
-                </div>
-              )}
-              {menuRow('plugins',
-                <Puzzle className="size-4 shrink-0 text-muted-foreground" />,
-                t('chat.side_chat.plugins'),
-                () => setPluginsOpen((value) => !value))}
-              {pluginsOpen && (
-                <div className="pl-4">
-                  {menuRow('plugin-search', null,
-                    `${pluginSearch ? '✓ ' : ''}${t('chat.side_chat.plugin_search')}`,
-                    () => setPluginSearch((value) => !value))}
-                  {menuRow('plugin-knowledge', null,
-                    `${pluginKnowledge ? '✓ ' : ''}${t('chat.side_chat.plugin_knowledge')}`,
-                    () => setPluginKnowledge((value) => !value))}
-                  {menuRow('plugin-manage', null,
-                    t('chat.side_chat.manage_plugins'),
-                    onManagePlugins
-                      ? () => { setMenuOpen(false); onManagePlugins(); }
-                      : undefined,
-                    onManagePlugins
-                      ? undefined
-                      : t('chat.side_chat.plugins_unavailable'))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-        <textarea value={input} rows={1}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey
-                && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void send();
-            }
-          }}
-          placeholder={t('chat.side_chat.placeholder')}
-          aria-label={t('chat.side_chat.placeholder')}
-          disabled={composerDisabled}
-          className="max-h-32 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm outline-none" />
-        <button type="button" data-side-chat-voice
-          disabled={!voice.isSupported || composerDisabled}
-          onClick={() => voice.toggle()}
-          aria-label={t('chat.side_chat.voice')}
-          title={t('chat.side_chat.voice')}
-          className={`shrink-0 rounded-full p-2 hover:bg-muted disabled:opacity-40 ${voice.isRecording ? 'bg-muted text-status-danger' : 'text-muted-foreground'}`}>
-          <Mic className="size-4" />
-        </button>
-        {running ? (
-          <button type="button" onClick={stop}
-            aria-label={t('chat.side_chat.stop')}
-            className="shrink-0 rounded-full bg-muted p-2 text-foreground hover:bg-muted/70">
-            <Square className="size-4" />
-          </button>
-        ) : (
-          <button type="button" onClick={() => void send()}
-            disabled={composerDisabled
-              || (!input.trim() && files.length === 0)}
-            aria-label={t('chat.side_chat.send')}
-            className="shrink-0 rounded-full bg-muted p-2 text-foreground hover:bg-muted/70 disabled:opacity-40">
-            <ArrowUp className="size-4" />
-          </button>
-        )}
+      {/* The main chat composer itself, embedded in the pane: same
+          box, "+" menu, slash/@ completion, voice, send/stop and
+          permission/model context bar. Environment/folder/branch
+          pickers hide as they do in the main composer after the
+          first message — the side chat is bound to the main
+          session's environment and workspace. No memory switch:
+          side chats never read or write memory. */}
+      <div data-side-chat-composer className="shrink-0 px-3.5 pb-3.5">
+        <ChatInput
+          embedded
+          client={transport.api}
+          composerDisabled={composerDisabled}
+          composerDisabledPlaceholder={composerDisabledPlaceholder}
+          composerPlaceholder={chat.messages.length === 0
+            ? t('chat.placeholder_new')
+            : t('chat.placeholder_reply')}
+          localEnvironment={isLocal}
+          environment={isLocal ? 'local' : 'cloud'}
+          hideContextPickers
+          localInput={input}
+          setLocalInput={setInput}
+          selectedSkill={selectedSkill}
+          setSelectedSkill={setSelectedSkill}
+          attachments={attachments}
+          addFiles={(added) => setAttachments((prev) => [
+            ...prev,
+            ...added.map((file) => ({
+              id: crypto.randomUUID(), name: file.name, file,
+            })),
+          ].slice(0, 10))}
+          removeFile={(id) => setAttachments((prev) =>
+            prev.filter((entry) => entry.id !== id))}
+          isModelDropdownOpen={isModelDropdownOpen}
+          setIsModelDropdownOpen={setIsModelDropdownOpen}
+          isSearchMode={isSearchMode}
+          setIsSearchMode={setIsSearchMode}
+          isKnowledgeMode={isKnowledgeMode}
+          setIsKnowledgeMode={setIsKnowledgeMode}
+          onFormSubmit={() => void send()}
+          handleStop={stop}
+          isLoading={running}
+          models={models}
+          selectedModelId={selectedModelId}
+          setSelectedModelId={onModelChange}
+          reasoningEffort={reasoningEffort}
+          onReasoningEffortChange={onReasoningEffortChange}
+          textAreaRef={textAreaRef}
+          t={t}
+          lastUserMessage={[...chat.messages].reverse()
+            .find((message) => message.role === 'user')?.content}
+          onMainTabChange={onMainTabChange}
+          onOpenProject={onOpenProject}
+          localSandbox={isLocal ? localSandbox : undefined}
+          initialPermissionMode={permissionMode}
+          onPermissionModeChange={onPermissionModeChange}
+          workspacePath={workspacePath}
+          localSkills={isLocal ? localSkills : undefined}
+          skillsError={isLocal ? skillsError : undefined}
+          onAddFolder={isLocal && bridge?.pickLocalFolder
+            ? () => void addFolder() : undefined}
+        />
       </div>
     </div>
   );

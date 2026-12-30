@@ -620,16 +620,22 @@ export function ChatSession({
             isLocal={local.isLocal}
             bridge={localBridge}
             workspacePath={local.isLocal ? localWorkspacePath : undefined}
-            permissionMode={permissionMode}
+            permissionMode={reviewMode ?? permissionMode}
+            onPermissionModeChange={handleComposerPermissionModeChange}
             selectedModelId={selectedModelId}
+            models={models}
+            onModelChange={setSelectedModelId}
             reasoningEffort={reasoningEffort}
+            onReasoningEffortChange={supportsReasoningEffort ? setReasoningEffort : undefined}
             token={token}
             transport={host.transport}
             search={isSearchMode}
             knowledge={isKnowledgeMode}
             localSkills={local.isLocal ? localSkills : undefined}
-            onManagePlugins={onMainTabChange
-              ? () => onMainTabChange('library') : undefined}
+            skillsError={local.isLocal ? localSkillsError : undefined}
+            localSandbox={local.isLocal ? local.sandboxStatus : undefined}
+            onMainTabChange={onMainTabChange}
+            onOpenProject={onOpenProject}
             readOnly={composerReadOnly}
             t={t}
           />
@@ -1000,6 +1006,27 @@ export function ChatSession({
   const [isDragging, setIsDragging] = useState(false);
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished, enabled: !local.isLocal });
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
+  // One permission-change path for both composers: the side chat
+  // composer shows and changes the main session's tier it follows.
+  const handleComposerPermissionModeChange = (mode: string) => {
+    const next = mode === 'auto' || mode === 'bypass' ? mode : 'manual';
+    if (pendingInquiry?.planReview) {
+      // Plan review: transient only, never PATCH the session (#2).
+      void runInteraction.changeReviewMode(next).catch(error => globalToast(String(error)));
+      return;
+    }
+    selectMode({ scope: modeScope, mode: next });
+    if (isLoading) setPermissionNextTurn(true);
+    if (sessionId) {
+      void host.transport.api.patch(
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        { permissionMode: next },
+      ).catch(() => {
+        selectMode(undefined);
+        globalToast(t('chat.permission_mode_save_failed'));
+      });
+    }
+  };
   // Todo driver (A9): cloud sessions read the server-owned projection
   // (Gateway produces the declaration on plan approval / AGP and derives
   // status from RunStep evidence). Desktop-local sessions have no Gateway
@@ -2332,25 +2359,7 @@ export function ChatSession({
           onMainTabChange={onMainTabChange}
           onOpenProject={onOpenProject}
           initialPermissionMode={reviewMode ?? permissionMode}
-          onPermissionModeChange={mode => {
-            const next = mode === 'auto' || mode === 'bypass' ? mode : 'manual';
-            if (pendingInquiry?.planReview) {
-              // Plan review: transient only, never PATCH the session (#2).
-              void runInteraction.changeReviewMode(next).catch(error => globalToast(String(error)));
-              return;
-            }
-            selectMode({ scope: modeScope, mode: next });
-            if (isLoading) setPermissionNextTurn(true);
-            if (sessionId) {
-              void host.transport.api.patch(
-                `/api/sessions/${encodeURIComponent(sessionId)}`,
-                { permissionMode: next },
-              ).catch(() => {
-                selectMode(undefined);
-                globalToast(t('chat.permission_mode_save_failed'));
-              });
-            }
-          }}
+          onPermissionModeChange={handleComposerPermissionModeChange}
           workspacePath={localWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}

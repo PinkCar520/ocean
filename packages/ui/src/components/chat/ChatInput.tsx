@@ -104,6 +104,15 @@ interface ChatInputProps {
   composerDisabled?: boolean;
   /** Placeholder shown while disabled; defaults to the CLI-sync text. */
   composerDisabledPlaceholder?: string;
+  /** Placeholder override for hosts whose empty/reply state differs
+   *  from the main conversation's; the disabled placeholder and
+   *  ghost text still win. Same composer, same form either way. */
+  composerPlaceholder?: string;
+  /** Hosted inside a pane (side chat) instead of the conversation
+   *  column: the composer box, controls and menus are identical;
+   *  only the page-level outer padding/gradient is dropped and the
+   *  host owns the surrounding spacing. */
+  embedded?: boolean;
   /** Local environment: skills/search/knowledge all run locally
    *  (knowledge via rag_search through the Gateway). */
   localEnvironment?: boolean;
@@ -317,6 +326,8 @@ export const ChatInput = React.memo(({
   workspaceFolderEditable = false,
   composerDisabled = false,
   composerDisabledPlaceholder,
+  composerPlaceholder,
+  embedded = false,
   localEnvironment = false,
   environment = 'cloud',
   onEnvironmentChange,
@@ -505,9 +516,9 @@ export const ChatInput = React.memo(({
   // current render's values without recreating the editor during input/IME.
   const placeholder = composerDisabled
     ? composerDisabledPlaceholder ?? t('chat.cli_sync_readonly_placeholder')
-    : ghostText ? '' : isEmpty
+    : ghostText ? '' : composerPlaceholder ?? (isEmpty
       ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
-      : t('chat.placeholder_reply', 'Write a message...');
+      : t('chat.placeholder_reply', 'Write a message...'));
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
     setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit, localEnvironment,
@@ -717,9 +728,12 @@ export const ChatInput = React.memo(({
 
 
   return (
-    <div data-chat-composer className={cn(
-      "px-4 md:px-8 z-10 w-full font-sans transition-all duration-500",
-      isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
+    <div data-chat-composer data-composer-embedded={embedded || undefined} className={cn(
+      "z-10 w-full font-sans transition-all duration-500",
+      embedded
+        ? "shrink-0"
+        : cn("px-4 md:px-8",
+          isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto")
     )}>
       <div className="max-w-[800px] mx-auto relative">
         {(localSandbox?.warnings ?? []).map((warning) => (

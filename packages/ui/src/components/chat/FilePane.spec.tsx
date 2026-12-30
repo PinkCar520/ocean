@@ -83,6 +83,39 @@ describe('Files pane', () => {
     expect(html).toContain('只有 frontmatter 含 name 与 description');
   });
 
+  it('defaults the tree to the left with a search box above it', () => {
+    const loader = {
+      list: async (path: string) => ({ path, entries: [], truncated: false }),
+      read: async () => {
+        throw new Error('not read in static render');
+      },
+    };
+    const html = renderToStaticMarkup(
+      <FilePane loader={loader} t={t} />,
+    );
+    expect(html).toContain('data-tree-position="left"');
+    expect(html).toContain('data-file-tree-search');
+    expect(html).toContain('搜索文件名');
+    // Search box sits above the tree scroll area in the column.
+    expect(html.indexOf('data-file-tree-search'))
+      .toBeLessThan(html.search(/data-file-tree(?=[\s=>])/));
+    const enHtml = renderToStaticMarkup(
+      <FilePane loader={loader} t={makeT(en)} />,
+    );
+    expect(enHtml).toContain('Search file names');
+    expect(enHtml).toContain('data-tree-position="left"');
+  });
+
+  it('has no top tree position in either locale', () => {
+    expect(zh.chat.files).not.toHaveProperty('menu_tree_top');
+    expect(en.chat.files).not.toHaveProperty('menu_tree_top');
+    expect(zh.chat.files.menu_tree_left).toBe('左侧');
+    expect(zh.chat.files.menu_tree_right).toBe('右侧');
+    expect(en.chat.files.menu_tree_left).toBe('Left');
+    expect(en.chat.files.menu_tree_right).toBe('Right');
+    expect(zh.chat.files.tree_filter_none).toContain('清空搜索');
+  });
+
   it('keeps zh and en files keys in parity', () => {
     const zhKeys = Object.keys(zh.chat.files).sort();
     const enKeys = Object.keys(en.chat.files).sort();

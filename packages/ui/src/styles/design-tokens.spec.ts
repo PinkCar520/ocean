@@ -133,6 +133,38 @@ describe('DESIGN.md frontmatter matches tokens.css', () => {
     }
   });
 
+  it('terminal pane surface matches the light sidebar surface and never flips', () => {
+    // The right sidebar and its panes render on --background; the
+    // terminal pane pins the light value as a literal so dark and
+    // incognito cannot flip it. Convert the light triplet to hex
+    // and require exact agreement instead of a second, drifting
+    // copy of the surface color.
+    const triplet = light.get('--background')!.match(/^([\d.]+) ([\d.]+)% ([\d.]+)%$/);
+    expect(triplet, `--background must stay an HSL triplet, got ${light.get('--background')}`)
+      .not.toBeNull();
+    const [h, s, l] = [Number(triplet![1]) / 360, Number(triplet![2]) / 100,
+      Number(triplet![3]) / 100];
+    const channel = (n: number) => {
+      const k = (n + h * 12) % 12;
+      const a = s * Math.min(l, 1 - l);
+      return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+    };
+    const hex = `#${[channel(0), channel(8), channel(4)]
+      .map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    expect(light.get('--terminal-pane-surface')).toBe(hex);
+    // Always light: the dark/incognito block must not override the
+    // terminal pane tokens, and the removed ghost-button control
+    // tokens must not come back.
+    for (const name of [...light.keys()].filter((k) => k.startsWith('--terminal-pane-'))) {
+      expect(dark.has(name), `dark must not override ${name}`).toBe(false);
+    }
+    expect(light.has('--terminal-pane-control')).toBe(false);
+    expect(light.has('--terminal-pane-control-hover')).toBe(false);
+    expect(indexCss).not.toContain('terminal-pane-control');
+    expect(indexCss).toContain(
+      '--color-terminal-pane-surface: var(--terminal-pane-surface);');
+  });
+
   it('tokens.css is exported for standalone consumers', () => {
     const exportsMap = (packageJson as { exports: Record<string, string> }).exports;
     expect(exportsMap['./styles/tokens.css']).toBe('./src/styles/tokens.css');

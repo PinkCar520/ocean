@@ -95,8 +95,6 @@
   --color-terminal-pane-foreground: var(--terminal-pane-foreground);
   --color-terminal-pane-cursor: var(--terminal-pane-cursor);
   --color-terminal-pane-selection: var(--terminal-pane-selection);
-  --color-terminal-pane-control: var(--terminal-pane-control);
-  --color-terminal-pane-control-hover: var(--terminal-pane-control-hover);
   --color-space-work: var(--space-work);
   --color-space-life: var(--space-life);
   --color-plan-premium: var(--plan-premium);
