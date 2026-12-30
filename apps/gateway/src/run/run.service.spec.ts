@@ -130,6 +130,12 @@ describe('RunService', () => {
         const row = sessions.get(where.id);
         return row && row.userId === where.userId ? row : null;
       }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const row = sessions.get(where.id);
+        if (!row || row.userId !== where.userId) return { count: 0 };
+        sessions.set(where.id, { ...row, ...data });
+        return { count: 1 };
+      }),
     },
     userPermissionSettings: {
       findUnique: jest.fn(async ({ where }: any) => permissionRows.get(where.userId) ?? null),
@@ -891,10 +897,41 @@ describe('RunService', () => {
       approval: 'rejected', continueOnDeny: true, feedback: 'use email instead',
     });
     expect(outbox.enqueueToolRequested).toHaveBeenCalled();
-    await expect(service.decideApproval(
+    // Already decided: a second decision is idempotent, note or not.
+    const again = await service.decideApproval(
       created.run.id, approvalId, 'user_1', 'approved', 'once',
       undefined, false, 'nope',
-    )).rejects.toThrow(/feedback/);
+    );
+    expect(again.run.status).toBe('queued');
+    expect(approvals.get(approvalId)).toMatchObject({ status: 'rejected' });
+  });
+
+  it('approve-and-switch-to-auto moves the run and session tier together', async () => {
+    const created = await service.create('user_1', {
+      space: { id: 'space_1', type: 'work' },
+      input: 'hi',
+    });
+    sessions.set('sess_1', { id: 'sess_1', userId: 'user_1', permissionMode: 'manual' });
+    runs.get(created.run.id).metadata = { sessionId: 'sess_1', interactionMode: 'manual' };
+    const approvalId = seedApproval({
+      runId: created.run.id,
+      status: 'pending',
+      sessionId: 'sess_1',
+      stepInput: { id: 'tc_1', name: 'notify.send', input: { to: 'alice' } },
+    });
+    const snapshot = await service.decideApproval(
+      created.run.id, approvalId, 'user_1', 'approved', 'auto',
+      undefined, false, 'go ahead',
+    );
+    expect(snapshot.run.status).toBe('queued');
+    expect(approvals.get(approvalId)).toMatchObject({
+      status: 'approved', scope: 'auto', feedback: 'go ahead',
+    });
+    expect(runs.get(created.run.id).metadata).toMatchObject({
+      interactionMode: 'auto', interactionModeSource: 'approval',
+    });
+    expect(sessions.get('sess_1').permissionMode).toBe('auto');
+    expect(outbox.enqueueToolRequested).toHaveBeenCalled();
   });
 
   it('is idempotent for an already-decided approval (Phase 4.5)', async () => {

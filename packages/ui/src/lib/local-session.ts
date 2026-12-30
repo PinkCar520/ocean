@@ -128,6 +128,8 @@ export type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
       checkpointId?: string;
+      input?: Record<string, string>;
+      error?: string;
     }
   | {
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
@@ -135,6 +137,8 @@ export type LocalChatEvent =
       expiresAt?: number;
       /** ExitPlanMode only: host-read plan text for PlanReviewCard. */
       planReview?: { text: string; digest: string };
+      workspacePath?: string;
+      rulePattern?: string;
     }
   | {
       type: 'classifier';
@@ -587,6 +591,8 @@ export interface LocalToolActivity {
   name: string;
   ok?: boolean;
   path?: string;
+  input?: Record<string, string>;
+  error?: string;
   card?: DiffCardData;
   /** Write-tool checkpoint id; the diff-card revert target. */
   checkpointId?: string;
@@ -652,6 +658,8 @@ export interface LocalApprovalAsk {
   input: unknown;
   expiresAt?: number;
   planReview?: { text: string; digest: string };
+  workspacePath?: string;
+  rulePattern?: string;
 }
 
 /** Host approval budget; mirrors DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS. */
@@ -701,7 +709,8 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
       if (event.phase === 'call') {
         return { ...state, tools: [...state.tools, {
           toolCallId: event.toolCallId ?? `${event.name}-${state.tools.length}`,
-          name: event.name,
+          name: event.name, input: event.input,
+          path: event.input?.path ?? event.input?.file_path,
         }] };
       }
       const card = diffCardFromStructuredDiff(event.path, event.structuredDiff);
@@ -711,8 +720,9 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
           && (event.toolCallId ? tool.toolCallId === event.toolCallId : tool.name === event.name)) {
           matched = true;
           return {
-            ...tool, ok: event.ok === true, path: event.path,
+            ...tool, ok: event.ok === true, path: event.path ?? tool.path,
             card: card ?? undefined, checkpointId: event.checkpointId,
+            error: event.error,
           };
         }
         return tool;
@@ -721,12 +731,14 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         toolCallId: event.toolCallId ?? `${event.name}-${tools.length}`,
         name: event.name, ok: event.ok === true, path: event.path,
         card: card ?? undefined, checkpointId: event.checkpointId,
+        error: event.error,
       }] };
     }
     case 'approval-request':
       return { ...state, approvals: [...state.approvals, {
         approvalId: event.approvalId, toolName: event.toolName, input: event.input,
         expiresAt: event.expiresAt, planReview: event.planReview,
+        workspacePath: event.workspacePath, rulePattern: event.rulePattern,
       }] };
     case 'classifier':
       return { ...state, classifierOutcomes: [...state.classifierOutcomes, {
@@ -1155,10 +1167,11 @@ export function localRunAssistantMessage(
     toolName: tool.name,
     state: tool.ok === undefined ? 'input-available'
       : tool.ok ? 'output-available' : 'output-error',
-    input: tool.path ? { path: tool.path } : {},
+    input: tool.input ?? (tool.path ? { path: tool.path } : {}),
     ...(tool.ok !== undefined
       ? {
           output: {
+            ...(tool.error ? { error: tool.error } : {}),
             ...(tool.card ? { diff: tool.card } : { ok: tool.ok }),
             ...(tool.checkpointId ? { checkpointId: tool.checkpointId } : {}),
           },

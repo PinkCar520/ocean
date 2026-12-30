@@ -582,6 +582,7 @@ describe('desktop local runtime with a bound workspace', () => {
       }));
       expect(events).toContainEqual({
         type: 'tool', name: 'file_write', phase: 'call', toolCallId: 'call-1',
+        input: { path: 'out.txt' },
       });
       const resultEvent = events.find(
         event => event.type === 'tool' && event.phase === 'result',
@@ -1311,6 +1312,41 @@ describe('desktop local runtime with a bound workspace', () => {
     } finally {
       rmSync(workspace, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('approve-and-switch-to-auto applies the tier; denial feedback is explicit', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const seen: Record<string, any> = {};
+      const runEphemeral = vi.fn(async (options: any) => {
+        const bash = { runId: 'run-1', invocationId: 'call-1', toolName: 'bash',
+          input: { command: 'npm test' } };
+        seen.before = await options.authorization.evaluate(bash);
+        seen.verdict = await options.authorization.approve(bash);
+        await seen.verdict.apply();
+        seen.after = await options.authorization.evaluate(bash);
+        seen.denied = await options.authorization.approve({ ...bash, invocationId: 'call-2' });
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      let calls = 0;
+      await runtime.runChat(
+        { prompt: 'test', workspace, sessionId: 'auto-switch-session',
+          permissionMode: 'manual',
+          approve: async () => (++calls === 1
+            ? { approved: true, mode: 'auto' as const }
+            : { approved: false, feedback: 'use staging instead' }) },
+        () => {},
+      );
+      expect(seen.before).toBe('ask');
+      expect(seen.verdict.kind).toBe('permission_update_allow');
+      expect(seen.after).not.toBe('ask');
+      expect(seen.denied).toEqual({
+        kind: 'explicit_denial', feedback: 'use staging instead',
+      });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
     }
   });
 

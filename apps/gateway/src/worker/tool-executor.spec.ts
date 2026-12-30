@@ -417,9 +417,26 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     }));
   });
 
-  it('invalidates an approved call when the policy version changed and requests a new approval', async () => {
+  it('executes an approved call even when its rule write changed the policy version', async () => {
+    // Regression: session/persistent approval writes a rule (bumping the
+    // policy version) and re-queues the call; re-evaluation may still ask.
+    // The approval authorizes this invocation; the rule governs future ones.
     const { executor, toolExecute, tx } = createExecutor({
       approval: { status: 'approved', policyVersion: 'old-policy' },
+    });
+    jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValue({
+      action: 'ask', reason: 'rule', policyVersion: 'new-policy', source: 'rule',
+    } as any);
+    expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
+    expect(toolExecute).toHaveBeenCalled();
+    expect(tx.runApproval.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'superseded' }),
+    }));
+  });
+
+  it('still supersedes a pending approval when the policy version changed', async () => {
+    const { executor, toolExecute, tx } = createExecutor({
+      approval: { status: 'pending', policyVersion: 'old-policy' },
     });
     jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValue({
       action: 'ask', reason: 'rule', policyVersion: 'new-policy', source: 'rule',
@@ -428,9 +445,6 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     expect(toolExecute).not.toHaveBeenCalled();
     expect(tx.runApproval.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'superseded' }),
-    }));
-    expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ policyVersion: 'new-policy', scope: 'once' }),
     }));
   });
 

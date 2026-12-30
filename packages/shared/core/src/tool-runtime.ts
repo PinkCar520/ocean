@@ -137,12 +137,16 @@ export class ToolRuntime {
         throw new Error('Tool input changed after approval');
       if (update) {
         if (!this.authorization.policyVersion) throw new Error('Permission update requires a versioned policy');
+        // The approval itself authorizes this exact invocation. The rule
+        // written here governs future invocations only; this call must not
+        // depend on the new rule re-matching it (execution-safety checks
+        // may still ask for a command the user just approved). A hard
+        // denial under the updated policy still refuses, explicitly.
         await update.apply();
         policyVersion = await this.authorization.policyVersion(context);
-        if (await this.authorization.evaluate(context) !== 'allow') throw new Error('Permission update did not authorize this tool; retry with a fresh approval');
       }
       if (await this.authorization.evaluate(context) === 'deny')
-        throw new Error('Tool invocation denied after approval');
+        throw new PolicyToolDenial();
     }
     if (JSON.stringify(input) !== inputFingerprint) throw new Error('Tool input changed before execution');
     if (policyVersion !== await this.authorization.policyVersion?.(context)) throw new Error('Tool policy changed before execution');

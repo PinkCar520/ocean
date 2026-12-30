@@ -54,7 +54,7 @@ export const approvalSchema = z
     runId: z.string().min(1),
     toolCallId: z.string().min(1),
     status: z.enum(['pending', 'approved', 'rejected', 'expired', 'superseded']),
-    scope: z.enum(['once', 'session', 'persistent']).optional(),
+    scope: z.enum(['once', 'auto', 'session', 'persistent']).optional(),
     policyVersion: z.string().min(1).optional(),
     ruleId: z.string().min(1).optional(),
     decidedBy: z.string().min(1).optional(),
@@ -70,10 +70,11 @@ export type Approval = z.infer<typeof approvalSchema>;
 export const approvalDecisionSchema = z
   .object({
     decision: z.enum(['approved', 'rejected']),
-    /** once: only this call; session: exact tool+args for the approval TTL;
+    /** once: only this call; auto: approve and switch the session to the
+     * auto permission tier; session: exact tool+args for the approval TTL;
      * persistent: approve and append an allow rule to the approver's own
      * cloud user-layer permission settings. */
-    scope: z.enum(['once', 'session', 'persistent']).optional(),
+    scope: z.enum(['once', 'auto', 'session', 'persistent']).optional(),
     updatedInput: z.record(z.string(), z.unknown()).optional(),
     continueOnDeny: z.boolean().optional(),
     /** Deny feedback (A8): rejected + feedback resumes the Run and the
