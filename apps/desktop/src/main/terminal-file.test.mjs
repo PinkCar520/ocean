@@ -153,3 +153,45 @@ test('create-only write makes parents, never clobbers, rejects symlinks', () => 
     rmSync(outside, { recursive: true, force: true })
   }
 })
+
+test('listing hides system files, keeps dot files, sorts dirs first', () => {
+  const root = fixture()
+  try {
+    writeFileSync(join(root, '.DS_Store'), 'junk')
+    writeFileSync(join(root, 'Thumbs.db'), 'junk')
+    writeFileSync(join(root, '._a.txt'), 'junk')
+    writeFileSync(join(root, '.gitignore'), 'node_modules\n')
+    mkdirSync(join(root, '.git'))
+    mkdirSync(join(root, 'App.xcodeproj'))
+    writeFileSync(join(root, 'file10.txt'), 'x')
+    writeFileSync(join(root, 'file2.txt'), 'x')
+    const names = mod.listWorkspaceDir(root, '').entries.map((e) => e.name)
+    assert.deepEqual(names, [
+      'App.xcodeproj', 'src', '.gitignore', 'bin.dat', 'file2.txt', 'file10.txt'
+    ])
+    assert.equal(mod.isSystemWorkspaceEntryName('.DS_Store'), true)
+    assert.equal(mod.isSystemWorkspaceEntryName('.gitignore'), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('image read returns a preview data URL, text read does not', () => {
+  const root = fixture()
+  try {
+    // 1x1 transparent PNG
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64')
+    writeFileSync(join(root, 'logo.png'), png)
+    const image = mod.readWorkspaceFile(root, 'logo.png')
+    assert.equal(image.binary, true)
+    assert.equal(image.mediaType, 'image/png')
+    assert.ok(image.dataUrl.startsWith('data:image/png;base64,'))
+    assert.equal(image.truncated, false)
+    const text = mod.readWorkspaceFile(root, 'src/a.txt')
+    assert.equal(text.dataUrl, undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
