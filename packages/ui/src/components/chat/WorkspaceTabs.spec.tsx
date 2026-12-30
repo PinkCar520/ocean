@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { WorkspaceTabs } from './WorkspaceTabs';
@@ -47,6 +48,24 @@ describe('WorkspaceTabs entry list', () => {
     // 9px hot zone with a 2px visible line.
     expect(html).toContain('w-[9px]');
     expect(html).toContain('w-[2px]');
+  });
+
+  it('tab bar interactive zones carve out of the titlebar drag strip', () => {
+    // Regression (draft new session, Files tab open): with no
+    // conversation header the tab bar is the window's top row and
+    // the fixed titlebar drag strip (Sidebar, navigation layer
+    // z-200, h-14) covers it, swallowing tab/close/+ clicks. The
+    // tablist, "+" zone and resize handle must be no-drag and
+    // stack above that strip; the reserved toggle slot (pr-14)
+    // stays outside those zones.
+    const source = readFileSync(
+      new URL('./WorkspaceTabs.tsx', import.meta.url), 'utf8');
+    const zones = source.match(/titlebar-no-drag[^"]*z-\[201\]/g) ?? [];
+    expect(zones.length).toBeGreaterThanOrEqual(3);
+    expect(source).toContain('role="tablist"');
+    expect(source).toMatch(
+      /role="tablist"[\s\S]{0,200}titlebar-no-drag pointer-events-auto relative z-\[201\]/);
+    expect(source).toContain('pr-14');
   });
 
   it('hides the changes count when there are no changes', () => {
