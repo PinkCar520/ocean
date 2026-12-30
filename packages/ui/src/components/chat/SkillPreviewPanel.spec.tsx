@@ -62,7 +62,7 @@ describe('SkillPreviewPanel save skill', () => {
 });
 
 describe('BrowserPane configuration surface', () => {
-  it('states the launch.json hint on a local workspace', () => {
+  it('offers the servers menu on a local workspace', () => {
     const html = renderToStaticMarkup(
       <BrowserPane
         bridge={{
@@ -78,16 +78,17 @@ describe('BrowserPane configuration surface', () => {
         t={t}
       />,
     );
-    expect(html).toContain('data-browser-dev-server');
-    expect(html).toContain('.ocean/launch.json');
+    expect(html).toContain('data-browser-pane');
+    expect(html).toContain('aria-label="服务器"');
+    expect(html).toContain('localhost:5173');
   });
 
-  it('states the cloud limitation instead of a dev server', () => {
+  it('keeps URL preview and the servers menu in cloud', () => {
     const html = renderToStaticMarkup(
       <BrowserPane isLocal={false} permissionMode="auto" t={t} />,
     );
-    expect(html).toContain('data-browser-cloud-note');
-    expect(html).toContain('云端会话没有本地 dev server');
-    expect(html).not.toContain('data-browser-dev-server');
+    expect(html).toContain('data-browser-pane');
+    expect(html).toContain('aria-label="服务器"');
+    expect(html).toContain('localhost:5173');
   });
 });

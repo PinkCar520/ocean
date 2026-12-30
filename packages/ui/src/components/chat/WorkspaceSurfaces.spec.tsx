@@ -199,22 +199,22 @@ describe('Side chat tab', () => {
 });
 
 describe('Browser tab', () => {
-  it('cloud explains the missing dev server and offers URL preview', () => {
+  it('cloud offers URL preview with the servers menu', () => {
     const html = renderToStaticMarkup(
       <BrowserPane isLocal={false} permissionMode="auto" t={t} />,
     );
     expect(html).toContain('data-browser-pane');
-    expect(html).toContain('data-browser-cloud-note');
-    expect(html).toContain('云端会话没有本地 dev server');
+    expect(html).toContain('aria-label="服务器"');
     expect(html).toContain('localhost:5173');
   });
 
-  it('local without bridge says detection needs Desktop', () => {
+  it('local without bridge still offers URL preview', () => {
     const html = renderToStaticMarkup(
       <BrowserPane isLocal workspacePath="/tmp/repo"
         permissionMode="auto" t={t} />,
     );
-    expect(html).toContain('dev server 探测需要 Desktop');
+    expect(html).toContain('data-browser-pane');
+    expect(html).toContain('localhost:5173');
   });
 });
 

@@ -690,7 +690,7 @@ export function Sidebar({
       {/* Keep the fixed toggle above the conversation header when the sidebar is collapsed. */}
       <div
         className={cn(
-          UI_LAYER.navigation,
+          'z-[230]',
           "hidden md:flex fixed titlebar-no-drag transition-all duration-300",
           !isElectron && "left-3 top-[4px]",
           isElectron && "top-0 h-14 items-center border-b border-transparent pointer-events-none",

@@ -2,6 +2,9 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import type { DiffCardData } from './diff-card';
 import type { UIInquiryStep } from '../types/ui-protocol';
 
+export type LocalExternalEditorId = 'vscode' | 'cursor' | 'zed';
+export interface LocalExternalEditor { id: LocalExternalEditorId; name: string }
+
 /** AskUserQuestion answer payload, as the host receipt validates it. */
 export type LocalInquiryResponse =
   | { status: 'answered'; answers: Record<string, string | string[]> }
@@ -448,6 +451,8 @@ export interface LocalSessionBridge {
    *  editor association); host confines the path to the workspace.
    *  Absent on Web/cloud, where the Files open menu says so. */
   openLocalFileExternal?: (workspace: string, path: string) => Promise<void>;
+  listLocalExternalEditors?: () => Promise<LocalExternalEditor[]>;
+  openLocalFileInEditor?: (workspace: string, path: string, editor: LocalExternalEditorId) => Promise<void>;
   /** Reveal a workspace file in the OS file manager. */
   revealLocalFile?: (workspace: string, path: string) => Promise<void>;
   writeLocalFile?: (request: {
@@ -490,12 +495,14 @@ export interface LocalSessionBridge {
   getLocalDevServer?: (workspace: string) => Promise<LocalDevServerInfo>;
   startLocalDevServer?: (request: {
     workspace: string;
+    name?: string;
     permissionMode: 'manual' | 'auto' | 'bypass';
     confirmed?: boolean;
   }) => Promise<LocalDevServerInfo>;
-  stopLocalDevServer?: (workspace: string) => Promise<LocalDevServerInfo>;
+  stopLocalDevServer?: (workspace: string | { workspace: string; name: string }) => Promise<LocalDevServerInfo>;
   restartLocalDevServer?: (request: {
     workspace: string;
+    name?: string;
     permissionMode: 'manual' | 'auto' | 'bypass';
     confirmed?: boolean;
   }) => Promise<LocalDevServerInfo>;
@@ -545,6 +552,7 @@ export interface LocalDevServerInfo {
    *  ignoring the file the Edit configuration menu opens. */
   configError?: string | null;
   candidates: LocalDevServerCandidate[];
+  servers?: Array<{ name: string; port?: number; running: LocalDevServerInfo['running'] }>;
   running: {
     pid: number;
     script: string;

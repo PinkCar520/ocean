@@ -74,6 +74,7 @@
   --color-status-info-action: var(--status-info-action);
   --color-status-danger-action: var(--status-danger-action);
   --color-incognito-chrome: var(--incognito-chrome);
+  --color-annotation-stroke: var(--annotation-stroke);
   --color-incognito-foreground: var(--incognito-foreground);
   --color-incognito-muted: var(--incognito-muted);
   --color-context-hover: var(--context-hover);

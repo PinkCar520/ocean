@@ -236,7 +236,7 @@ export function ChangesPane({
         <li key={file.key}>
           <button type="button" data-changes-file-entry={file.path}
             onClick={() => scrollToFile(file.path)}
-            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted">
+            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-foreground/5">
             <span aria-hidden="true"
               className={cn('w-3 shrink-0 text-center font-mono font-semibold',
                 STATUS_CLASS[file.status])}>
@@ -270,7 +270,7 @@ export function ChangesPane({
             aria-haspopup="menu" aria-expanded={scopeOpen}
             aria-label={t('chat.changes.scope')}
             onClick={() => setScopeOpen((value) => !value)}
-            className="flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/70">
+            className="flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5">
             <span className="min-w-0 truncate">
               {scope === 'all'
                 ? t('chat.changes.scope_all')
@@ -347,7 +347,7 @@ export function ChangesPane({
               className="min-w-0 flex-1 bg-transparent text-xs outline-none" />
             <button type="button" aria-label={t('chat.changes.close')}
               onClick={() => { setGoToOpen(false); setGoToQuery(''); }}
-              className="rounded-md p-0.5 text-muted-foreground hover:bg-muted">
+              className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5">
               <X className="size-3.5" />
             </button>
           </div>
@@ -359,7 +359,7 @@ export function ChangesPane({
                 <li key={file.key}>
                   <button type="button"
                     onClick={() => { setGoToOpen(false); scrollToFile(file.path); }}
-                    className="w-full truncate rounded-md px-1.5 py-1 text-left font-mono text-xs hover:bg-muted">
+                    className="w-full truncate rounded-md px-1.5 py-1 text-left font-mono text-xs hover:bg-foreground/5">
                     {file.path}
                   </button>
                 </li>
@@ -380,7 +380,7 @@ export function ChangesPane({
           </span>
           <button type="button" aria-label={t('chat.changes.close')}
             onClick={() => { setFindOpen(false); setQuery(''); }}
-            className="rounded-md p-0.5 text-muted-foreground hover:bg-muted">
+            className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5">
             <X className="size-3.5" />
           </button>
         </div>
@@ -488,7 +488,7 @@ function ChangesFileSection({
             {onSendComment && (
               <button type="button"
                 onClick={() => onSendComment(`${location}\n${text}`)}
-                className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted">
+                className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] hover:bg-foreground/5">
                 {t('chat.changes.comment_send')}
               </button>
             )}
@@ -500,7 +500,7 @@ function ChangesFileSection({
                   [key]: (prev.byLine[key] ?? []).filter((_, i) => i !== index),
                 },
               }))}
-              className="shrink-0 rounded-md p-0.5 text-muted-foreground hover:bg-muted">
+              className="shrink-0 rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5">
               <X className="size-3.5" />
             </button>
           </div>
@@ -523,14 +523,14 @@ function ChangesFileSection({
                   },
                   draftKey: null, draft: '',
                 }))}
-                className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50">
+                className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-foreground/5 disabled:opacity-50">
                 {t('chat.changes.comment_add')}
               </button>
               <button type="button"
                 onClick={() => setComments((prev) => ({
                   ...prev, draftKey: null, draft: '',
                 }))}
-                className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted">
+                className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/5">
                 {t('chat.changes.close')}
               </button>
             </div>
@@ -546,7 +546,7 @@ function ChangesFileSection({
       onClick={() => setComments((prev) => ({
         ...prev, draftKey: key, draft: '',
       }))}
-      className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100">
+      className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-foreground/5 hover:text-foreground focus:opacity-100 group-hover:opacity-100">
       <MessageSquarePlus className="size-3.5" />
     </button>
   );
@@ -642,7 +642,7 @@ function ChangesFileSection({
               : t('chat.changes.rewind_unavailable')}
             aria-label={t('chat.changes.rewind')}
             onClick={() => onRewind(entry.checkpointId!)}
-            className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
+            className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
             <History className="size-3.5" />
           </button>
         )}
@@ -653,7 +653,7 @@ function ChangesFileSection({
             : t('chat.changes.open_in_files_unavailable')}
           aria-label={t('chat.changes.open_in_files')}
           onClick={() => relativePath && onOpenFile?.(relativePath)}
-          className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
+          className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
           <FileSymlink className="size-3.5" />
         </button>
         <button type="button" disabled
@@ -694,7 +694,7 @@ function ChangesFileSection({
               : lines.map(unifiedRow)}
             {remaining > 0 && (
               <button type="button" onClick={onLoadMore}
-                className="m-2 rounded-md border border-border px-3 py-1.5 font-sans text-xs hover:bg-muted">
+                className="m-2 rounded-md border border-border px-3 py-1.5 font-sans text-xs hover:bg-foreground/5">
                 {t('chat.diff_card.load_more', { remaining })}
               </button>
             )}

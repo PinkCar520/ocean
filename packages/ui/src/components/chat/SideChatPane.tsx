@@ -538,7 +538,7 @@ export function SideChatPane({
             </p>
             {onRetryLoad && (
               <button type="button" onClick={onRetryLoad}
-                className="mt-2 rounded-lg bg-muted px-3 py-1.5 text-sm hover:bg-muted/70">
+                className="mt-2 rounded-lg bg-muted px-3 py-1.5 text-sm hover:bg-foreground/5">
                 {t('chat.side_chat.retry')}
               </button>
             )}

@@ -7,6 +7,7 @@ import {
   resolveWorkspacePath, type PermissionMode
 } from './terminal-file'
 import { loadNodePtyFactory } from './terminal-pty'
+import { listExternalEditors, openInExternalEditor } from './external-editors'
 import {
   DevServerManager, SimulatorManager, createPr, prStatus
 } from './workspace-surfaces'
@@ -518,6 +519,15 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted file request.')
     shell.showItemInFolder(fileActionRequest(request))
   })
+  ipcMain.handle('local-file-list-editors', (event) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    return listExternalEditors()
+  })
+  ipcMain.handle('local-file-open-editor', async (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const req = request as { editor?: unknown } | null
+    await openInExternalEditor(req?.editor, fileActionRequest(request))
+  })
 
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
   // real host probes and owned processes (workspace-surfaces.ts).
@@ -527,9 +537,10 @@ function createWindow(): void {
   const simulator = new SimulatorManager()
   const devRequest = (request: unknown) => {
     const req = request as {
-      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown
+      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown; name?: unknown
     } | null
     if (!req || !validWorkspace(req.workspace)
+        || (req.name !== undefined && (typeof req.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(req.name)))
         || !validMode(req.permissionMode)
         || (req.confirmed !== undefined
           && typeof req.confirmed !== 'boolean')) {
@@ -537,7 +548,7 @@ function createWindow(): void {
     }
     return {
       workspace: req.workspace, permissionMode: req.permissionMode,
-      confirmed: req.confirmed
+      confirmed: req.confirmed, name: req.name as string | undefined
     }
   }
   const udidRequest = (value: unknown): string => {
@@ -557,12 +568,14 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
     return devServers.start(devRequest(request))
   })
-  ipcMain.handle('local-dev-server-stop', (event, workspace: unknown) => {
+  ipcMain.handle('local-dev-server-stop', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
-    if (!validWorkspace(workspace)) {
+    const value = typeof request === 'string' ? { workspace: request } : request as { workspace?: unknown; name?: unknown } | null
+    if (!value || !validWorkspace(value.workspace)
+        || (value.name !== undefined && (typeof value.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(value.name)))) {
       throw new Error('Invalid dev server request.')
     }
-    return devServers.stop(workspace)
+    return devServers.stop(value.workspace, value.name as string | undefined)
   })
   ipcMain.handle('local-dev-server-restart', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
@@ -708,6 +721,8 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-write')
     ipcMain.removeHandler('local-file-open-external')
     ipcMain.removeHandler('local-file-reveal')
+    ipcMain.removeHandler('local-file-list-editors')
+    ipcMain.removeHandler('local-file-open-editor')
     ipcMain.removeHandler('local-dev-server-info')
     ipcMain.removeHandler('local-dev-server-start')
     ipcMain.removeHandler('local-dev-server-stop')

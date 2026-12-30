@@ -288,7 +288,7 @@ export function TerminalPane({
     <button key={action} type="button" role="menuitem"
       data-terminal-menu={action} disabled={disabled}
       onClick={() => { setMenu(null); run(); termRef.current?.focus(); }}
-      className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-[13px] text-foreground hover:bg-muted disabled:opacity-50">
+      className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-[13px] text-foreground hover:bg-foreground/5 disabled:opacity-50">
       {label}
     </button>
   );
@@ -325,7 +325,7 @@ export function TerminalPane({
               terminalSessions.restart(key);
               termRef.current?.focus();
             }}
-            className="mt-2 rounded-full bg-muted px-3 py-1 text-xs font-medium hover:bg-muted/70">
+            className="mt-2 rounded-full bg-muted px-3 py-1 text-xs font-medium hover:bg-foreground/5">
             {t('chat.local.panes.terminal_retry')}
           </button>
         </div>

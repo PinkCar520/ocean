@@ -4,7 +4,7 @@ import {
 } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import {
   assertUserActionAllowed, resolveWorkspacePath, terminalEnv,
   type PermissionMode
@@ -94,6 +94,7 @@ export interface DevServerInfo {
   configError: string | null
   candidates: DevServerCandidate[]
   running: DevServerRunning | null
+  servers?: Array<{ name: string; port?: number; running: DevServerRunning | null }>
 }
 
 /** Ports named by a dev script or framework config text. */
@@ -135,8 +136,43 @@ export interface DevServerPlan {
 }
 
 export const LAUNCH_CONFIG_RELATIVE_PATH = '.ocean/launch.json'
-const LAUNCH_CONFIG_KEYS = ['script', 'port', 'url'] as const
+const LAUNCH_CONFIG_KEYS = ['script', 'port', 'url', 'version', 'configurations'] as const
 const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9:_-]+$/
+
+export interface NamedLaunchConfig {
+  name: string
+  runtimeExecutable: string
+  runtimeArgs: string[]
+  port?: number
+}
+
+/** Named launch entries follow the Claude launch.json format. Arguments are
+ * passed directly to spawn and never interpolated into a shell command. */
+export function readNamedLaunchConfigs(workspace: string): NamedLaunchConfig[] {
+  let raw: unknown
+  try { raw = JSON.parse(readFileSync(join(workspace, LAUNCH_CONFIG_RELATIVE_PATH), 'utf8')) }
+  catch { return [] }
+  if (!raw || typeof raw !== 'object' || !('configurations' in raw)) return []
+  const entries = (raw as { configurations: unknown }).configurations
+  if (!Array.isArray(entries) || entries.length > 32) throw new Error('Invalid launch configurations.')
+  const names = new Set<string>()
+  return entries.map((entry: unknown) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid launch configuration.')
+    const c = entry as Record<string, unknown>
+    if (typeof c.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(c.name)
+      || names.has(c.name) || typeof c.runtimeExecutable !== 'string'
+      || c.runtimeExecutable.includes('\0')
+      || !(isAbsolute(c.runtimeExecutable) || /^[a-zA-Z0-9_.-]+$/.test(c.runtimeExecutable))
+      || !Array.isArray(c.runtimeArgs) || c.runtimeArgs.length > 128
+      || !c.runtimeArgs.every(arg => typeof arg === 'string' && !arg.includes('\0'))
+      || (c.port !== undefined && (!Number.isInteger(c.port) || Number(c.port) < 1 || Number(c.port) > 65535))) {
+      throw new Error('Invalid launch configuration.')
+    }
+    names.add(c.name)
+    return { name: c.name, runtimeExecutable: c.runtimeExecutable,
+      runtimeArgs: c.runtimeArgs as string[], port: c.port as number | undefined }
+  })
+}
 
 export interface LaunchConfig {
   script?: string
@@ -197,6 +233,10 @@ export function parseLaunchConfig(
   if (unknownKeys.length > 0) {
     errors.push(
       `unknown key(s) ${unknownKeys.join(', ')}; supported keys are script, port, url`)
+  }
+  if (record.configurations !== undefined) {
+    try { readNamedLaunchConfigs(workspace) }
+    catch (error) { errors.push(error instanceof Error ? error.message : String(error)) }
   }
   const config: LaunchConfig = { invalid: false, error: null }
   if (record.script !== undefined) {
@@ -318,6 +358,10 @@ interface DevServerSession {
 export class DevServerManager {
   private readonly sessions = new Map<string, DevServerSession>()
 
+  private sessionKey(root: string, name?: string): string {
+    return name ? root + '\0' + name : root
+  }
+
   async info(workspace: string): Promise<DevServerInfo> {
     const root = resolveWorkspacePath(workspace, '')
     const plan = planDevServer(root)
@@ -347,7 +391,18 @@ export class DevServerManager {
       })
     }
     const session = this.sessions.get(root)
+    let named: NamedLaunchConfig[] = []
+    try { named = readNamedLaunchConfigs(root) } catch { /* reported by configError */ }
+    const servers = named.map(config => {
+      const current = this.sessions.get(this.sessionKey(root, config.name))
+      return { name: config.name, port: config.port,
+        running: current && current.child.exitCode === null ? {
+          pid: current.child.pid ?? 0, script: current.script, command: current.command,
+          url: current.url, startedAt: current.startedAt, outputTail: current.output.slice(-4000)
+        } : null }
+    })
     return {
+      servers,
       workspace: root,
       script: plan.script,
       command: plan.command,
@@ -368,13 +423,17 @@ export class DevServerManager {
     workspace: string
     permissionMode: PermissionMode
     confirmed?: boolean
+    name?: string
     /** Test seam; defaults to the detected package-manager command. */
     commandOverride?: { command: string; args: string[] }
   }): Promise<DevServerInfo> {
     assertUserActionAllowed(
       options.permissionMode, options.confirmed, 'Starting a dev server')
     const root = resolveWorkspacePath(options.workspace, '')
-    const existing = this.sessions.get(root)
+    const key = this.sessionKey(root, options.name)
+    const named = options.name ? readNamedLaunchConfigs(root).find(c => c.name === options.name) : undefined
+    if (options.name && !named) throw new Error('Unknown launch configuration.')
+    const existing = this.sessions.get(key)
     if (existing && existing.child.exitCode === null) {
       return this.info(root)
     }
@@ -384,34 +443,39 @@ export class DevServerManager {
         'INVALID_LAUNCH_CONFIG',
         `Invalid ${LAUNCH_CONFIG_RELATIVE_PATH}: ${plan.configError}`)
     }
-    if (!plan.script && !options.commandOverride) {
+    if (!plan.script && !options.commandOverride && !named) {
       throw new SurfaceError(
         'NO_DEV_SCRIPT',
         'No dev/start/preview script in the workspace package.json.')
     }
     const pm = detectPackageManager(root)
-    const command = options.commandOverride?.command ?? pm
-    const args = options.commandOverride?.args
+    const command = options.commandOverride?.command ?? named?.runtimeExecutable ?? pm
+    const args = options.commandOverride?.args ?? named?.runtimeArgs
       ?? ['run', plan.script as string]
+    const windowsShim = process.platform === 'win32' && Boolean(named)
+      && /^(npm|pnpm|yarn|bun)(\.cmd)?$/i.test(command)
+    if (windowsShim && args.some(arg => !/^[a-zA-Z0-9_./:@=-]+$/.test(arg))) {
+      throw new Error('Unsupported shell characters in Windows package-manager arguments.')
+    }
     const child = spawn(command, args, {
       cwd: root,
       env: terminalEnv(),
       detached: process.platform !== 'win32',
       // npm/pnpm/yarn are .cmd shims on Windows and need a shell;
       // command and script both come from fixed allowlists.
-      shell: process.platform === 'win32' && !options.commandOverride,
+      shell: windowsShim || (process.platform === 'win32' && !options.commandOverride && !named),
       stdio: ['ignore', 'pipe', 'pipe']
     })
     const session: DevServerSession = {
       child,
-      script: plan.script ?? 'custom',
-      command: options.commandOverride
+      script: named?.name ?? plan.script ?? 'custom',
+      command: named || options.commandOverride
         ? `${command} ${args.join(' ')}` : (plan.command as string),
       startedAt: Date.now(),
       output: '',
-      url: null
+      url: named?.port ? `http://localhost:${named.port}` : null
     }
-    this.sessions.set(root, session)
+    this.sessions.set(key, session)
     const forward = (chunk: Buffer) => {
       session.output = (session.output + chunk.toString('utf8'))
         .slice(-16_000)
@@ -424,12 +488,12 @@ export class DevServerManager {
     })
     child.on('exit', (code) => {
       session.output += `\n[dev server exited: ${code ?? '?'}]\n`
-      if (this.sessions.get(root) === session) {
+      if (this.sessions.get(key) === session) {
         // Keep the tail readable until the next start replaces it.
         setTimeout(() => {
-          if (this.sessions.get(root) === session
+          if (this.sessions.get(key) === session
               && session.child.exitCode !== null) {
-            this.sessions.delete(root)
+            this.sessions.delete(key)
           }
         }, 30_000).unref?.()
       }
@@ -437,9 +501,10 @@ export class DevServerManager {
     return this.info(root)
   }
 
-  async stop(workspace: string): Promise<DevServerInfo> {
+  async stop(workspace: string, name?: string): Promise<DevServerInfo> {
     const root = resolveWorkspacePath(workspace, '')
-    const session = this.sessions.get(root)
+    const key = this.sessionKey(root, name)
+    const session = this.sessions.get(key)
     if (session && session.child.exitCode === null) {
       const pid = session.child.pid
       if (process.platform !== 'win32' && pid) {
@@ -456,7 +521,7 @@ export class DevServerManager {
       ])
       if (session.child.exitCode === null) session.child.kill('SIGKILL')
     }
-    this.sessions.delete(root)
+    this.sessions.delete(key)
     return this.info(root)
   }
 
@@ -464,14 +529,16 @@ export class DevServerManager {
     workspace: string
     permissionMode: PermissionMode
     confirmed?: boolean
+    name?: string
   }): Promise<DevServerInfo> {
-    await this.stop(options.workspace)
+    await this.stop(options.workspace, options.name)
     return this.start(options)
   }
 
   disposeAll(): void {
-    for (const workspace of [...this.sessions.keys()]) {
-      void this.stop(workspace)
+    for (const key of [...this.sessions.keys()]) {
+      const [workspace, name] = key.split('\0')
+      void this.stop(workspace, name)
     }
   }
 }

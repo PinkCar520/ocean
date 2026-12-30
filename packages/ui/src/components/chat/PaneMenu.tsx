@@ -14,6 +14,8 @@ export interface PaneMenuItem {
   disabled?: boolean;
   reason?: string;
   separatorBefore?: boolean;
+  suffix?: string;
+  danger?: boolean;
   onSelect?: () => void;
   /** Flyout submenu (e.g. File list position: Top / Left); the
    *  parent row itself selects nothing. */
@@ -23,12 +25,13 @@ export interface PaneMenuItem {
 /** "…" menu shared by the workspace tab panes (DESIGN.md §3 surface).
  *  `trigger` replaces the default "…" glyph (e.g. a labeled dropdown
  *  button); menu behavior and surface stay identical. */
-export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName }: {
+export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName, compact = false }: {
   label: string;
   items: PaneMenuItem[];
   dataAttr: string;
   trigger?: React.ReactNode;
   triggerClassName?: string;
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [submenuId, setSubmenuId] = useState<string | null>(null);
@@ -65,7 +68,7 @@ export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName }: 
       {open && (
         <div role="menu" {...{ [dataAttr]: true }}
           className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
-            'absolute right-0 top-full mt-1 w-72 border p-1.5')}>
+            compact ? 'absolute right-0 top-full mt-1 w-52 border p-1' : 'absolute right-0 top-full mt-1 w-72 border p-1.5')}>
           {items.map((item) => (
             <React.Fragment key={item.id}>
               {item.separatorBefore && (
@@ -83,17 +86,19 @@ export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName }: 
                     onClick={() => setSubmenuId((value) =>
                       value === item.id ? null : item.id)}
                     className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+                      compact && 'min-h-8 gap-1 px-2 py-1',
                       'flex w-full items-center text-left text-foreground')}>
-                    <span className="size-4 shrink-0" />
+                    {!compact && <span className="size-4 shrink-0" />}
                     <span className="min-w-0 flex-1 truncate">
                       {item.label}
                     </span>
+                    {item.suffix && <span className="shrink-0 text-xs text-muted-foreground">{item.suffix}</span>}
                     <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
                   </button>
                   {submenuId === item.id && (
                     <div role="menu" data-pane-submenu={item.id}
                       className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
-                        'absolute right-full top-0 mr-1 w-44 border p-1.5')}>
+                        'absolute right-full top-0 w-48 border p-1.5')}>
                       {item.children.map((child) => (
                         <button key={child.id} type="button"
                           role="menuitemcheckbox"
@@ -124,11 +129,12 @@ export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName }: 
                 disabled={item.disabled}
                 onClick={() => { setOpen(false); item.onSelect?.(); }}
                 className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
+                  compact && 'min-h-8 gap-1 px-2 py-1',
                   'flex w-full items-center text-left text-foreground disabled:cursor-not-allowed disabled:opacity-50')}>
-                <span className="flex size-4 shrink-0 items-center justify-center">
+                {(!compact || item.checked) && <span className="flex size-4 shrink-0 items-center justify-center">
                   {item.checked && <Check className="size-3.5" />}
-                </span>
-                <span className="min-w-0">
+                </span>}
+                <span className={cn('min-w-0', compact && 'flex-1', item.danger && 'text-status-danger')}>
                   <span className="block truncate">{item.label}</span>
                   {item.disabled && item.reason && (
                     <span className="block text-[11px] leading-snug text-muted-foreground">

@@ -153,6 +153,9 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
       const deepseek = createDeepSeek({
         baseURL: resolved.baseURL, apiKey: resolved.apiKey,
         fetch: async (input, init) => {
+          if (!resolved.apiKey.trim()) {
+            throw new Error('DeepSeek API key is missing. Configure DEEPSEEK_API_KEY in the host environment and restart Ocean.')
+          }
           if (typeof init?.body === 'string') {
             const body = JSON.parse(init.body);
             body.thinking = { type: thinkingEnabled ? 'enabled' : 'disabled' };

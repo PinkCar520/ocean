@@ -373,6 +373,10 @@ const api = {
     ipcRenderer.invoke('local-file-write', request),
   openLocalFileExternal: (workspace: string, path: string): Promise<void> =>
     ipcRenderer.invoke('local-file-open-external', { workspace, path }),
+  listLocalExternalEditors: (): Promise<Array<{ id: 'vscode' | 'cursor' | 'zed'; name: string }>> =>
+    ipcRenderer.invoke('local-file-list-editors'),
+  openLocalFileInEditor: (workspace: string, path: string, editor: 'vscode' | 'cursor' | 'zed'): Promise<void> =>
+    ipcRenderer.invoke('local-file-open-editor', { workspace, path, editor }),
   revealLocalFile: (workspace: string, path: string): Promise<void> =>
     ipcRenderer.invoke('local-file-reveal', { workspace, path }),
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
@@ -381,12 +385,14 @@ const api = {
     ipcRenderer.invoke('local-dev-server-info', workspace),
   startLocalDevServer: (request: {
     workspace: string
+    name?: string
     permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('local-dev-server-start', request),
-  stopLocalDevServer: (workspace: string): Promise<unknown> =>
+  stopLocalDevServer: (workspace: string | { workspace: string; name: string }): Promise<unknown> =>
     ipcRenderer.invoke('local-dev-server-stop', workspace),
   restartLocalDevServer: (request: {
     workspace: string
+    name?: string
     permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
   }): Promise<unknown> =>
     ipcRenderer.invoke('local-dev-server-restart', request),

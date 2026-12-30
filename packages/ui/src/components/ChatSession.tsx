@@ -27,7 +27,7 @@ import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
 import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
 
-import { Ghost, Plus, X as CloseIcon } from 'lucide-react';
+import { Ghost, Maximize2, Minimize2, Plus, X as CloseIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { cn } from '../lib/utils';
@@ -53,7 +53,7 @@ import {
   newSideChatDraft, parseConnectors, sideChatMessagesFromStored,
   type ConnectorStatus, type SideChat,
 } from '../lib/activity-data';
-import type { LocalPrStatus } from '../lib/local-session';
+import type { LocalPrStatus, LocalExternalEditor } from '../lib/local-session';
 import {
   FilePane, type FilePaneLoader, type FileTabSummary,
 } from './chat/FilePane';
@@ -189,6 +189,15 @@ export function ChatSession({
   initialPermissionMode = 'auto',
 }: ChatSessionProps) {
   const reducedMotion = useReducedMotion();
+  const [externalEditors, setExternalEditors] = useState<LocalExternalEditor[]>([]);
+  useEffect(() => {
+    let active = true;
+    setExternalEditors([]);
+    void localBridge?.listLocalExternalEditors?.().then(editors => {
+      if (active) setExternalEditors(editors);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [localBridge]);
   const { activeProject } = useWorkspace();
 
   // Custom Hook: globally fetches & caches dynamic skill names
@@ -620,6 +629,10 @@ export function ChatSession({
             emptyReason="unbound-local"
             permissionMode={permissionMode} openRequest={fileOpenRequest}
             workspacePath={localWorkspacePath ?? undefined}
+            externalEditors={externalEditors}
+            onOpenEditor={localBridge?.openLocalFileInEditor && localWorkspacePath
+              ? (path, editor) => localBridge.openLocalFileInEditor!(localWorkspacePath, path, editor)
+              : undefined}
             onOpenExternal={localBridge?.openLocalFileExternal
               && localWorkspacePath
               ? (path) => localBridge.openLocalFileExternal!(
@@ -721,8 +734,15 @@ export function ChatSession({
             changesCount={changesCount}
             onOpenConfigFile={local.isLocal && localWorkspacePath
               && localBridge?.writeLocalFile
-              ? ({ confirmed, template }) => {
+              ? ({ confirmed, template, editor }) => {
                   const openConfig = () => {
+                    if (editor && localBridge.openLocalFileInEditor) {
+                      void localBridge.openLocalFileInEditor(localWorkspacePath,
+                        '.ocean/launch.json', editor).catch((error: unknown) => {
+                        globalToast(error instanceof Error ? error.message : String(error));
+                      });
+                      return;
+                    }
                     fileOpenNonceRef.current += 1;
                     setFileOpenRequest({
                       path: '.ocean/launch.json',
@@ -747,6 +767,19 @@ export function ChatSession({
                   });
                 }
               : undefined}
+            onRequestServers={local.isLocal && localWorkspacePath ? () => {
+              setLocalInput((prev: string) => prev
+                ? `${prev}\n${t('chat.browser_tab.add_server_prompt')}`
+                : t('chat.browser_tab.add_server_prompt'));
+              textAreaRef.current?.focus();
+            } : undefined}
+            onScreenshot={(dataUrl) => {
+              try {
+                const binary = atob(dataUrl.split(',')[1]);
+                const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+                addFiles([new File([bytes], `browser-${Date.now()}.png`, { type: 'image/png' })]);
+              } catch { globalToast(t('chat.browser_tab.failed', { message: 'Invalid screenshot' })); }
+            }}
             onPickElement={(html) => {
               setLocalInput((prev: string) => prev
                 ? `${prev}\n${html}` : html);
@@ -1149,6 +1182,10 @@ export function ChatSession({
     }
   } | null>(null);
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
+  const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
+  useEffect(() => {
+    if (!isRightSidebarOpen || activeCapsule) setWorkspaceFullscreen(false);
+  }, [isRightSidebarOpen, activeCapsule]);
   const [activityPanelOpen, setActivityPanelOpen] = useState(false);
   const [workspaceTabRequest, setWorkspaceTabRequest] = useState<{
     kind: WorkspaceTabKind; sideChatId?: string; title?: string;
@@ -1165,6 +1202,13 @@ export function ChatSession({
   const [workspaceTabCloseRequest, setWorkspaceTabCloseRequest] =
     useState<{ tabId: string; nonce: number } | null>(null);
   const workspaceTabNonceRef = useRef(0);
+  useEffect(() => terminalSessions.onExit(terminalSessionKey, () => {
+    workspaceTabNonceRef.current += 1;
+    setWorkspaceTabCloseRequest({
+      tabId: 'terminal', nonce: workspaceTabNonceRef.current,
+    });
+    terminalSessions.close(terminalSessionKey);
+  }), [terminalSessionKey]);
   const openWorkspaceTabKind = useCallback((kind: WorkspaceTabKind) => {
     workspaceTabNonceRef.current += 1;
     setWorkspaceTabRequest({ kind, nonce: workspaceTabNonceRef.current });
@@ -1903,7 +1947,7 @@ export function ChatSession({
         </div>
       )}
       {ghostVisible && !activeCapsule && (
-        <div className={cn(UI_LAYER.navigation, "absolute right-[84px] titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[120px]" : "right-[84px]", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
@@ -1942,7 +1986,7 @@ export function ChatSession({
       {/* Draft state hides the entry entirely (§5.1): it appears
           after the first message is sent. */}
       {(showHeader && !incognitoActive && !activeCapsule) && (
-        <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[84px]" : "right-12", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <ActivityPanel
             open={activityPanelOpen}
             onOpenChange={setActivityPanelOpen}
@@ -2022,7 +2066,16 @@ export function ChatSession({
       )}
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
       {(!incognitoActive && !activeCapsule) && (
-        <div className={cn(UI_LAYER.navigation, "absolute right-3 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div className={cn("z-[220] absolute right-3 titlebar-no-drag flex items-center gap-1", (showHeader || alignSidebarToggleWithHeader) ? "top-0 h-14 border-b border-transparent" : "top-[4px]")}>
+          {isRightSidebarOpen && (
+            <HeaderIconButton data-workspace-fullscreen-button
+              aria-pressed={workspaceFullscreen}
+              aria-label={t(workspaceFullscreen ? 'chat.workspace_tabs.fullscreen_exit' : 'chat.workspace_tabs.fullscreen_enter')}
+              title={t(workspaceFullscreen ? 'chat.workspace_tabs.fullscreen_exit' : 'chat.workspace_tabs.fullscreen_enter')}
+              onClick={() => setWorkspaceFullscreen(value => !value)}>
+              {workspaceFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </HeaderIconButton>
+          )}
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
@@ -2044,6 +2097,7 @@ export function ChatSession({
       <div data-chat-pane className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col relative overflow-hidden transition-colors duration-300",
         incognitoActive ? "rounded-2xl bg-background text-foreground" : "bg-card/40",
+        workspaceFullscreen && !activeCapsule && 'hidden',
       )}>
         <AnimatePresence>
           {isDragging && (
@@ -2587,6 +2641,10 @@ export function ChatSession({
         <WorkspaceTabs
           key={workspaceResetNonce}
           open={isRightSidebarOpen && !activeCapsule}
+          fullscreen={workspaceFullscreen}
+          titlebarInset={!showHeader && reserveDesktopWindowControls ? 'desktop'
+            : !showHeader && reserveLeftSidebarToggle ? 'sidebar' : undefined}
+          onFullscreenChange={setWorkspaceFullscreen}
           changesCount={changesCount}
           changesAdditions={changesTotals.additions}
           changesDeletions={changesTotals.deletions}

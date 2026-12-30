@@ -22,7 +22,7 @@ const { outputFiles: [bundle] } = await build({
     setup(builder) {
       builder.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }))
       builder.onLoad({ filter: /.*/, namespace: 'test' }, () => ({
-        contents: 'export const { safeStorage, utilityProcess } = globalThis.workspaceHostTestElectron;'
+        contents: 'export const { app, safeStorage, utilityProcess } = globalThis.workspaceHostTestElectron;'
       }))
     }
   }]
@@ -30,6 +30,7 @@ const { outputFiles: [bundle] } = await build({
 
 const children = []
 globalThis.workspaceHostTestElectron = {
+  app: { isPackaged: true, getAppPath: () => '/nonexistent' },
   safeStorage: {
     isAsyncEncryptionAvailable: async () => true,
     getSelectedStorageBackend: () => 'test',

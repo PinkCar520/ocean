@@ -293,28 +293,31 @@ export function workspaceShortcutAllowed(
 }
 
 /** Right-sidebar width: default 600px, user-draggable from the left
- *  edge, 420–900px and never wider than 60% of the window. The collapse toggle
+ *  edge, normally 420–900px, capped at 60% of the window and by the
+ *  space needed for the chat pane. The collapse toggle
  *  lives in the session header and never moves; the width persists
  *  across collapse/expand and reloads. */
 export const WORKSPACE_WIDTH_DEFAULT = 600;
 export const WORKSPACE_WIDTH_MIN = 420;
 export const WORKSPACE_WIDTH_MAX = 900;
 export const WORKSPACE_WIDTH_MAX_VIEWPORT_RATIO = 0.6;
+export const CHAT_PANE_MIN_WIDTH = 480;
 export const WORKSPACE_WIDTH_STORAGE_KEY = 'ocean.workspace-width';
 
-/** Effective upper bound for a window width (60% of the window). */
-export function workspaceWidthMax(viewportWidth?: number): number {
+/** Upper bound after reserving chat space in the session container. */
+export function workspaceWidthMax(viewportWidth?: number, availableWidth?: number): number {
   if (!viewportWidth || !Number.isFinite(viewportWidth)) {
     return WORKSPACE_WIDTH_MAX;
   }
-  return Math.min(WORKSPACE_WIDTH_MAX,
-    Math.floor(viewportWidth * WORKSPACE_WIDTH_MAX_VIEWPORT_RATIO));
+  return Math.max(0, Math.min(WORKSPACE_WIDTH_MAX,
+    Math.floor(viewportWidth * WORKSPACE_WIDTH_MAX_VIEWPORT_RATIO),
+    availableWidth === undefined ? Infinity : Math.floor(availableWidth - CHAT_PANE_MIN_WIDTH)));
 }
 
 export function clampWorkspaceWidth(
-  width: number, viewportWidth?: number,
+  width: number, viewportWidth?: number, availableWidth?: number,
 ): number {
-  const max = workspaceWidthMax(viewportWidth);
+  const max = workspaceWidthMax(viewportWidth, availableWidth);
   const min = Math.min(WORKSPACE_WIDTH_MIN, max);
   if (!Number.isFinite(width)) return Math.min(WORKSPACE_WIDTH_DEFAULT, max);
   return Math.min(max, Math.max(min, Math.round(width)));
