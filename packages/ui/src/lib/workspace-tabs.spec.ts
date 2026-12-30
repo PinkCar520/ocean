@@ -3,8 +3,8 @@ import {
   closeOtherWorkspaceTabs, closeWorkspaceTab, closeWorkspaceTabsToRight,
   hasIosProjectMarkers, initialWorkspaceTabsState, matchWorkspaceShortcut,
   moveWorkspaceTab, clampWorkspaceWidth, loadWorkspaceWidth,
-  openSideChatTab, openWorkspaceTab, pruneWorkspaceTabs,
-  retitleSideChatTab, sideChatTabId, saveWorkspaceWidth,
+  iosDetectionApplies, openSideChatTab, openWorkspaceTab, pruneWorkspaceTabs,
+  retitleSideChatTab, saveWorkspaceWidth, sideChatTabId,
   workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
   workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
@@ -252,5 +252,14 @@ describe('draft workspace entry set (§5.2)', () => {
     expect(hasIosProjectMarkers(['Podfile'])).toBe(true);
     expect(hasIosProjectMarkers(['package.json', 'src', 'ios'])).toBe(false);
     expect(hasIosProjectMarkers([])).toBe(false);
+  });
+});
+
+describe('iosDetectionApplies', () => {
+  it('unbound draft with no detection does not crash or match', () => {
+    expect(iosDetectionApplies(null, undefined)).toBe(false);
+    expect(iosDetectionApplies(null, '/tmp/x')).toBe(false);
+    expect(iosDetectionApplies({ workspace: '/tmp/x', detected: true }, undefined)).toBe(false);
+    expect(iosDetectionApplies({ workspace: '/tmp/x', detected: true }, '/tmp/x')).toBe(true);
   });
 });

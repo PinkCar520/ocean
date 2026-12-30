@@ -43,6 +43,14 @@ export const ACTIVITY_PANEL_SHORTCUT = '⇧⌘A';
  * disabled). An unbound draft shows no entry group at all — the
  * caller renders the pick-a-folder/repository guidance instead.
  */
+export function iosDetectionApplies(
+  detected: { workspace: string; detected: boolean } | null,
+  workspace: string | undefined,
+): boolean {
+  return detected !== null && workspace !== undefined
+    && detected.workspace === workspace && detected.detected;
+}
+
 export function workspaceEntryKinds(input: {
   started: boolean;
   environment: 'local' | 'cloud';
