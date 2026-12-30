@@ -66,11 +66,15 @@ export type LocalChatEvent =
       structuredDiff?: unknown;
       path?: string;
       checkpointId?: string;
+      input?: Record<string, string>;
+      error?: string;
     }
   | {
       type: 'approval-request'; approvalId: string; toolName: string; input: unknown
       expiresAt?: number
       planReview?: { text: string; digest: string }
+      workspacePath?: string
+      rulePattern?: string
     }
   | {
       type: 'classifier';
@@ -395,6 +399,8 @@ export class WorkspaceHost {
     fields: {
       sessionId: string; workspace: string
       turnIndex?: number; checkpointId?: string
+      input?: Record<string, string>
+      error?: string
     }
   ): Promise<T> {
     const child = this.child
@@ -705,6 +711,7 @@ export class WorkspaceHost {
           turns?: Array<{ role: 'user' | 'assistant'; content: string }>
           approvalId?: unknown; toolName?: unknown; input?: unknown
           expiresAt?: unknown; planReview?: { text: string; digest: string }
+          workspacePath?: unknown; rulePattern?: unknown
         }
         if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
           this.pendingChats.get(local.requestId)?.(local.event)
@@ -719,7 +726,11 @@ export class WorkspaceHost {
               input: local.input,
               ...(typeof local.expiresAt === 'number'
                 ? { expiresAt: local.expiresAt } : {}),
-              ...(local.planReview ? { planReview: local.planReview } : {})
+              ...(local.planReview ? { planReview: local.planReview } : {}),
+              ...(typeof local.workspacePath === 'string'
+                ? { workspacePath: local.workspacePath } : {}),
+              ...(typeof local.rulePattern === 'string'
+                ? { rulePattern: local.rulePattern } : {})
             })
           } else {
             // Nobody is listening for this run; deny instead of hanging.

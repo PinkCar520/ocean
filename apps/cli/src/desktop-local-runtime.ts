@@ -131,13 +131,20 @@ export interface DesktopLocalApprovalRequest {
   expiresAt?: number;
   /** ExitPlanMode only: host-read plan text for the review card. */
   planReview?: { text: string; digest: string };
+  /** Workspace the call runs against, shown on the approval card. */
+  workspacePath?: string;
+  /** Precise always-allow rule this call would write; absent when no
+   * precise rule can be expressed (rule scopes are then unavailable). */
+  rulePattern?: string;
 }
 
 export interface DesktopLocalApprovalResponse {
   approved: boolean;
-  /** Deny reason, or plan-revision feedback; reaches the model. */
+  /** Deny reason (reaches the model), plan-revision feedback, or an
+   * approval note kept in the approval record. */
   feedback?: string;
-  /** Plan approval execution mode choice. */
+  /** Permission tier to switch to on approval (plan review choice, or
+   * approve-and-switch-to-auto from the approval card). */
   mode?: PermissionMode;
   /** Always-allow rule scope (#15); host writes the allow rule. */
   ruleScope?: 'session' | 'persistent';
@@ -179,6 +186,10 @@ export type DesktopLocalChatEvent =
       path?: string;
       /** Write-tool checkpoint id; the diff-card revert target. */
       checkpointId?: string;
+      /** Bounded display fields of the proposed call (command/path/...). */
+      input?: Record<string, string>;
+      /** Bounded failure text for the activity row. */
+      error?: string;
     }
   | {
       type: 'classifier';
@@ -1109,10 +1120,17 @@ export async function createDesktopLocalRuntime(
             policy,
             async context => {
               if (!input.approve) return false;
+              const requestPattern = preciseAllowRulePattern(context.toolName, context.input);
+              const requestShellOrFile = ['bash', 'powershell', 'file_read', 'file_write',
+                'file_edit', 'file_patch', 'NotebookRead', 'NotebookEdit']
+                .includes(context.toolName);
               const request: DesktopLocalApprovalRequest = {
                 approvalId: randomUUID(),
                 toolName: context.toolName,
                 input: transportInput(context.input),
+                ...(workspace ? { workspacePath: workspace } : {}),
+                ...(requestPattern && !(requestShellOrFile && isArgsHashRulePattern(requestPattern))
+                  ? { rulePattern: requestPattern } : {}),
               };
               const review = context.toolName === 'ExitPlanMode'
                 ? planHost.reviewPlan() : undefined;
@@ -1145,6 +1163,27 @@ export async function createDesktopLocalRuntime(
                     )) return false;
                 return true;
               }
+              if (response.mode && !isPlanModeTool(context.toolName)
+                  && context.toolName !== AskUserQuestionTool.name) {
+                // Approve and switch tier: applies to this session now;
+                // the approval itself authorizes the current call.
+                const chosenMode = response.mode;
+                return {
+                  kind: 'permission_update_allow' as const,
+                  apply: async () => {
+                    try {
+                      policy.applySessionUpdates([{
+                        type: 'setMode', mode: chosenMode, destination: 'session',
+                      }]);
+                    } catch (error) {
+                      emit({ type: 'warning', message:
+                        'Approved, but switching the permission tier failed: '
+                        + (error instanceof Error ? error.message : String(error))
+                        + '. The previous tier remains in effect.' });
+                    }
+                  },
+                };
+              }
               if (response.ruleScope && !isPlanModeTool(context.toolName)) {
                 // Always-allow writes a precise allow rule for this exact
                 // operation (A8: exact command / path / git action, else
@@ -1160,7 +1199,10 @@ export async function createDesktopLocalRuntime(
                   .includes(context.toolName);
                 // Shell/file gates key on command/path specifiers; an
                 // argsHash pin would not be honored there, so fail closed.
-                if (!pattern || (shellOrFile && isArgsHashRulePattern(pattern))) return false;
+                if (!pattern || (shellOrFile && isArgsHashRulePattern(pattern))) {
+                  return { kind: 'explicit_denial' as const, feedback:
+                    'This operation cannot be saved as a precise allow rule, so it was not executed. Ask the user to allow it once instead.' };
+                }
                 const ruleScope = response.ruleScope;
                 return {
                   kind: 'permission_update_allow' as const,
@@ -1385,7 +1427,18 @@ export async function createDesktopLocalRuntime(
                   sessionId, workspace: sessionWorkspace, turnIndex,
                 })));
             }
-            emit({ type: 'tool', name, phase: 'call', toolCallId });
+            const displayInput: Record<string, string> = {};
+            if (toolInput && typeof toolInput === 'object') {
+              for (const field of ['command', 'path', 'file_path', 'cwd', 'url',
+                'query', 'pattern', 'action', 'skill_name'] as const) {
+                const value = (toolInput as Record<string, unknown>)[field];
+                if (typeof value === 'string' && value) {
+                  displayInput[field] = value.slice(0, 500);
+                }
+              }
+            }
+            emit({ type: 'tool', name, phase: 'call', toolCallId,
+              ...(Object.keys(displayInput).length ? { input: displayInput } : {}) });
           },
           onToolResult: (name, toolResult, toolCallId) => {
             const record = toolResult as { error?: unknown; success?: unknown } | null;
@@ -1438,6 +1491,8 @@ export async function createDesktopLocalRuntime(
                 ? { path: toolPaths.get(toolCallId) } : {}),
               ...(structuredDiff !== undefined ? { structuredDiff } : {}),
               ...(checkpointId ? { checkpointId } : {}),
+              ...(typeof record?.error === 'string' && record.error
+                ? { error: record.error.slice(0, 1000) } : {}),
             });
           },
           signal,

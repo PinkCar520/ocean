@@ -865,7 +865,12 @@ export class ToolExecutor {
         throw new TerminalToolError('Approval does not match the requested argument digest.');
       }
       if (existing.status === 'rejected') return { executable: false, rejected: true, approvalId: existing.id };
-      if ((existing.policyVersion || decision.policyVersion.startsWith('skill-v1:')) && existing.policyVersion !== decision.policyVersion) {
+      // An approved decision authorizes this exact invocation. Writing a
+      // session/persistent rule (or switching to auto) as part of that
+      // decision changes the policy version; that drift must not supersede
+      // the approval and re-ask. Hard denial is settled before this gate.
+      if ((existing.status !== 'approved' || existing.policyVersion?.startsWith('skill-v1:'))
+        && (existing.policyVersion || decision.policyVersion.startsWith('skill-v1:')) && existing.policyVersion !== decision.policyVersion) {
         return this.supersedeApproval(existing, runId, userId, toolCall, decision, argsHash, sessionId);
       }
       return { executable: existing.status === 'approved', approvalId: existing.id };

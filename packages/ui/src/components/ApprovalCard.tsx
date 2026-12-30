@@ -1,11 +1,16 @@
-import { Shield, Check, X, Clock, AlertTriangle, ShieldCheck } from 'lucide-react';
-import { useEffect, useState, type ReactElement } from 'react';
+import { Check, ChevronDown, Clock, MessageSquarePlus, ShieldAlert, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
+import {
+  approvalConsequenceKey, approvalTitleKey, presentToolCall,
+} from '../lib/approval-presentation';
+
 /**
  * Approval is a system component owned by the host. Its props are defined
  * locally here, deliberately outside the generative UI protocol, so no
- * tool/MCP payload can produce an approval card.
+ * tool/MCP payload can produce an approval card. Local and cloud sessions
+ * render this same card with the same actions.
  */
 export interface UIApprovalCardProps {
   requestId: string;
@@ -15,261 +20,307 @@ export interface UIApprovalCardProps {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export type ApprovalScope = 'once' | 'auto' | 'session' | 'persistent';
+
 export interface ApprovalCardProps {
   requestId: UIApprovalCardProps['requestId'];
   toolName: UIApprovalCardProps['toolName'];
-  description: UIApprovalCardProps['description'];
+  description?: UIApprovalCardProps['description'];
   args?: UIApprovalCardProps['args'];
   status: UIApprovalCardProps['status'];
-  onApprove?: () => void;
-  /** Always allow: writes an allow rule at the chosen scope (#15). */
-  onApproveAlways?: (scope: 'session' | 'persistent') => void;
-  approveAlwaysLabel?: string;
-  approveRuleSessionLabel?: string;
-  approveRulePersistentLabel?: string;
-  /** Which always-allow scopes to offer; defaults to both. */
-  approveAlwaysScopes?: Array<'session' | 'persistent'>;
+  /** Allow this one call. The note is kept in the approval record. */
+  onApprove?: (note?: string) => void;
+  /** Allow this call and switch the session to the auto tier. */
+  onApproveAuto?: (note?: string) => void;
+  /** Always allow: writes an exact allow rule at the chosen scope. */
+  onApproveAlways?: (scope: 'session' | 'persistent', note?: string) => void;
+  /** Precise rule the session/persistent scopes would write. */
+  rulePattern?: string;
+  /** Rule scopes that cannot express this call; shown with the reason. */
+  ruleUnavailableScopes?: Array<'session' | 'persistent'>;
+  /** Scopes this entry cannot honor, each with its reason. */
+  scopeUnavailableReason?: Partial<Record<'auto' | 'session' | 'persistent', string>>;
+  /** Workspace the call runs against, when the host knows it. */
+  workspacePath?: string;
   onReject?: (feedback?: string) => void;
-  /** When set, a deny-feedback field is shown and passed to onReject. */
-  rejectFeedbackLabel?: string;
-  /** Epoch ms when the host auto-denies; renders a countdown, then expired. */
+  /** Epoch ms when the host auto-denies; renders a muted countdown. */
   expiresAt?: number;
   expiredLabel?: string;
   countdownLabel?: (seconds: number) => string;
   submitting?: boolean;
   responseError?: boolean;
-  approveLabel?: string;
   className?: string;
 }
 
 export function ApprovalCard({
-  requestId,
-  toolName,
-  description,
-  args,
-  status,
-  onApprove,
-  onApproveAlways,
-  approveAlwaysLabel,
-  approveRuleSessionLabel,
-  approveRulePersistentLabel,
-  approveAlwaysScopes,
-  onReject,
-  rejectFeedbackLabel,
-  expiresAt,
-  expiredLabel,
-  countdownLabel,
-  submitting,
-  responseError,
-  approveLabel,
-  className,
+  toolName, args, status, onApprove, onApproveAuto, onApproveAlways,
+  rulePattern, ruleUnavailableScopes, scopeUnavailableReason, workspacePath, onReject, expiresAt,
+  expiredLabel, countdownLabel, submitting, responseError, className,
 }: ApprovalCardProps) {
   const { t } = useTranslation();
-
-  const statusConfig: Record<string, {
-    icon: ReactElement;
-    label: string;
-    bg: string;
-    border: string;
-    text: string;
-    iconBg: string;
-  }> = {
-    pending: {
-      icon: <Clock className="w-4 h-4 text-status-warning" />,
-      label: t('approval.status.pending', 'Pending'),
-      bg: 'bg-status-warning-tint/5',
-      border: 'border-status-warning-tint/20',
-      text: 'text-status-warning',
-      iconBg: 'bg-status-warning-tint/10',
-    },
-    approved: {
-      icon: <Check className="w-4 h-4 text-status-success" />,
-      label: t('approval.status.approved', 'Approved'),
-      bg: 'bg-status-success-tint/5',
-      border: 'border-status-success-tint/20',
-      text: 'text-status-success',
-      iconBg: 'bg-status-success-tint/10',
-    },
-    rejected: {
-      icon: <X className="w-4 h-4 text-status-danger" />,
-      label: t('approval.status.rejected', 'Rejected'),
-      bg: 'bg-status-danger-tint/5',
-      border: 'border-status-danger-tint/20',
-      text: 'text-status-danger',
-      iconBg: 'bg-status-danger-tint/10',
-    },
-    expired: {
-      icon: <AlertTriangle className="w-4 h-4 text-muted-foreground" />,
-      label: t('approval.status.expired', 'Expired'),
-      bg: 'bg-muted-foreground/5',
-      border: 'border-muted-foreground/20',
-      text: 'text-muted-foreground',
-      iconBg: 'bg-muted-foreground/10',
-    },
-    superseded: {
-      icon: <AlertTriangle className="w-4 h-4 text-muted-foreground" />,
-      label: t('approval.status.superseded', 'Superseded'),
-      bg: 'bg-muted-foreground/5',
-      border: 'border-muted-foreground/20',
-      text: 'text-muted-foreground',
-      iconBg: 'bg-muted-foreground/10',
-    },
-  };
-
-  const [feedback, setFeedback] = useState('');
+  const [note, setNote] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const menuRef = useRef<HTMLDivElement>(null);
   const expired = status === 'pending' && expiresAt !== undefined && now >= expiresAt;
+  const isPending = status === 'pending' && !expired;
+  const presentation = presentToolCall(toolName, args);
+  const title = t(approvalTitleKey(presentation), { target: presentation.target ?? '' });
+  const workingDirectory = presentation.cwd ?? workspacePath;
+  const trimmedNote = note.trim() || undefined;
+  const disabled = submitting || !isPending;
+
   useEffect(() => {
     if (status !== 'pending' || expiresAt === undefined || expired) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [status, expiresAt, expired]);
-  const config = expired ? statusConfig.expired
-    : statusConfig[status] ?? statusConfig.pending;
-  const isPending = status === 'pending' && !expired;
 
-  const path = typeof args?.path === 'string' && toolName.startsWith('local_file_') ? args.path : undefined;
-  const proposedEdits = path && toolName === 'local_file_patch' && Array.isArray(args?.edits)
-    ? args.edits
-    : path && toolName === 'local_file_edit' ? [args] : [];
-  const edits = proposedEdits.filter((edit): edit is { old_string: string; new_string: string } =>
-    !!edit && typeof edit === 'object' && typeof edit.old_string === 'string' && typeof edit.new_string === 'string');
-  const proposedText = path && toolName === 'local_file_write' && typeof args?.content === 'string'
-    ? args.content : undefined;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [menuOpen]);
+
+  const choose = (scope: ApprovalScope) => {
+    if (disabled) return;
+    setMenuOpen(false);
+    if (scope === 'once') onApprove?.(trimmedNote);
+    else if (scope === 'auto') onApproveAuto?.(trimmedNote);
+    else onApproveAlways?.(scope, trimmedNote);
+  };
+
+  useEffect(() => {
+    if (!isPending) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
+      event.preventDefault();
+      if (event.shiftKey) setMenuOpen(open => !open);
+      else choose('once');
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // choose reads the latest note/submitting state each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+
+  const scopeOptions: Array<{
+    scope: ApprovalScope; label: string; description: string;
+    shortcut?: string; unavailable?: boolean; unavailableReason?: string;
+  }> = [
+    { scope: 'once', label: t('approval.scope.once'),
+      description: t('approval.scope.once_desc'), shortcut: '⌘⏎' },
+    { scope: 'auto', label: t('approval.scope.auto'),
+      description: t('approval.scope.auto_desc'),
+      unavailable: !!scopeUnavailableReason?.auto,
+      unavailableReason: scopeUnavailableReason?.auto },
+    { scope: 'session', label: t('approval.scope.session'),
+      description: rulePattern
+        ? `${t('approval.scope.session_desc')} ${t('approval.scope.rule')}: ${rulePattern}`
+        : t('approval.scope.session_exact'),
+      unavailable: ruleUnavailableScopes?.includes('session') || !!scopeUnavailableReason?.session,
+      unavailableReason: scopeUnavailableReason?.session },
+    { scope: 'persistent', label: t('approval.scope.persistent'),
+      description: rulePattern
+        ? `${t('approval.scope.persistent_desc')} ${t('approval.scope.rule')}: ${rulePattern}`
+        : t('approval.scope.persistent_desc'),
+      unavailable: ruleUnavailableScopes?.includes('persistent') || !!scopeUnavailableReason?.persistent,
+      unavailableReason: scopeUnavailableReason?.persistent },
+  ];
 
   return (
-    <div className={cn(
-      "bg-card border rounded-[20px] overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] mt-4 max-w-[520px] transition-all",
-      config.border,
-      isPending && "shadow-[0_8px_30px_rgba(245,158,11,0.08)]",
-      className
-    )}>
-      {/* Header */}
-      <div className="px-6 pt-6 pb-5 border-b border-border/60">
-        <div className="flex items-center gap-3">
-          <div className={cn("p-2 rounded-xl border", config.bg, config.iconBg, config.border)}>
-            <Shield className={cn("w-5 h-5", config.text)} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h4 className="text-[15px] font-bold text-foreground truncate">{toolName}</h4>
-            <p className="text-[10px] text-muted-foreground font-mono mt-0.5">ID: {requestId}</p>
-          </div>
-          <div className={cn(
-            "flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold border uppercase",
-            config.bg, config.border, config.text
-          )}>
-            {config.icon}
-            {expired && expiredLabel ? expiredLabel : config.label}
-          </div>
-        </div>
-      </div>
-
-      {/* Description */}
-      <div className="px-6 py-5">
-        <p className="text-[13px] text-muted-foreground leading-relaxed font-medium">{description}</p>
-
-        {path && (
-          <div className="mt-3 space-y-2">
-            <p className="break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{path}</p>
-            {(edits.length > 0 || proposedText !== undefined) && (
-              <details>
-                <summary className="cursor-pointer text-xs font-medium text-foreground">
-                  {t('chat.run_approval.preview')}
-                </summary>
-                <div className="mt-2 max-h-48 overflow-auto rounded-md border border-border bg-muted/30 text-xs">
-                  {proposedText !== undefined
-                    ? <pre className="whitespace-pre-wrap break-all p-2">{proposedText}</pre>
-                    : edits.map((edit, index) => (
-                      <div key={index} className="border-b border-border last:border-b-0">
-                        <pre className="whitespace-pre-wrap break-all bg-destructive/10 p-2 text-destructive">{edit.old_string.split('\n').map(line => `- ${line}`).join('\n')}</pre>
-                        <pre className="whitespace-pre-wrap break-all bg-primary/5 p-2 text-foreground">{edit.new_string.split('\n').map(line => `+ ${line}`).join('\n')}</pre>
-                      </div>
-                    ))}
-                </div>
-              </details>
-            )}
-          </div>
-        )}
-
-        {/* Args */}
-        {args && Object.keys(args).length > 0 && (
-          <details className="mt-4 group/details">
-            <summary className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider cursor-pointer hover:text-foreground transition-colors">
-              {t('approval.view_args', 'View Parameters')}
-            </summary>
-            <pre className="mt-2 p-3 bg-muted rounded-[12px] border border-border/60 text-[11px] font-mono text-muted-foreground overflow-auto max-h-32">
-              {JSON.stringify(args, null, 2)}
-            </pre>
-          </details>
-        )}
-      </div>
-
-      {/* Actions */}
-      {isPending && (
-        <div className="px-6 pb-6 pt-4 border-t border-border/60">
-          <div className="flex items-center gap-3 mb-4">
-            <AlertTriangle className="w-4 h-4 text-status-warning shrink-0" />
-            <span className="text-[12px] text-muted-foreground font-medium flex-1">
-              {t('approval.confirm_message', 'Confirm this action?')}
+    <div
+      data-approval-card
+      className={cn(
+        'mt-4 max-w-[560px] overflow-hidden rounded-2xl border border-border bg-card shadow-[0_8px_30px_rgba(0,0,0,0.04)]',
+        className,
+      )}
+    >
+      <div className="px-5 pt-4">
+        <div className="flex items-start gap-2">
+          <h4 className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">{title}</h4>
+          {isPending ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-warning-tint/10 px-2 py-0.5 text-[11px] font-medium text-status-warning">
+              <Clock className="size-3" />
+              {t('approval.needs_input')}
             </span>
+          ) : (
+            <span className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+              status === 'approved'
+                ? 'bg-status-success-tint/10 text-status-success'
+                : 'bg-muted text-muted-foreground',
+            )}>
+              {status === 'approved' ? <Check className="size-3" /> : <X className="size-3" />}
+              {expired && expiredLabel ? expiredLabel
+                : t(`approval.status.${status}`)}
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+          {t(approvalConsequenceKey(presentation.kind))}
+        </p>
+      </div>
+
+      <div className="space-y-2 px-5 py-3">
+        {presentation.command && (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            {presentation.command}
+          </pre>
+        )}
+        {presentation.path && (
+          <p className="break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            {presentation.path}
+          </p>
+        )}
+        {presentation.url && (
+          <p className="break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            {presentation.url}
+          </p>
+        )}
+        {presentation.query && !presentation.command && (
+          <p className="break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            {presentation.query}
+          </p>
+        )}
+        {workingDirectory && (
+          <p className="text-xs text-muted-foreground">
+            {t('approval.working_directory')}:{' '}
+            <span className="break-all font-mono">{workingDirectory}</span>
+          </p>
+        )}
+        {presentation.edits.length > 0 && (
+          <div className="max-h-56 overflow-auto rounded-lg border border-border text-xs">
+            {presentation.edits.map((edit, index) => (
+              <div key={index} className="border-b border-border last:border-b-0">
+                <pre className="whitespace-pre-wrap break-all bg-destructive/10 p-2 font-mono text-destructive">
+                  {edit.old_string.split('\n').map(line => `- ${line}`).join('\n')}
+                </pre>
+                <pre className="whitespace-pre-wrap break-all bg-status-success-tint/10 p-2 font-mono text-foreground">
+                  {edit.new_string.split('\n').map(line => `+ ${line}`).join('\n')}
+                </pre>
+              </div>
+            ))}
           </div>
-          {responseError && <p role="alert" className="mb-3 text-xs text-destructive">{t('chat.run_approval.error')}</p>}
-          {expiresAt !== undefined && countdownLabel && (
-            <p className="mb-3 text-xs text-muted-foreground">
-              {countdownLabel(Math.max(0, Math.ceil((expiresAt - now) / 1000)))}
+        )}
+        {presentation.content !== undefined && (
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-muted/30 p-2 font-mono text-xs text-foreground">
+            {presentation.content}
+          </pre>
+        )}
+        {!presentation.command && !presentation.path && !presentation.url
+          && !presentation.query && args && Object.keys(args).length > 0 && (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            {JSON.stringify(args, null, 2)}
+          </pre>
+        )}
+        {(ruleUnavailableScopes?.length ?? 0) > 0 && isPending && (
+          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
+            {t('approval.scope.rule_unavailable')}
+          </p>
+        )}
+      </div>
+
+      {isPending && (
+        <div className="border-t border-border/60 px-5 py-3">
+          {responseError && (
+            <p role="alert" className="mb-2 text-xs text-destructive">
+              {t('chat.run_approval.error')}
             </p>
           )}
-          {rejectFeedbackLabel && (
+          {noteOpen && (
             <textarea
-              aria-label={rejectFeedbackLabel}
-              placeholder={rejectFeedbackLabel}
+              aria-label={t('approval.add_note')}
+              placeholder={t('approval.note_placeholder')}
               maxLength={2000}
               rows={2}
-              value={feedback}
-              onChange={(event) => setFeedback(event.target.value)}
-              className="mb-3 w-full rounded-md border border-border bg-transparent p-2 text-xs"
+              autoFocus
+              value={note}
+              onChange={event => setNote(event.target.value)}
+              className="mb-2 w-full resize-none rounded-lg border border-border bg-transparent p-2 text-[13px] text-foreground outline-none focus:border-primary/40"
             />
           )}
-          <div className="flex gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={submitting}
-              onClick={() => onReject?.(feedback.trim() || undefined)}
-              className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-muted hover:bg-border text-muted-foreground text-[12px] font-bold transition-all border border-border flex items-center justify-center gap-2"
+              disabled={disabled}
+              aria-expanded={noteOpen}
+              onClick={() => setNoteOpen(open => !open)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <X className="w-3.5 h-3.5" />
-              {t('approval.reject', 'Reject')}
+              <MessageSquarePlus className="size-3.5" />
+              {t('approval.add_note')}
             </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={onApprove}
-              className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end text-white text-[12px] font-bold transition-all border border-transparent flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(204,73,0,0.3)]"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {approveLabel ?? t('approval.approve', 'Approve')}
-            </button>
-            {onApproveAlways && (
-              <span className="flex flex-1 flex-col gap-1">
-                <span className="text-center text-[11px] font-bold text-muted-foreground">
-                  {approveAlwaysLabel ?? t('chat.local.approval_always')}
-                </span>
-                {(!approveAlwaysScopes || approveAlwaysScopes.includes('session')) && (
-                <button type="button" disabled={submitting}
-                  onClick={() => onApproveAlways('session')}
-                  className="disabled:cursor-not-allowed disabled:opacity-50 py-1.5 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border">
-                  {approveRuleSessionLabel ?? t('chat.local.approval_rule_session')}
-                </button>
-                )}
-                {(!approveAlwaysScopes || approveAlwaysScopes.includes('persistent')) && (
-                <button type="button" disabled={submitting}
-                  onClick={() => onApproveAlways('persistent')}
-                  className="disabled:cursor-not-allowed disabled:opacity-50 py-1.5 rounded-[12px] bg-muted hover:bg-border text-foreground text-[12px] font-bold transition-all border border-border">
-                  {approveRulePersistentLabel ?? t('chat.local.approval_rule_persistent')}
-                </button>
-                )}
+            <span className="flex-1" />
+            {expiresAt !== undefined && countdownLabel && (
+              <span className="text-[11px] text-muted-foreground/70">
+                {countdownLabel(Math.max(0, Math.ceil((expiresAt - now) / 1000)))}
               </span>
             )}
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onReject?.(trimmedNote)}
+              className="rounded-lg border border-border px-3 py-1.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {t('approval.reject')}
+            </button>
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen(open => !open)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {t('approval.always')}
+                <span className="text-[11px] opacity-70">⇧⌘⏎</span>
+                <ChevronDown className="size-3.5" />
+              </button>
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute bottom-full right-0 z-20 mb-2 w-[320px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+                >
+                  {scopeOptions.map(option => (
+                    <button
+                      key={option.scope}
+                      type="button"
+                      role="menuitem"
+                      disabled={disabled || option.unavailable}
+                      onClick={() => choose(option.scope)}
+                      className="block w-full px-3.5 py-2.5 text-left transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                        <span className="flex-1">{option.label}</span>
+                        {option.shortcut && (
+                          <span className="text-[11px] text-muted-foreground">{option.shortcut}</span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block break-all text-xs leading-relaxed text-muted-foreground">
+                        {option.unavailable
+                          ? option.unavailableReason
+                            ?? t('approval.scope.rule_unavailable')
+                          : option.description}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

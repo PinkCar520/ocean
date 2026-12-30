@@ -1079,7 +1079,7 @@ export function ChatSession({
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
   // One permission-change path for both composers: the side chat
   // composer shows and changes the main session's tier it follows.
-  const handleComposerPermissionModeChange = (mode: string) => {
+  const handleComposerPermissionModeChange = (mode: string, immediate = false) => {
     const next = mode === 'auto' || mode === 'bypass' ? mode : 'manual';
     if (pendingInquiry?.planReview) {
       // Plan review: transient only, never PATCH the session (#2).
@@ -1087,7 +1087,7 @@ export function ChatSession({
       return;
     }
     selectMode({ scope: modeScope, mode: next });
-    if (isLoading) setPermissionNextTurn(true);
+    if (isLoading && !immediate) setPermissionNextTurn(true);
     if (sessionId) {
       void host.transport.api.patch(
         `/api/sessions/${encodeURIComponent(sessionId)}`,
@@ -2222,21 +2222,24 @@ export function ChatSession({
                   key={ask.approvalId}
                   requestId={ask.approvalId}
                   toolName={ask.toolName}
-                  description={t('chat.local.approval')}
                   args={ask.input && typeof ask.input === 'object'
                     ? ask.input as Record<string, unknown> : undefined}
                   status="pending"
-                  approveLabel={t('chat.local.approval_once')}
-                  approveAlwaysLabel={t('chat.local.approval_always')}
-                  approveRuleSessionLabel={t('chat.local.approval_rule_session')}
-                  approveRulePersistentLabel={t('chat.local.approval_rule_persistent')}
-                  rejectFeedbackLabel={t('chat.local.approval_feedback')}
+                  workspacePath={ask.workspacePath}
+                  rulePattern={ask.rulePattern}
+                  ruleUnavailableScopes={ask.rulePattern ? [] : ['session', 'persistent']}
                   expiresAt={ask.expiresAt}
                   expiredLabel={t('chat.local.approval_expired')}
                   countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
-                  onApprove={() => local.answerApproval(ask.approvalId, ask.toolName, true)}
-                  onApproveAlways={(ruleScope) => local.answerApproval(
-                    ask.approvalId, ask.toolName, true, { ruleScope })}
+                  onApprove={(note) => local.answerApproval(
+                    ask.approvalId, ask.toolName, true, { feedback: note })}
+                  onApproveAuto={(note) => {
+                    local.answerApproval(ask.approvalId, ask.toolName, true,
+                      { feedback: note, mode: 'auto' });
+                    handleComposerPermissionModeChange('auto', true);
+                  }}
+                  onApproveAlways={(ruleScope, note) => local.answerApproval(
+                    ask.approvalId, ask.toolName, true, { ruleScope, feedback: note })}
                   onReject={(feedback) => local.answerApproval(
                     ask.approvalId, ask.toolName, false, { feedback })}
                   className="mt-0 max-w-none shadow-none"
@@ -2336,7 +2339,7 @@ export function ChatSession({
           </div>
         )}
 
-        <RunInteractionPanel interaction={runInteraction} t={t} />
+        <RunInteractionPanel interaction={runInteraction} t={t} onPermissionModeChange={(mode) => handleComposerPermissionModeChange(mode, true)} />
 
         {isPlanningActive(messages as never[], Boolean(pendingInquiry?.planReview)
           || local.runState.approvals.some(a => a.planReview)) && (
