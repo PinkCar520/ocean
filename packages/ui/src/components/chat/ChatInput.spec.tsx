@@ -232,7 +232,7 @@ describe('ChatInput context bar after sending', () => {
   it('permission sits in the composer bottom row right of "+", model stays in the context bar', () => {
     // Local and cloud, draft and after sending: same position.
     for (const html of [render(false), render(true), render(false, true), render(true, true)]) {
-      const permissionTitle = en.chat.approval_center.replace('&', '&amp;');
+      const permissionTitle = en.chat.approval_center.replaceAll('&', '&amp;');
       const left = html.indexOf('data-composer-left');
       const plus = html.indexOf(en.chat.add_context);
       const permission = html.indexOf(permissionTitle);
@@ -252,7 +252,7 @@ describe('ChatInput context bar after sending', () => {
 
   it('incognito hides permission with the context controls; model remains', () => {
     const html = render(false, false, true);
-    expect(html).not.toContain(en.chat.approval_center.replace('&', '&amp;'));
+    expect(html).not.toContain(en.chat.approval_center.replaceAll('&', '&amp;'));
     expect(html.slice(html.indexOf('data-context-bar'))).toContain(en.chat.model_auto);
   });
 
