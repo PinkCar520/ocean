@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aggregateChangesFiles, fileMatchesQuery, hideWhitespaceOnlyLines,
+  aggregateChangesFiles, changesTotals, diffCardEntriesFromMessages,
+  fileMatchesQuery, hideWhitespaceOnlyLines, mergeChangesEntries,
   numberDiffLines, sideBySideRows, workspaceRelativePath,
   type ChangesCardEntry,
 } from './changes-pane';
@@ -112,5 +113,84 @@ describe('changes pane logic', () => {
     expect(workspaceRelativePath('/elsewhere/a.ts', '/repo')).toBeNull();
     expect(workspaceRelativePath('src/a.ts', undefined)).toBe('src/a.ts');
     expect(workspaceRelativePath('/repo/src/a.ts', undefined)).toBeNull();
+  });
+});
+
+describe('cloud diff cards and count口径', () => {
+  const cloudCard = card([{
+    path: 'src/cloud.ts', status: 'modified', additions: 4, deletions: 1,
+    truncated: false, hunks: [],
+  }]);
+  const messages = [
+    { id: 'm1', parts: [{ type: 'text', text: 'hi' }] },
+    {
+      id: 'm2',
+      parts: [
+        {
+          type: 'tool-invocation', toolCallId: 'c1',
+          toolName: 'code.diff', output: cloudCard,
+        },
+        {
+          type: 'dynamic-tool', toolCallId: 'c2',
+          toolName: 'write_file',
+          output: { ok: true, diff: card([{
+            path: 'src/cloud.ts', status: 'modified',
+            additions: 2, deletions: 0, truncated: false, hunks: [],
+          }]) },
+        },
+        {
+          type: 'tool-invocation', toolCallId: 'c3',
+          toolName: 'read_file', output: { content: 'x' },
+        },
+      ],
+    },
+  ];
+
+  it('extracts diff cards from cloud message parts', () => {
+    const extracted = diffCardEntriesFromMessages(messages);
+    expect(extracted.map((entry) => entry.id)).toEqual(['c1', 'c2']);
+    expect(extracted[0].card.files[0].path).toBe('src/cloud.ts');
+  });
+
+  it('dedupes repeated tool call ids, first wins', () => {
+    const extracted = diffCardEntriesFromMessages([
+      ...messages,
+      {
+        id: 'm3',
+        parts: [{
+          type: 'tool-invocation', toolCallId: 'c1',
+          toolName: 'code.diff', output: cloudCard,
+        }],
+      },
+    ]);
+    expect(extracted).toHaveLength(2);
+  });
+
+  it('merges local cards by id, overlaying the checkpoint', () => {
+    const merged = mergeChangesEntries(
+      diffCardEntriesFromMessages(messages),
+      [
+        { id: 'c2', card: cloudCard, checkpointId: 'cp-c2' },
+        { id: 'local-only', card: cloudCard, checkpointId: 'cp-l' },
+      ],
+    );
+    expect(merged.map((entry) => entry.id))
+      .toEqual(['c1', 'c2', 'local-only']);
+    expect(merged[1].checkpointId).toBe('cp-c2');
+  });
+
+  it('counts distinct files, sums lines across every card', () => {
+    // Same file in two cards: one file, additions 4 + 2.
+    expect(changesTotals(diffCardEntriesFromMessages(messages)))
+      .toEqual({ count: 1, additions: 6, deletions: 1 });
+    expect(changesTotals([]))
+      .toEqual({ count: 0, additions: 0, deletions: 0 });
+    // Matches the pane aggregation for the local fixture.
+    const files = aggregateChangesFiles(entries, 'all');
+    expect(changesTotals(entries)).toEqual({
+      count: files.length,
+      additions: files.reduce((sum, file) => sum + file.additions, 0),
+      deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+    });
   });
 });

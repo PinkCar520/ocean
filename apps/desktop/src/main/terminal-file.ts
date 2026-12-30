@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync,
-  readdirSync, realpathSync, renameSync, statSync, unlinkSync,
-  writeFileSync, chmodSync, type Stats
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
+  readFileSync, readdirSync, realpathSync, renameSync, statSync,
+  unlinkSync, writeFileSync, chmodSync, type Stats
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -185,8 +185,75 @@ export interface WorkspaceFileWriteResult {
 }
 
 /**
- * Save an existing workspace file (edit surface; creation stays with
- * the agent tools / terminal). Atomic via same-directory temp + rename,
+ * Create a new workspace file (e.g. the Browser tab's
+ * .ocean/launch.json template). Every existing path segment is
+ * checked: a symlink segment is rejected so creation cannot escape
+ * the workspace, missing directories are created, and the file
+ * itself is opened with O_EXCL so existing content is never
+ * clobbered.
+ */
+function createWorkspaceFile(
+  workspace: string,
+  relPath: string,
+  content: string
+): WorkspaceFileWriteResult {
+  if (typeof relPath !== 'string' || relPath.includes('\0')
+      || isAbsolute(relPath) || !relPath) {
+    throw new TerminalFileError('INVALID_PATH', `Invalid workspace path: ${relPath}`)
+  }
+  let root: string
+  try {
+    root = realpathSync(workspace)
+  } catch {
+    throw new TerminalFileError('WORKSPACE_NOT_FOUND', `Workspace not found: ${workspace}`)
+  }
+  if (!statSync(root).isDirectory()) {
+    throw new TerminalFileError('WORKSPACE_NOT_FOUND', `Workspace is not a directory: ${workspace}`)
+  }
+  const segments = relPath.split(/[\\/]+/).filter(
+    (segment) => segment && segment !== '.')
+  if (segments.length === 0 || segments.includes('..')) {
+    throw new TerminalFileError('INVALID_PATH', `Invalid workspace path: ${relPath}`)
+  }
+  let dir = root
+  for (const segment of segments.slice(0, -1)) {
+    dir = join(dir, segment)
+    let stat: Stats | null = null
+    try { stat = lstatSync(dir) } catch { /* create below */ }
+    if (stat) {
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new TerminalFileError(
+          'PATH_OUTSIDE_WORKSPACE',
+          `Path segment is not a workspace directory: ${relPath}`)
+      }
+    } else {
+      mkdirSync(dir)
+    }
+  }
+  const file = join(dir, segments[segments.length - 1])
+  let fd: number
+  try {
+    fd = openSync(file, constants.O_WRONLY | constants.O_CREAT
+      | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o644)
+  } catch (error) {
+    if ((error as { code?: string }).code === 'EEXIST') {
+      throw new TerminalFileError(
+        'FILE_EXISTS', `File already exists: ${relPath}`)
+    }
+    throw error
+  }
+  try {
+    writeFileSync(fd, content, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+  const stat = statSync(file)
+  return { path: relPath, sizeBytes: stat.size, mtimeMs: stat.mtimeMs }
+}
+
+/**
+ * Save an existing workspace file (edit surface; new files go
+ * through the create-only path above). Atomic via same-directory temp + rename,
  * mode preserved, optional mtime conflict check so a file changed on
  * disk since it was opened is not silently overwritten.
  */
@@ -194,12 +261,20 @@ export function writeWorkspaceFile(
   workspace: string,
   relPath: string,
   content: string,
-  options: { permissionMode: PermissionMode; confirmed?: boolean; expectedMtimeMs?: number }
+  options: {
+    permissionMode: PermissionMode
+    confirmed?: boolean
+    expectedMtimeMs?: number
+    /** Create-only: parent directories are created inside the
+     *  workspace and an existing file is an error, never clobbered. */
+    create?: boolean
+  }
 ): WorkspaceFileWriteResult {
   assertUserActionAllowed(options.permissionMode, options.confirmed, 'Saving a file')
   if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) {
     throw new TerminalFileError('FILE_TOO_LARGE', `Content exceeds ${MAX_FILE_BYTES} bytes.`)
   }
+  if (options.create) return createWorkspaceFile(workspace, relPath, content)
   const file = resolveWorkspacePath(workspace, relPath)
   const opened = openWorkspaceFile(file, relPath)
   const stat = opened.stat

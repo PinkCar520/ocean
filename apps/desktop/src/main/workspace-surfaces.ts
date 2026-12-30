@@ -88,8 +88,10 @@ export interface DevServerRunning {
 
 export interface DevServerInfo {
   workspace: string
-  script: DevScript | null
+  script: string | null
   command: string | null
+  /** .ocean/launch.json problem; stated, never silently ignored. */
+  configError: string | null
   candidates: DevServerCandidate[]
   running: DevServerRunning | null
 }
@@ -124,9 +126,104 @@ export function detectPackageManager(workspace: string): string {
 }
 
 export interface DevServerPlan {
-  script: DevScript | null
+  script: string | null
   command: string | null
   hintedPorts: number[]
+  configError: string | null
+  /** Explicit preview URL from .ocean/launch.json, when valid. */
+  configUrl: string | null
+}
+
+export const LAUNCH_CONFIG_RELATIVE_PATH = '.ocean/launch.json'
+const LAUNCH_CONFIG_KEYS = ['script', 'port', 'url'] as const
+const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9:_-]+$/
+
+export interface LaunchConfig {
+  script?: string
+  /** The file named a script that cannot run; starting fails closed. */
+  scriptInvalid: boolean
+  port?: number
+  url?: string
+  error: string | null
+}
+
+/**
+ * The file behind the Browser tab's Edit configuration menu:
+ * `.ocean/launch.json` with optional `script` (a package.json script
+ * name overriding dev/start/preview detection), `port` (preview port
+ * hint) and `url` (explicit preview URL candidate). Anything invalid
+ * — bad JSON, unknown keys, a script that does not exist — comes
+ * back as a stated error instead of being silently ignored, and an
+ * invalid script override disables starting rather than launching a
+ * different server than the user configured.
+ */
+export function parseLaunchConfig(
+  workspace: string,
+  scripts: Record<string, string>
+): LaunchConfig {
+  let raw: string
+  try {
+    raw = readFileSync(join(workspace, LAUNCH_CONFIG_RELATIVE_PATH), 'utf8')
+  } catch {
+    return { scriptInvalid: false, error: null }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    return {
+      scriptInvalid: false,
+      error: `not valid JSON (${error instanceof Error ? error.message : String(error)})`
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { scriptInvalid: false, error: 'must contain a JSON object' }
+  }
+  const record = parsed as Record<string, unknown>
+  const errors: string[] = []
+  const unknownKeys = Object.keys(record).filter(
+    (key) => !(LAUNCH_CONFIG_KEYS as readonly string[]).includes(key))
+  if (unknownKeys.length > 0) {
+    errors.push(
+      `unknown key(s) ${unknownKeys.join(', ')}; supported keys are script, port, url`)
+  }
+  const config: LaunchConfig = { scriptInvalid: false, error: null }
+  if (record.script !== undefined) {
+    if (typeof record.script !== 'string' || !record.script) {
+      errors.push('script must be a non-empty string')
+    } else if (!SCRIPT_NAME_PATTERN.test(record.script)) {
+      errors.push(`script "${record.script}" is not a valid script name`)
+    } else if (!scripts[record.script]) {
+      errors.push(
+        `script "${record.script}" does not exist in package.json scripts`)
+    } else {
+      config.script = record.script
+    }
+    config.scriptInvalid = config.script === undefined
+  }
+  if (record.port !== undefined) {
+    if (typeof record.port !== 'number' || !Number.isInteger(record.port)
+        || record.port < 1 || record.port > 65_535) {
+      errors.push('port must be an integer between 1 and 65535')
+    } else {
+      config.port = record.port
+    }
+  }
+  if (record.url !== undefined) {
+    let valid = false
+    if (typeof record.url === 'string') {
+      try {
+        const url = new URL(record.url)
+        if (url.protocol === 'http:' || url.protocol === 'https:') {
+          config.url = record.url.replace(/\/$/, '')
+          valid = true
+        }
+      } catch { /* stated below */ }
+    }
+    if (!valid) errors.push('url must be an http(s) URL')
+  }
+  config.error = errors.length > 0 ? errors.join('; ') : null
+  return config
 }
 
 export function planDevServer(workspace: string): DevServerPlan {
@@ -140,9 +237,16 @@ export function planDevServer(workspace: string): DevServerPlan {
       if (typeof value === 'string') scripts[name] = value
     }
   } catch { scripts = {} }
-  const script = DEV_SCRIPT_ORDER.find((name) => scripts[name]) ?? null
+  const launch = parseLaunchConfig(workspace, scripts)
+  // An invalid script override fails closed: no script, no start,
+  // with the reason stated — never a silently different server.
+  const script = launch.scriptInvalid
+    ? null
+    : launch.script
+      ?? DEV_SCRIPT_ORDER.find((name) => scripts[name]) ?? null
   const hinted = new Set<number>()
-  if (script) {
+  if (launch.port) hinted.add(launch.port)
+  if (script && scripts[script]) {
     for (const port of portHintsFromText(scripts[script])) hinted.add(port)
   }
   for (const file of CONFIG_FILES) {
@@ -155,7 +259,9 @@ export function planDevServer(workspace: string): DevServerPlan {
     script,
     command: script
       ? `${detectPackageManager(workspace)} run ${script}` : null,
-    hintedPorts: [...hinted]
+    hintedPorts: [...hinted],
+    configError: launch.error,
+    configUrl: launch.url ?? null
   }
 }
 
@@ -208,11 +314,25 @@ export class DevServerManager {
       }))
       .filter((candidate) =>
         candidate.reachable || candidate.source === 'config')
+    if (plan.configUrl
+        && !candidates.some((candidate) => candidate.url === plan.configUrl)) {
+      let port = 0
+      try {
+        const parsed = new URL(plan.configUrl)
+        port = parsed.port
+          ? Number(parsed.port)
+          : parsed.protocol === 'https:' ? 443 : 80
+      } catch { /* validated in parseLaunchConfig */ }
+      candidates.unshift({
+        port, url: plan.configUrl, source: 'config', reachable: true
+      })
+    }
     const session = this.sessions.get(root)
     return {
       workspace: root,
       script: plan.script,
       command: plan.command,
+      configError: plan.configError,
       candidates,
       running: session && session.child.exitCode === null ? {
         pid: session.child.pid ?? 0,
@@ -243,7 +363,9 @@ export class DevServerManager {
     if (!plan.script && !options.commandOverride) {
       throw new SurfaceError(
         'NO_DEV_SCRIPT',
-        'No dev/start/preview script in the workspace package.json.')
+        plan.configError
+          ? `Invalid ${LAUNCH_CONFIG_RELATIVE_PATH}: ${plan.configError}`
+          : 'No dev/start/preview script in the workspace package.json.')
     }
     const pm = detectPackageManager(root)
     const command = options.commandOverride?.command ?? pm

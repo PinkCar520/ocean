@@ -108,11 +108,12 @@ export type WorkspaceShortcutAction =
 /**
  * Match the §5.1/§5.2 shortcuts. Modifier combinations only, so plain
  * typing in the composer never triggers them; like the existing ⌘K
- * binding they also fire while an input is focused. The caller binds
- * this on the Desktop/local surface only — on Web the same chords
- * collide with browser shortcuts and DESIGN.md §5.2 leaves Web
- * behavior undecided, so Web does not bind them (the header icon and
- * entry list remain the Web entry points).
+ * binding they also fire while an input is focused. Bound identically
+ * on Desktop and Web (DESIGN.md §5.2): the labels in the entry list
+ * and "+" menu are true on both surfaces, and the chords are
+ * intercepted only while the app page has focus. The one gate is the
+ * activity panel in a new-chat draft, where ⇧⌘A must not trigger
+ * (§5.1); the caller checks that before preventDefault.
  */
 export function matchWorkspaceShortcut(
   event: ShortcutEventLike,

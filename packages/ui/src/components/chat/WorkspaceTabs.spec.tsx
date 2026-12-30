@@ -123,3 +123,42 @@ describe('ActivityPanel', () => {
     expect(html).not.toContain('环境');
   });
 });
+
+describe('ActivityPanel batch-A honesty', () => {
+  const baseProps = {
+    open: true,
+    onOpenChange: () => undefined,
+    environmentLabel: '本地',
+    workspacePath: '/tmp/repo',
+    branch: 'main',
+    changesCount: 2,
+    changesAdditions: 5,
+    changesDeletions: 1,
+    onOpenTab: () => undefined,
+    t,
+  };
+
+  it('has no save-environment control', () => {
+    const html = renderToStaticMarkup(<ActivityPanel {...baseProps} t={t} />);
+    expect(html).not.toContain('data-activity-save-environment');
+    expect(html).not.toContain('Saved');
+  });
+
+  it('states the branch is bound instead of a dead click', () => {
+    const html = renderToStaticMarkup(<ActivityPanel {...baseProps} t={t} />);
+    expect(html).toContain('data-activity-branch-locked');
+    expect(html).toContain('分支已随会话绑定');
+    expect(html).not.toContain('<button type="button" data-activity-branch');
+  });
+
+  it('shows the changes empty state and stated scope at zero', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel {...baseProps} changesCount={0}
+        changesAdditions={0} changesDeletions={0} t={t} />,
+    );
+    expect(html).toContain('本会话暂无改动');
+    expect(html).toContain('data-activity-changes-scope');
+    expect(html).toContain('不含 working tree 实时对比');
+    expect(html).not.toContain('+0');
+  });
+});

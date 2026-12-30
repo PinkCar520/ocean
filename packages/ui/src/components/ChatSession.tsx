@@ -58,6 +58,14 @@ import {
   matchWorkspaceShortcut, type WorkspaceTabKind,
 } from '../lib/workspace-tabs';
 import { CloudFilePane } from './chat/CloudFilePane';
+import {
+  changesTotals as computeChangesTotals, diffCardEntriesFromMessages,
+  mergeChangesEntries,
+} from '../lib/changes-pane';
+import {
+  activityPanelAvailable, shouldResetSessionScopedState,
+} from '../lib/session-scope';
+import { saveSkillContent } from '../lib/skill-save';
 import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
 import { localInquirySteps, resolveSelectedWorkspacePath } from '../lib/local-session';
@@ -455,21 +463,22 @@ export function ChatSession({
   const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
     () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
   const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
-  // Changes count: distinct files across this session's diff cards.
-  const changesTotals = useMemo(() => {
-    const paths = new Set<string>();
-    let additions = 0;
-    let deletions = 0;
-    for (const tool of local.runState.tools) {
-      for (const file of tool.card?.files ?? []) {
-        if (paths.has(file.path)) continue;
-        paths.add(file.path);
-        additions += file.additions ?? 0;
-        deletions += file.deletions ?? 0;
-      }
-    }
-    return { count: paths.size, additions, deletions };
-  }, [local.runState.tools]);
+  // Changes entries: diff cards recorded in the conversation (the
+  // cloud source) merged with live local tool cards by tool call id.
+  // Every count — activity panel, workspace badges, pane header —
+  // derives from this one list with the pane's aggregation口径.
+  const changesEntries = useMemo(() => mergeChangesEntries(
+    diffCardEntriesFromMessages(messages),
+    local.runState.tools
+      .filter((tool) => tool.card)
+      .map((tool) => ({
+        id: tool.toolCallId,
+        card: tool.card!,
+        checkpointId: tool.checkpointId,
+      })),
+  ), [messages, local.runState.tools]);
+  const changesTotals = useMemo(
+    () => computeChangesTotals(changesEntries), [changesEntries]);
   const changesCount = changesTotals.count;
   const listLocalFiles = localBridge?.listLocalFiles;
   const readLocalFile = localBridge?.readLocalFile;
@@ -501,13 +510,7 @@ export function ChatSession({
       case 'changes':
         return (
           <ChangesPane
-            entries={local.runState.tools
-              .filter((tool) => tool.card)
-              .map((tool) => ({
-                id: tool.toolCallId,
-                card: tool.card!,
-                checkpointId: tool.checkpointId,
-              }))}
+            entries={changesEntries}
             workspacePath={local.isLocal ? localWorkspacePath : undefined}
             rewindAvailable={rewindAvailable}
             onRewind={(checkpointId) => openRewind({ checkpointId })}
@@ -533,6 +536,11 @@ export function ChatSession({
               <SkillPreviewPanel
                 attachment={previewAttachment}
                 onClose={() => setPreviewAttachment(null)}
+                onSaveSkill={(content) => saveSkillContent(
+                  (path, body) => host.transport.api.post(path, body),
+                  content,
+                )}
+                t={t}
               />
             </div>
           );
@@ -589,14 +597,34 @@ export function ChatSession({
             isLocal={local.isLocal}
             permissionMode={permissionMode}
             changesCount={changesCount}
-            onOpenConfigFile={() => {
-              fileOpenNonceRef.current += 1;
-              setFileOpenRequest({
-                path: '.ocean/launch.json',
-                nonce: fileOpenNonceRef.current,
-              });
-              openWorkspaceTabKind('files');
-            }}
+            onOpenConfigFile={local.isLocal && localWorkspacePath
+              && localBridge?.writeLocalFile
+              ? ({ confirmed, template }) => {
+                  const openConfig = () => {
+                    fileOpenNonceRef.current += 1;
+                    setFileOpenRequest({
+                      path: '.ocean/launch.json',
+                      nonce: fileOpenNonceRef.current,
+                    });
+                    openWorkspaceTabKind('files');
+                  };
+                  // Create-only write: an existing launch.json is
+                  // opened as-is, never clobbered by the template.
+                  void localBridge.writeLocalFile!({
+                    workspace: localWorkspacePath,
+                    path: '.ocean/launch.json',
+                    content: template,
+                    permissionMode,
+                    confirmed,
+                    create: true,
+                  }).then(openConfig, (error: unknown) => {
+                    const message = error instanceof Error
+                      ? error.message : String(error);
+                    if (/exist/i.test(message)) openConfig();
+                    else globalToast(message);
+                  });
+                }
+              : undefined}
             onPickElement={(html) => {
               setLocalInput((prev: string) => prev
                 ? `${prev}\n${html}` : html);
@@ -982,6 +1010,14 @@ export function ChatSession({
   const [workspaceTabRequest, setWorkspaceTabRequest] = useState<{
     kind: WorkspaceTabKind; nonce: number;
   } | null>(null);
+  // Bumped when the conversation changes: remounts the workspace tab
+  // column so tabs, pane state and side chats never leak across
+  // sessions. The draft-to-first-send transition does not bump it.
+  const [workspaceResetNonce, setWorkspaceResetNonce] = useState(0);
+  const [workspaceFindRequest, setWorkspaceFindRequest] = useState<{
+    nonce: number;
+  } | null>(null);
+  const workspaceFindNonceRef = useRef(0);
   const workspaceTabNonceRef = useRef(0);
   const openWorkspaceTabKind = useCallback((kind: WorkspaceTabKind) => {
     workspaceTabNonceRef.current += 1;
@@ -1020,6 +1056,29 @@ export function ChatSession({
   const [prResult, setPrResult] = useState<{
     url: string; existing: boolean;
   } | null>(null);
+  // Session isolation: side chats, Create PR state and the workspace
+  // column belong to one conversation. Switching conversations (or
+  // returning to a new-chat draft) resets them; the first send
+  // turning a draft into a session keeps what the draft built.
+  const sessionIdRefForScope = useRef(sessionId);
+  useEffect(() => {
+    const previous = sessionIdRefForScope.current;
+    sessionIdRefForScope.current = sessionId;
+    if (!shouldResetSessionScopedState(previous, sessionId)) return;
+    setSideChats([]);
+    setActiveSideChatId(null);
+    setPrStatus(null);
+    setPrBusy(false);
+    setPrError(null);
+    setPrResult(null);
+    setConnectors([]);
+    setConnectorsError(false);
+    setActivityPanelOpen(false);
+    setPreviewAttachment(null);
+    setFileOpenRequest(null);
+    setWorkspaceTabRequest(null);
+    setWorkspaceResetNonce((nonce) => nonce + 1);
+  }, [sessionId]);
   useEffect(() => {
     if (!activityPanelOpen) return;
     let live = true;
@@ -1041,11 +1100,16 @@ export function ChatSession({
     return () => { live = false; };
     // localBridge identity is unstable across renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activityPanelOpen, host, local.isLocal, localWorkspacePath]);
+  }, [activityPanelOpen, host, local.isLocal, localWorkspacePath, sessionId]);
   const createPrFromPanel = useCallback(async (input: {
     title: string; body: string; draft: boolean;
   }) => {
     if (!localBridge?.createLocalPr || !localWorkspacePath || prBusy) return;
+    // A result landing after a session switch belongs to the old
+    // conversation and must not surface in the new one.
+    const startedInSession = sessionId;
+    const stillCurrent = () =>
+      sessionIdRefForScope.current === startedInSession;
     setPrBusy(true);
     setPrError(null);
     try {
@@ -1057,15 +1121,17 @@ export function ChatSession({
         permissionMode: permissionMode as 'manual' | 'auto' | 'bypass',
         confirmed: permissionMode === 'manual',
       });
-      setPrResult(result);
+      if (stillCurrent()) setPrResult(result);
     } catch (error) {
-      setPrError(t('chat.activity.create_pr_failed', {
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      if (stillCurrent()) {
+        setPrError(t('chat.activity.create_pr_failed', {
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      }
     } finally {
-      setPrBusy(false);
+      if (stillCurrent()) setPrBusy(false);
     }
-  }, [localBridge, localWorkspacePath, permissionMode, prBusy, t]);
+  }, [localBridge, localWorkspacePath, permissionMode, prBusy, sessionId, t]);
   const prevChangesCountRef = useRef(0);
   useEffect(() => {
     const prev = prevChangesCountRef.current;
@@ -1098,16 +1164,22 @@ export function ChatSession({
         },
       }
     : null;
-  // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind on the
-  // Desktop/local surface only: on Web the same chords collide with
-  // browser shortcuts and Web behavior is undecided, so Web keeps the
-  // header icon and entry list as its entry points instead of
-  // silently swallowing browser keys.
+  // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind
+  // identically on Desktop and Web, so the labels in the entry list
+  // and "+" menu are true on both surfaces. The activity panel is
+  // the one gate: in a new-chat draft (and in incognito, where the
+  // panel does not exist) ⇧⌘A does not trigger and the browser
+  // keeps the chord.
+  const activityAvailable = activityPanelAvailable({
+    sessionId,
+    messageCount: messages.length,
+    submitted: status === 'submitted',
+  }) && !(incognito && !sessionId) && !activeCapsule;
   useEffect(() => {
-    if (!localBridge) return;
     const onWorkspaceKey = (event: KeyboardEvent) => {
       const action = matchWorkspaceShortcut(event);
       if (!action) return;
+      if (action.type === 'activity-panel' && !activityAvailable) return;
       event.preventDefault();
       if (action.type === 'activity-panel') {
         setActivityPanelOpen((open) => !open);
@@ -1117,7 +1189,7 @@ export function ChatSession({
     };
     window.addEventListener('keydown', onWorkspaceKey);
     return () => window.removeEventListener('keydown', onWorkspaceKey);
-  }, [localBridge, openWorkspaceTabKind]);
+  }, [activityAvailable, openWorkspaceTabKind]);
 
   // ── Branching Metadata Calculation ──
   const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
@@ -1158,6 +1230,17 @@ export function ChatSession({
     const onFindKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+        // Focus inside the workspace column: ⌘F is the tab find the
+        // tab context menu labels, not the conversation find.
+        if (document.activeElement instanceof HTMLElement
+            && document.activeElement.closest('[data-workspace-tabs]')) {
+          event.preventDefault();
+          workspaceFindNonceRef.current += 1;
+          setWorkspaceFindRequest({
+            nonce: workspaceFindNonceRef.current,
+          });
+          return;
+        }
         if (!messages.length) return;
         event.preventDefault();
         if (!findOpen && document.activeElement instanceof HTMLElement) {
@@ -1414,7 +1497,9 @@ export function ChatSession({
       )}
       {/* Activity panel entry: fixed slot left of the sidebar toggle;
           the popover anchors below this icon. */}
-      {(!incognitoActive && !activeCapsule) && (
+      {/* Draft state hides the entry entirely (§5.1): it appears
+          after the first message is sent. */}
+      {(showHeader && !incognitoActive && !activeCapsule) && (
         <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <ActivityPanel
             open={activityPanelOpen}
@@ -1440,10 +1525,6 @@ export function ChatSession({
             changesCount={changesCount}
             changesAdditions={changesTotals.additions}
             changesDeletions={changesTotals.deletions}
-            onBranchClick={() => {
-              document.querySelector<HTMLElement>('[data-branch-pill]')
-                ?.click();
-            }}
             onOpenSource={(name) => {
               fileOpenNonceRef.current += 1;
               setFileOpenRequest({
@@ -1489,7 +1570,7 @@ export function ChatSession({
             sandboxWarnings={local.isLocal
               ? local.sandboxStatus?.warnings ?? [] : []}
             onOpenTab={openWorkspaceTabKind}
-            shortcutLabel={localBridge ? '⇧⌘A' : undefined}
+            shortcutLabel="⇧⌘A"
             t={t}
           />
         </div>
@@ -2074,11 +2155,13 @@ export function ChatSession({
           separate surface (its home is still undecided, §5.3). */}
       {!incognitoActive && (
         <WorkspaceTabs
+          key={workspaceResetNonce}
           open={isRightSidebarOpen && !activeCapsule}
           changesCount={changesCount}
           changesAdditions={changesTotals.additions}
           changesDeletions={changesTotals.deletions}
           openRequest={workspaceTabRequest}
+          findRequest={workspaceFindRequest}
           renderContent={renderWorkspaceTab}
           t={t}
         />

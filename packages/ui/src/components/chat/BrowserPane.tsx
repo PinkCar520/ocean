@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, MousePointer2, RotateCw } from 'lucide-react';
 import { PaneMenu } from './PaneMenu';
 import { normalizePreviewUrl } from '../../lib/activity-data';
+import {
+  browserPartition, parseKeepCookies,
+  BROWSER_PARTITION_PERSISTENT, BROWSER_PARTITION_SESSION,
+  type KeepCookies,
+} from '../../lib/browser-partition';
 import type {
   LocalDevServerInfo, LocalSessionBridge,
 } from '../../lib/local-session';
@@ -14,7 +19,12 @@ export interface BrowserPaneProps {
   isLocal: boolean;
   permissionMode: 'manual' | 'auto' | 'bypass';
   changesCount?: number;
-  onOpenConfigFile?: () => void;
+  /** Edit .ocean/launch.json: creates it from `template` when absent
+   *  (manual tier passes through the in-pane confirmation first).
+   *  Absent on cloud sessions, where the menu item says why. */
+  onOpenConfigFile?: (input: {
+    confirmed: boolean; template: string;
+  }) => void;
   onPickElement?: (html: string) => void;
   t: Translate;
 }
@@ -59,12 +69,33 @@ export function BrowserPane({
     try { return window.localStorage.getItem('ocean.browser.auto-verify') !== '0'; }
     catch { return true; }
   });
-  const [keepCookies, setKeepCookies] = useState(() => {
+  const [keepCookies, setKeepCookies] = useState<KeepCookies>(() => {
     try {
-      return window.localStorage.getItem('ocean.browser.keep-cookies')
-        ?? 'until-quit';
+      return parseKeepCookies(
+        window.localStorage.getItem('ocean.browser.keep-cookies'));
     } catch { return 'until-quit'; }
   });
+  // `never` gets a fresh guest partition per mount; the nonce is the
+  // mount identity, so remounting the tab starts with no cookies.
+  const [ephemeralNonce] = useState(() =>
+    Math.random().toString(36).slice(2, 10));
+  const partition = browserPartition(keepCookies, ephemeralNonce);
+  const partitionRef = useRef(partition);
+  partitionRef.current = partition;
+  const keepCookiesRef = useRef(keepCookies);
+  keepCookiesRef.current = keepCookies;
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
+  // Leaving the pane in `never` tier clears its ephemeral partition:
+  // nothing is kept between mounts, not just across app quits.
+  useEffect(() => () => {
+    if (keepCookiesRef.current === 'never') {
+      void bridgeRef.current?.clearLocalBrowserData?.(partitionRef.current)
+        .catch(() => undefined);
+    }
+    // Mount/unmount only; refs carry the current tier and partition.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const persistSetting = (key: string, value: string) => {
     try { window.localStorage.setItem(key, value); } catch { /* noop */ }
   };
@@ -74,8 +105,8 @@ export function BrowserPane({
   const [htmlDoc, setHtmlDoc] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [widthPreset, setWidthPreset] = useState('full');
-  const [confirming, setConfirming] = useState<'start' | 'restart' | null>(
-    null);
+  const [confirming, setConfirming] = useState<
+    'start' | 'restart' | 'config' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -257,6 +288,43 @@ export function BrowserPane({
     try { webviewRef.current?.setZoomFactor(level); } catch { /* noop */ }
   };
 
+  const configTemplate = () => {
+    const config: Record<string, string | number> = {};
+    if (info?.script) config.script = info.script;
+    const configCandidate = info?.candidates.find(
+      (candidate) => candidate.source === 'config');
+    if (configCandidate) config.port = configCandidate.port;
+    return `${JSON.stringify(config, null, 2)}\n`;
+  };
+  const editConfiguration = () => {
+    if (!onOpenConfigFile) return;
+    if (permissionMode === 'manual' && confirming !== 'config') {
+      setConfirming('config');
+      return;
+    }
+    setConfirming(null);
+    onOpenConfigFile({
+      confirmed: permissionMode === 'manual',
+      template: configTemplate(),
+    });
+  };
+  const selectKeepCookies = (value: KeepCookies) => {
+    const previous = keepCookies;
+    setKeepCookies(value);
+    persistSetting('ocean.browser.keep-cookies', value);
+    if (value === 'never') {
+      // "Never keep" also purges what the kept tiers stored.
+      void bridge?.clearLocalBrowserData?.(BROWSER_PARTITION_PERSISTENT)
+        .catch(() => undefined);
+      void bridge?.clearLocalBrowserData?.(BROWSER_PARTITION_SESSION)
+        .catch(() => undefined);
+    } else if (previous === 'never') {
+      void bridge?.clearLocalBrowserData?.(
+        browserPartition('never', ephemeralNonce))
+        .catch(() => undefined);
+    }
+  };
+
   const width = WIDTH_PRESETS.find(
     (preset) => preset.id === widthPreset)?.width ?? null;
   const running = info?.running ?? null;
@@ -333,7 +401,10 @@ export function BrowserPane({
               label: t('chat.browser_tab.edit_configuration'),
               separatorBefore: true,
               disabled: !onOpenConfigFile,
-              onSelect: onOpenConfigFile,
+              reason: !onOpenConfigFile
+                ? t('chat.browser_tab.edit_configuration_unavailable')
+                : undefined,
+              onSelect: editConfiguration,
             },
             {
               id: 'auto-open',
@@ -376,14 +447,13 @@ export function BrowserPane({
                   `chat.browser_tab.cookies_${value.replace('-', '_')}`)}`,
                 checked: keepCookies === value,
                 separatorBefore: index === 0,
-                onSelect: () => {
-                  setKeepCookies(value);
-                  persistSetting('ocean.browser.keep-cookies', value);
-                  if (value === 'never') {
-                    void bridge?.clearLocalBrowserData?.()
-                      .catch(() => undefined);
-                  }
-                },
+                // No guest session on this surface: no partition to
+                // control, so the tier is stated unavailable.
+                disabled: !bridge?.clearLocalBrowserData,
+                reason: !bridge?.clearLocalBrowserData
+                  ? t('chat.browser_tab.cookies_unavailable')
+                  : undefined,
+                onSelect: () => selectKeepCookies(value),
               })),
             {
               id: 'clear-data',
@@ -393,7 +463,7 @@ export function BrowserPane({
                 ? t('chat.browser_tab.clear_data_unavailable')
                 : undefined,
               onSelect: () => {
-                void bridge?.clearLocalBrowserData?.()
+                void bridge?.clearLocalBrowserData?.(partition)
                   .then(() => webviewRef.current?.reload())
                   .catch((err: unknown) => setError(
                     t('chat.browser_tab.failed', {
@@ -426,6 +496,20 @@ export function BrowserPane({
           {error}
         </p>
       )}
+      {confirming === 'config' && (
+        <div data-browser-config-confirm
+          className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 text-xs">
+          <span>{t('chat.browser_tab.edit_configuration_confirm')}</span>
+          <button type="button" onClick={editConfiguration}
+            className="rounded-lg bg-muted px-2.5 py-1 text-xs hover:bg-muted/70">
+            {t('chat.browser_tab.confirm')}
+          </button>
+          <button type="button" onClick={() => setConfirming(null)}
+            className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">
+            {t('chat.browser_tab.cancel')}
+          </button>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1 justify-center overflow-auto bg-background p-3">
         {htmlDoc !== null ? (
@@ -442,9 +526,12 @@ export function BrowserPane({
         ) : url ? (
           useWebview ? (
             React.createElement('webview', {
+              // Partition is fixed at attach time; the key remounts
+              // the guest when the cookie tier changes.
+              key: partition,
               ref: webviewRef,
               src: url,
-              partition: 'persist:ocean-browser',
+              partition,
               'data-browser-webview': true,
               style: {
                 width: width ?? '100%', maxWidth: '100%', height: '100%',
@@ -476,6 +563,17 @@ export function BrowserPane({
       {canDetect ? (
         <div data-browser-dev-server
           className="mx-auto mb-3 mt-2 w-[min(430px,calc(100%-24px))] shrink-0 rounded-xl bg-muted px-3.5 py-2.5 text-sm">
+          {info?.configError && (
+            <p role="alert" data-browser-config-error
+              className="text-xs text-status-warning">
+              {t('chat.browser_tab.config_error', {
+                message: info.configError,
+              })}
+            </p>
+          )}
+          <p className="text-[11px] text-muted-foreground">
+            {t('chat.browser_tab.config_hint')}
+          </p>
           {info?.command ? (
             <p className="text-xs text-muted-foreground">
               {t('chat.browser_tab.dev_detected', {
@@ -517,7 +615,7 @@ export function BrowserPane({
                 </button>
               </>
             )}
-            {confirming && (
+            {(confirming === 'start' || confirming === 'restart') && (
               <>
                 <span className="text-xs">
                   {t('chat.browser_tab.dev_confirm')}

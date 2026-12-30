@@ -114,3 +114,42 @@ test('terminal env strips app secrets', () => {
   assert.equal(env.MY_API_KEY, undefined)
   assert.equal(env.OCEAN_FOO, undefined)
 })
+
+test('create-only write makes parents, never clobbers, rejects symlinks', () => {
+  const root = fixture()
+  const outside = mkdtempSync(join(tmpdir(), 'ocean-a7-out-'))
+  try {
+    const created = mod.writeWorkspaceFile(
+      root, '.ocean/launch.json', '{}\n',
+      { permissionMode: 'auto', create: true })
+    assert.equal(created.path, '.ocean/launch.json')
+    assert.equal(
+      readFileSync(join(root, '.ocean/launch.json'), 'utf8'), '{}\n')
+    assert.throws(
+      () => mod.writeWorkspaceFile(
+        root, '.ocean/launch.json', '{"x":1}',
+        { permissionMode: 'auto', create: true }),
+      (err) => err.code === 'FILE_EXISTS')
+    assert.equal(
+      readFileSync(join(root, '.ocean/launch.json'), 'utf8'), '{}\n')
+    symlinkSync(outside, join(root, 'escape'))
+    assert.throws(
+      () => mod.writeWorkspaceFile(
+        root, 'escape/evil.txt', 'x',
+        { permissionMode: 'auto', create: true }),
+      (err) => err.code === 'PATH_OUTSIDE_WORKSPACE')
+    assert.throws(
+      () => mod.writeWorkspaceFile(
+        root, '../evil.txt', 'x',
+        { permissionMode: 'auto', create: true }),
+      (err) => err.code === 'INVALID_PATH')
+    assert.throws(
+      () => mod.writeWorkspaceFile(
+        root, '.ocean/other.json', '{}',
+        { permissionMode: 'manual', create: true }),
+      (err) => err.code === 'CONFIRMATION_REQUIRED')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})

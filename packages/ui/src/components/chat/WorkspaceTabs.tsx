@@ -44,6 +44,9 @@ export interface WorkspaceTabsProps {
   /** External open request (shortcut, activity panel). The nonce makes
    *  repeat requests for the same kind focus the tab again. */
   openRequest?: { kind: WorkspaceTabKind; nonce: number } | null;
+  /** External Find request (⌘F while focus is inside the tab bar):
+   *  opens the find bar for the active tab. The nonce refocuses. */
+  findRequest?: { nonce: number } | null;
   /** Real content per tab kind, supplied by the session host. */
   renderContent: (kind: WorkspaceTabKind) => React.ReactNode;
   t: Translate;
@@ -70,7 +73,7 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
  */
 export function WorkspaceTabs({
   open = true, changesCount = 0, changesAdditions = 0,
-  changesDeletions = 0, openRequest, renderContent, t,
+  changesDeletions = 0, openRequest, findRequest, renderContent, t,
 }: WorkspaceTabsProps) {
   const [state, setState] = useState<WorkspaceTabsState>(
     initialWorkspaceTabsState);
@@ -150,6 +153,21 @@ export function WorkspaceTabs({
     handledNonceRef.current = openRequest.nonce;
     setState((prev) => openWorkspaceTab(prev, openRequest.kind));
   }, [openRequest]);
+
+  const handledFindNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!findRequest || handledFindNonceRef.current === findRequest.nonce) {
+      return;
+    }
+    handledFindNonceRef.current = findRequest.nonce;
+    if (state.active) {
+      setFindFor(state.active);
+      setFindQuery('');
+      setFindCount(null);
+    }
+    // state.active is read at request time, not a subscription.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findRequest]);
 
   // Anchored menus close on outside pointer down or Escape.
   useEffect(() => {

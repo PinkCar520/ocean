@@ -34,7 +34,6 @@ export interface ActivityPanelProps {
   changesCount: number;
   changesAdditions?: number;
   changesDeletions?: number;
-  onBranchClick?: () => void;
   onOpenSource?: (name: string) => void;
   onAddSourceFiles?: (files: File[]) => void;
   /** Create PR chain state: host git/gh status for local sessions,
@@ -99,7 +98,7 @@ export function ActivityPanel({
   open, onOpenChange, environmentLabel, workspacePath, branch,
   modelLabel, connectors, connectorsError = false, onReconnectConnector,
   changesCount, changesAdditions = 0, changesDeletions = 0,
-  onBranchClick, onOpenSource, onAddSourceFiles,
+  onOpenSource, onAddSourceFiles,
   prStatus, prUnavailableReason, prBusy = false, prError, prResult,
   permissionMode = 'auto', onCreatePr, sideChats,
   onOpenSideChat, sources, contextUsage, contextEstimate = false,
@@ -116,12 +115,6 @@ export function ActivityPanel({
   const [prConfirming, setPrConfirming] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [sourcesAll, setSourcesAll] = useState(false);
-  const [envSaved, setEnvSaved] = useState(() => {
-    try {
-      return window.localStorage.getItem('ocean.saved-environment')
-        === environmentLabel;
-    } catch { return false; }
-  });
   const prReason = prUnavailableReason
     ?? (prStatus && !prStatus.available && !prStatus.existingPrUrl
       ? t(`chat.activity.create_pr_reason_${(prStatus.reason
@@ -189,25 +182,6 @@ export function ActivityPanel({
               <span className="min-w-0 flex-1 truncate">
                 {environmentLabel}
               </span>
-              <button type="button" data-activity-save-environment
-                onClick={() => {
-                  const next = !envSaved;
-                  setEnvSaved(next);
-                  try {
-                    if (next) {
-                      window.localStorage.setItem(
-                        'ocean.saved-environment', environmentLabel);
-                    } else {
-                      window.localStorage.removeItem(
-                        'ocean.saved-environment');
-                    }
-                  } catch { /* storage unavailable */ }
-                }}
-                className="shrink-0 text-xs font-semibold text-primary underline underline-offset-[3px]">
-                {t(envSaved
-                  ? 'chat.activity.saved_environment'
-                  : 'chat.activity.save_environment')}
-              </button>
             </div>
             {workspacePath && (
               <button type="button" data-activity-folder
@@ -222,16 +196,18 @@ export function ActivityPanel({
               </button>
             )}
             {branch && (
-              <button type="button" data-activity-branch
-                onClick={() => {
-                  onOpenChange(false); onBranchClick?.();
-                }}
-                className={`${ROW} hover:bg-muted`}>
-                <GitBranch className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                  {branch}
-                </span>
-              </button>
+              <div data-activity-branch>
+                <div className={ROW}>
+                  <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                    {branch}
+                  </span>
+                </div>
+                <p data-activity-branch-locked
+                  className="px-1.5 pb-1 text-[11px] leading-snug text-muted-foreground">
+                  {t('chat.activity.branch_locked')}
+                </p>
+              </div>
             )}
             {modelLabel && (
               <div className="px-1.5 py-1 text-xs text-muted-foreground">
@@ -365,22 +341,30 @@ export function ActivityPanel({
               className={`${ROW} min-w-0 flex-1 hover:bg-muted`}>
               <FileDiff className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">
-                {workspacePath
-                  ? `${workspacePath.split('/').filter(Boolean).pop() ?? ''}${branch ? ` · ${branch}` : ''}`
-                  : t('chat.activity.changes_count', {
-                      count: changesCount,
-                    })}
+                {changesCount === 0
+                  ? t('chat.activity.changes_none')
+                  : workspacePath
+                    ? `${workspacePath.split('/').filter(Boolean).pop() ?? ''}${branch ? ` · ${branch}` : ''}`
+                    : t('chat.activity.changes_count', {
+                        count: changesCount,
+                      })}
               </span>
-              <span className="shrink-0 font-mono text-xs tabular-nums">
-                <span className="text-status-success">
-                  +{changesAdditions}
-                </span>{' '}
-                <span className="text-status-danger">
-                  −{changesDeletions}
+              {changesCount > 0 && (
+                <span className="shrink-0 font-mono text-xs tabular-nums">
+                  <span className="text-status-success">
+                    +{changesAdditions}
+                  </span>{' '}
+                  <span className="text-status-danger">
+                    −{changesDeletions}
+                  </span>
                 </span>
-              </span>
+              )}
             </button>
           </div>
+          <p data-activity-changes-scope
+            className="px-1.5 pt-1 text-[11px] leading-snug text-muted-foreground">
+            {t('chat.activity.changes_scope')}
+          </p>
           <div className="px-1.5 pt-1">
             {prResult || prStatus?.existingPrUrl ? (
               <a data-activity-pr-result

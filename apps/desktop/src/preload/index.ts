@@ -314,7 +314,7 @@ const api = {
   writeLocalFile: (request: {
     workspace: string; path: string; content: string
     permissionMode: 'manual' | 'auto' | 'bypass'
-    confirmed?: boolean; expectedMtimeMs?: number
+    confirmed?: boolean; expectedMtimeMs?: number; create?: boolean
   }): Promise<{ path: string; sizeBytes: number; mtimeMs: number }> =>
     ipcRenderer.invoke('local-file-write', request),
   // Right-sidebar Browser / iOS Simulator tabs + activity Create PR:
@@ -352,8 +352,8 @@ const api = {
     ipcRenderer.invoke('local-simulator-pbpaste', udid),
   setLocalSimulatorPasteboard: (udid: string, text: string): Promise<void> =>
     ipcRenderer.invoke('local-simulator-pbcopy', { udid, text }),
-  clearLocalBrowserData: (): Promise<void> =>
-    ipcRenderer.invoke('local-browser-clear-data'),
+  clearLocalBrowserData: (partition?: string): Promise<void> =>
+    ipcRenderer.invoke('local-browser-clear-data', partition),
   openLocalXcode: (): Promise<void> =>
     ipcRenderer.invoke('local-open-xcode'),
   getLocalPrStatus: (workspace: string): Promise<unknown> =>
