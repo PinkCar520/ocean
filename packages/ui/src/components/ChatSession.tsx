@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import type { ReasoningEffort, WorkspaceSnapshot } from '@ocean/contracts';
@@ -42,7 +41,22 @@ import { callMcpAppTool } from '../lib/mcp-app-api';
 import { cardActionToEvent, dispatchUiAction } from '../lib/ui-action';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
-import { LocalSidePanes } from './chat/LocalSidePanes';
+import { WorkspaceTabs } from './chat/WorkspaceTabs';
+import { ActivityPanel } from './chat/ActivityPanel';
+import { ChangesPane } from './chat/ChangesPane';
+import { TerminalPane } from './chat/TerminalPane';
+import { SideChatPane } from './chat/SideChatPane';
+import { BrowserPane } from './chat/BrowserPane';
+import { SimulatorPane } from './chat/SimulatorPane';
+import {
+  deriveSources, estimateContextTokens, parseConnectors,
+  type ConnectorStatus, type SideChat,
+} from '../lib/activity-data';
+import type { LocalPrStatus } from '../lib/local-session';
+import { FilePane, type FilePaneLoader } from './chat/FilePane';
+import {
+  matchWorkspaceShortcut, type WorkspaceTabKind,
+} from '../lib/workspace-tabs';
 import { CloudFilePane } from './chat/CloudFilePane';
 import { ApprovalCard } from './ApprovalCard';
 import { PlanReviewCard } from './chat/PlanReviewCard';
@@ -441,7 +455,161 @@ export function ChatSession({
   const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
     () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
   const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
-
+  // Changes count: distinct files across this session's diff cards.
+  const changesTotals = useMemo(() => {
+    const paths = new Set<string>();
+    let additions = 0;
+    let deletions = 0;
+    for (const tool of local.runState.tools) {
+      for (const file of tool.card?.files ?? []) {
+        if (paths.has(file.path)) continue;
+        paths.add(file.path);
+        additions += file.additions ?? 0;
+        deletions += file.deletions ?? 0;
+      }
+    }
+    return { count: paths.size, additions, deletions };
+  }, [local.runState.tools]);
+  const changesCount = changesTotals.count;
+  const listLocalFiles = localBridge?.listLocalFiles;
+  const readLocalFile = localBridge?.readLocalFile;
+  const writeLocalFile = localBridge?.writeLocalFile;
+  const localFileLoader = useMemo<FilePaneLoader | undefined>(() =>
+    listLocalFiles && readLocalFile && localWorkspacePath
+      ? {
+          list: (path) => listLocalFiles(localWorkspacePath, path),
+          read: (path) => readLocalFile(localWorkspacePath, path),
+          write: writeLocalFile
+            ? (request) => writeLocalFile({
+                workspace: localWorkspacePath, permissionMode, ...request,
+              })
+            : undefined,
+        }
+      : undefined,
+  [listLocalFiles, readLocalFile, writeLocalFile, localWorkspacePath, permissionMode]);
+  const cloudFilesBound = !local.isLocal && sessionId
+    && bindingInit?.sessionId === sessionId
+    && bindingInit.binding
+    && bindingInit.binding.environment === 'cloud'
+    && !('stale' in bindingInit.binding);
+  const [fileOpenRequest, setFileOpenRequest] = useState<{
+    path: string; nonce: number;
+  } | null>(null);
+  const fileOpenNonceRef = useRef(0);
+  const renderWorkspaceTab = (kind: WorkspaceTabKind) => {
+    switch (kind) {
+      case 'changes':
+        return (
+          <ChangesPane
+            entries={local.runState.tools
+              .filter((tool) => tool.card)
+              .map((tool) => ({
+                id: tool.toolCallId,
+                card: tool.card!,
+                checkpointId: tool.checkpointId,
+              }))}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            rewindAvailable={rewindAvailable}
+            onRewind={(checkpointId) => openRewind({ checkpointId })}
+            onOpenFile={(path) => {
+              fileOpenNonceRef.current += 1;
+              setFileOpenRequest({ path, nonce: fileOpenNonceRef.current });
+              openWorkspaceTabKind('files');
+            }}
+            onSendComment={(text) => {
+              setLocalInput((prev: string) => prev ? `${prev}\n${text}` : text);
+              textAreaRef.current?.focus();
+            }}
+            t={t}
+          />
+        );
+      case 'files':
+        // Attachment/skill preview lives in the Files tab (the legacy
+        // aside column is gone); closing it returns to the file tree.
+        if (previewAttachment) {
+          return (
+            <div data-attachment-preview
+              className="flex h-full min-h-0 flex-col">
+              <SkillPreviewPanel
+                attachment={previewAttachment}
+                onClose={() => setPreviewAttachment(null)}
+              />
+            </div>
+          );
+        }
+        return local.isLocal ? (
+          <FilePane loader={localFileLoader}
+            permissionMode={permissionMode} openRequest={fileOpenRequest} t={t} />
+        ) : cloudFilesBound ? (
+          <CloudFilePane sessionId={sessionId!}
+            apiGet={host.transport.api.get} t={t}
+            openRequest={fileOpenRequest}
+            onAskModify={(path) => {
+              setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
+              textAreaRef.current?.focus();
+            }} />
+        ) : (
+          <FilePane loader={undefined} t={t} />
+        );
+      case 'terminal':
+        return (
+          <TerminalPane bridge={localBridge}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            permissionMode={permissionMode} t={t} />
+        );
+      case 'side-chat':
+        return (
+          <SideChatPane
+            chats={sideChats}
+            activeId={activeSideChatId}
+            onChatsChange={setSideChats}
+            onActiveChange={setActiveSideChatId}
+            isLocal={local.isLocal}
+            bridge={localBridge}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            permissionMode={permissionMode}
+            selectedModelId={selectedModelId}
+            reasoningEffort={reasoningEffort}
+            token={token}
+            transport={host.transport}
+            spaceId={spaceId}
+            search={isSearchMode}
+            knowledge={isKnowledgeMode}
+            localSkills={local.isLocal ? localSkills : undefined}
+            onManagePlugins={onMainTabChange
+              ? () => onMainTabChange('library') : undefined}
+            readOnly={composerReadOnly}
+            t={t}
+          />
+        );
+      case 'browser':
+        return (
+          <BrowserPane bridge={localBridge}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            isLocal={local.isLocal}
+            permissionMode={permissionMode}
+            changesCount={changesCount}
+            onOpenConfigFile={() => {
+              fileOpenNonceRef.current += 1;
+              setFileOpenRequest({
+                path: '.ocean/launch.json',
+                nonce: fileOpenNonceRef.current,
+              });
+              openWorkspaceTabKind('files');
+            }}
+            onPickElement={(html) => {
+              setLocalInput((prev: string) => prev
+                ? `${prev}\n${html}` : html);
+              textAreaRef.current?.focus();
+            }}
+            t={t} />
+        );
+      case 'ios-simulator':
+        return <SimulatorPane bridge={localBridge} t={t} />;
+      default:
+        return null;
+    }
+  };
   // ── 标准 UI message data parts 中的 Artifact 去重渲染 ──
   const artifacts = useMemo(() => {
     if (!data || !Array.isArray(data)) return [];
@@ -703,13 +871,12 @@ export function ChatSession({
         ? localInput : t('chat.local.attachments_only_prompt');
       if ((!localInput.trim() && attachments.length === 0)
           || local.running) return;
-      if (isKnowledgeMode
-          || selectedSkill?.name === 'clear'
+      if (selectedSkill?.name === 'clear'
           || selectedSkill?.name === 'prompt') {
-        // Knowledge base stays cloud-only and /clear//prompt have no
-        // local execution: never silently drop them, keep the chip
-        // and explain instead of sending. Skills and web search run
-        // locally for real (activate_skill / web tools).
+        // /clear//prompt have no local execution: never silently drop
+        // them, keep the chip and explain instead of sending. Skills,
+        // web search and knowledge (rag_search via Gateway) run
+        // locally for real.
         globalToast(t('chat.local.slash_unavailable'));
         return;
       }
@@ -730,7 +897,7 @@ export function ChatSession({
       const sent = await local.send(
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
-        { skillName, webSearch: isSearchMode });
+        { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode });
       // Issue 12: a failed local send keeps the skill chip selection
       // (same as cloud) so resending needs no re-pick; a newer pick
       // made during the run wins.
@@ -811,6 +978,146 @@ export function ChatSession({
     }
   } | null>(null);
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
+  const [activityPanelOpen, setActivityPanelOpen] = useState(false);
+  const [workspaceTabRequest, setWorkspaceTabRequest] = useState<{
+    kind: WorkspaceTabKind; nonce: number;
+  } | null>(null);
+  const workspaceTabNonceRef = useRef(0);
+  const openWorkspaceTabKind = useCallback((kind: WorkspaceTabKind) => {
+    workspaceTabNonceRef.current += 1;
+    setWorkspaceTabRequest({ kind, nonce: workspaceTabNonceRef.current });
+    setIsRightSidebarOpen(true);
+  }, []);
+  // Picking an attachment preview opens the Files tab that hosts it.
+  useEffect(() => {
+    if (previewAttachment) openWorkspaceTabKind('files');
+  }, [previewAttachment, openWorkspaceTabKind]);
+  // "Move to new window" lands here with ?workspaceTab=<kind>.
+  useEffect(() => {
+    try {
+      const kind = new URLSearchParams(window.location.search)
+        .get('workspaceTab');
+      if (kind && ['changes', 'browser', 'files', 'terminal',
+        'side-chat', 'ios-simulator'].includes(kind)) {
+        openWorkspaceTabKind(kind as WorkspaceTabKind);
+      }
+    } catch { /* no window in some hosts */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Side chats live here so the activity panel lists the same chats
+  // the Side chat tab shows; they never enter the main session.
+  const [sideChats, setSideChats] = useState<SideChat[]>([]);
+  const [activeSideChatId, setActiveSideChatId] = useState<string | null>(
+    null);
+  // Activity panel data: Gateway MCP connector status and, for local
+  // sessions, the host git/gh Create PR chain. Fetched on panel open
+  // so the status is current, not a mount-time snapshot.
+  const [connectors, setConnectors] = useState<ConnectorStatus[]>([]);
+  const [connectorsError, setConnectorsError] = useState(false);
+  const [prStatus, setPrStatus] = useState<LocalPrStatus | null>(null);
+  const [prBusy, setPrBusy] = useState(false);
+  const [prError, setPrError] = useState<string | null>(null);
+  const [prResult, setPrResult] = useState<{
+    url: string; existing: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!activityPanelOpen) return;
+    let live = true;
+    void host.transport.api.get<unknown>('/api/mcp-servers')
+      .then((payload) => {
+        if (!live) return;
+        setConnectors(parseConnectors(payload));
+        setConnectorsError(false);
+      })
+      .catch(() => { if (live) setConnectorsError(true); });
+    if (local.isLocal && localWorkspacePath
+        && localBridge?.getLocalPrStatus) {
+      void localBridge.getLocalPrStatus(localWorkspacePath)
+        .then((status) => { if (live) setPrStatus(status); })
+        .catch(() => { if (live) setPrStatus(null); });
+    } else {
+      setPrStatus(null);
+    }
+    return () => { live = false; };
+    // localBridge identity is unstable across renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activityPanelOpen, host, local.isLocal, localWorkspacePath]);
+  const createPrFromPanel = useCallback(async (input: {
+    title: string; body: string; draft: boolean;
+  }) => {
+    if (!localBridge?.createLocalPr || !localWorkspacePath || prBusy) return;
+    setPrBusy(true);
+    setPrError(null);
+    try {
+      const result = await localBridge.createLocalPr({
+        workspace: localWorkspacePath,
+        title: input.title,
+        body: input.body,
+        draft: input.draft,
+        permissionMode: permissionMode as 'manual' | 'auto' | 'bypass',
+        confirmed: permissionMode === 'manual',
+      });
+      setPrResult(result);
+    } catch (error) {
+      setPrError(t('chat.activity.create_pr_failed', {
+        message: error instanceof Error ? error.message : String(error),
+      }));
+    } finally {
+      setPrBusy(false);
+    }
+  }, [localBridge, localWorkspacePath, permissionMode, prBusy, t]);
+  const prevChangesCountRef = useRef(0);
+  useEffect(() => {
+    const prev = prevChangesCountRef.current;
+    prevChangesCountRef.current = changesCount;
+    if (changesCount <= prev || prev === 0) return;
+    try {
+      if (window.localStorage.getItem('ocean.browser.auto-open') === '0') {
+        return;
+      }
+    } catch { /* default on */ }
+    openWorkspaceTabKind('browser');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changesCount]);
+  const activitySources = useMemo(
+    () => deriveSources(messages, local.runState.tools),
+    [messages, local.runState.tools]);
+  // Context usage: measured Gateway usage when present; local turns
+  // fall back to a labeled char-based estimate.
+  const localContextEstimate = local.isLocal && messages.length > 0
+    && !tokenUsage?.context
+    ? {
+        context: {
+          promptTokens: 0,
+          estimatedTokens: estimateContextTokens(messages),
+          contextWindow: null,
+        },
+        totals: {
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
+          cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0,
+        },
+      }
+    : null;
+  // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind on the
+  // Desktop/local surface only: on Web the same chords collide with
+  // browser shortcuts and Web behavior is undecided, so Web keeps the
+  // header icon and entry list as its entry points instead of
+  // silently swallowing browser keys.
+  useEffect(() => {
+    if (!localBridge) return;
+    const onWorkspaceKey = (event: KeyboardEvent) => {
+      const action = matchWorkspaceShortcut(event);
+      if (!action) return;
+      event.preventDefault();
+      if (action.type === 'activity-panel') {
+        setActivityPanelOpen((open) => !open);
+      } else {
+        openWorkspaceTabKind(action.kind);
+      }
+    };
+    window.addEventListener('keydown', onWorkspaceKey);
+    return () => window.removeEventListener('keydown', onWorkspaceKey);
+  }, [localBridge, openWorkspaceTabKind]);
 
   // ── Branching Metadata Calculation ──
   const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
@@ -892,7 +1199,7 @@ export function ChatSession({
     // Issue 12: local regenerate/retry/edit resend on the Desktop
     // runtime carrying the original skillName (same form as cloud).
     localSend: local.isLocal
-      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode })
+      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode })
       : undefined,
   });
 
@@ -928,7 +1235,8 @@ export function ChatSession({
     })
     : null;
 
-  const rightSidebarPreview = useSidebarPreview(!isRightSidebarOpen && !previewAttachment && !activeCapsule && !(incognito && !sessionId));
+  // The workspace tab bar expands on toggle click only; the legacy
+  // aside hover preview is deleted with the old column.
   const showHeader = Boolean(sessionId || messages.length > 0 || status === 'submitted');
   // Ghost entry (Anthropic shape): new chats outside a project only;
   // inside a project there is no ghost and memory is turned off from
@@ -1044,7 +1352,7 @@ export function ChatSession({
           UI_LAYER.navigation,
           'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border pl-4',
           incognitoActive ? 'bg-incognito-chrome border-transparent' : 'bg-background',
-          ghostVisible ? 'pr-24' : 'pr-12',
+          'pr-32',
           reserveLeftSidebarToggle && 'md:pl-14',
           reserveDesktopWindowControls && 'md:pl-32',
         )}>
@@ -1069,8 +1377,8 @@ export function ChatSession({
           <span>{t('chat.incognito_title')}</span>
         </div>
       )}
-      {ghostVisible && !previewAttachment && !activeCapsule && (
-        <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+      {ghostVisible && !activeCapsule && (
+        <div className={cn(UI_LAYER.navigation, "absolute right-[84px] titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
@@ -1104,24 +1412,103 @@ export function ChatSession({
           </Tooltip>
         </div>
       )}
+      {/* Activity panel entry: fixed slot left of the sidebar toggle;
+          the popover anchors below this icon. */}
+      {(!incognitoActive && !activeCapsule) && (
+        <div className={cn(UI_LAYER.navigation, "absolute right-12 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+          <ActivityPanel
+            open={activityPanelOpen}
+            onOpenChange={setActivityPanelOpen}
+            environmentLabel={local.isLocal
+              ? workspaceHost?.name ?? t('chat.local.environment.local')
+              : t('chat.local.environment.cloud')}
+            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            branch={local.isLocal ? local.branchPillLabel : undefined}
+            modelLabel={local.isLocal && local.runState.model
+              ? `${local.runState.model.id} · ${t(`chat.local.price_tier.${local.runState.priceTier ?? 'offPeak'}`)}${local.runState.permissionMode ? ` · ${local.runState.permissionMode}` : ''}`
+              : undefined}
+            connectors={connectors}
+            connectorsError={connectorsError}
+            onReconnectConnector={(id) => {
+              void host.transport.api.post(
+                `/api/mcp/servers/${encodeURIComponent(id)}/reconnect`, {})
+                .then(() => host.transport.api.get<unknown>(
+                  '/api/mcp-servers'))
+                .then((payload) => setConnectors(parseConnectors(payload)))
+                .catch(() => setConnectorsError(true));
+            }}
+            changesCount={changesCount}
+            changesAdditions={changesTotals.additions}
+            changesDeletions={changesTotals.deletions}
+            onBranchClick={() => {
+              document.querySelector<HTMLElement>('[data-branch-pill]')
+                ?.click();
+            }}
+            onOpenSource={(name) => {
+              fileOpenNonceRef.current += 1;
+              setFileOpenRequest({
+                path: name, nonce: fileOpenNonceRef.current,
+              });
+              openWorkspaceTabKind('files');
+            }}
+            onAddSourceFiles={addFiles}
+            prStatus={prStatus}
+            prUnavailableReason={!local.isLocal
+              ? t('chat.activity.create_pr_reason_cloud')
+              : !localBridge?.createLocalPr
+                ? t('chat.activity.create_pr_reason_unavailable')
+                : undefined}
+            prBusy={prBusy}
+            prError={prError}
+            prResult={prResult}
+            permissionMode={permissionMode}
+            onCreatePr={(input) => void createPrFromPanel(input)}
+            sideChats={sideChats
+              .filter((chat) => chat.messages.length > 0)
+              .map((chat) => ({
+                id: chat.id,
+                title: chat.title || t('chat.side_chat.untitled'),
+              }))}
+            onOpenSideChat={(id) => {
+              setActiveSideChatId(id);
+              openWorkspaceTabKind('side-chat');
+            }}
+            sources={activitySources}
+            contextUsage={tokenUsage?.context
+              ? tokenUsage : localContextEstimate}
+            contextEstimate={Boolean(localContextEstimate)}
+            worktrees={local.isLocal ? local.worktrees : []}
+            worktreeError={local.isLocal ? local.worktreeError : null}
+            currentWorktreeBranch={local.worktreeBranch}
+            running={local.running}
+            onRemoveWorktree={local.isLocal
+              ? (name, commitFirst) => local.removeWorktree(name, commitFirst)
+              : undefined}
+            sandboxUnavailable={Boolean(local.isLocal
+              && local.sandboxStatus && !local.sandboxStatus.available)}
+            sandboxWarnings={local.isLocal
+              ? local.sandboxStatus?.warnings ?? [] : []}
+            onOpenTab={openWorkspaceTabKind}
+            shortcutLabel={localBridge ? '⇧⌘A' : undefined}
+            t={t}
+          />
+        </div>
+      )}
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
-      {(!incognitoActive && !previewAttachment && !activeCapsule) && (
+      {(!incognitoActive && !activeCapsule) && (
         <div className={cn(UI_LAYER.navigation, "absolute right-3 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
-                onPointerEnter={rightSidebarPreview.begin}
-                onPointerLeave={rightSidebarPreview.leave}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  rightSidebarPreview.reset();
                   setIsRightSidebarOpen(previous => !previous);
                 }}
                 style={{ WebkitAppRegion: 'no-drag' } as any}
                 aria-label={t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}
               >
-                <SidebarToggleIcon side="right" expanded={isRightSidebarOpen || rightSidebarPreview.open} />
+                <SidebarToggleIcon side="right" expanded={isRightSidebarOpen} />
               </HeaderIconButton>
             </TooltipTrigger>
             <TooltipContent variant="inverse" side="bottom">{t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}</TooltipContent>
@@ -1168,17 +1555,6 @@ export function ChatSession({
             isEmptyConversation ? "mt-auto shrink-0" : "min-h-0 flex-1 overflow-y-auto py-4"
           )}
         >
-          {/* 右侧栏关闭按钮 */}
-          {previewAttachment && (
-            <button
-              onClick={() => setPreviewAttachment(null)}
-              className="absolute right-4 top-4 z-30 p-2 rounded-lg bg-card/80 backdrop-blur-sm border border-border/60 text-muted-foreground hover:text-primary hover:bg-card hover:border-primary/30 transition-all shadow-sm"
-              title="关闭预览"
-            >
-              <CloseIcon className="w-4 h-4" />
-            </button>
-          )}
-
           <div data-conversation-content className="max-w-[800px] mx-auto space-y-8">
 
             <AnimatePresence mode="popLayout" initial={false}>
@@ -1692,40 +2068,29 @@ export function ChatSession({
         onConfirm={() => void confirmRewind()}
       />
 
-      {local.isLocal && sessionId && (
-        <LocalSidePanes
-          state={local.runState}
-          workspacePath={localWorkspacePath}
-          worktrees={local.worktrees}
-          worktreeError={local.worktreeError}
-          currentWorktreeBranch={local.worktreeBranch}
-          onRemoveWorktree={(name, commitFirst) =>
-            local.removeWorktree(name, commitFirst)}
-          bridge={localBridge}
-          permissionMode={permissionMode}
-          onRevertCheckpoint={rewindAvailable
-            ? (checkpointId) => openRewind({ checkpointId })
-            : undefined}
+      {/* Workspace tab bar (DESIGN.md §5.2); the legacy side panes /
+          aside column are deleted. Attachment preview is hosted by
+          the Files tab; only the capsule panel below remains a
+          separate surface (its home is still undecided, §5.3). */}
+      {!incognitoActive && (
+        <WorkspaceTabs
+          open={isRightSidebarOpen && !activeCapsule}
+          changesCount={changesCount}
+          changesAdditions={changesTotals.additions}
+          changesDeletions={changesTotals.deletions}
+          openRequest={workspaceTabRequest}
+          renderContent={renderWorkspaceTab}
           t={t}
         />
       )}
 
-      {/* Sidebar Right (Capsule Panel + Preview + Meta) */}
-      {!incognitoActive && <aside onPointerEnter={rightSidebarPreview.keep} onPointerLeave={rightSidebarPreview.leave} className={cn(
-        "absolute right-0 top-0 bottom-0 z-40 border-l border-border bg-background lg:bg-background/80 backdrop-blur-md flex-col h-full overflow-hidden transition-all duration-300",
-        (previewAttachment || activeCapsule)
-          ? "lg:relative translate-x-0 flex w-full lg:w-[560px] opacity-100"
-          : isRightSidebarOpen
-            ? "lg:relative hidden lg:flex w-80 opacity-100"
-            : cn(
-                "flex w-80 max-w-full",
-                rightSidebarPreview.open
-                  ? "translate-x-0 opacity-100 shadow-xl"
-                  : "translate-x-full opacity-0 pointer-events-none invisible",
-              )
-      )}>
-        {activeCapsule ? (
-          /* ── Capsule Panel ── */
+      {/* Capsule panel: message-flow capsule anchor is unchanged and
+          its expanded surface stays separate until §5.3 is decided;
+          it is not the legacy aside (no meta/preview column). */}
+      {!incognitoActive && activeCapsule && (
+        <aside data-capsule-panel
+          className="absolute bottom-0 right-0 top-0 z-40 flex h-full w-full flex-col overflow-hidden border-l border-border bg-background lg:relative lg:w-[560px]">
+          {/* ── Capsule Panel ── */}
           <motion.div
             {...(reducedMotion
               ? { initial: false, animate: { x: 0, opacity: 1 } }
@@ -1785,7 +2150,7 @@ export function ChatSession({
                           )}
                         onMessage={(content) => {
                           const text = typeof content === 'string' ? content : JSON.stringify(content);
-                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode });
+                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode });
                           else sendMessage({ content: text, role: 'user' });
                         }}
                         onContextUpdate={(content) => {
@@ -1810,7 +2175,7 @@ export function ChatSession({
                             `[界面上下文更新]\n${typeof e.content === 'string' ? e.content : JSON.stringify(e.content)}`;
                         },
                         onMessage: (e) => {
-                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode });
+                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode });
                           else sendMessage({ content: e.content, role: 'user' });
                         },
                       });
@@ -1820,30 +2185,8 @@ export function ChatSession({
               )}
             </div>
           </motion.div>
-        ) : previewAttachment ? (
-          <SkillPreviewPanel
-            attachment={previewAttachment}
-            onClose={() => setPreviewAttachment(null)}
-          />
-        ) : (
-          <div className="flex flex-col h-full overflow-y-auto custom-scrollbar relative">
-            <div className="h-14 border-b border-border/60 shrink-0 w-full" />
-
-            {!local.isLocal && sessionId
-              && bindingInit?.sessionId === sessionId
-              && bindingInit.binding
-              && bindingInit.binding.environment === 'cloud'
-              && !('stale' in bindingInit.binding) && (
-              <CloudFilePane sessionId={sessionId}
-                apiGet={host.transport.api.get} t={t}
-                onAskModify={(path) => {
-                  setLocalInput(t('chat.cloud.ask_modify_prompt', { path }));
-                  textAreaRef.current?.focus();
-                }} />
-            )}
-          </div>
-        )}
-      </aside>}
+        </aside>
+      )}
     </motion.div>
   );
   return (

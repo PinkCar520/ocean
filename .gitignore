@@ -54,6 +54,7 @@ apps/cli/dist/
 packages/*/dist/
 
 # claude-code-sourcemap
+/restored-src/
 
 # Python
 __pycache__/

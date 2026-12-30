@@ -1,0 +1,125 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { WorkspaceTabs } from './WorkspaceTabs';
+import { ActivityPanel } from './ActivityPanel';
+import zh from '../../locales/zh.json';
+
+const t = (key: string, options?: Record<string, unknown>) => {
+  const value = key.split('.').reduce<unknown>(
+    (node, part) => (node as Record<string, unknown>)?.[part], zh) as string;
+  return Object.entries(options ?? {}).reduce(
+    (text, [name, replacement]) => text.replace(`{{${name}}}`, String(replacement)),
+    value);
+};
+
+describe('WorkspaceTabs entry list', () => {
+  it('shows the six entries in order with shortcuts and changes count', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs changesCount={3} changesAdditions={17} changesDeletions={2} renderContent={() => null} t={t} />,
+    );
+    const order = ['changes', 'browser', 'files', 'terminal', 'side-chat', 'ios-simulator']
+      .map((kind) => html.indexOf(`data-workspace-entry="${kind}"`));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const shortcut of ['⇧⌘D', '⇧⌘B', '⇧⌘F', '⌘J', '⌘;']) {
+      expect(html).toContain(shortcut);
+    }
+    expect(html).toContain('data-changes-count');
+    expect(html).toContain('+17');
+    expect(html).toContain('−2');
+    // Vertically centered as one group; no fullscreen affordance.
+    expect(html).toContain('justify-center');
+    expect(html.toLowerCase()).not.toContain('fullscreen');
+    expect(html).not.toContain('全屏');
+  });
+
+  it('left-edge resize handle with width bounds, default 600', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs renderContent={() => null} t={t} />,
+    );
+    expect(html).toContain('data-workspace-resize-handle');
+    expect(html).toContain('cursor-col-resize');
+    expect(html).toContain('调整右侧栏宽度');
+    expect(html).toContain('data-workspace-width="600"');
+    expect(html).toContain('aria-valuemin="420"');
+    expect(html).toContain('aria-valuemax="900"');
+    expect(html).toContain('width:600px');
+    // 9px hot zone with a 2px visible line.
+    expect(html).toContain('w-[9px]');
+    expect(html).toContain('w-[2px]');
+  });
+
+  it('hides the changes count when there are no changes', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceTabs changesCount={0} renderContent={() => null} t={t} />,
+    );
+    expect(html).not.toContain('data-changes-count');
+  });
+
+});
+
+describe('ActivityPanel', () => {
+  const baseProps = {
+    open: true,
+    onOpenChange: () => undefined,
+    environmentLabel: '本地',
+    workspacePath: '/tmp/repo',
+    branch: 'main',
+    changesCount: 2,
+    onOpenTab: () => undefined,
+    t,
+  };
+
+  it('starts with Environment, has no title row and no close button', () => {
+    const html = renderToStaticMarkup(<ActivityPanel {...baseProps} t={t} />);
+    expect(html).toContain('data-activity-panel');
+    expect(html.indexOf('环境')).toBeLessThan(html.indexOf('/tmp/repo'));
+    expect(html).toContain('main');
+    expect(html).toContain('repo · main');
+    // Create PR is visibly unavailable without a real path.
+    expect(html).toContain('data-activity-create-pr');
+    expect(html).toContain('disabled=""');
+    // No-data sections are hidden, not placeholder rows.
+    expect(html).not.toContain('连接器');
+    expect(html).not.toContain('来源文件');
+    expect(html).not.toContain('上下文占用');
+    expect(html).not.toContain('Worktree 清理');
+    expect(html).not.toContain('>警告<');
+  });
+
+  it('shows connectors, sources, context and warnings when data exists', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel
+        {...baseProps}
+        connectors={[{ id: 'gh', name: 'GitHub', status: 'online', enabled: true }]}
+        sources={[{ name: 'src/index.ts', kind: 'tool' }]}
+        contextUsage={{
+          context: { promptTokens: 10, estimatedTokens: 500, contextWindow: 1000 },
+          totals: {
+            inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
+            cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0,
+          },
+        }}
+        sandboxWarnings={['FOO 已透传']}
+        t={t}
+      />,
+    );
+    expect(html).toContain('连接器');
+    expect(html).toContain('连接器');
+    expect(html).toContain('0 to reconnect');
+    expect(html).toContain('来源文件');
+    expect(html).toContain('src/index.ts');
+    expect(html).toContain('已用 50%');
+    expect(html).toContain('data-sandbox-env-warning');
+    expect(html).toContain('FOO 已透传');
+  });
+
+  it('renders only the trigger when closed', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel {...baseProps} open={false} t={t} />,
+    );
+    expect(html).toContain('data-activity-panel-trigger');
+    expect(html).not.toContain('data-activity-panel=""');
+    expect(html).not.toContain('环境');
+  });
+});

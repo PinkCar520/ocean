@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { mkdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { LanguageModel, ModelMessage } from 'ai';
+import { z } from 'zod';
 import {
   AskUserQuestionTool,
   bindPlanFileTools,
@@ -257,6 +258,11 @@ export interface DesktopLocalChatInput {
    * no-folder surface is minimal by construction — a skill pick
    * alone never grants web tools, so absent counts as off there. */
   webSearch?: boolean;
+  /** Composer knowledge toggle (same control/semantics as cloud):
+   * true registers rag_search for this turn, calling the Gateway
+   * retrieval endpoint through the host credential; absent/false
+   * keeps it out of the surface. */
+  knowledge?: boolean;
   /**
    * Ask the user to approve one tool call. Absent or returning false
    * denies; the host handler supplies the protocol-backed version.
@@ -364,6 +370,15 @@ export interface DesktopLocalRuntimeDeps {
    */
   sessionStore?: SessionStore;
   now?: () => Date;
+  /** Knowledge retrieval channel (18A): host supplies a fetcher bound
+   * to the Gateway + workspace-host credential. Absent while the
+   * Gateway connection is not established; a knowledge-on turn then
+   * fails explicitly instead of pretending to search. */
+  knowledgeSearch?: (
+    query: string,
+    limit: number,
+    signal?: AbortSignal,
+  ) => Promise<unknown>;
 }
 
 const CONVERSATION_SYSTEM_PROMPT = [
@@ -766,7 +781,8 @@ export async function createDesktopLocalRuntime(
         // restricted to activate_skill + web tools, so no file/shell
         // access widens silently.
         const restrictedTools = input.workspace === undefined
-          && (input.skillName !== undefined || input.webSearch === true);
+          && (input.skillName !== undefined || input.webSearch === true
+            || input.knowledge === true);
         const toolWorkspace = input.workspace
           ?? (restrictedTools ? defaultWorkspace : undefined);
 
@@ -976,9 +992,29 @@ export async function createDesktopLocalRuntime(
             delete tools.web_fetch;
             delete tools.web_search;
           }
+          if (input.knowledge === true) {
+            if (!deps.knowledgeSearch) {
+              throw new Error(
+                'Knowledge base is on, but the Gateway connection for '
+                + 'retrieval is not established yet. Wait for the host '
+                + 'to connect, or turn knowledge off for this turn.',
+              );
+            }
+            const knowledgeSearch = deps.knowledgeSearch;
+            tools.rag_search = {
+              description:
+                '在 Ocean 知识库中搜索相关文档。适用于回答业务规则、系统使用说明、内部规范等问题；结果带标题与原文片段，引用时注明来源。',
+              inputSchema: z.object({
+                query: z.string().trim().min(1).max(2000),
+                limit: z.number().int().min(1).max(20).default(5),
+              }),
+              execute: async (toolInput: { query: string; limit?: number }) =>
+                knowledgeSearch(toolInput.query, toolInput.limit ?? 5, signal),
+            };
+          }
           if (restrictedTools) {
             const keep = new Set([
-              'activate_skill', 'web_fetch', 'web_search',
+              'activate_skill', 'web_fetch', 'web_search', 'rag_search',
               AskUserQuestionTool.name,
             ]);
             for (const name of Object.keys(tools)) {
@@ -1367,6 +1403,7 @@ export type DesktopLocalHostMessage =
       additionalDirectories?: string[];
       skillName?: string;
       webSearch?: boolean;
+      knowledge?: boolean;
     }
   | {
       type: 'local-skills';
@@ -1811,7 +1848,7 @@ export function createDesktopLocalHostHandler(deps: {
       reasoningEffort: rawReasoningEffort,
       worktree, branch, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
-      skillName, webSearch,
+      skillName, webSearch, knowledge,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
       workspace?: unknown; permissionMode?: unknown; modelId?: unknown;
@@ -1819,7 +1856,7 @@ export function createDesktopLocalHostHandler(deps: {
       worktree?: unknown;
       branch?: unknown;
       attachments?: unknown; additionalDirectories?: unknown;
-      skillName?: unknown; webSearch?: unknown;
+      skillName?: unknown; webSearch?: unknown; knowledge?: unknown;
     };
     const reasoningEffort = rawReasoningEffort === undefined
       ? undefined
@@ -1850,7 +1887,8 @@ export function createDesktopLocalHostHandler(deps: {
         (skillName !== undefined && (typeof skillName !== 'string'
           || !skillName || skillName.length > 128
           || /[\s/]/.test(skillName))) ||
-        (webSearch !== undefined && typeof webSearch !== 'boolean')) {
+        (webSearch !== undefined && typeof webSearch !== 'boolean') ||
+        (knowledge !== undefined && typeof knowledge !== 'boolean')) {
       postError(requestId, 'Invalid local chat request.');
       return true;
     }
@@ -1906,6 +1944,7 @@ export function createDesktopLocalHostHandler(deps: {
           additionalDirectories,
           skillName: skillName as string | undefined,
           webSearch: webSearch as boolean | undefined,
+          knowledge: knowledge as boolean | undefined,
           approve,
         },
         event => {

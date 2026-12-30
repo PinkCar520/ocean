@@ -11,6 +11,8 @@ import { DeviceRpcBroker } from './device-rpc.broker';
 import { createDeviceTools } from './device.tools';
 import { createCodeReadTools } from './code-read.tools';
 import { createMemoryTool } from './memory.tools';
+import { createRagSearchTool } from './rag.tools';
+import type { RAGService } from '../rag/rag.service';
 
 @Injectable()
 export class ToolRegistry {
@@ -22,6 +24,7 @@ export class ToolRegistry {
     @Optional() deviceRpc?: DeviceRpcBroker,
     @Optional() checkpoints?: GatewayCheckpointService,
     @Optional() @Inject('PRISMA_CLIENT') prisma?: PrismaClient,
+    @Optional() @Inject('RAG_SERVICE') rag?: Pick<RAGService, 'searchSimilarity'>,
   ) {
     for (const tool of createBuiltinTools(egress, artifactStore)) {
       this.register(tool);
@@ -33,6 +36,8 @@ export class ToolRegistry {
     if (prisma) for (const tool of createCodeReadTools(prisma)) this.register(tool);
     // memory 生活记忆工具（A5）：读写本人 Life Space，需要 DB。
     if (prisma) this.register(createMemoryTool(prisma));
+    // rag_search 知识库检索工具（18A）：知识开关门控进工具面。
+    if (prisma && rag) this.register(createRagSearchTool(rag, prisma));
   }
 
   register(tool: Tool): void {

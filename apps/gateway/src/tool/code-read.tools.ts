@@ -925,6 +925,7 @@ function parsePatchHunks(patch: string): Map<string, DiffHunk[]> {
       if (marker === '+') {
         current.lines.push({
           lineNumber: newLine,
+          newLineNumber: newLine,
           type: 'addition',
           content: line.slice(1),
         } satisfies DiffLine);
@@ -932,6 +933,7 @@ function parsePatchHunks(patch: string): Map<string, DiffHunk[]> {
       } else if (marker === '-') {
         current.lines.push({
           lineNumber: oldLine,
+          oldLineNumber: oldLine,
           type: 'deletion',
           content: line.slice(1),
         } satisfies DiffLine);
@@ -939,6 +941,8 @@ function parsePatchHunks(patch: string): Map<string, DiffHunk[]> {
       } else if (marker === ' ') {
         current.lines.push({
           lineNumber: newLine,
+          oldLineNumber: oldLine,
+          newLineNumber: newLine,
           type: 'context',
           content: line.slice(1),
         } satisfies DiffLine);
@@ -985,17 +989,19 @@ export function buildProposalFile(
   const contextAfter = Math.min(3, oldLines.length - oldEnd);
   const lines: DiffLine[] = [];
   for (let i = start - contextBefore; i < start; i += 1) {
-    lines.push({ lineNumber: i + 1, type: 'context', content: oldLines[i] });
+    lines.push({ lineNumber: i + 1, oldLineNumber: i + 1, newLineNumber: i + 1, type: 'context', content: oldLines[i] });
   }
   for (let i = start; i < oldEnd; i += 1) {
-    lines.push({ lineNumber: i + 1, type: 'deletion', content: oldLines[i] });
+    lines.push({ lineNumber: i + 1, oldLineNumber: i + 1, type: 'deletion', content: oldLines[i] });
   }
   for (let i = start; i < newEnd; i += 1) {
-    lines.push({ lineNumber: i + 1, type: 'addition', content: newLines[i] });
+    lines.push({ lineNumber: i + 1, newLineNumber: i + 1, type: 'addition', content: newLines[i] });
   }
   for (let i = 0; i < contextAfter; i += 1) {
     lines.push({
-      lineNumber: newEnd + i + 1, type: 'context',
+      lineNumber: newEnd + i + 1,
+      oldLineNumber: oldEnd + i + 1,
+      newLineNumber: newEnd + i + 1, type: 'context',
       content: newLines[newEnd + i],
     });
   }

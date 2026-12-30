@@ -236,15 +236,8 @@ export class SkillOrchestrator {
             messages || [],
           );
 
-          // --- RAG Context Injection（委托 ContextAssembler）---
-          if (isSearchMode || isKnowledgeMode) {
-            const { injected } = await this.contextAssembler.injectRagContext(
-              sanitizedMessages,
-              ctx,
-              isSearchMode ? 'search' : 'knowledge',
-            );
-            span.setAttribute('rag_context_injected', injected);
-          }
+          // Knowledge retrieval is the rag_search tool (18A), not
+          // pre-turn injection; search/knowledge no longer share it.
 
           const modelMessages =
             await this.contextAssembler.toModelMessages(sanitizedMessages);
