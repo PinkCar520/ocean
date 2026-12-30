@@ -468,11 +468,11 @@ export function BrowserPane({
             className={'rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 ' + (inspecting ? 'bg-muted text-foreground' : '')}>
             <MousePointer2 className="size-4" />
           </button>
-          <div role="tooltip" className="pointer-events-none absolute right-0 top-full z-40 mt-2 hidden w-64 rounded-lg bg-neutral-950 px-3 py-2 text-xs text-white shadow-lg group-hover:block group-focus-within:block">
+          <div role="tooltip" className="pointer-events-none absolute right-0 top-full z-40 mt-2 hidden w-64 rounded-lg bg-incognito-chrome px-3 py-2 text-xs text-white shadow-lg group-hover:block group-focus-within:block">
             <div className="mb-1 flex justify-between font-medium">
-              <span>{t('chat.browser_tab.pick_element')}</span><span className="text-neutral-400">⇧⌘S</span>
+              <span>{t('chat.browser_tab.pick_element')}</span><span className="text-incognito-muted">⇧⌘S</span>
             </div>
-            <span className="text-neutral-400">{t('chat.browser_tab.pick_description')}</span>
+            <span className="text-incognito-muted">{t('chat.browser_tab.pick_description')}</span>
           </div>
         </div>
         <button type="button" aria-label={t('chat.browser_tab.reload')}
@@ -502,7 +502,7 @@ export function BrowserPane({
                   className="min-w-0 flex-1 truncate rounded-lg py-1 text-left text-sm enabled:hover:bg-muted">{server.name}</button>
                 <button type="button" disabled={busy} aria-label={t(server.running ? 'chat.browser_tab.dev_stop' : 'chat.browser_tab.dev_start')}
                   onClick={() => void devAction(server.running ? 'stop' : 'start', server.name)}
-                  className={'rounded-lg px-2 py-1 text-sm ' + (server.running ? 'bg-red-500/15 text-red-600' : 'bg-muted hover:bg-foreground/10')}>
+                  className={'rounded-lg px-2 py-1 text-sm ' + (server.running ? 'bg-status-danger-tint/15 text-status-danger' : 'bg-muted hover:bg-foreground/10')}>
                   {server.running ? '■' : '▷'}
                 </button>
                 {server.running && url === address && <Check className="size-4 shrink-0 text-primary" />}
@@ -515,10 +515,10 @@ export function BrowserPane({
               </button>
               {url === running.url && <Check className="size-4 text-primary" />}
               <button type="button" disabled={busy} onClick={() => void devAction('stop')}
-                className="rounded-lg bg-red-500/15 px-2 py-1 text-red-600" aria-label={t('chat.browser_tab.dev_stop')}>■</button>
+                className="rounded-lg bg-status-danger-tint/15 px-2 py-1 text-status-danger" aria-label={t('chat.browser_tab.dev_stop')}>■</button>
             </div>}
             {(info?.servers ?? []).some(server => server.running) && <button type="button" disabled={busy}
-              className="w-full rounded-lg px-2 py-1.5 text-left text-sm text-red-600 hover:bg-red-500/10"
+              className="w-full rounded-lg px-2 py-1.5 text-left text-sm text-status-danger hover:bg-status-danger-tint/10"
               onClick={() => {
                 if (!workspacePath || !bridge?.stopLocalDevServer) return;
                 setBusy(true);
@@ -771,11 +771,11 @@ export function BrowserPane({
               if (!first || !last) return null;
               return mark.kind === 'rect'
                 ? <rect key={index} x={Math.min(first.x, last.x)} y={Math.min(first.y, last.y)}
-                    width={Math.abs(last.x - first.x)} height={Math.abs(last.y - first.y)} fill="none" stroke="#e34c35" strokeWidth="3" />
+                    width={Math.abs(last.x - first.x)} height={Math.abs(last.y - first.y)} fill="none" stroke="var(--annotation-stroke)" strokeWidth="3" />
                 : mark.kind === 'text'
-                  ? <text key={index} x={first.x} y={first.y} fill="#e34c35" fontSize="16" fontWeight="bold">{mark.text}</text>
+                  ? <text key={index} x={first.x} y={first.y} fill="var(--annotation-stroke)" fontSize="16" fontWeight="bold">{mark.text}</text>
                   : <polyline key={index} points={mark.points.map(p => p.x + ',' + p.y).join(' ')}
-                      fill="none" stroke="#e34c35" strokeWidth="3" strokeLinecap="round" />;
+                      fill="none" stroke="var(--annotation-stroke)" strokeWidth="3" strokeLinecap="round" />;
             })}
           </svg>}
           {textPosition && markTool === 'text' && <form

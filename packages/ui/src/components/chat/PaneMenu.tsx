@@ -134,7 +134,7 @@ export function PaneMenu({ label, items, dataAttr, trigger, triggerClassName, co
                 {(!compact || item.checked) && <span className="flex size-4 shrink-0 items-center justify-center">
                   {item.checked && <Check className="size-3.5" />}
                 </span>}
-                <span className={cn('min-w-0', compact && 'flex-1', item.danger && 'text-red-600')}>
+                <span className={cn('min-w-0', compact && 'flex-1', item.danger && 'text-status-danger')}>
                   <span className="block truncate">{item.label}</span>
                   {item.disabled && item.reason && (
                     <span className="block text-[11px] leading-snug text-muted-foreground">
