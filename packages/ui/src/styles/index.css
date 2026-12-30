@@ -91,6 +91,10 @@
   --color-terminal-success: var(--terminal-success);
   --color-terminal-syntax-string: var(--terminal-syntax-string);
   --color-terminal-syntax-keyword: var(--terminal-syntax-keyword);
+  --color-terminal-pane-surface: var(--terminal-pane-surface);
+  --color-terminal-pane-foreground: var(--terminal-pane-foreground);
+  --color-terminal-pane-cursor: var(--terminal-pane-cursor);
+  --color-terminal-pane-selection: var(--terminal-pane-selection);
   --color-space-work: var(--space-work);
   --color-space-life: var(--space-life);
   --color-plan-premium: var(--plan-premium);

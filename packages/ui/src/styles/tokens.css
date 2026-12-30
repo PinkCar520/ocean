@@ -90,6 +90,13 @@
     --terminal-success: #6ee7b7;
     --terminal-syntax-string: #facc15;
     --terminal-syntax-keyword: #22d3ee;
+    /* Workspace terminal pane: always light with black text, in
+     * both themes and incognito, so these live only in :root and
+     * the dark block never overrides them. */
+    --terminal-pane-surface: #ffffff;
+    --terminal-pane-foreground: #1c1b1b;
+    --terminal-pane-cursor: #1c1b1b;
+    --terminal-pane-selection: #dbeafe;
     --space-work: #6366f1;
     --space-life: #10b981;
     --plan-highlight-start: #fbbf24;

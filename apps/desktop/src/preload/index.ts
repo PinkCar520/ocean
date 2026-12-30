@@ -168,9 +168,22 @@ export type LocalBranchResult =
   | { status: 'unavailable'; branch: null; verified: false; reason: string }
 
 export type LocalTerminalEvent =
-  | { type: 'data'; data: string }
-  | { type: 'exit'; exitCode: number | null; signal: string | null }
-  | { type: 'error'; message: string }
+  | { type: 'data'; data: string; generation?: number }
+  | { type: 'exit'; exitCode: number | null; signal: string | null; generation?: number }
+  | { type: 'error'; message: string; generation?: number }
+
+export interface LocalTerminalSnapshot {
+  id: string
+  status: 'running' | 'exited'
+  shell: string
+  cwd: string
+  cols: number
+  rows: number
+  buffer: string
+  exitCode: number | null
+  signal: string | null
+  generation?: number
+}
 
 export interface LocalWorkspaceEntry {
   name: string
@@ -286,18 +299,24 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-session-worktree', {
       workspacePath, sessionId
     }),
-  // User terminal (real shell over pipes, no PTY) + workspace files (A7).
+  // User terminal (real PTY) + workspace files. Start is
+  // idempotent per id: a running shell is reattached, not replaced.
   startLocalTerminal: (request: {
-    id: string; workspace: string
-    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
-  }): Promise<{ id: string; shell: string; cwd: string }> =>
+    id: string; workspace: string; cols?: number; rows?: number
+  }): Promise<{
+    id: string; shell: string; cwd: string; buffer?: string; generation?: number
+  }> =>
     ipcRenderer.invoke('local-terminal-start', request),
   writeLocalTerminal: (id: string, data: string): Promise<void> =>
     ipcRenderer.invoke('local-terminal-write', { id, data }),
+  resizeLocalTerminal: (id: string, cols: number, rows: number): Promise<void> =>
+    ipcRenderer.invoke('local-terminal-resize', { id, cols, rows }),
   interruptLocalTerminal: (id: string): Promise<void> =>
     ipcRenderer.invoke('local-terminal-interrupt', id),
   killLocalTerminal: (id: string): Promise<void> =>
     ipcRenderer.invoke('local-terminal-kill', id),
+  snapshotLocalTerminal: (id: string): Promise<LocalTerminalSnapshot | null> =>
+    ipcRenderer.invoke('local-terminal-snapshot', id),
   onLocalTerminalEvent: (
     listener: (payload: { id: string; event: LocalTerminalEvent }) => void
   ): (() => void) => {

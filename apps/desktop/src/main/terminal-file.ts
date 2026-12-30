@@ -1,4 +1,3 @@
-import { spawn, type ChildProcess } from 'node:child_process'
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
   readFileSync, readdirSync, realpathSync, renameSync, statSync,
@@ -10,25 +9,21 @@ import { randomUUID } from 'node:crypto'
 /**
  * User-facing terminal/file surface for Desktop local sessions (A7).
  *
- * No PTY dependency exists in the repo, so the terminal is a real
- * persistent shell process over pipes (child_process streaming stdin/
- * stdout/stderr) — commands, cwd changes and environment persist across
- * lines, but there is no TTY: full-screen TUIs, job control and window
- * resize do not work. That limitation is stated in the UI copy.
- *
- * Permission tiers mirror the agent surface: a user-initiated terminal
- * start or file save is the user's own action (not an agent tool call,
- * so no classifier), but in `manual` mode the main process requires an
- * explicit confirmation flag from the UI before it proceeds; `auto` and
- * `bypass` proceed directly. File access is confined to the bound
- * workspace: lexical traversal and symlink escapes are both rejected.
+ * The terminal is a real PTY (see terminal-pty.ts for the native
+ * backend): the shell gets a TTY, so prompts, line editing, job
+ * control, Ctrl+C/Ctrl+D, resize (SIGWINCH) and full-screen programs
+ * behave as in any terminal. Opening it is the user's own action, so
+ * no permission tier gates the start — tiers gate agent tool calls,
+ * not the user's shell. File saves still require confirmation in
+ * `manual` mode. File access is confined to the bound workspace:
+ * lexical traversal and symlink escapes are both rejected.
  */
 
 export type PermissionMode = 'manual' | 'auto' | 'bypass'
 
 export const MAX_FILE_BYTES = 512 * 1024
 export const MAX_DIR_ENTRIES = 500
-export const MAX_TERMINALS = 4
+export const MAX_TERMINALS = 8
 
 export class TerminalFileError extends Error {
   constructor(readonly code: string, message: string) {
@@ -298,17 +293,57 @@ export function writeWorkspaceFile(
 }
 
 export type TerminalEvent =
-  | { type: 'data'; data: string }
-  | { type: 'exit'; exitCode: number | null; signal: string | null }
-  | { type: 'error'; message: string }
+  | { type: 'data'; data: string; generation: number }
+  | { type: 'exit'; exitCode: number | null; signal: string | null; generation: number }
+  | { type: 'error'; message: string; generation: number }
+
+export interface TerminalSnapshot {
+  id: string
+  status: 'running' | 'exited'
+  shell: string
+  cwd: string
+  cols: number
+  rows: number
+  buffer: string
+  exitCode: number | null
+  signal: string | null
+  generation: number
+}
+
+/** One PTY process. The native backend (terminal-pty.ts) adapts the
+ *  platform PTY to this shape; tests inject a fake. */
+export interface PtyProcess {
+  readonly pid: number
+  write(data: string): void
+  resize(cols: number, rows: number): void
+  kill(signal?: string): void
+  onData(listener: (data: string) => void): { dispose(): void }
+  onExit(
+    listener: (event: { exitCode: number; signal?: number }) => void
+  ): { dispose(): void }
+}
+
+export interface PtySpawnOptions {
+  shell: string
+  args: string[]
+  cwd: string
+  env: NodeJS.ProcessEnv
+  cols: number
+  rows: number
+}
+
+export type PtyFactory = (
+  options: PtySpawnOptions
+) => PtyProcess | Promise<PtyProcess>
 
 export interface TerminalStartOptions {
   id: string
   workspace: string
-  permissionMode: PermissionMode
-  confirmed?: boolean
+  cols?: number
+  rows?: number
   /** Test seam; defaults to the user's shell. */
   shell?: string
+  shellArgs?: string[]
 }
 
 const SENSITIVE_ENV = /(TOKEN|SECRET|PASSWORD|API[_-]?KEY|CREDENTIAL)/i
@@ -322,100 +357,284 @@ export function terminalEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Pro
     env[key] = value
   }
   env.TERM = 'xterm-256color'
+  env.COLORTERM = 'truecolor'
+  // A GUI-launched app often inherits no LANG (or C), which makes
+  // shells mangle non-ASCII file names; default to UTF-8.
+  if (!env.LANG || /^(C|POSIX)(\.|$)/.test(env.LANG)) env.LANG = 'en_US.UTF-8'
   return env
 }
 
-export function defaultShell(): { command: string; args: string[] } {
-  if (process.platform === 'win32') {
-    return { command: process.env.COMSPEC || 'cmd.exe', args: [] }
+function onPath(command: string, env: NodeJS.ProcessEnv): boolean {
+  const dirs = (env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':')
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
+  return dirs.some((dir) => dir && exts.some((ext) => {
+    try {
+      return statSync(join(dir, command + ext)).isFile()
+    } catch {
+      return false
+    }
+  }))
+}
+
+/** The user's shell, as a login shell where that is the platform
+ *  convention, so PATH and rc files match a standalone terminal.
+ *  Windows prefers PowerShell (pwsh, then Windows PowerShell) over
+ *  cmd; ConPTY hosts whichever is chosen. */
+export function defaultShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): { command: string; args: string[] } {
+  if (platform === 'win32') {
+    if (onPath('pwsh', env)) return { command: 'pwsh.exe', args: ['-NoLogo'] }
+    if (onPath('powershell', env)) {
+      return { command: 'powershell.exe', args: ['-NoLogo'] }
+    }
+    return { command: env.COMSPEC || 'cmd.exe', args: [] }
   }
-  const shell = process.env.SHELL || '/bin/sh'
-  // Interactive flag so the shell reads its rc files and prints a
-  // prompt; without a TTY there is still no job control.
-  return { command: shell, args: ['-i'] }
+  const shell = env.SHELL
+    || (platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
+  const name = basename(shell)
+  // A PTY makes the shell interactive on its own; -l adds the login
+  // profile (PATH setup) for the shells that support it.
+  const args = ['zsh', 'bash', 'fish'].includes(name) ? ['-l'] : []
+  return { command: shell, args }
+}
+
+const SIGNAL_NAMES: Record<number, string> = {
+  1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 6: 'SIGABRT', 9: 'SIGKILL',
+  11: 'SIGSEGV', 13: 'SIGPIPE', 15: 'SIGTERM'
+}
+
+const MAX_BUFFER_CHARS = 2_000_000
+const COALESCE_MS = 8
+const COALESCE_MAX_CHARS = 65_536
+
+function clampCols(cols: number | undefined): number {
+  return Math.max(2, Math.min(500, Math.floor(cols ?? 80) || 80))
+}
+function clampRows(rows: number | undefined): number {
+  return Math.max(1, Math.min(300, Math.floor(rows ?? 24) || 24))
 }
 
 interface TerminalSession {
-  child: ChildProcess
-  workspace: string
+  pty: PtyProcess
+  shell: string
+  cwd: string
+  cols: number
+  rows: number
+  buffer: string
+  status: 'running' | 'exited'
+  exitCode: number | null
+  signal: string | null
+  generation: number
+  pendingData: string
+  flushTimer: NodeJS.Timeout | null
+  killTimers: NodeJS.Timeout[]
+  exitWaiters: Array<() => void>
 }
 
+/**
+ * PTY sessions keyed by the renderer's deterministic id. Start is
+ * idempotent: the same id in the same workspace reattaches the
+ * running shell (StrictMode remounts and renderer reloads must not
+ * spawn duplicates or kill the shell), an exited id is replaced by
+ * a fresh shell, and a different workspace replaces the shell.
+ * Every spawn bumps `generation`; events carry it so the renderer
+ * can drop late events from a replaced shell.
+ */
 export class TerminalManager {
   private readonly sessions = new Map<string, TerminalSession>()
+  private generationCounter = 0
 
-  constructor(private readonly emit: (id: string, event: TerminalEvent) => void) {}
+  constructor(
+    private readonly emit: (id: string, event: TerminalEvent) => void,
+    private readonly factory?: PtyFactory
+  ) {}
 
   get size(): number {
-    return this.sessions.size
+    return [...this.sessions.values()]
+      .filter((session) => session.status === 'running').length
   }
 
-  start(options: TerminalStartOptions): { id: string; shell: string; cwd: string } {
-    assertUserActionAllowed(options.permissionMode, options.confirmed, 'Starting a terminal')
-    if (this.sessions.has(options.id)) {
-      throw new TerminalFileError('TERMINAL_EXISTS', `Terminal already running: ${options.id}`)
-    }
-    if (this.sessions.size >= MAX_TERMINALS) {
-      throw new TerminalFileError('TOO_MANY_TERMINALS', `At most ${MAX_TERMINALS} terminals.`)
-    }
+  async start(
+    options: TerminalStartOptions
+  ): Promise<{ id: string; shell: string; cwd: string; buffer: string; generation: number }> {
     const cwd = resolveWorkspacePath(options.workspace, '')
+    const existing = this.sessions.get(options.id)
+    if (existing && existing.status === 'running' && existing.cwd === cwd) {
+      const cols = clampCols(options.cols)
+      const rows = clampRows(options.rows)
+      if (cols !== existing.cols || rows !== existing.rows) {
+        existing.cols = cols
+        existing.rows = rows
+        try { existing.pty.resize(cols, rows) } catch { /* dying PTY */ }
+      }
+      return {
+        id: options.id, shell: existing.shell, cwd,
+        buffer: existing.buffer, generation: existing.generation
+      }
+    }
+    if (existing && existing.status === 'running') {
+      this.kill(options.id)
+      await this.waitForExit(existing)
+    }
+    if (this.size >= MAX_TERMINALS) {
+      throw new TerminalFileError(
+        'TOO_MANY_TERMINALS',
+        `At most ${MAX_TERMINALS} terminals can run at once; `
+        + 'close a terminal tab in another session first.')
+    }
+    if (!this.factory) {
+      throw new TerminalFileError(
+        'PTY_UNAVAILABLE',
+        'Terminal unavailable: the native PTY backend is not loaded.')
+    }
     const fallback = defaultShell()
     const command = options.shell ?? fallback.command
-    const args = options.shell ? [] : fallback.args
-    const child = spawn(command, args, {
-      cwd,
-      env: terminalEnv(),
-      detached: process.platform !== 'win32',
-      stdio: ['pipe', 'pipe', 'pipe']
+    const args = options.shell ? (options.shellArgs ?? []) : fallback.args
+    const cols = clampCols(options.cols)
+    const rows = clampRows(options.rows)
+    let pty: PtyProcess
+    try {
+      pty = await this.factory({
+        shell: command, args, cwd, env: terminalEnv(), cols, rows
+      })
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new TerminalFileError(
+        'PTY_SPAWN_FAILED', `Could not start shell ${command}: ${detail}`)
+    }
+    const generation = ++this.generationCounter
+    const session: TerminalSession = {
+      pty, shell: command, cwd, cols, rows, buffer: '',
+      status: 'running', exitCode: null, signal: null, generation,
+      pendingData: '', flushTimer: null, killTimers: [], exitWaiters: []
+    }
+    this.sessions.set(options.id, session)
+    this.pruneExited()
+    pty.onData((data) => {
+      session.buffer = trimBuffer(session.buffer + data)
+      session.pendingData += data
+      if (session.pendingData.length >= COALESCE_MAX_CHARS) {
+        this.flush(options.id, session)
+      } else if (!session.flushTimer) {
+        session.flushTimer = setTimeout(
+          () => this.flush(options.id, session), COALESCE_MS)
+        session.flushTimer.unref?.()
+      }
     })
-    this.sessions.set(options.id, { child, workspace: cwd })
-    const forward = (chunk: Buffer) =>
-      this.emit(options.id, { type: 'data', data: chunk.toString('utf8') })
-    child.stdout?.on('data', forward)
-    child.stderr?.on('data', forward)
-    child.on('error', (error) => {
-      this.sessions.delete(options.id)
-      this.emit(options.id, { type: 'error', message: error.message })
+    pty.onExit(({ exitCode, signal }) => {
+      this.flush(options.id, session)
+      session.status = 'exited'
+      session.exitCode = exitCode
+      session.signal = signal ? (SIGNAL_NAMES[signal] ?? `signal ${signal}`) : null
+      for (const timer of session.killTimers) clearTimeout(timer)
+      session.killTimers = []
+      for (const waiter of session.exitWaiters.splice(0)) waiter()
+      this.emit(options.id, {
+        type: 'exit', exitCode, signal: session.signal, generation
+      })
     })
-    child.on('exit', (exitCode, signal) => {
-      this.sessions.delete(options.id)
-      this.emit(options.id, { type: 'exit', exitCode, signal })
-    })
-    return { id: options.id, shell: command, cwd }
+    return { id: options.id, shell: command, cwd, buffer: '', generation }
+  }
+
+  snapshot(id: string): TerminalSnapshot | null {
+    const session = this.sessions.get(id)
+    if (!session) return null
+    return {
+      id, status: session.status, shell: session.shell, cwd: session.cwd,
+      cols: session.cols, rows: session.rows, buffer: session.buffer,
+      exitCode: session.exitCode, signal: session.signal,
+      generation: session.generation
+    }
   }
 
   write(id: string, data: string): void {
     const session = this.sessions.get(id)
-    if (!session) throw new TerminalFileError('TERMINAL_NOT_FOUND', `No such terminal: ${id}`)
-    session.child.stdin?.write(data)
+    if (!session || session.status !== 'running') {
+      throw new TerminalFileError('TERMINAL_NOT_FOUND', `No such terminal: ${id}`)
+    }
+    session.pty.write(data)
   }
 
-  /** Ctrl-C without a TTY: signal the process group, not the byte. */
+  resize(id: string, cols: number, rows: number): void {
+    const session = this.sessions.get(id)
+    if (!session || session.status !== 'running') return
+    session.cols = clampCols(cols)
+    session.rows = clampRows(rows)
+    try { session.pty.resize(session.cols, session.rows) } catch { /* dying PTY */ }
+  }
+
+  /** Ctrl+C through the PTY line discipline: the foreground process
+   *  group gets SIGINT, exactly as a typed ^C. */
   interrupt(id: string): void {
     const session = this.sessions.get(id)
-    if (!session) return
-    const pid = session.child.pid
-    if (process.platform !== 'win32' && pid) {
-      try { process.kill(-pid, 'SIGINT'); return } catch { /* fall through */ }
-    }
-    session.child.kill('SIGINT')
+    if (session?.status === 'running') session.pty.write('\x03')
   }
 
+  /** End the shell and forget the session, so reopening the tab
+   *  starts fresh. SIGHUP first (terminal hangup), then SIGTERM,
+   *  then SIGKILL for processes that ignore both. */
   kill(id: string): void {
     const session = this.sessions.get(id)
     if (!session) return
-    const pid = session.child.pid
-    if (process.platform !== 'win32' && pid) {
-      try { process.kill(-pid, 'SIGTERM') } catch { session.child.kill('SIGTERM') }
-    } else {
-      session.child.kill('SIGTERM')
+    this.sessions.delete(id)
+    if (session.status !== 'running') return
+    const pid = session.pty.pid
+    try { session.pty.kill() } catch { /* already gone */ }
+    if (process.platform === 'win32') return
+    const escalate = (signal: NodeJS.Signals, delay: number) => {
+      const timer = setTimeout(() => {
+        if (session.status === 'running' && pid) {
+          try { process.kill(pid, signal) } catch { /* already gone */ }
+        }
+      }, delay)
+      timer.unref?.()
+      session.killTimers.push(timer)
     }
-    const timer = setTimeout(() => {
-      if (this.sessions.has(id)) session.child.kill('SIGKILL')
-    }, 3000)
-    timer.unref?.()
+    escalate('SIGTERM', 3_000)
+    escalate('SIGKILL', 5_000)
   }
 
   disposeAll(): void {
     for (const id of [...this.sessions.keys()]) this.kill(id)
   }
+
+  private flush(id: string, session: TerminalSession): void {
+    if (session.flushTimer) {
+      clearTimeout(session.flushTimer)
+      session.flushTimer = null
+    }
+    if (!session.pendingData) return
+    const data = session.pendingData
+    session.pendingData = ''
+    this.emit(id, { type: 'data', data, generation: session.generation })
+  }
+
+  private waitForExit(session: TerminalSession): Promise<void> {
+    if (session.status !== 'running') return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, 5_500)
+      timer.unref?.()
+      session.exitWaiters.push(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+
+  private pruneExited(): void {
+    const exited = [...this.sessions.entries()]
+      .filter(([, session]) => session.status === 'exited')
+    for (const [id] of exited.slice(0, Math.max(0, exited.length - MAX_TERMINALS))) {
+      this.sessions.delete(id)
+    }
+  }
+}
+
+function trimBuffer(buffer: string): string {
+  if (buffer.length <= MAX_BUFFER_CHARS) return buffer
+  const cut = buffer.length - MAX_BUFFER_CHARS
+  const newline = buffer.indexOf('\n', cut)
+  return newline === -1 ? buffer.slice(cut) : buffer.slice(newline + 1)
 }
