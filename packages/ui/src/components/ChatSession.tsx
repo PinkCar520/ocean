@@ -54,7 +54,7 @@ import {
 import type { LocalPrStatus } from '../lib/local-session';
 import { FilePane, type FilePaneLoader } from './chat/FilePane';
 import {
-  hasIosProjectMarkers, matchWorkspaceShortcut, workspaceEntryKinds,
+  hasIosProjectMarkers, matchWorkspaceShortcut, iosDetectionApplies, workspaceEntryKinds,
   workspaceShortcutAllowed, type WorkspaceTabKind,
 } from '../lib/workspace-tabs';
 import { CloudFilePane } from './chat/CloudFilePane';
@@ -1254,8 +1254,7 @@ export function ChatSession({
     started,
     environment: local.isLocal ? 'local' : 'cloud',
     bound: workspaceBound,
-    iosDetected: iosDetected?.workspace === localWorkspacePath
-      && iosDetected.detected,
+    iosDetected: iosDetectionApplies(iosDetected, localWorkspacePath),
   }), [started, local.isLocal, workspaceBound, iosDetected,
     localWorkspacePath]);
   // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind

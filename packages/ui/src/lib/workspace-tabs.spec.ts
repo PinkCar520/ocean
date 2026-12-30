@@ -4,7 +4,7 @@ import {
   hasIosProjectMarkers, initialWorkspaceTabsState, matchWorkspaceShortcut,
   moveWorkspaceTab, clampWorkspaceWidth, loadWorkspaceWidth,
   openWorkspaceTab, pruneWorkspaceTabs, saveWorkspaceWidth,
-  workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
+  iosDetectionApplies, workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
   workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
   WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN, workspaceWidthMax,
@@ -214,5 +214,14 @@ describe('draft workspace entry set (§5.2)', () => {
     expect(hasIosProjectMarkers(['Podfile'])).toBe(true);
     expect(hasIosProjectMarkers(['package.json', 'src', 'ios'])).toBe(false);
     expect(hasIosProjectMarkers([])).toBe(false);
+  });
+});
+
+describe('iosDetectionApplies', () => {
+  it('unbound draft with no detection does not crash or match', () => {
+    expect(iosDetectionApplies(null, undefined)).toBe(false);
+    expect(iosDetectionApplies(null, '/tmp/x')).toBe(false);
+    expect(iosDetectionApplies({ workspace: '/tmp/x', detected: true }, undefined)).toBe(false);
+    expect(iosDetectionApplies({ workspace: '/tmp/x', detected: true }, '/tmp/x')).toBe(true);
   });
 });
