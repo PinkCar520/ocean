@@ -198,6 +198,8 @@ export interface LocalWorkspaceFile {
   sizeBytes: number
   mtimeMs: number
   truncated: boolean
+  dataUrl?: string
+  mediaType?: string
 }
 
 // Custom APIs for renderer

@@ -47,10 +47,23 @@ describe('A7 terminal/file panes', () => {
     expect(html).not.toContain('启动终端');
   });
 
-  it('file pane without a loader shows the empty state, no editor', () => {
-    const html = renderToStaticMarkup(<FilePane t={t} />);
-    expect(html).toContain('暂无文件');
+  it('file pane without a loader states the unbound reason, no editor', () => {
+    const html = renderToStaticMarkup(
+      <FilePane emptyReason="unbound-local" t={t} />,
+    );
+    expect(html).toContain('本地会话尚未绑定文件夹');
+    expect(html).toContain('未打开文件');
+    expect(html).not.toContain('暂无文件');
+    expect(html).not.toContain('No file open');
     expect(html).not.toContain('<textarea');
+  });
+
+  it('cloud file pane without a binding states the cloud reason', () => {
+    const html = renderToStaticMarkup(
+      <FilePane surface="cloud" emptyReason="unbound-cloud" t={t} />,
+    );
+    expect(html).toContain('云端会话尚未绑定仓库');
+    expect(html).toContain('只读');
   });
 
   it('cloud file pane renders the read-only bound workspace section', () => {

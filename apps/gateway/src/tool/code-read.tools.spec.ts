@@ -57,6 +57,15 @@ describe('code read tools against a real git repository', () => {
     );
     writeFileSync(join(repoPath, 'big.txt'), 'x'.repeat(300 * 1024));
     writeFileSync(join(repoPath, 'bin.dat'), Buffer.from([0, 1, 2, 0, 3]));
+    writeFileSync(join(repoPath, '.DS_Store'), 'junk');
+    writeFileSync(join(repoPath, '.gitignore'), 'node_modules\n');
+    writeFileSync(
+      join(repoPath, 'logo.png'),
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    );
     git(repoPath, 'add', '-A');
     git(repoPath, 'commit', '-m', 'main commit');
 
@@ -280,6 +289,16 @@ describe('code read tools against a real git repository', () => {
     expect(root.entries).toContainEqual(
       expect.objectContaining({ name: 'src', path: 'src', kind: 'directory' }),
     );
+    // System files never listed; dot files (project config) are.
+    const rootNames = root.entries.map((entry) => entry.name);
+    expect(rootNames).not.toContain('.DS_Store');
+    expect(rootNames).toContain('.gitignore');
+    expect(rootNames[0]).toBe('src');
+    const image = await reader.readBoundFile('user-1', 'session-1', 'logo.png');
+    if ('error' in image) throw new Error(image.error.code);
+    expect(image.mediaType).toBe('image/png');
+    expect(image.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(image.truncated).toBe(false);
     const src = await reader.listBoundFiles('user-1', 'session-1', 'src');
     if ('error' in src) throw new Error(src.error.code);
     expect(src.entries.map((entry) => entry.path)).toContain('src/a.ts');

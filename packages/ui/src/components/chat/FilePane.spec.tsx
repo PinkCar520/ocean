@@ -1,0 +1,95 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { FilePane, FILE_ICON_KINDS } from './FilePane';
+import { SkillPreviewPanel } from './SkillPreviewPanel';
+import zh from '../../locales/zh.json';
+import en from '../../locales/en.json';
+
+const makeT = (locale: unknown) => (
+  key: string, options?: Record<string, unknown>,
+) => {
+  const value = key.split('.').reduce<unknown>(
+    (node, part) => (node as Record<string, unknown>)?.[part], locale,
+  ) as string;
+  return Object.entries(options ?? {}).reduce(
+    (text, [name, v]) => text.replace(`{{${name}}}`, String(v)),
+    value ?? key,
+  );
+};
+const t = makeT(zh);
+
+const skillContent = '---\nname: demo\ndescription: Demo skill\n---\n# Demo\n';
+const skillAttachment = {
+  name: 'SKILL.md',
+  contentType: 'text/markdown',
+  url: `data:text/markdown;base64,${Buffer.from(skillContent).toString('base64')}`,
+};
+
+describe('Files pane', () => {
+  it('has an icon for every file kind classification', () => {
+    expect(FILE_ICON_KINDS).toEqual(expect.arrayContaining([
+      'folder', 'folder-open', 'package', 'markdown', 'image', 'code',
+      'config', 'archive', 'secret', 'git', 'generic',
+    ]));
+  });
+
+  it('hosts attachment preview as a tab inside the pane, tree intact', () => {
+    const html = renderToStaticMarkup(
+      <FilePane emptyReason="unbound-local" attachment={skillAttachment}
+        onCloseAttachment={() => undefined}
+        onSaveSkill={async () => ({ name: 'demo' })} t={t} />,
+    );
+    // One pane: tab strip + tree empty state + attachment panel.
+    expect(html).toContain('data-file-pane');
+    expect(html).toContain('data-file-tab="attachment"');
+    expect(html).toContain('SKILL.md');
+    expect(html).toContain('data-attachment-preview');
+    expect(html).toContain('data-file-tree');
+    expect(html).toContain('本地会话尚未绑定文件夹');
+  });
+
+  it('localizes the skill save action, disabled with reason without a chain', () => {
+    const withSave = renderToStaticMarkup(
+      <SkillPreviewPanel attachment={skillAttachment} embedded
+        onClose={() => undefined} onSaveSkill={async () => ({ name: 'demo' })} t={t} />,
+    );
+    expect(withSave).toContain('保存技能');
+    expect(withSave).toContain('data-save-skill');
+    expect(withSave).not.toContain('Save skill');
+    expect(withSave).toContain('复制');
+    expect(withSave).toContain('描述');
+
+    const withoutSave = renderToStaticMarkup(
+      <SkillPreviewPanel attachment={skillAttachment} embedded
+        onClose={() => undefined} t={t} />,
+    );
+    expect(withoutSave).toContain('data-save-skill');
+    expect(withoutSave).toContain('data-save-skill-reason');
+    expect(withoutSave).toContain('保存技能需要已登录的会话');
+  });
+
+  it('disables save-skill with the reason for plain markdown', () => {
+    const html = renderToStaticMarkup(
+      <SkillPreviewPanel
+        attachment={{
+          name: 'notes.md', contentType: 'text/markdown',
+          url: `data:text/markdown;base64,${Buffer.from('# notes').toString('base64')}`,
+        }}
+        embedded onClose={() => undefined}
+        onSaveSkill={async () => ({ name: 'demo' })} t={t} />,
+    );
+    expect(html).toContain('data-save-skill');
+    expect(html).toContain('data-save-skill-reason');
+    expect(html).toContain('只有 frontmatter 含 name 与 description');
+  });
+
+  it('keeps zh and en files keys in parity', () => {
+    const zhKeys = Object.keys(zh.chat.files).sort();
+    const enKeys = Object.keys(en.chat.files).sort();
+    expect(zhKeys).toEqual(enKeys);
+    // No English menu labels left in the Chinese locale.
+    for (const value of Object.values(zh.chat.files)) {
+      expect(value).not.toMatch(/^(Go to|Show|File tree|Collapse|Word wrap|Auto save|No file)/);
+    }
+  });
+});

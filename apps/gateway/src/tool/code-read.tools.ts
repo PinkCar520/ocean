@@ -38,6 +38,41 @@ export const CODE_GLOB_MAX_PATHS = 500;
 export const CODE_DIFF_MAX_PATCH_BYTES = 512 * 1024;
 export const CODE_DIFF_MAX_FILE_LINES = 200;
 export const CODE_DIFF_MAX_FILES_WITH_HUNKS = 50;
+/** Files 页签图片预览上限，与 Desktop 本地读取同一口径。 */
+export const BOUND_IMAGE_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Files 页签永不展示的系统条目（DESIGN.md Files）：操作系统元数据
+ * 与版本控制内部目录。点文件是项目配置、照常展示（前端开关控制），
+ * 此过滤是硬下限，与 Desktop 本地列举一致。
+ */
+const BOUND_SYSTEM_ENTRY_NAMES = new Set([
+  '.ds_store', 'thumbs.db', 'ehthumbs.db', 'desktop.ini',
+  '.spotlight-v100', '.trashes', '.fseventsd', '.appledouble',
+  '.apdisk', '.documentrevisions-v100', '.temporaryitems',
+  '$recycle.bin', 'system volume information',
+  '.git', '.hg', '.svn',
+]);
+
+export function isBoundSystemEntryName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return BOUND_SYSTEM_ENTRY_NAMES.has(lower)
+    || lower.startsWith('._')
+    || lower.startsWith('.ocean-save-');
+}
+
+const BOUND_IMAGE_MEDIA_TYPES: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+  gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon',
+  tif: 'image/tiff', tiff: 'image/tiff',
+};
+
+export function boundImageMediaType(name: string): string | undefined {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return undefined;
+  return BOUND_IMAGE_MEDIA_TYPES[name.slice(dot + 1).toLowerCase()];
+}
 
 const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   'show',
@@ -670,7 +705,8 @@ function createCodeReadCore(
     if (result.code !== 0) {
       return toolError('PATH_NOT_FOUND', `Path not found at ${repo.branch}: ${dirPath || '.'}`);
     }
-    const rows = result.stdout.toString('utf8').split('\0').filter(Boolean);
+    const rows = result.stdout.toString('utf8').split('\0').filter(Boolean)
+      .filter((row) => !isBoundSystemEntryName(row.split('\t')[2] ?? ''));
     const entries = rows.slice(0, CODE_GLOB_MAX_PATHS).map((row) => {
       const [type, size, name] = row.split('\t');
       const path = dirPath ? `${dirPath}/${name}` : name;
@@ -685,6 +721,9 @@ function createCodeReadCore(
     });
     entries.sort((a, b) =>
       (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1)
+      || a.name.localeCompare(b.name, undefined, {
+        numeric: true, sensitivity: 'base',
+      })
       || a.name.localeCompare(b.name));
     return {
       path: dirPath,
@@ -732,17 +771,29 @@ function createCodeReadCore(
     }
     const bytes = result.stdout;
     const binary = bytes.subarray(0, 8192).includes(0);
-    const truncated = bytes.length > CODE_READ_MAX_BYTES;
+    const mediaType = boundImageMediaType(filePath);
+    const imagePreview = mediaType
+      && bytes.length <= BOUND_IMAGE_PREVIEW_MAX_BYTES
+      ? {
+          dataUrl: `data:${mediaType};base64,${bytes.toString('base64')}`,
+          mediaType,
+        }
+      : {};
+    const truncated = mediaType
+      ? bytes.length > BOUND_IMAGE_PREVIEW_MAX_BYTES
+      : bytes.length > CODE_READ_MAX_BYTES;
     return {
       path: filePath,
       branch: repo.branch,
       content: binary ? '' : new TextDecoder().decode(
-        truncated ? bytes.subarray(0, CODE_READ_MAX_BYTES) : bytes,
+        bytes.length > CODE_READ_MAX_BYTES
+          ? bytes.subarray(0, CODE_READ_MAX_BYTES) : bytes,
       ),
       binary,
       sizeBytes: bytes.length,
       mtimeMs: 0,
       truncated,
+      ...imagePreview,
     };
   }
 
@@ -870,6 +921,8 @@ export interface BoundFileContent {
   sizeBytes: number;
   mtimeMs: number;
   truncated: boolean;
+  dataUrl?: string;
+  mediaType?: string;
 }
 
 export function createCodeReadTools(

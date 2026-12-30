@@ -1,8 +1,11 @@
+'use client';
+
 import React, { useMemo } from 'react';
 import { FilePane, type FilePaneLoader } from './FilePane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceFileContent,
 } from '../../lib/local-session';
+import type { SkillPreviewAttachment } from './SkillPreviewPanel';
 
 type Translate = (key: string, options?: any) => string;
 
@@ -22,25 +25,39 @@ export interface CloudFilePaneProps {
   apiGet: <T>(url: string) => Promise<T>;
   onAskModify?: (path: string) => void;
   openRequest?: { path: string; nonce: number } | null;
+  attachment?: SkillPreviewAttachment | null;
+  onCloseAttachment?: () => void;
+  onSaveSkill?: (content: string) => Promise<{ name: string }>;
   t: Translate;
 }
 
 /**
  * Read-only file tree for a cloud repository — bound to this
- * session, or picked in the draft before the session exists: same
- * FilePane as Desktop local, loader backed by the Gateway
- * bound-workspace reader. No write face either way.
+ * session, or picked in the draft before the session exists: the
+ * identical FilePane as Desktop local (same tabs, tree caliber,
+ * preview/source facets and attachment tab), loader backed by the
+ * Gateway bound-workspace reader. Only the write action is absent,
+ * and that absence is stated in the pane.
  */
-export function CloudFilePane({ sessionId, repositoryId, branch, apiGet, onAskModify, openRequest, t }: CloudFilePaneProps) {
+export function CloudFilePane({
+  sessionId, repositoryId, branch, apiGet, onAskModify, openRequest,
+  attachment, onCloseAttachment, onSaveSkill, t,
+}: CloudFilePaneProps) {
   const loader = useMemo<FilePaneLoader>(() => {
     const unwrap = async <T,>(url: string): Promise<T> => {
       const payload = await apiGet<ApiEnvelope<T>>(url);
       if (!payload?.success || payload.data === undefined) {
         const error = payload?.error;
-        throw new Error(
+        const failure = new Error(
           typeof error === 'string' ? error
             : error?.message ?? t('chat.local.panes.cloud_files_unavailable'),
-        );
+        ) as Error & { code?: string };
+        // Preserve the structured code so the pane can state the real
+        // empty/error reason (no permission vs not found vs unbound).
+        if (typeof error === 'object' && error?.code) {
+          failure.code = error.code;
+        }
+        throw failure;
       }
       return payload.data;
     };
@@ -59,8 +76,12 @@ export function CloudFilePane({ sessionId, repositoryId, branch, apiGet, onAskMo
 
   return (
     <section data-cloud-file-pane className="h-full min-h-0">
-      <FilePane loader={loader} onAskModify={onAskModify}
-        openRequest={openRequest} t={t} />
+      <FilePane loader={loader}
+        loaderKey={sessionId ?? `${repositoryId ?? ''}@${branch ?? ''}`}
+        surface="cloud"
+        onAskModify={onAskModify} openRequest={openRequest}
+        attachment={attachment} onCloseAttachment={onCloseAttachment}
+        onSaveSkill={onSaveSkill} t={t} />
     </section>
   );
 }

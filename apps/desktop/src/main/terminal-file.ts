@@ -27,7 +27,44 @@ import { randomUUID } from 'node:crypto'
 export type PermissionMode = 'manual' | 'auto' | 'bypass'
 
 export const MAX_FILE_BYTES = 512 * 1024
+/** Image preview payload cap; larger images report truncated, no dataUrl. */
+export const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024
 export const MAX_DIR_ENTRIES = 500
+
+/**
+ * System entries the Files surface never shows (DESIGN.md Files):
+ * OS-generated metadata and VCS internals, not user work. Dot files
+ * (.gitignore/.env/.github) are project config and stay visible;
+ * the renderer owns that toggle, this filter is the hard floor and
+ * matches the cloud bound-workspace reader.
+ */
+const SYSTEM_ENTRY_NAMES = new Set([
+  '.ds_store', 'thumbs.db', 'ehthumbs.db', 'desktop.ini',
+  '.spotlight-v100', '.trashes', '.fseventsd', '.appledouble',
+  '.apdisk', '.documentrevisions-v100', '.temporaryitems',
+  '$recycle.bin', 'system volume information',
+  '.git', '.hg', '.svn'
+])
+
+export function isSystemWorkspaceEntryName(name: string): boolean {
+  const lower = name.toLowerCase()
+  return SYSTEM_ENTRY_NAMES.has(lower)
+    || lower.startsWith('._')
+    || lower.startsWith('.ocean-save-')
+}
+
+const IMAGE_MEDIA_TYPES: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+  gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon',
+  tif: 'image/tiff', tiff: 'image/tiff'
+}
+
+export function imageMediaType(name: string): string | undefined {
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return undefined
+  return IMAGE_MEDIA_TYPES[name.slice(dot + 1).toLowerCase()]
+}
 export const MAX_TERMINALS = 4
 
 export class TerminalFileError extends Error {
@@ -109,6 +146,7 @@ export function listWorkspaceDir(workspace: string, relPath: string): WorkspaceD
     throw new TerminalFileError('NOT_A_DIRECTORY', `Not a directory: ${relPath}`)
   }
   const names = readdirSync(dir)
+    .filter((name) => !isSystemWorkspaceEntryName(name))
   const entries: WorkspaceEntry[] = []
   for (const name of names.slice(0, MAX_DIR_ENTRIES)) {
     const childRel = relPath ? `${relPath.replace(/\/$/, '')}/${name}` : name
@@ -127,6 +165,9 @@ export function listWorkspaceDir(workspace: string, relPath: string): WorkspaceD
   }
   entries.sort((a, b) =>
     (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1)
+    || a.name.localeCompare(b.name, undefined, {
+      numeric: true, sensitivity: 'base'
+    })
     || a.name.localeCompare(b.name))
   return { path: relPath, entries, truncated: names.length > MAX_DIR_ENTRIES }
 }
@@ -138,6 +179,9 @@ export interface WorkspaceFileContent {
   sizeBytes: number
   mtimeMs: number
   truncated: boolean
+  /** Image preview payload when previewable within the cap. */
+  dataUrl?: string
+  mediaType?: string
 }
 
 /** Open once and operate on the descriptor, so the checked file is the
@@ -166,15 +210,26 @@ export function readWorkspaceFile(workspace: string, relPath: string): Workspace
     closeSync(fd)
   }
   const binary = bytes.subarray(0, 8192).includes(0)
-  const truncated = bytes.length > MAX_FILE_BYTES
+  const mediaType = imageMediaType(relPath)
+  const imagePreview = mediaType && bytes.length <= MAX_IMAGE_PREVIEW_BYTES
+    ? {
+        dataUrl: `data:${mediaType};base64,${bytes.toString('base64')}`,
+        mediaType
+      }
+    : {}
+  const truncated = mediaType
+    ? bytes.length > MAX_IMAGE_PREVIEW_BYTES
+    : bytes.length > MAX_FILE_BYTES
   return {
     path: relPath,
     content: binary ? '' : new TextDecoder().decode(
-      truncated ? bytes.subarray(0, MAX_FILE_BYTES) : bytes),
+      bytes.length > MAX_FILE_BYTES
+        ? bytes.subarray(0, MAX_FILE_BYTES) : bytes),
     binary,
     sizeBytes: bytes.length,
     mtimeMs: stat.mtimeMs,
-    truncated
+    truncated,
+    ...imagePreview
   }
 }
 
