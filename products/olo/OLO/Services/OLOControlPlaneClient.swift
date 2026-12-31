@@ -55,35 +55,67 @@ enum OLORemoteAgentError: Error {
     case blocked
 }
 
-struct OLORemoteAgentReceipt: Decodable, Sendable {
+/// Receipt parsed from the Gateway durable-Run snapshot returned by
+/// POST /api/runs/olo. Reposting the identical turn polls the same
+/// Run; identity is verified against the turn that was sent, so a
+/// reply can never be attributed to a different conversation.
+struct OLORemoteAgentReceipt: Sendable {
     let runId: String
-    let sessionId: UUID
-    let turnId: UUID
     let status: String
     let message: String?
 
-    static func validated(_ data: Data, httpStatus: Int, sessionID: UUID, turnID: UUID) throws -> Self {
-        guard data.count <= 262_144 else { throw OLORemoteAgentError.invalidReceipt }
-        let result = try JSONDecoder().decode(Self.self, from: data)
-        guard !result.runId.isEmpty, result.sessionId == sessionID, result.turnId == turnID else {
+    static func validated(
+        _ data: Data, httpStatus: Int, subjectID: String, bodyID: String,
+        sessionID: UUID, turnID: UUID, transcript: String
+    ) throws -> Self {
+        guard data.count <= 8_388_608, httpStatus == 200 || httpStatus == 201,
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let run = root["run"] as? [String: Any],
+              let runId = run["id"] as? String, !runId.isEmpty,
+              let status = run["status"] as? String,
+              run["input"] as? String == transcript,
+              (run["space"] as? [String: Any])?["type"] as? String == "life",
+              let metadata = run["metadata"] as? [String: Any],
+              metadata["productProfile"] as? String == "olo",
+              metadata["nonInteractive"] as? Bool == true,
+              let identity = metadata["oloTurn"] as? [String: Any],
+              identity["subjectId"] as? String == subjectID,
+              identity["sourceBodyId"] as? String == bodyID,
+              identity["sessionId"] as? String == sessionID.uuidString.lowercased(),
+              identity["turnId"] as? String == turnID.uuidString.lowercased(),
+              let events = root["events"] as? [[String: Any]],
+              events.allSatisfy({ $0["runId"] as? String == runId })
+        else { throw OLORemoteAgentError.invalidReceipt }
+        switch status {
+        case "queued", "running":
+            return Self(runId: runId, status: status, message: nil)
+        case "succeeded":
+            var text: String?
+            var completed = false
+            for event in events {
+                if event["type"] as? String == "run.step_completed",
+                   let step = event["step"] as? [String: Any],
+                   step["kind"] as? String == "model_call",
+                   step["status"] as? String == "succeeded",
+                   step["runId"] as? String == runId {
+                    text = (step["output"] as? [String: Any])?["text"] as? String
+                }
+                if event["type"] as? String == "run.status_changed",
+                   event["status"] as? String == "succeeded" {
+                    completed = true
+                }
+            }
+            guard completed, let text,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { throw OLORemoteAgentError.invalidReceipt }
+            return Self(runId: runId, status: status, message: text)
+        case "failed", "cancelled":
+            throw OLORemoteAgentError.terminal
+        case "paused", "waiting_for_input", "waiting_for_approval":
+            throw OLORemoteAgentError.blocked
+        default:
             throw OLORemoteAgentError.invalidReceipt
         }
-        switch (httpStatus, result.status) {
-        case (202, "queued"), (202, "running"):
-            guard result.message == nil else { throw OLORemoteAgentError.invalidReceipt }
-        case (200, "succeeded"):
-            guard let text = result.message, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw OLORemoteAgentError.invalidReceipt
-            }
-        case (200, "failed"), (200, "cancelled"):
-            guard result.message == nil else { throw OLORemoteAgentError.invalidReceipt }
-            throw OLORemoteAgentError.terminal
-        case (200, "paused"), (200, "waiting_for_input"), (200, "waiting_for_approval"):
-            guard result.message == nil else { throw OLORemoteAgentError.invalidReceipt }
-            throw OLORemoteAgentError.blocked
-        default: throw OLORemoteAgentError.invalidReceipt
-        }
-        return result
     }
 }
 
@@ -297,12 +329,12 @@ actor OLOControlPlaneClient {
               let host = components.host, !host.isEmpty, !token.isEmpty else {
             throw OLORemoteAgentError.unavailable
         }
-        var request = URLRequest(url: baseURL.appending(path: "/v1/agent/turns"),
+        var request = URLRequest(url: baseURL.appending(path: "/api/runs/olo"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "X-OLO-Agent-Token")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "subjectId": subjectID, "sessionId": sessionID.uuidString.lowercased(),
             "sourceBodyId": bodyID, "turnId": turnID.uuidString.lowercased(), "transcript": transcript
@@ -320,16 +352,17 @@ actor OLOControlPlaneClient {
             try Task.checkCancellation()
             let (bytes, response) = try await transport.bytes(for: request, delegate: delegate)
             guard let http = response as? HTTPURLResponse else { throw OLORemoteAgentError.invalidReceipt }
-            guard http.statusCode == 200 || http.statusCode == 202 else {
+            guard http.statusCode == 200 || http.statusCode == 201 else {
                 throw OLOControlPlaneError.server(statusCode: http.statusCode)
             }
             var data = Data()
             for try await byte in bytes {
-                if data.count >= 262_144 { throw OLORemoteAgentError.invalidReceipt }
+                if data.count >= 8_388_608 { throw OLORemoteAgentError.invalidReceipt }
                 data.append(byte)
             }
             let result = try OLORemoteAgentReceipt.validated(
-                data, httpStatus: http.statusCode, sessionID: sessionID, turnID: turnID
+                data, httpStatus: http.statusCode, subjectID: subjectID, bodyID: bodyID,
+                sessionID: sessionID, turnID: turnID, transcript: transcript
             )
             if let knownRunID, knownRunID != result.runId { throw OLORemoteAgentError.invalidReceipt }
             knownRunID = result.runId

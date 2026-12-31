@@ -25,10 +25,3 @@ updates:
         update-types:
           - minor
           - patch
-  - package-ecosystem: pip
-    directory: /products/olo
-    cooldown:
-      default-days: 7
-    schedule:
-      interval: monthly
-    open-pull-requests-limit: 3

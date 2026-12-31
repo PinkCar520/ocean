@@ -9,7 +9,7 @@ xcuserdata/
 # Machine-local signing settings retained during project generation.
 project.local.yml
 
-# Python backend and evaluation artifacts.
+# Archived evaluation artifacts.
 .venv/
 __pycache__/
 *.py[cod]
