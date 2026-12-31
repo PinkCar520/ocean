@@ -50,7 +50,7 @@ export function NodeStatusIndicator({ token, isCollapsed }: NodeStatusIndicatorP
           </TooltipTrigger>
           <TooltipContent side="right">
             <p className="text-xs font-bold">
-              {isOnline ? 'CLI Node: Online' : 'CLI Node: Offline'}
+              {isOnline ? t('node.online_full') : t('node.offline_full')}
             </p>
           </TooltipContent>
         </Tooltip>
@@ -63,20 +63,20 @@ export function NodeStatusIndicator({ token, isCollapsed }: NodeStatusIndicatorP
       <Tooltip delayDuration={300}>
         <TooltipTrigger asChild>
           <div className={cn(
-            "flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase tracking-wider transition-all",
+            "flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[9px] font-bold tracking-wider transition-all",
             isOnline 
               ? "bg-status-success-tint/10 border-status-success-tint/20 text-status-success" 
               : "bg-muted border-border text-muted-foreground"
           )}>
             <Monitor className="w-2.5 h-2.5" />
-            <span>{isOnline ? 'Node On' : 'Node Off'}</span>
+            <span>{isOnline ? t('node.online') : t('node.offline')}</span>
           </div>
         </TooltipTrigger>
         <TooltipContent side="top">
           <p className="text-xs font-medium">
             {isOnline 
-              ? 'Local CLI node is connected and ready.' 
-              : 'Start your local node with "ocean daemon" to enable local execution.'}
+              ? t('node.online_hint')
+              : t('node.offline_hint')}
           </p>
         </TooltipContent>
       </Tooltip>

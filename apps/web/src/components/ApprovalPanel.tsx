@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UI_LAYER } from '@ocean/ui/components/ui/layers';
 import { ApprovalCard } from '@ocean/ui/components/ApprovalCard';
+import { formatApprovalCountdown } from '@ocean/ui/lib/run-interaction';
 
 interface PendingApproval {
   id: string;
@@ -109,7 +110,7 @@ export function ApprovalPanel() {
           expiresAt={approval.expiresAt
             ? Date.parse(approval.expiresAt) : undefined}
           expiredLabel={t('chat.run_approval.expired')}
-          countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
+          countdownLabel={(seconds) => t('chat.run_approval.countdown', { time: formatApprovalCountdown(seconds) })}
           onApprove={(note) => void decide(approval.id, 'approved', 'once', note)}
           onApproveAlways={(scope, note) => {
             if (scope === 'session') {

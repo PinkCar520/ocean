@@ -688,7 +688,8 @@ export function SideChatPane({
                 expiresAt={localApproval.expiresAt}
                 expiredLabel={t('chat.local.approval_expired')}
                 countdownLabel={(seconds) => t(
-                  'chat.local.approval_countdown', { seconds })}
+                  'chat.run_approval.countdown',
+                  { time: formatApprovalCountdown(seconds) })}
                 onApprove={(note) => answerLocal(true, { feedback: note })}
                 onApproveAuto={(note) => {
                   answerLocal(true, { feedback: note, mode: 'auto' });

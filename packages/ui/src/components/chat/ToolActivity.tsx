@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, ChevronRight, Loader2, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Loader2, ShieldAlert, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getFriendlyToolName } from '../../lib/chat-utils';
 import {
@@ -39,7 +39,8 @@ export function ToolActivity({
   const infos = parts.map(describeToolPart);
   const summary = summarizeToolActivity(infos);
   const running = isStreaming ? summary.running : undefined;
-  const failed = summary.failedCount > 0 && !running;
+  const failed = summary.outcome === 'failed' && !running;
+  const mixed = summary.outcome === 'mixed' && !running;
 
   const segments: string[] = [];
   if (running) {
@@ -47,7 +48,10 @@ export function ToolActivity({
     if (kind === 'edit' && target) segments.push(t('chat.tool_activity.running_edit', { target }));
     else if (kind === 'write' && target) segments.push(t('chat.tool_activity.running_write', { target }));
     else if (kind === 'read' && target) segments.push(t('chat.tool_activity.running_read', { target }));
-    else if (kind === 'command') segments.push(t('chat.tool_activity.running_command'));
+    else if (kind === 'command') {
+      segments.push(running.presentation.description
+        ?? t('chat.tool_activity.running_command'));
+    }
     else segments.push(t('chat.tool_activity.running_generic'));
   }
   if (summary.editedFiles.length) {
@@ -67,6 +71,9 @@ export function ToolActivity({
   }
   if (summary.otherCount) {
     segments.push(t('chat.tool_activity.other', { count: summary.otherCount }));
+  }
+  if (mixed) {
+    segments.push(t('chat.tool_activity.failed_count', { count: summary.failedCount }));
   }
   if (segments.length === 0) {
     segments.push(failed
@@ -90,10 +97,13 @@ export function ToolActivity({
           <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
         ) : failed ? (
           <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
+        ) : mixed ? (
+          <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
         ) : (
           <Check className="size-3.5 shrink-0 text-status-success" strokeWidth={3} />
         )}
-        <span className={cn('truncate', failed && 'text-destructive')}>
+        <span className={cn('truncate', failed && 'text-destructive',
+          mixed && 'text-status-warning')}>
           {segments.join('，')}
         </span>
         {delta && (
@@ -147,10 +157,12 @@ function ToolActivityRow({
   revertUnavailable?: boolean;
 }) {
   const { presentation, status, errorText } = info;
-  const label = presentation.command
-    ? presentation.command
-    : presentation.path ?? presentation.url ?? presentation.query
+  const label = presentation.description
+    ?? presentation.displayCommand ?? presentation.command
+    ?? presentation.path ?? presentation.url ?? presentation.query
       ?? getFriendlyToolName(info.part, t, getLocalizedName);
+  const commandLine = presentation.description
+    ? presentation.displayCommand ?? presentation.command : undefined;
   const hardDenial = parseHardDenial(errorText);
   const errorKey = toolErrorKey(errorText);
   const skillContent = info.toolName === 'activate_skill'
@@ -168,10 +180,19 @@ function ToolActivityRow({
           <Check className="size-3.5 shrink-0 text-status-success" strokeWidth={3} />
         )}
         <span
-          className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/90"
-          title={label}
+          className={cn('min-w-0 flex-1 truncate text-xs text-foreground/90',
+            !presentation.description && 'font-mono')}
+          title={presentation.command ?? label}
         >
           {label}
+          {commandLine && (
+            <span className="ml-2 font-mono text-muted-foreground">{commandLine}</span>
+          )}
+          {presentation.foldedCwd && (
+            <span className="ml-2 text-muted-foreground">
+              {t('approval.working_directory')}: {presentation.foldedCwd}
+            </span>
+          )}
         </span>
         <span className={cn(
           'shrink-0 text-xs font-medium',
@@ -201,10 +222,10 @@ function ToolActivityRow({
             <span>
               {hardDenial?.ruleId
                 ? t('chat.tool_activity.error_hard_denied_rule', { rule: hardDenial.ruleId })
-                : errorKey ? t(errorKey) : errorText}
+                : t(errorKey)}
             </span>
           </p>
-          {errorKey && errorText && (
+          {errorText && (
             <details>
               <summary className="cursor-pointer text-xs text-muted-foreground">
                 {t('chat.tool_activity.details')}

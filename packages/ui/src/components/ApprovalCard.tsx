@@ -5,6 +5,8 @@ import { cn } from '../lib/utils';
 import {
   approvalConsequenceKey, approvalTitleKey, presentToolCall,
 } from '../lib/approval-presentation';
+import { openOverlay, registerOverlay } from '../lib/overlay-mutex';
+import { UI_LAYER } from './ui/layers';
 
 /**
  * Approval is a system component owned by the host. Its props are defined
@@ -72,7 +74,7 @@ export function ApprovalCard({
   const isPending = status === 'pending' && !expired;
   const presentation = presentToolCall(toolName, args);
   const title = t(approvalTitleKey(presentation), { target: presentation.target ?? '' });
-  const workingDirectory = presentation.cwd ?? workspacePath;
+  const workingDirectory = presentation.cwd ?? presentation.foldedCwd ?? workspacePath;
   const trimmedNote = note.trim() || undefined;
   const disabled = submitting || !isPending;
 
@@ -81,6 +83,8 @@ export function ApprovalCard({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [status, expiresAt, expired]);
+
+  useEffect(() => registerOverlay('approval-scope-menu', () => setMenuOpen(false)), []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -111,7 +115,7 @@ export function ApprovalCard({
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
       event.preventDefault();
-      if (event.shiftKey) setMenuOpen(open => !open);
+      if (event.shiftKey) { openOverlay('approval-scope-menu'); setMenuOpen(open => !open); }
       else choose('once');
     };
     document.addEventListener('keydown', onKey);
@@ -185,9 +189,16 @@ export function ApprovalCard({
       </div>
 
       <div className="space-y-2 px-5 py-3">
+        {presentation.description && (
+          <p className="truncate text-[13px] font-medium text-foreground"
+            title={presentation.description}>
+            {presentation.description}
+          </p>
+        )}
         {presentation.command && (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
-            {presentation.command}
+          <pre title={presentation.command}
+            className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            {presentation.displayCommand ?? presentation.command}
           </pre>
         )}
         {presentation.path && (
@@ -294,17 +305,23 @@ export function ApprovalCard({
                 disabled={disabled}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                onClick={() => setMenuOpen(open => !open)}
+                onClick={() => {
+                  if (!menuOpen) openOverlay('approval-scope-menu');
+                  setMenuOpen(open => !open);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {t('approval.always')}
+                {t(scopeOptions.some(option =>
+                  (option.scope === 'session' || option.scope === 'persistent')
+                  && !option.unavailable)
+                  ? 'approval.always' : 'approval.allow')}
                 <span className="text-[11px] opacity-70">⇧⌘⏎</span>
                 <ChevronDown className="size-3.5" />
               </button>
               {menuOpen && (
                 <div
                   role="menu"
-                  className="absolute bottom-full right-0 z-20 mb-2 w-[320px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+                  className={`absolute bottom-full right-0 ${UI_LAYER.popover} mb-2 w-[320px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-lg`}
                 >
                   {scopeOptions.map(option => (
                     <button
