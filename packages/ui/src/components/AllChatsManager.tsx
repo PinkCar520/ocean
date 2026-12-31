@@ -17,7 +17,7 @@ interface AllChatsManagerProps {
   onDeleteConversations: (
     ids: string[],
   ) => Promise<{ deleted: string[]; failed: string[] }> | void;
-  /** §4.9 title + body search, server + local merged. */
+  /** docs/architecture/session-reliability.md title + body search, server + local merged. */
   onSearchConversations?: (
     query: string,
   ) => Promise<ConversationSearchResult>;
@@ -95,11 +95,11 @@ export function AllChatsManager({
 
   const handleDeleteConfirm = async () => {
     const result = await onDeleteConversations(Array.from(selectedIds));
-    // Failed items rolled back in the list and stay selected (§4.9).
+    // Failed items rolled back in the list and stay selected (docs/architecture/session-reliability.md).
     setSelectedIds(new Set(result?.failed ?? []));
     setIsConfirmOpen(false);
     // Search hits are held state: prune deleted rows at once and
-    // re-run the search so results never resurrect them (§4.9).
+    // re-run the search so results never resurrect them (docs/architecture/session-reliability.md).
     if (result?.deleted.length) {
       const deleted = new Set(result.deleted);
       setSearchResult((previous) => previous

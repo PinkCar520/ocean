@@ -13,7 +13,7 @@ interface GlobalSearchModalProps {
   projects?: any[];
   onSelectChat: (id: string) => void;
   onSelectProject?: (id: string) => void;
-  /** §4.9 title + body search, server + local merged. */
+  /** docs/architecture/session-reliability.md title + body search, server + local merged. */
   onSearchConversations?: (
     query: string,
   ) => Promise<ConversationSearchResult>;
@@ -37,7 +37,7 @@ export function GlobalSearchModal({
   const [searching, setSearching] = useState(false);
   const searchSeqRef = useRef(0);
 
-  // Non-empty query searches title + body on both sides (§4.9);
+  // Non-empty query searches title + body on both sides (docs/architecture/session-reliability.md);
   // the empty query keeps the recent list below.
   useEffect(() => {
     const needle = query.trim();

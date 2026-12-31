@@ -42,7 +42,7 @@ interface UseLocalSessionProps {
   serverEnvironment?: 'local' | 'cloud' | null;
   /** Fired once when a local run settles (refresh the sidebar list). */
   onRunSettled?: (sessionId: string) => void;
-  /** Workspace node online (§4.9): a late online transition
+  /** Workspace node online (docs/architecture/session-reliability.md): a late online transition
    * re-reads an empty/failed history once, never over shown turns. */
   hostOnline?: boolean;
 }
@@ -65,7 +65,7 @@ export function useLocalSession({
   const [environments, setEnvironments] = useState(loadSessionEnvironments);
   const [historyTurns, setHistoryTurns] = useState<LocalTurn[]>([]);
   const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
-  // §4.9 history reliability state: stored workspace attribution,
+  // docs/architecture/session-reliability.md history reliability state: stored workspace attribution,
   // explicit read failure (never an empty fake), rich-transcript
   // form, and a pending-save failure with retry.
   const [historyWorkspacePath, setHistoryWorkspacePath] =
@@ -152,7 +152,7 @@ export function useLocalSession({
           // A stored file (plain, rich, corrupt or pending-only)
           // is local evidence even without an environment stamp:
           // rich/corrupt turns read as zero plain turns, and
-          // resolving cloud would hide their banners (§4.9).
+          // resolving cloud would hide their banners (docs/architecture/session-reliability.md).
           hasLocalHistory: historyLoadedFor === sessionId
             && (historyExists || historyTurns.length > 0
               || historyRichTranscript),
@@ -344,7 +344,7 @@ export function useLocalSession({
       .catch(() => undefined);
   }, [bridge, sessionId, workspacePath]);
 
-  // One history read by session id alone (§4.9). Success restores
+  // One history read by session id alone (docs/architecture/session-reliability.md). Success restores
   // turns + stored workspace; failure is explicit state, never an
   // empty history, and shown messages are never cleared by it.
   const loadHistoryOnce = useCallback(async (
@@ -395,7 +395,7 @@ export function useLocalSession({
     }
   }, []);
 
-  /** Bounded backoff auto-retry, then the banner waits (§4.9). */
+  /** Bounded backoff auto-retry, then the banner waits (docs/architecture/session-reliability.md). */
   const loadHistoryWithRetry = useCallback(async (id: string) => {
     const seq = ++historyLoadSeqRef.current;
     for (const delay of [0, 500, 1500, 4000]) {
@@ -447,7 +447,7 @@ export function useLocalSession({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasBridge, loadHistoryWithRetry, sessionId]);
 
-  // Late-arriving directory / node binding self-heals (§4.9): when
+  // Late-arriving directory / node binding self-heals (docs/architecture/session-reliability.md): when
   // the bound folder lands after open and history is empty or the
   // last read failed, re-read once — never over shown messages or
   // a running turn.
@@ -471,7 +471,7 @@ export function useLocalSession({
   ]);
 
   // Node coming online late self-heals the open session too, not
-  // only the sidebar list (§4.9).
+  // only the sidebar list (docs/architecture/session-reliability.md).
   const previousHostOnlineRef = useRef(hostOnline);
   useEffect(() => {
     const previous = previousHostOnlineRef.current;
@@ -541,7 +541,7 @@ export function useLocalSession({
   useEffect(() => {
     if (!hasBridge) return;
     return bridgeRef.current!.onLocalChatEvent(({ requestId, event }) => {
-      // Save outcomes belong to the session, not the request (§4.9):
+      // Save outcomes belong to the session, not the request (docs/architecture/session-reliability.md):
       // the turn result stands, the banner carries the failure.
       if (event.type === 'history-save-error'
           && event.sessionId === sessionId) {
@@ -599,7 +599,7 @@ export function useLocalSession({
     if (!bridge || !sessionId || !prompt || running) return false;
     // A rich transcript or an unreadable history must not be
     // continued (and overwritten) from the plain-text surface; the
-    // banner above the flow explains and offers retry (§4.9).
+    // banner above the flow explains and offers retry (docs/architecture/session-reliability.md).
     if (historyRichTranscript || historyError) return false;
     // Tool root: the explicit binding wins; before it lands, the
     // stored attribution is the session's folder.

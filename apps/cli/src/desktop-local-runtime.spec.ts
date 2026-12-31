@@ -2143,7 +2143,7 @@ describe('desktop local side chats (DESIGN.md §5.2)', () => {
   });
 });
 
-describe('desktop session reliability (§4.9)', () => {
+describe('desktop session reliability (docs/architecture/session-reliability.md)', () => {
   const makeRuntime = async (
     home: string, workspace: string, store?: SessionStore,
   ) => createDesktopLocalRuntime({
@@ -2163,7 +2163,7 @@ describe('desktop session reliability (§4.9)', () => {
       writeFileSync(join(dir, 'broken-1.json'), '{not json');
       const runtime = await makeRuntime(home, workspace);
       // Corrupt file: explicit unreadable form with local
-      // evidence, never an empty history (§4.9).
+      // evidence, never an empty history (docs/architecture/session-reliability.md).
       await expect(runtime.loadHistory('broken-1', workspace))
         .resolves.toMatchObject({ turns: [], exists: true, unreadable: true });
       await expect(runtime.runChat(
@@ -2294,7 +2294,7 @@ describe('desktop session reliability (§4.9)', () => {
         { prompt: 'unsaved needle', sessionId: 's-pend', workspace },
         () => undefined,
       );
-      // Pending-only: listed, archivable, exportable (§4.9).
+      // Pending-only: listed, archivable, exportable (docs/architecture/session-reliability.md).
       const scan = await runtime.listLocalSessions();
       expect(scan.sessions.map((row) => row.id)).toContain('s-pend');
       expect(await runtime.setLocalSessionArchived('s-pend', true))

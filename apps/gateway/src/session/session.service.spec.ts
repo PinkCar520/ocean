@@ -817,7 +817,7 @@ describe('SessionService side chats (DESIGN.md §5.2)', () => {
   });
 });
 
-describe('SessionService reliability (§4.9)', () => {
+describe('SessionService reliability (docs/architecture/session-reliability.md)', () => {
   const row = (patch: Record<string, unknown> = {}) => ({
     id: 's-1', title: 'Alpha', channel: 'web', status: 'active',
     activeSkillId: null, pinned: false, projectId: null, spaceId: 'work',

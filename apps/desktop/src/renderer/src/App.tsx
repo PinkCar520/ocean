@@ -695,7 +695,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     homePath: '/',
   });
 
-  // Node coming online late self-heals the merged list (§4.9).
+  // Node coming online late self-heals the merged list (docs/architecture/session-reliability.md).
   const previousHealthRef = useRef(workspaceHostHealth);
   useEffect(() => {
     const previous = previousHealthRef.current;

@@ -333,7 +333,7 @@ export interface LocalHistoryResult {
   workspacePath: string | null;
   exists: boolean;
   richTranscript?: boolean;
-  /** Session file exists but could not be read (§4.9): explicit
+  /** Session file exists but could not be read (docs/architecture/session-reliability.md): explicit
    * failure with local evidence, never an empty history. */
   unreadable?: boolean;
   error?: string;
@@ -454,7 +454,7 @@ export interface LocalSessionBridge {
   loadLocalHistory?: (
     sessionId: string, workspace?: string,
   ) => Promise<LocalHistoryResult>;
-  /** Local main-session scan for the sidebar merge (§4.9). */
+  /** Local main-session scan for the sidebar merge (docs/architecture/session-reliability.md). */
   listLocalSessions?: () => Promise<{
     sessions: LocalSessionSummary[];
     unreadableCount: number;
@@ -852,7 +852,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
       return { ...state, warnings: [...state.warnings, event.message] };
     case 'history-save-error':
     case 'history-saved':
-      // Session-level save outcome; the hook banners it (§4.9).
+      // Session-level save outcome; the hook banners it (docs/architecture/session-reliability.md).
       return state;
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,

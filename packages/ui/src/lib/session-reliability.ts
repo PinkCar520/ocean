@@ -5,7 +5,7 @@ import type {
 import type { ConversationSummary } from './useConversations';
 
 /**
- * Session reliability merge rules (DESIGN.md §4.9): the server row
+ * Session reliability merge rules (docs/architecture/session-reliability.md): the server row
  * wins for a shared id, a local-only session joins the same list,
  * archived rows split out of the main list, and search hits merge
  * server + local by id with snippets. Pure logic; the hook owns
@@ -93,7 +93,7 @@ export function pruneSearchHits<T extends { id: string }>(
   return hits.filter((hit) => !deletedIds.has(hit.id));
 }
 
-/** Node/folder late-arrival self-heal (§4.9): re-read history
+/** Node/folder late-arrival self-heal (docs/architecture/session-reliability.md): re-read history
  * only when nothing is shown and no turn is running, so a late
  * node never overwrites displayed or in-flight messages. */
 export function shouldSelfHealHistory(input: {
@@ -148,7 +148,7 @@ export function rollbackRows(
   return next;
 }
 
-/** Which sides of a dual write failed, for the banner (§4.9). */
+/** Which sides of a dual write failed, for the banner (docs/architecture/session-reliability.md). */
 export type FailedSide = 'server' | 'local';
 
 export interface SessionActionError {

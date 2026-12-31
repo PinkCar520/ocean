@@ -221,7 +221,7 @@ export type DesktopLocalChatEvent =
       message: string;
     }
   | {
-      /** Local history save failed (§4.9): the turn result stands,
+      /** Local history save failed (docs/architecture/session-reliability.md): the turn result stands,
        * the host keeps the pending turns for retryHistorySave. */
       type: 'history-save-error'; sessionId: string; message: string;
     }
@@ -331,7 +331,7 @@ export interface DesktopLocalSideChat {
   /** Stored transcript is richer than plain text; messages stay
    * empty and the surface says so instead of hiding the row. */
   richTranscript?: boolean;
-  /** Latest turns could not be saved to this machine (§4.9);
+  /** Latest turns could not be saved to this machine (docs/architecture/session-reliability.md);
    * messages carry the pending sequence and retry stays open. */
   saveError?: string;
   additionalDirectories: string[];
@@ -345,7 +345,7 @@ export interface DesktopLocalSkillInfo {
   source?: 'plugin' | 'user' | 'project';
 }
 
-/** Local history read by session id alone (§4.9). */
+/** Local history read by session id alone (docs/architecture/session-reliability.md). */
 export interface DesktopLocalHistoryResult {
   turns: DesktopLocalChatMessage[];
   /** Stored workspace to restore the folder identifier; null when
@@ -361,7 +361,7 @@ export interface DesktopLocalHistoryResult {
    * carries no environment stamp. */
   unreadable?: boolean;
   error?: string;
-  /** Latest turns are pending a failed save (§4.9): turns carries
+  /** Latest turns are pending a failed save (docs/architecture/session-reliability.md): turns carries
    * the pending sequence, the banner shows on every reopen until
    * a retry lands, including after an app restart. */
   saveError?: string;
@@ -381,7 +381,7 @@ export interface DesktopLocalRuntime {
   loadHistory(
     sessionId: string, workspace?: string,
   ): Promise<DesktopLocalHistoryResult>;
-  /** Local main sessions for the sidebar merge (§4.9). */
+  /** Local main sessions for the sidebar merge (docs/architecture/session-reliability.md). */
   listLocalSessions(): Promise<LocalSessionScan>;
   searchLocalSessions(query: string): Promise<LocalSessionSearchResult>;
   setLocalSessionArchived(id: string, archived: boolean): Promise<boolean>;
@@ -580,7 +580,7 @@ function textTurns(messages: readonly ModelMessage[]): DesktopLocalChatMessage[]
  * the same ~/.ocean/sessions format. Nothing is uploaded; Gateway
  * sync stays an explicit, separate opt-in.
  *
- * Identity is the session id alone (§4.9): reads never filter by a
+ * Identity is the session id alone (docs/architecture/session-reliability.md): reads never filter by a
  * guessed workspace, the stored workspace is returned with the
  * turns, and saves keep the stored home workspace even when the
  * tool root moved mid-session. A missing file is empty history;
@@ -607,7 +607,7 @@ async function saveLocalHistory(
     const existing = await store.loadById(sessionId);
     // First bound save fixes the home workspace; later saves keep
     // it. A record first saved unbound adopts the folder bound
-    // later (§4.9 attribution upgrade) instead of keeping the
+    // later (docs/architecture/session-reliability.md attribution upgrade) instead of keeping the
     // host default root as a fake bound folder.
     homeWorkspace = existing.workspaceBound === false && workspaceBound
       ? workspace
@@ -686,10 +686,10 @@ export async function createDesktopLocalRuntime(
     ?? (deps.runEphemeral ? undefined
       : new SessionStore(path.join(deps.home ?? homedir(), '.ocean', 'sessions')));
   const defaultWorkspace = deps.workspace ?? process.cwd();
-  // Failed local history saves (§4.9): the latest complete turn
+  // Failed local history saves (docs/architecture/session-reliability.md): the latest complete turn
   // sequence per session stays here for retry, so a later turn
   // supersedes it without losing the middle turns. The record is
-  // persisted beside the session files (§4.9): switching away and
+  // persisted beside the session files (docs/architecture/session-reliability.md): switching away and
   // back, or restarting the app, reopens with the pending turns
   // and the save-failure banner instead of a stale file. Saves
   // for one session serialize, so a retry and a new turn can
@@ -738,7 +738,7 @@ export async function createDesktopLocalRuntime(
   };
   /** Metadata rides the pending record only when no session file
    * exists yet; with a file, the file write is the fact and a
-   * failed write must not move list state ahead of it (§4.9). */
+   * failed write must not move list state ahead of it (docs/architecture/session-reliability.md). */
   const pendingOnly = async (id: string): Promise<boolean> => {
     if (!sessionStore) return false;
     try {
@@ -770,7 +770,7 @@ export async function createDesktopLocalRuntime(
         sessionStore, sessionId, pending.workspace, pending.turns,
         pending.sideChat, pending.workspaceBound, pending.title);
       // Metadata applied while only the pending record existed
-      // lands on the file now (§4.9 pending-only archive/pin).
+      // lands on the file now (docs/architecture/session-reliability.md pending-only archive/pin).
       if (!pending.sideChat) {
         if (pending.archivedAt !== undefined) {
           await sessionStore.setLocalArchived(
@@ -1042,7 +1042,7 @@ export async function createDesktopLocalRuntime(
         return { turns: [], workspacePath: null, exists: false };
       }
       // Pending unsaved turns are the latest complete sequence;
-      // they win over the older file until a save lands (§4.9),
+      // they win over the older file until a save lands (docs/architecture/session-reliability.md),
       // and the save failure re-surfaces on every reopen.
       const pending = pendingHistorySaves.get(sessionId);
       const saveError = pending
@@ -1074,7 +1074,7 @@ export async function createDesktopLocalRuntime(
         // Corrupt/unsupported file: explicit unreadable form with
         // the pending sequence (if any) still shown, never an
         // empty history and never a silent throw the UI could
-        // mistake for a cloud session (§4.9).
+        // mistake for a cloud session (docs/architecture/session-reliability.md).
         return {
           turns: pending?.turns ?? [],
           workspacePath: pending?.workspaceBound
@@ -1090,7 +1090,7 @@ export async function createDesktopLocalRuntime(
     async listLocalSessions() {
       if (!sessionStore) throw new Error('Local session storage unavailable.');
       const scan = await sessionStore.listLocalMainSessions();
-      // Pending-only sessions join the list (§4.9): unsaved turns
+      // Pending-only sessions join the list (docs/architecture/session-reliability.md): unsaved turns
       // are still a session the user can open, archive or export.
       const byId = new Map(scan.sessions.map((row) => [row.id, row]));
       for (const record of mainPending()) {
@@ -1165,7 +1165,7 @@ export async function createDesktopLocalRuntime(
       }
       const applied = await sessionStore.setLocalArchived(id, archived);
       // Pending-only: the record carries the archive state until
-      // a save lands it on the file (§4.9).
+      // a save lands it on the file (docs/architecture/session-reliability.md).
       return applied || Boolean(pending && !pending.sideChat);
     },
     async deleteLocalSession(id) {
@@ -1213,7 +1213,7 @@ export async function createDesktopLocalRuntime(
       try {
         session = await sessionStore.loadById(id);
       } catch (error) {
-        // Pending-only session (§4.9): export the pending sequence
+        // Pending-only session (docs/architecture/session-reliability.md): export the pending sequence
         // instead of failing on the missing file.
         if ((error as NodeJS.ErrnoException).code === 'ENOENT'
             && pending && !pending.sideChat) {
@@ -1309,7 +1309,7 @@ export async function createDesktopLocalRuntime(
         });
       }
       // Pending-only side chats survive restart in the list with
-      // their save failure visible (§4.9).
+      // their save failure visible (docs/architecture/session-reliability.md).
       for (const record of pendingHistorySaves.values()) {
         if (record.sideChat?.parentSessionId !== parentSessionId
             || byId.has(record.sessionId)) continue;
@@ -1925,7 +1925,7 @@ export async function createDesktopLocalRuntime(
             ? { delegationError: delegation.error } : {}),
         });
         const toolPaths = new Map<string, string>();
-        // History by id alone (§4.9): a corrupt or rich transcript
+        // History by id alone (docs/architecture/session-reliability.md): a corrupt or rich transcript
         // refuses the turn explicitly instead of running on a
         // guessed empty history and overwriting it afterwards.
         let storedTurns: DesktopLocalChatMessage[] | undefined;
@@ -2526,7 +2526,7 @@ export function createDesktopLocalHostHandler(deps: {
           sessionId, workspace as string | undefined);
         deps.post({ type: 'local-history-result', requestId, result });
       } catch (error) {
-        // Failure is explicit (§4.9), never an empty history.
+        // Failure is explicit (docs/architecture/session-reliability.md), never an empty history.
         deps.post({
           type: 'local-history-result', requestId,
           error: error instanceof Error

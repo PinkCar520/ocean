@@ -27,7 +27,7 @@ export function isHiddenCliSyncSession(session: {
   return Boolean(session.cliSessionId) && session.cliSyncEnabled !== true;
 }
 
-/** Excerpt around the first case-insensitive match (§4.9). */
+/** Excerpt around the first case-insensitive match (docs/architecture/session-reliability.md). */
 export function searchSnippet(text: string, query: string): string {
   const folded = text.replace(/\s+/g, ' ').trim();
   const at = folded.toLowerCase().indexOf(query.toLowerCase());
@@ -37,7 +37,7 @@ export function searchSnippet(text: string, query: string): string {
   return `${start > 0 ? '…' : ''}${folded.slice(start, end)}${end < folded.length ? '…' : ''}`;
 }
 
-/** Single-session Markdown export shape, shared with local (§4.9). */
+/** Single-session Markdown export shape, shared with local (docs/architecture/session-reliability.md). */
 export function sessionExportMarkdown(input: {
   id: string;
   title: string;
@@ -195,7 +195,7 @@ export class SessionService {
 
   /**
    * Title + message-body search over main sessions (DESIGN.md
-   * §4.9), archived included and marked by status. Side chats are
+   * docs/architecture/session-reliability.md), archived included and marked by status. Side chats are
    * never searched; unsynced CLI rows stay invisible as in the list.
    */
   async searchSessions(
@@ -249,7 +249,7 @@ export class SessionService {
         },
       },
       orderBy: { updatedAt: 'desc' },
-      // One extra row detects truncation (§4.9): a capped result
+      // One extra row detects truncation (docs/architecture/session-reliability.md): a capped result
       // is marked incomplete, never presented as the full set.
       take: 51,
     });
@@ -280,7 +280,7 @@ export class SessionService {
     return { hits, truncated };
   }
 
-  /** Single-session Markdown export (§4.9), same shape as local. */
+  /** Single-session Markdown export (docs/architecture/session-reliability.md), same shape as local. */
   async exportSession(id: string, userId: string) {
     await this.assertOwnership(id, userId);
     const session = await this.prisma.session.findUnique({
@@ -643,7 +643,7 @@ export class SessionService {
     data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' | 'bypass'; memoryEnabled?: boolean | null },
   ) {
     const session = await this.assertOwnership(id, userId);
-    // Archive/restore (§4.9): only the two list states, main
+    // Archive/restore (docs/architecture/session-reliability.md): only the two list states, main
     // sessions only — a side chat leaves with its parent.
     if (data.status !== undefined
         && data.status !== 'active' && data.status !== 'archived') {

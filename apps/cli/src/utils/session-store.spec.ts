@@ -551,7 +551,7 @@ describe('side chat sessions (DESIGN.md §5.2)', () => {
   });
 });
 
-describe('session reliability (§4.9)', () => {
+describe('session reliability (docs/architecture/session-reliability.md)', () => {
   it('loads by id alone, lists/searches main sessions, archives, pins, renames, deletes', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-reliability-'));
     try {
@@ -630,7 +630,7 @@ describe('session reliability (§4.9)', () => {
   });
 });
 
-describe('session reliability repairs (§4.9)', () => {
+describe('session reliability repairs (docs/architecture/session-reliability.md)', () => {
   it('unbound attribution upgrades on later bind; bound never re-homes', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-rehome-'));
     try {

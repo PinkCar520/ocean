@@ -238,7 +238,7 @@ export function useChatInput({
   }, []);
 
   const clearAttachments = useCallback(() => setAttachments([]), []);
-  /** Put back attachments a failed send had consumed (§4.9). */
+  /** Put back attachments a failed send had consumed (docs/architecture/session-reliability.md). */
   const restoreAttachments = useCallback(
     (restored: PendingAttachment[]) => {
       setAttachments((previous) => [

@@ -126,7 +126,7 @@ export interface ChatSessionProps {
   alignSidebarToggleWithHeader?: boolean;
   reserveLeftSidebarToggle?: boolean;
   isLoadingHistory?: boolean;
-  /** Server history read failed (§4.9): banner + retry, never empty. */
+  /** Server history read failed (docs/architecture/session-reliability.md): banner + retry, never empty. */
   historyError?: boolean;
   onRetryHistory?: () => void;
   onMainTabChange?: (id: string) => void;
@@ -356,7 +356,7 @@ export function ChatSession({
   const [workspaceOverride, setWorkspaceOverride] = useState<{
     sessionId: string; path: string;
   } | null>(null);
-  // §4.9: an existing session never guesses the first registered
+  // docs/architecture/session-reliability.md: an existing session never guesses the first registered
   // folder; its attribution comes from the binding, the list row,
   // or the stored local history. Only a draft defaults.
   const localWorkspacePath = (workspaceOverride?.sessionId === sessionId
@@ -1096,7 +1096,7 @@ export function ChatSession({
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
         { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled });
-      // A failed local send eats nothing (§4.9): input, attachments
+      // A failed local send eats nothing (docs/architecture/session-reliability.md): input, attachments
       // and the skill chip (issue 12) all come back for resend.
       // Anything typed or attached during the run wins / is kept.
       if (!sent) {
