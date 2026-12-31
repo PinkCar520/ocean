@@ -9,6 +9,7 @@ import { gatewayEnvFilePaths } from '../config/gateway-env-files';
 import { validateGatewayProductConfig } from '../config/gateway-product-profile';
 
 import { AiModule } from '../ai/ai.module';
+import { ProviderConfigModule } from '../ai/provider-config.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { RunModule } from '../run/run.module';
 import { SpaceModule } from '../space/space.module';
@@ -46,6 +47,7 @@ import { GatewayCoreLifecycle } from './core-lifecycle';
     MetricsModule, // RunService 依赖 MetricsService
     AuditModule, // ToolExecutor 审计
     AiModule,
+    ProviderConfigModule, // 跟随设置页供应商配置
     ToolModule,
     OloModule, // Device action dispatch for life-scene turns (docs/specs/olo-device.md)
     MCPModule,

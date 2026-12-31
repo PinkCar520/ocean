@@ -374,6 +374,12 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-branch', workspacePath),
   listLocalWorktrees: (workspacePath: string): Promise<LocalWorktreeEntry[]> =>
     ipcRenderer.invoke('workspace-host-local-worktrees', workspacePath),
+  createLocalWorktree: (
+    workspacePath: string, name: string
+  ): Promise<LocalWorktreeInfo> =>
+    ipcRenderer.invoke('workspace-host-local-worktree-create', {
+      workspacePath, name
+    }),
   removeLocalWorktree: (
     workspacePath: string, name: string,
     options?: { commitFirst?: boolean }

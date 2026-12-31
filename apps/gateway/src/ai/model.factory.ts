@@ -7,13 +7,14 @@ import {
 import { createOpenAI } from '@ai-sdk/openai';
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
 import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, parseModelRoutingConfig, applyPeakRouting, priceTierAt, priceCalendarFromConfig, MODEL_PROVIDER_IDS, type ModelProviderId, type PriceTier } from '@ocean/core';
-import { CHAT_PROVIDER_API_KEY_ENV, DEFAULT_CHAT_PROVIDER, type ChatProviderId } from '../config/chat-provider.env';
+import { DEFAULT_CHAT_PROVIDER } from '../config/chat-provider.env';
+import {
+  chatModelConfigs,
+  effectiveChatModelConfigs,
+  type ChatModelConfig,
+} from './provider-config.effective';
 
-interface ChatModelConfig {
-  apiKey?: string;
-  baseURL?: string;
-  model?: string;
-}
+export { effectiveChatModelConfigs };
 
 interface ResolvedChatModel {
   provider: string;
@@ -33,41 +34,6 @@ export interface ChatModelSelection {
   provider: string;
   modelId?: string;
   priceTier: PriceTier;
-}
-
-function chatModelConfigs(config: ConfigService): Record<string, ChatModelConfig> & Record<ChatProviderId, ChatModelConfig> {
-  return {
-    deepseek: {
-      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.deepseek),
-      baseURL: config.get('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com/v1',
-      model: config.get('DEEPSEEK_MODEL'),
-    },
-    anthropic: {
-      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.anthropic),
-      model: config.get('ANTHROPIC_MODEL'),
-    },
-    gemini: {
-      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.gemini),
-      model: config.get('GEMINI_MODEL'),
-    },
-    dashscope: {
-      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.dashscope),
-      baseURL:
-        config.get('DASHSCOPE_BASE_URL') ||
-        'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      model: config.get('DASHSCOPE_MODEL'),
-    },
-    openai: {
-      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.openai),
-      baseURL: config.get('OPENAI_BASE_URL') || 'https://api.openai.com/v1',
-      model: config.get('OPENAI_MODEL'),
-    },
-    local: {
-      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.local),
-      baseURL: config.get('LOCAL_BASE_URL') || 'http://localhost:11434/v1',
-      model: config.get('LOCAL_MODEL'),
-    },
-  };
 }
 
 function resolveChatModel(
@@ -173,14 +139,14 @@ function buildChatModel(resolved: ResolvedChatModel, observation?: LanguageModel
   if (activeProviderKey === 'anthropic') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createAnthropic } = require('@ai-sdk/anthropic');
-    const model = createAnthropic({ apiKey: conf.apiKey })(selectedModelId);
+    const model = createAnthropic({ apiKey: conf.apiKey, ...(conf.baseURL ? { baseURL: conf.baseURL } : {}) })(selectedModelId);
     return observation ? wrapLanguageModel({ model, middleware: observation }) : model;
   }
 
   if (activeProviderKey === 'gemini') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createGoogleGenerativeAI } = require('@ai-sdk/google');
-    const model = createGoogleGenerativeAI({ apiKey: conf.apiKey })(selectedModelId);
+    const model = createGoogleGenerativeAI({ apiKey: conf.apiKey, ...(conf.baseURL ? { baseURL: conf.baseURL } : {}) })(selectedModelId);
     return observation ? wrapLanguageModel({ model, middleware: observation }) : model;
   }
 

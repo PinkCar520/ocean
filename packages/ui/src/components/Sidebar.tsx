@@ -6,6 +6,12 @@ import { HeaderIconButton } from './chat/HeaderIconButton';
 import { UI_LAYER } from './ui/layers';
 import { ConfirmDialog } from './ui/confirm-dialog';
 import {
+  Dialog, DialogContent, DialogDescription, DialogFooter,
+  DialogHeader, DialogTitle,
+} from './ui/dialog';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import {
   Plus,
   FolderOpen,
   FolderRoot,
@@ -300,22 +306,52 @@ function ChatRow({
 import { useWorkspace, type ProjectCategory } from '../contexts/WorkspaceContext';
 import { api } from '../lib/api-client';
 
+function projectLocalPath(project: any): string | undefined {
+  const match = project.description?.match(/\(path:(.*?)\)/);
+  return match?.[1] || undefined;
+}
+
+/** Default permanent-worktree name from the project name. */
+function worktreeNameSlug(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 64)
+    .replace(/[._-]+$/, '');
+  return slug || 'project';
+}
+
+/**
+ * Project row with the full organisation menu
+ * (docs/specs/settings-configuration.md §3): pin, permanent
+ * worktree, rename and archive all persist through the gateway;
+ * failures surface inline and the list resyncs from the server.
+ */
 function ProjectRow({
   project,
   isActive,
   onClick,
-  onDeleted
+  onChanged,
+  client = api,
 }: {
   project: any;
   isActive: boolean;
   onClick: () => void;
-  onDeleted?: () => void;
+  onChanged?: () => void;
+  client?: typeof api;
 }) {
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(project.name);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [worktreeDialogOpen, setWorktreeDialogOpen] = useState(false);
+  const [worktreeName, setWorktreeName] = useState('');
+  const [creatingWorktree, setCreatingWorktree] = useState(false);
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const renameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -323,48 +359,84 @@ function ProjectRow({
       setRenameValue(project.name);
       setTimeout(() => renameRef.current?.select(), 50);
     }
-  }, [isRenaming]);
+  }, [isRenaming, project.name]);
 
-  const commitRename = async () => {
-    const trimmed = renameValue.trim();
-    if (trimmed && trimmed !== project.name) {
-      // 假设有重命名 API，实际中应该在这里调用
-      // await api.put(`/api/knowledge-projects/${project.id}`, { name: trimmed });
+  const patchProject = async (patch: Record<string, unknown>) => {
+    const result = await client.patch<any>(
+      `/api/knowledge-projects/${project.id}`, patch);
+    if (result?.success === false) {
+      throw new Error(result.error || t('sidebar.project.action_failed'));
     }
-    setIsRenaming(false);
+    onChanged?.();
   };
 
-  const handleRevealInFinder = async () => {
+  const runAction = async (action: () => Promise<void>) => {
+    setError(null);
+    setNotice(null);
     try {
-      const match = project.description?.match(/\(path:(.*?)\)/);
-      const targetPath = match && match[1] ? match[1] : undefined;
-
-      if ((window as any).api?.revealInFinder) {
-        const res = await (window as any).api.revealInFinder(targetPath || project.id);
-        if (!res.success) {
-          alert('在 Finder 中显示失败: ' + res.error + '\n路径: ' + (targetPath || project.id));
-        }
-      } else {
-        alert('未检测到桌面端环境 (window.api 为空)，无法调用系统 Finder。');
-        await api.post('/api/user/node/reveal-in-finder', {
-          path: targetPath,
-          projectId: project.id
-        });
-      }
-    } catch (err) {
-      console.error('Failed to reveal in finder:', err);
-      alert('发生异常: ' + err);
+      await action();
+    } catch (err: any) {
+      setError(err?.message || t('sidebar.project.action_failed'));
+      onChanged?.();
     }
   };
 
-  const handleDelete = async () => {
-    if (confirm(`确定要移除项目 "${project.name}" 吗？此操作不会删除本地文件。`)) {
-      try {
-        await api.delete(`/api/knowledge-projects/${project.id}`);
-        onDeleted?.();
-      } catch (err) {
-        console.error('Delete failed:', err);
+  const commitRename = () => {
+    const trimmed = renameValue.trim();
+    setIsRenaming(false);
+    if (!trimmed || trimmed === project.name) return;
+    void runAction(() => patchProject({ name: trimmed }));
+  };
+
+  const localPath = projectLocalPath(project);
+  const bridge = (window as any).api;
+  const canCreateWorktree = Boolean(localPath && bridge?.createLocalWorktree);
+  const worktreeDisabledReason = !localPath
+    ? t('sidebar.project.worktree_no_path')
+    : !bridge?.createLocalWorktree
+      ? t('sidebar.project.worktree_desktop_only')
+      : undefined;
+
+  // Reveal is a desktop-only, local-path action: the web surface
+  // has no file manager to open, and the gateway must never be
+  // asked to reveal a path on the server. Disabled with a reason
+  // instead of falling back to a wrong-face endpoint.
+  const canReveal = Boolean(localPath && bridge?.revealInFinder);
+  const revealDisabledReason = !localPath
+    ? t('sidebar.project.worktree_no_path')
+    : !bridge?.revealInFinder
+      ? t('sidebar.project.worktree_desktop_only')
+      : undefined;
+  const handleReveal = (targetPath?: string) => {
+    const path = targetPath || localPath;
+    if (!path || !bridge?.revealInFinder) return;
+    void runAction(async () => {
+      const res = await bridge.revealInFinder(path);
+      if (res && res.success === false) {
+        throw new Error(res.error || t('sidebar.project.action_failed'));
       }
+    });
+  };
+
+  const createWorktree = async () => {
+    if (!localPath || creatingWorktree) return;
+    setCreatingWorktree(true);
+    setError(null);
+    try {
+      const info = await bridge.createLocalWorktree(
+        localPath, worktreeName.trim() || worktreeNameSlug(project.name));
+      await patchProject({
+        worktreePath: info.path,
+        worktreeBranch: info.branch,
+      });
+      setNotice(t(info.created
+        ? 'sidebar.project.worktree_created'
+        : 'sidebar.project.worktree_exists', { branch: info.branch }));
+      setWorktreeDialogOpen(false);
+    } catch (err: any) {
+      setError(err?.message || t('sidebar.project.action_failed'));
+    } finally {
+      setCreatingWorktree(false);
     }
   };
 
@@ -389,9 +461,8 @@ function ProjectRow({
     );
   }
 
-  // 提取纯净的项目名或路径展示
   const displayName = project.name || 'Untitled';
-  const isLocal = project.description?.includes('(path:');
+  const archived = Boolean(project.archivedAt);
 
   return (
     <div
@@ -405,20 +476,33 @@ function ProjectRow({
         title={displayName}
         className={cn(
           'w-full text-left px-2.5 py-1.5 text-[12px] font-medium rounded-[8px] transition-all flex items-center gap-2 min-w-0',
+          archived && 'opacity-60',
           isActive
             ? 'bg-foreground/[0.06] text-foreground'
             : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
         )}
       >
-        <FolderRoot className="w-3.5 h-3.5 shrink-0 opacity-70" />
+        {project.pinned
+          ? <Pin className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+          : <FolderRoot className="w-3.5 h-3.5 shrink-0 opacity-70" />}
         <span className="truncate flex-1">{displayName}</span>
+        {project.worktreeBranch && (
+          <GitBranch className="w-3 h-3 shrink-0 text-muted-foreground/70" />
+        )}
       </button>
+      {error && (
+        <p role="alert" className="px-2.5 py-1 text-[11px] text-destructive">{error}</p>
+      )}
+      {notice && (
+        <p role="status" className="px-2.5 py-1 text-[11px] text-status-success">{notice}</p>
+      )}
 
       {(isHovered || menuOpen) && (
         <div className="absolute right-4 top-1/2 -translate-y-1/2 z-[60]">
           <DropdownMenu onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <button
+                aria-label={`${displayName} menu`}
                 className={cn(
                   'p-1 rounded-md transition-all outline-none',
                   menuOpen
@@ -430,42 +514,155 @@ function ProjectRow({
               </button>
             </DropdownMenuTrigger>
 
-            <DropdownMenuContent align="end" className="w-48 py-1.5">
-              <DropdownMenuItem className="gap-3 py-2 cursor-pointer font-medium text-[13px]">
-                <Star className="w-4 h-4 text-muted-foreground" />
-                <span>置顶项目</span>
+            <DropdownMenuContent align="end" className="w-56 py-1.5">
+              <DropdownMenuItem
+                onClick={() => void runAction(() =>
+                  patchProject({ pinned: !project.pinned }))}
+                className="gap-3 py-2 cursor-pointer font-medium text-[13px]"
+              >
+                {project.pinned
+                  ? <PinOff className="w-4 h-4 text-muted-foreground" />
+                  : <Star className="w-4 h-4 text-muted-foreground" />}
+                <span>{t(project.pinned
+                  ? 'sidebar.project.unpin' : 'sidebar.project.pin')}</span>
               </DropdownMenuItem>
 
-              <DropdownMenuItem onClick={handleRevealInFinder} className="gap-3 py-2 cursor-pointer font-medium text-[13px]">
+              <DropdownMenuItem
+                disabled={!canReveal}
+                title={revealDisabledReason}
+                onClick={() => handleReveal()}
+                className="gap-3 py-2 cursor-pointer font-medium text-[13px]"
+              >
                 <FolderOpen className="w-4 h-4 text-muted-foreground" />
-                <span>在 Finder 中显示</span>
+                <span>{t('sidebar.project.reveal')}</span>
               </DropdownMenuItem>
 
-              <DropdownMenuItem className="gap-3 py-2 cursor-pointer font-medium text-[13px]">
-                <GitMerge className="w-4 h-4 text-muted-foreground" />
-                <span>创建永久工作树</span>
-              </DropdownMenuItem>
+              {project.worktreePath ? (
+                <DropdownMenuItem
+                  disabled={!bridge?.revealInFinder}
+                  title={bridge?.revealInFinder ? undefined : t('sidebar.project.worktree_desktop_only')}
+                  onClick={() => handleReveal(project.worktreePath)}
+                  className="gap-3 py-2 cursor-pointer font-medium text-[13px]"
+                >
+                  <GitMerge className="w-4 h-4 text-muted-foreground" />
+                  <span className="truncate">
+                    {t('sidebar.project.worktree_branch', {
+                      branch: project.worktreeBranch ?? '',
+                    })}
+                  </span>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={!canCreateWorktree}
+                  title={worktreeDisabledReason}
+                  onClick={() => {
+                    setWorktreeName(worktreeNameSlug(project.name));
+                    setError(null);
+                    setWorktreeDialogOpen(true);
+                  }}
+                  className="gap-3 py-2 cursor-pointer font-medium text-[13px]"
+                >
+                  <GitMerge className="w-4 h-4 text-muted-foreground" />
+                  <span>{t('sidebar.project.create_worktree')}</span>
+                </DropdownMenuItem>
+              )}
 
-              <DropdownMenuItem onClick={() => setIsRenaming(true)} className="gap-3 py-2 cursor-pointer font-medium text-[13px]">
+              <DropdownMenuItem
+                onClick={() => setIsRenaming(true)}
+                className="gap-3 py-2 cursor-pointer font-medium text-[13px]"
+              >
                 <Pencil className="w-4 h-4 text-muted-foreground" />
-                <span>重命名项目</span>
+                <span>{t('sidebar.project.rename')}</span>
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />
 
-              <DropdownMenuItem className="gap-3 py-2 cursor-pointer font-medium text-[13px]">
-                <BookOpen className="w-4 h-4 text-muted-foreground" />
-                <span>归档项目</span>
+              <DropdownMenuItem
+                onClick={() => void runAction(() =>
+                  patchProject({ archived: !archived }))}
+                className="gap-3 py-2 cursor-pointer font-medium text-[13px]"
+              >
+                {archived
+                  ? <ArchiveRestore className="w-4 h-4 text-muted-foreground" />
+                  : <BookOpen className="w-4 h-4 text-muted-foreground" />}
+                <span>{t(archived
+                  ? 'sidebar.project.restore' : 'sidebar.project.archive')}</span>
               </DropdownMenuItem>
 
-              <DropdownMenuItem onClick={handleDelete} className="gap-3 py-2 text-status-danger focus:text-status-danger focus:bg-status-danger-tint/10 cursor-pointer font-medium text-[13px]">
+              <DropdownMenuItem
+                onClick={() => setConfirmRemoveOpen(true)}
+                className="gap-3 py-2 text-status-danger focus:text-status-danger focus:bg-status-danger-tint/10 cursor-pointer font-medium text-[13px]"
+              >
                 <Trash2 className="w-4 h-4" />
-                <span>移除</span>
+                <span>{t('sidebar.project.remove')}</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       )}
+
+      <Dialog open={worktreeDialogOpen} onOpenChange={setWorktreeDialogOpen}>
+        <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogHeader className="pr-8 text-left">
+            <DialogTitle>{t('sidebar.project.worktree_name_title')}</DialogTitle>
+            <DialogDescription>
+              {t('sidebar.project.worktree_name_desc')}
+            </DialogDescription>
+          </DialogHeader>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-foreground">
+              {t('sidebar.project.worktree_name')}
+            </label>
+            <Input
+              value={worktreeName}
+              onChange={(event) => setWorktreeName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void createWorktree();
+              }}
+              className="h-10 rounded-xl font-mono text-sm"
+            />
+            {error && (
+              <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setWorktreeDialogOpen(false)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="button"
+              disabled={creatingWorktree || !worktreeName.trim()}
+              onClick={() => void createWorktree()}
+            >
+              {t('sidebar.project.worktree_create')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmRemoveOpen}
+        onOpenChange={setConfirmRemoveOpen}
+        title={t('sidebar.project.remove_title')}
+        description={t('sidebar.project.remove_desc', { name: displayName })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('sidebar.project.remove')}
+        onConfirm={() => {
+          setConfirmRemoveOpen(false);
+          void runAction(async () => {
+            const result = await client.delete<any>(
+              `/api/knowledge-projects/${project.id}`);
+            if (result?.success === false) {
+              throw new Error(result.error || t('sidebar.project.action_failed'));
+            }
+            onChanged?.();
+          });
+        }}
+      />
     </div>
   );
 }
@@ -636,6 +833,11 @@ export function Sidebar({
     loadLocalTitles(),
   );
   const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [archivedProjectsExpanded, setArchivedProjectsExpanded] = useState(false);
+  // Archived projects leave the main list for a collapsed section
+  // (settings-configuration spec §3); pinned order comes from the API.
+  const activeProjects = (projects as any[]).filter(proj => !proj.archivedAt);
+  const archivedProjects = (projects as any[]).filter(proj => proj.archivedAt);
 
   // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
   const recentChats = visibleConversations.slice(0, 12);
@@ -881,15 +1083,43 @@ export function Sidebar({
                   {/* 渲染项目子列表 */}
                   {item.id === 'projects' && !visuallyCollapsed && projects.length > 0 && (
                     <div className="mt-1 mb-2 space-y-0.5">
-                      {projects.map((proj: any) => (
+                      {activeProjects.map((proj: any) => (
                         <ProjectRow
                           key={proj.id}
                           project={proj}
                           isActive={activeProject?.id === proj.id}
                           onClick={() => selectProject(proj.id)}
-                          onDeleted={fetchProjectsData}
+                          onChanged={fetchProjectsData}
+                          client={resourceClient}
                         />
                       ))}
+                      {archivedProjects.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            aria-expanded={archivedProjectsExpanded}
+                            onClick={() => setArchivedProjectsExpanded(expanded => !expanded)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 pl-8 text-left text-[12px] font-medium text-muted-foreground hover:bg-foreground/5"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            {t('sidebar.project.archived')}
+                            <span className="text-[11px] text-muted-foreground/70">
+                              {archivedProjects.length}
+                            </span>
+                            <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', !archivedProjectsExpanded && '-rotate-90')} />
+                          </button>
+                          {archivedProjectsExpanded && archivedProjects.map((proj: any) => (
+                            <ProjectRow
+                              key={proj.id}
+                              project={proj}
+                              isActive={activeProject?.id === proj.id}
+                              onClick={() => selectProject(proj.id)}
+                              onChanged={fetchProjectsData}
+                              client={resourceClient}
+                            />
+                          ))}
+                        </>
+                      )}
                     </div>
                   )}
                 </React.Fragment>

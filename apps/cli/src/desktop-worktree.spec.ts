@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { gitChildEnv } from '@ocean/local-tools/utils/git-env.js';
 import {
+  createPermanentDesktopWorktree,
   ensureDesktopWorktree,
   getDesktopSessionWorktree,
   listDesktopBranches,
@@ -493,5 +494,36 @@ describe('desktop worktree', () => {
     dirs.push(dir);
     await expect(ensureDesktopWorktree({ workspace: dir, sessionId: 's' }))
       .rejects.toThrow(/git repository/);
+  });
+  test('permanent project worktree is named, idempotent and listed', async () => {
+    const repo = makeRepo();
+    const created = await createPermanentDesktopWorktree({
+      workspace: repo, name: 'ocean-core',
+    });
+    expect(created.created).toBe(true);
+    expect(created.branch).toBe('ocean/ocean-core');
+    expect(existsSync(join(created.path, 'file.txt'))).toBe(true);
+    const again = await createPermanentDesktopWorktree({
+      workspace: repo, name: 'ocean-core',
+    });
+    expect(again.created).toBe(false);
+    expect(again.path).toBe(created.path);
+    const listed = await listDesktopWorktrees(repo);
+    expect(listed.map(entry => entry.name)).toContain('ocean-core');
+  });
+
+  test('permanent worktree rejects unsafe and session-reserved names', async () => {
+    const repo = makeRepo();
+    await expect(createPermanentDesktopWorktree({
+      workspace: repo, name: '../escape',
+    })).rejects.toThrow(/Worktree name/);
+    await expect(createPermanentDesktopWorktree({
+      workspace: repo, name: 'session-abc',
+    })).rejects.toThrow(/Worktree name/);
+    const dir = mkdtempSync(join(tmpdir(), 'ocean-not-git-'));
+    dirs.push(dir);
+    await expect(createPermanentDesktopWorktree({
+      workspace: dir, name: 'plain',
+    })).rejects.toThrow(/git repository/);
   });
 });

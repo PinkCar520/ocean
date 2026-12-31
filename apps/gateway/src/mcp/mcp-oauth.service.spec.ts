@@ -149,9 +149,16 @@ describe('MCP OAuth real token endpoint', () => {
         ...options,
         key: randomBytes(32).toString('base64'),
       });
+      // Decryption failure is surfaced as itself, not as
+      // "authorization required" (settings-configuration spec §2).
       await expect(wrongKey.accessToken('alice', 'test')).rejects.toThrow(
-        'authorization required',
+        'cannot be decrypted',
       );
+      expect(await wrongKey.status('alice', 'test')).toMatchObject({
+        registered: true,
+        connected: false,
+        error: expect.stringContaining('cannot be decrypted'),
+      });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(root, { recursive: true, force: true });

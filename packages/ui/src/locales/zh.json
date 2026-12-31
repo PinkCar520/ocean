@@ -1148,7 +1148,30 @@
     "search_truncated": "搜索结果较多，仅显示前一部分，结果不完整。",
     "search_failed": "搜索失败，请重试。",
     "search_no_results": "没有找到匹配的会话。",
-    "searching": "正在搜索…"
+    "searching": "正在搜索…",
+    "project": {
+      "pin": "置顶项目",
+      "unpin": "取消置顶",
+      "reveal": "在文件管理器中显示",
+      "create_worktree": "创建永久工作树",
+      "worktree_branch": "永久工作树 · {{branch}}",
+      "rename": "重命名项目",
+      "archive": "归档项目",
+      "restore": "恢复项目",
+      "remove": "移除",
+      "archived": "已归档项目",
+      "worktree_name_title": "创建永久工作树",
+      "worktree_name_desc": "在项目仓库的托管目录下以独立分支创建，不绑定会话、永不自动清理。",
+      "worktree_name": "工作树名称",
+      "worktree_create": "创建",
+      "worktree_created": "永久工作树已创建：{{branch}}",
+      "worktree_exists": "永久工作树已存在：{{branch}}",
+      "worktree_desktop_only": "仅桌面端可创建本地工作树",
+      "worktree_no_path": "项目没有本地路径，无法创建工作树",
+      "action_failed": "项目操作失败",
+      "remove_title": "移除项目",
+      "remove_desc": "确定要移除项目「{{name}}」吗？此操作不会删除本地文件。"
+    }
   },
   "projects": {
     "title": "项目",
@@ -1378,7 +1401,9 @@
       "billing": "用量与配额",
       "instructions": "自定义指令",
       "permissions": "权限与安全",
-      "memory": "记忆"
+      "memory": "记忆",
+      "providers": "模型供应商",
+      "connectors": "连接器"
     },
     "general": {
       "title": "平台偏好",
@@ -1492,7 +1517,48 @@
       "approve": "批准生效",
       "move_to_life": "移到生活域",
       "move_to_work": "移到工作域"
-    }
+    },
+    "providers": {
+      "title": "模型供应商",
+      "desc": "界面配置覆盖云端网关的环境变量，作用于云端模型目录与聊天；本地面回合仍由本地环境配置。API Key 只写不读，加密存储。",
+      "source_settings": "界面配置",
+      "source_environment": "环境变量",
+      "source_unconfigured": "未配置",
+      "add": "添加",
+      "edit": "编辑",
+      "delete": "删除",
+      "save": "保存",
+      "cancel": "取消",
+      "test": "连通测试",
+      "testing": "测试中…",
+      "api_key": "API Key",
+      "api_key_placeholder": "输入 API Key",
+      "api_key_keep": "已设置（末四位 {{hint}}），留空不更换",
+      "api_key_env": "当前使用环境变量中的密钥，填写后改为界面配置",
+      "clear_key": "清除已存密钥",
+      "base_url": "Base URL",
+      "model": "模型列表",
+      "model_hint": "逗号分隔的模型 id，如 deepseek-v4-flash,deepseek-v4-pro",
+      "enabled": "启用界面配置",
+      "delete_title": "删除供应商配置",
+      "delete_desc": "删除 {{name}} 的界面配置后将回退到环境变量。确定删除吗？",
+      "saved": "已保存",
+      "deleted": "已删除，已回退环境变量",
+      "load_failed": "供应商配置加载失败",
+      "save_failed": "保存失败",
+      "test_ok": "连通正常 · {{latency}}ms",
+      "test_models": "返回 {{count}} 个模型",
+      "test_model_present": "所填模型在列表中",
+      "test_model_absent": "所填模型不在返回列表中",
+      "disabled_note": "界面配置已停用，当前按环境变量生效",
+      "read_only": "只读：供应商配置是全局配置，仅管理员可修改。",
+      "refresh_failed": "供应商配置刷新失败，仍按此前配置生效。{{error}}"
+    },
+    "connectors": {
+      "title": "连接器",
+      "desc": "远程（sse/http）与本地（stdio）连接器，保存后新回合自动带入。"
+    },
+    "search_empty": "没有匹配的设置页"
   },
   "all_chats": {
     "title": "历史会话",

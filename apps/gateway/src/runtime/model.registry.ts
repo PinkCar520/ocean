@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   createChatModel,
   createChatProviderOptions,
+  effectiveChatModelConfigs,
 } from '../ai/model.factory';
 
 export interface AvailableModel {
@@ -74,8 +75,12 @@ export class ModelRegistry {
       },
     ];
 
-    const catalog = buildModelCatalog(Object.fromEntries(providers.map(({ env, provider }) =>
-      [provider, { model: this.configService.get<string>(env) }])));
+    // Effective configs include UI-managed provider overrides, so a
+    // provider configured in Settings appears in the catalog without
+    // an environment change (settings-configuration spec §1).
+    const effective = effectiveChatModelConfigs(this.configService);
+    const catalog = buildModelCatalog(Object.fromEntries(providers.map(({ provider }) =>
+      [provider, { model: effective[provider].model }])));
     const seen = new Set<string>();
     return catalog.flatMap(entry => {
       // Do not advertise IDs that dispatch to a different provider or model.

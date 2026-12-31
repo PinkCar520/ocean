@@ -1133,7 +1133,30 @@
     "search_truncated": "Many sessions match; showing only the first part. Results are incomplete.",
     "search_failed": "Search failed. Please retry.",
     "search_no_results": "No matching sessions.",
-    "searching": "Searching…"
+    "searching": "Searching…",
+    "project": {
+      "pin": "Pin project",
+      "unpin": "Unpin project",
+      "reveal": "Reveal in file manager",
+      "create_worktree": "Create permanent worktree",
+      "worktree_branch": "Permanent worktree · {{branch}}",
+      "rename": "Rename project",
+      "archive": "Archive project",
+      "restore": "Restore project",
+      "remove": "Remove",
+      "archived": "Archived projects",
+      "worktree_name_title": "Create permanent worktree",
+      "worktree_name_desc": "Creates a worktree on its own branch under the project repository's managed directory. It is bound to no session and never cleaned up automatically.",
+      "worktree_name": "Worktree name",
+      "worktree_create": "Create",
+      "worktree_created": "Permanent worktree created: {{branch}}",
+      "worktree_exists": "Permanent worktree already exists: {{branch}}",
+      "worktree_desktop_only": "Permanent worktrees can only be created in the desktop app",
+      "worktree_no_path": "This project has no local path",
+      "action_failed": "Project action failed",
+      "remove_title": "Remove project",
+      "remove_desc": "Remove project \"{{name}}\"? Local files are not deleted."
+    }
   },
   "projects": {
     "title": "Projects",
@@ -1363,7 +1386,9 @@
       "billing": "Usage & Quota",
       "instructions": "Custom Instructions",
       "permissions": "Permissions",
-      "memory": "Memory"
+      "memory": "Memory",
+      "providers": "Model Providers",
+      "connectors": "Connectors"
     },
     "general": {
       "title": "Platform Preferences",
@@ -1477,7 +1502,48 @@
       "approve": "Approve",
       "move_to_life": "Move to life domain",
       "move_to_work": "Move to work domain"
-    }
+    },
+    "providers": {
+      "title": "Model Providers",
+      "desc": "Settings override the cloud gateway environment and drive the cloud model catalog and chat; local turns still use local environment configuration. API keys are write-only and stored encrypted.",
+      "source_settings": "From settings",
+      "source_environment": "From environment",
+      "source_unconfigured": "Not configured",
+      "add": "Add",
+      "edit": "Edit",
+      "delete": "Delete",
+      "save": "Save",
+      "cancel": "Cancel",
+      "test": "Test connection",
+      "testing": "Testing…",
+      "api_key": "API Key",
+      "api_key_placeholder": "Enter API key",
+      "api_key_keep": "Set (ends {{hint}}); leave blank to keep",
+      "api_key_env": "Currently using the environment key; entering one switches to settings",
+      "clear_key": "Clear stored key",
+      "base_url": "Base URL",
+      "model": "Models",
+      "model_hint": "Comma-separated model ids, e.g. deepseek-v4-flash,deepseek-v4-pro",
+      "enabled": "Enable settings configuration",
+      "delete_title": "Delete provider configuration",
+      "delete_desc": "Deleting the settings configuration for {{name}} falls back to environment variables. Continue?",
+      "saved": "Saved",
+      "deleted": "Deleted; environment variables apply again",
+      "load_failed": "Failed to load provider configuration",
+      "save_failed": "Save failed",
+      "test_ok": "Connected · {{latency}}ms",
+      "test_models": "{{count}} models returned",
+      "test_model_present": "Configured model is listed",
+      "test_model_absent": "Configured model is not in the returned list",
+      "disabled_note": "Settings configuration is disabled; environment variables apply",
+      "read_only": "Read-only: provider configuration is global and only administrators can change it.",
+      "refresh_failed": "Provider settings could not be refreshed; previous configuration remains in effect. {{error}}"
+    },
+    "connectors": {
+      "title": "Connectors",
+      "desc": "Remote (sse/http) and local (stdio) connectors; new turns pick them up after saving."
+    },
+    "search_empty": "No matching settings page"
   },
   "all_chats": {
     "title": "Chat history",

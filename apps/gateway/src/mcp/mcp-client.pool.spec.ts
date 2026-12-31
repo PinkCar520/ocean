@@ -219,3 +219,45 @@ it('reuses the same child-owned stdio session across approved deliveries and nev
   await expect(pool.callServerTool(continuation, 'docs', 'echo', { text: 'not replayed' })).rejects.toThrow('session lost');
  } finally { await pool.onModuleDestroy(); }
 }, 30000);
+
+describe('MCPClientPool OAuth failure isolation', () => {
+  it('skips a connector with broken OAuth registration and keeps the rest', async () => {
+    const loader = {
+      loadConfig: jest.fn(() => ({
+        mcpServers: [
+          { id: 'broken', name: 'Broken', transport: 'http', url: 'https://broken.example.com/mcp', enabled: true },
+          { id: 'healthy', name: 'Healthy', transport: 'http', url: 'https://healthy.example.com/mcp', enabled: true },
+        ],
+      })),
+    };
+    const oauth = {
+      transportFetch: jest.fn((_user: string, id: string) => {
+        if (id === 'broken') throw new Error('OAuth resource binding mismatch');
+        return undefined;
+      }),
+    };
+    class OAuthPool extends MCPClientPool {
+      readonly managers: FakeManager[] = [];
+      constructor() {
+        super(loader as any, {} as any, {} as any, {} as any, oauth as any);
+      }
+      protected createManager(): MCPClientManager {
+        const manager = new FakeManager(String(this.managers.length));
+        this.managers.push(manager);
+        return manager as any;
+      }
+    }
+    const pool = new OAuthPool();
+    try {
+      await expect(pool.getAITools({ userId: 'user-a' })).resolves.toEqual({
+        tool: '0',
+      });
+      const config: any = (pool.managers[0].initialize.mock.calls as any[])[0][0];
+      expect(config.mcpServers.map((server: any) => server.id)).toEqual([
+        'healthy',
+      ]);
+    } finally {
+      await pool.onModuleDestroy();
+    }
+  });
+});

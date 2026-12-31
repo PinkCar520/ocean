@@ -8,107 +8,105 @@ import {
   Body,
   HttpCode,
   HttpStatus,
-  SetMetadata,
+  Inject,
+  Optional,
+  Req,
 } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
 import {
   MCPServerService,
   CreateMCPServerDto,
   UpdateMCPServerDto,
 } from './mcp-server.service';
-import { IS_PUBLIC_KEY } from '../auth/sso.guard';
+import {
+  isAdministrator,
+  requireAdministrator,
+} from '../auth/admin';
 
-const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
-
+/**
+ * Connectors are global configuration
+ * (docs/specs/settings-configuration.md §2): every route
+ * requires sign-in, administrators write and trigger health/sync,
+ * other signed-in users get a redacted read-only list. Nothing
+ * here is public: the list carries endpoints and launch commands,
+ * and health/sync spawn processes and call out to endpoints.
+ */
 @Controller('api/mcp-servers')
 export class MCPServerController {
-  constructor(private readonly mcpServerService: MCPServerService) {}
+  constructor(
+    private readonly mcpServerService: MCPServerService,
+    @Optional() @Inject('PRISMA_CLIENT')
+    private readonly prisma: PrismaClient | null,
+  ) {}
 
-  /**
-   * GET /api/mcp-servers
-   * 获取 MCP Server 列表
-   */
-  @Public()
   @Get()
-  async getServers(@Body() body?: { category?: string; enabled?: boolean }) {
-    const servers = await this.mcpServerService.getServers(body);
-    return { success: true, data: servers };
+  async getServers(@Req() request: any) {
+    const canWrite = await isAdministrator(request.user, this.prisma);
+    const servers = await this.mcpServerService.getServers(
+      undefined,
+      { redact: !canWrite },
+    );
+    return { success: true, canWrite, data: servers };
   }
 
-  /**
-   * GET /api/mcp-servers/:id
-   * 获取单个 MCP Server
-   */
-  @Public()
   @Get(':id')
-  async getServer(@Param('id') id: string) {
-    const server = await this.mcpServerService.getServerById(id);
-    return { success: true, data: server };
+  async getServer(@Req() request: any, @Param('id') id: string) {
+    const canWrite = await isAdministrator(request.user, this.prisma);
+    const server = await this.mcpServerService.getServerById(id, {
+      redact: !canWrite,
+    });
+    return { success: true, canWrite, data: server };
   }
 
-  /**
-   * GET /api/mcp-servers/:id/health
-   * 健康检查
-   */
-  @Public()
   @Get(':id/health')
-  async checkHealth(@Param('id') id: string) {
-    const result = await this.mcpServerService.checkHealth(id);
+  async checkHealth(@Req() request: any, @Param('id') id: string) {
+    await requireAdministrator(request.user, this.prisma);
+    const result = await this.mcpServerService.checkHealth(
+      id,
+      request.user?.dbId,
+    );
     return { success: true, data: result };
   }
 
-  /**
-   * POST /api/mcp-servers/health/all
-   * 批量健康检查
-   */
-  @Public()
   @Post('health/all')
-  async checkAllHealth() {
-    const statuses = await this.mcpServerService.checkAllServers();
+  async checkAllHealth(@Req() request: any) {
+    await requireAdministrator(request.user, this.prisma);
+    const statuses = await this.mcpServerService.checkAllServers(
+      request.user?.dbId,
+    );
     return { success: true, data: statuses };
   }
 
-  /**
-   * POST /api/mcp-servers/sync
-   * 从 mcp.config.json 同步到数据库
-   */
-  @Public()
   @Post('sync')
-  async syncFromConfig() {
+  async syncFromConfig(@Req() request: any) {
+    await requireAdministrator(request.user, this.prisma);
     const result = await this.mcpServerService.syncFromConfig();
     return { success: true, data: result };
   }
 
-  /**
-   * POST /api/mcp-servers
-   * 创建 MCP Server
-   */
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async createServer(@Body() body: CreateMCPServerDto) {
+  async createServer(@Req() request: any, @Body() body: CreateMCPServerDto) {
+    await requireAdministrator(request.user, this.prisma);
     const server = await this.mcpServerService.createServer(body);
     return { success: true, data: server };
   }
 
-  /**
-   * PUT /api/mcp-servers/:id
-   * 更新 MCP Server
-   */
   @Put(':id')
   async updateServer(
+    @Req() request: any,
     @Param('id') id: string,
     @Body() body: UpdateMCPServerDto,
   ) {
+    await requireAdministrator(request.user, this.prisma);
     const server = await this.mcpServerService.updateServer(id, body);
     return { success: true, data: server };
   }
 
-  /**
-   * DELETE /api/mcp-servers/:id
-   * 删除 MCP Server
-   */
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
-  async deleteServer(@Param('id') id: string) {
+  async deleteServer(@Req() request: any, @Param('id') id: string) {
+    await requireAdministrator(request.user, this.prisma);
     await this.mcpServerService.deleteServer(id);
     return { success: true };
   }

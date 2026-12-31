@@ -8,6 +8,10 @@ export interface Project {
   description: string;
   category: string;
   createdAt: string;
+  pinned?: boolean;
+  archivedAt?: string | null;
+  worktreePath?: string | null;
+  worktreeBranch?: string | null;
 }
 
 const resource = createScopedResource<Project>();
