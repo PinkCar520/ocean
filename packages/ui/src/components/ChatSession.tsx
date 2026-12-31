@@ -42,6 +42,7 @@ import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { WorkspaceBindingChip } from './chat/WorkspaceBindingChip';
 import { WorkspaceTabs } from './chat/WorkspaceTabs';
 import { ActivityPanel } from './chat/ActivityPanel';
+import { NotificationCenter } from './chat/NotificationCenter';
 import { ChangesPane } from './chat/ChangesPane';
 import { TerminalPane } from './chat/TerminalPane';
 import { terminalSessions } from '../lib/terminal-session';
@@ -1946,7 +1947,7 @@ export function ChatSession({
         </div>
       )}
       {ghostVisible && !activeCapsule && (
-        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[120px]" : "right-[84px]", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[156px]" : "right-[120px]", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
@@ -1978,6 +1979,13 @@ export function ChatSession({
               {t(incognitoActive ? 'chat.incognito_exit' : 'chat.incognito_desc')}
             </TooltipContent>
           </Tooltip>
+        </div>
+      )}
+      {/* Notification center: fixed slot left of the activity entry;
+          account-scoped, hidden in incognito and capsule surfaces. */}
+      {(user?.id && !incognitoActive && !activeCapsule) && (
+        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[120px]" : "right-[84px]", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+          <NotificationCenter scopeKey={String(user.id)} />
         </div>
       )}
       {/* Activity panel entry: fixed slot left of the sidebar toggle;
