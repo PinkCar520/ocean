@@ -20,6 +20,7 @@ import {
   isChatProviderId,
   type ChatProviderId,
 } from '../config/chat-provider.env';
+import { assertOutboundUrlAllowed } from '../config/outbound-url';
 import {
   setProviderConfigOverrides,
   type ProviderConfigOverride,
@@ -239,6 +240,13 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
     if (url.username || url.password) {
       throw new BadRequestException(
         'Base URL must not embed credentials; use the API Key field.',
+      );
+    }
+    try {
+      assertOutboundUrlAllowed(trimmed);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Base URL is not allowed.',
       );
     }
     if (url.search || url.hash) {
@@ -567,6 +575,9 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
     const started = Date.now();
     let response: Response;
     try {
+      // Stored/environment base URLs bypass save-time validation;
+      // re-check before credentials ride along.
+      assertOutboundUrlAllowed(baseUrl);
       response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
         method: 'GET',
         headers,

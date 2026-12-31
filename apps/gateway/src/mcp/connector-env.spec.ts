@@ -21,6 +21,13 @@ describe('connector environment placeholder whitelist', () => {
     expect(disallowedConnectorEnvName(['${HOME}'])).toBe('HOME');
   });
 
+  it('scans malformed placeholders in linear time, literally', () => {
+    const hostile = '${A:-'.repeat(20000);
+    expect(expandConnectorEnv(hostile, () => 'x')).toBe(hostile);
+    expect(expandConnectorEnv('${}${1X}${A:-b}c${OCEAN_CONNECTOR_X:-d}', () => undefined))
+      .toBe('${}${1X}bcd');
+  });
+
   it('child environment does not inherit gateway secrets', () => {
     process.env.OCEAN_TEST_SECRET = 'secret';
     try {

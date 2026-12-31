@@ -9,6 +9,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes,
 } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -88,7 +89,12 @@ export class MCPOAuthService {
     return config;
   }
   private binding(config: MCPOAuthServer) {
-    return createHash('sha256').update(JSON.stringify(config)).digest('hex');
+    // Keyed binding: the config carries the client secret, so an
+    // unkeyed fast hash of it must never be stored. The HMAC key
+    // is the credential encryption key, already required above.
+    return createHmac('sha256', Buffer.from(this.options.key, 'base64'))
+      .update(JSON.stringify(config))
+      .digest('hex');
   }
   private tokenId(userId: string, serverId: string) {
     if (typeof userId !== 'string' || !userId || userId.length > 200)

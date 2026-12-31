@@ -15,6 +15,7 @@ import {
   expandConnectorEnvMap,
 } from '../mcp/connector-env';
 import { MCPOAuthService } from '../mcp/mcp-oauth.service';
+import { assertOutboundUrlAllowed } from '../config/outbound-url';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 import { ConfigService } from '@nestjs/config';
@@ -278,6 +279,13 @@ export class MCPServerService {
         'Connector URL must not embed credentials; use headers instead.',
       );
     }
+    try {
+      assertOutboundUrlAllowed(rawUrl);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Connector URL is not allowed.',
+      );
+    }
     const headers = unmask(
       this.validateStringMap(data.headers, 'Headers'),
       existing?.headers,
@@ -452,6 +460,7 @@ export class MCPServerService {
           return { status, latency: Date.now() - start, error };
         }
       }
+      assertOutboundUrlAllowed(server.url);
       const response =
         server.transport === 'http'
           ? await fetch(server.url, {

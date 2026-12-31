@@ -15,11 +15,60 @@ export function isConnectorEnvName(name: string): boolean {
   );
 }
 
+interface Placeholder {
+  name: string;
+  fallback?: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Linear scan for ${VAR} / ${VAR:-default} placeholders. A regex
+ * over connector-supplied values backtracks polynomially on
+ * inputs like "${A:-" repeated; this scan is O(n) and treats a
+ * malformed opener as literal text.
+ */
+function scanPlaceholders(value: string): Placeholder[] {
+  const found: Placeholder[] = [];
+  let cursor = 0;
+  while (cursor < value.length) {
+    const start = value.indexOf('${', cursor);
+    if (start === -1) break;
+    let index = start + 2;
+    const nameStart = index;
+    const isNameStart = (ch: string) =>
+      (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_';
+    const isNameChar = (ch: string) =>
+      isNameStart(ch) || (ch >= '0' && ch <= '9');
+    if (index >= value.length || !isNameStart(value[index])) {
+      cursor = start + 2;
+      continue;
+    }
+    while (index < value.length && isNameChar(value[index])) index += 1;
+    const name = value.slice(nameStart, index);
+    if (value[index] === '}') {
+      found.push({ name, start, end: index + 1 });
+      cursor = index + 1;
+      continue;
+    }
+    if (value[index] === ':' && value[index + 1] === '-') {
+      const close = value.indexOf('}', index + 2);
+      if (close === -1) break;
+      found.push({
+        name, fallback: value.slice(index + 2, close),
+        start, end: close + 1,
+      });
+      cursor = close + 1;
+      continue;
+    }
+    cursor = start + 2;
+  }
+  return found;
+}
+
 /** Names of ${VAR} / ${VAR:-default} placeholders in a value. */
 export function connectorEnvPlaceholders(value: string): string[] {
-  return [...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g)].map(
-    (match) => match[1],
-  );
+  return scanPlaceholders(value).map((placeholder) => placeholder.name);
 }
 
 /** First placeholder that violates the whitelist, if any. */
@@ -44,13 +93,18 @@ export function expandConnectorEnv(
   lookup: (name: string) => string | undefined = (name) =>
     process.env[name],
 ): string {
-  return value.replace(
-    /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
-    (_match, name: string, fallback?: string) =>
-      isConnectorEnvName(name)
-        ? (lookup(name) ?? fallback ?? '')
-        : (fallback ?? ''),
-  );
+  const placeholders = scanPlaceholders(value);
+  if (placeholders.length === 0) return value;
+  let result = '';
+  let cursor = 0;
+  for (const placeholder of placeholders) {
+    result += value.slice(cursor, placeholder.start);
+    result += isConnectorEnvName(placeholder.name)
+      ? (lookup(placeholder.name) ?? placeholder.fallback ?? '')
+      : (placeholder.fallback ?? '');
+    cursor = placeholder.end;
+  }
+  return result + value.slice(cursor);
 }
 
 export function expandConnectorEnvMap(
