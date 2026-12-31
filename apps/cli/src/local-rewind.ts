@@ -195,8 +195,8 @@ const keyOf = (value: string): string =>
 // follows, so the whole path is redacted, not just its first word.
 export const sanitizeCaptureReason = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error))
-    .replace(/(?:[A-Za-z]:)?(?:\/[^\/\s:'")]+(?: [^\/\s:'")]+)*)+/g, '[path]')
-    .replace(/(?:[A-Za-z]:)?(?:\\[^\\\s:'")]+(?: [^\\\s:'")]+)*)+/g, '[path]');
+    .replace(/(?:[A-Za-z]:)?\/(?:[^\/\s:'")]+ ?|\/)+/g, '[path]')
+    .replace(/(?:[A-Za-z]:)?\\(?:[^\\\s:'")]+ ?|\\)+/g, '[path]');
 const reasonOf = sanitizeCaptureReason;
 
 export class LocalRewind {

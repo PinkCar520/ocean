@@ -171,7 +171,7 @@ export function parseClassifierVerdict(raw: unknown): ClassifierVerdict | undefi
     const afterThink = raw.includes('</think>')
       ? raw.slice(raw.lastIndexOf('</think>') + '</think>'.length)
       : raw;
-    const text = afterThink.trim().replace(/\s*```$/, '');
+    const text = afterThink.trim().replace(/```$/, '').trimEnd();
     if (!text.endsWith('}')) return undefined;
     // The trailing object starts at the last line that opens an object
     // or, for a one-line reply, at its first brace. A candidate that
