@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { intentSchema } from './domain.js';
 import { spaceRefSchema } from './space.js';
 
 export const runStatusSchema = z.enum([
@@ -167,15 +168,49 @@ export type RunEvent = z.infer<typeof runEventSchema>;
 /** An absent scope inherits the Host catalog; an explicit empty scope enables no tools. Invalid scopes must never broaden access. */
 export const runToolNamesSchema = z.array(z.string().min(1)).optional();
 
-/** Separate, explicit cloud Agent turn; capture-only clients must not use this implicitly. */
-const oloVoiceIdSchema = z.string().min(1).max(200).refine(value => value.trim().length > 0 && !value.includes('\u0000'));
-export const oloAgentTurnSchema = z.object({
-  subjectId: oloVoiceIdSchema,
-  sourceBodyId: oloVoiceIdSchema,
-  sessionId: oloVoiceIdSchema,
+/** Separate, explicit cloud Agent turn; capture-only clients must not use
+ * this implicitly. Voice turns carry a transcript; non-voice turns carry
+ * an Intent. Both normalize to the same durable Run input shape. */
+const oloTurnIdSchema = z.string().min(1).max(200).refine(value => value.trim().length > 0 && !value.includes('\u0000'));
+const oloTurnTextSchema = z.string().min(1).max(16000).refine(value => value.trim().length > 0 && !value.includes('\u0000'));
+const oloTurnIdentity = {
+  subjectId: oloTurnIdSchema,
+  sourceBodyId: oloTurnIdSchema,
+  sessionId: oloTurnIdSchema,
   turnId: z.string().uuid(),
-  transcript: z.string().min(1).max(16000).refine(value => value.trim().length > 0 && !value.includes('\u0000')),
+};
+export const oloVoiceTurnSchema = z.object({
+  kind: z.literal('voice').optional(),
+  ...oloTurnIdentity,
+  transcript: oloTurnTextSchema,
 }).strict();
+export const oloIntentTurnSchema = z.object({
+  kind: z.literal('intent'),
+  ...oloTurnIdentity,
+  intent: intentSchema.extend({ rawIntent: oloTurnTextSchema }).strict(),
+}).strict().refine(value => value.intent.subjectId === value.subjectId, {
+  message: 'intent subjectId must match the turn subjectId',
+});
+export const oloAgentTurnSchema = z.union([oloVoiceTurnSchema, oloIntentTurnSchema])
+  .transform(value => value.kind === 'intent'
+    ? {
+        kind: 'intent' as const,
+        subjectId: value.subjectId,
+        sourceBodyId: value.sourceBodyId,
+        sessionId: value.sessionId,
+        turnId: value.turnId,
+        text: value.intent.rawIntent,
+        intentId: value.intent.id,
+      }
+    : {
+        kind: 'voice' as const,
+        subjectId: value.subjectId,
+        sourceBodyId: value.sourceBodyId,
+        sessionId: value.sessionId,
+        turnId: value.turnId,
+        text: value.transcript,
+        intentId: undefined as string | undefined,
+      });
 export type OloAgentTurn = z.infer<typeof oloAgentTurnSchema>;
 
 export const createRunRequestSchema = z

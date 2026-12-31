@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createRunRequestSchema, leasedRunJobSchema, runEventSchema, runSnapshotSchema } from './index.js';
+import { createRunRequestSchema, leasedRunJobSchema, oloAgentTurnSchema, runEventSchema, runSnapshotSchema } from './index.js';
 
 describe('run contracts', () => {
   it('accepts a scoped create-run request', () => {
@@ -69,5 +69,41 @@ describe('run contracts', () => {
     };
 
     expect(leasedRunJobSchema.parse(job)).toEqual(job);
+  });
+});
+
+describe('device turn contracts', () => {
+  const identity = {
+    subjectId: 'person_1',
+    sourceBodyId: 'iphone_1',
+    sessionId: 'session_1',
+    turnId: '00000000-0000-4000-8000-000000000001',
+  };
+
+  it('normalizes a voice transcript turn', () => {
+    expect(oloAgentTurnSchema.parse({ ...identity, transcript: 'hello' })).toEqual({
+      kind: 'voice', ...identity, text: 'hello', intentId: undefined,
+    });
+  });
+
+  it('normalizes a non-voice Intent turn to the same Run input shape', () => {
+    expect(oloAgentTurnSchema.parse({
+      kind: 'intent',
+      ...identity,
+      intent: { id: 'task_1', subjectId: 'person_1', rawIntent: 'remind me at nine' },
+    })).toEqual({
+      kind: 'intent', ...identity, text: 'remind me at nine', intentId: 'task_1',
+    });
+  });
+
+  it('rejects an Intent for a different subject and unknown fields', () => {
+    expect(oloAgentTurnSchema.safeParse({
+      kind: 'intent',
+      ...identity,
+      intent: { id: 'task_1', subjectId: 'person_2', rawIntent: 'remind me' },
+    }).success).toBe(false);
+    expect(oloAgentTurnSchema.safeParse({
+      ...identity, transcript: 'hello', toolNames: ['echo'],
+    }).success).toBe(false);
   });
 });

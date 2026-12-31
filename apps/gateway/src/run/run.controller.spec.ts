@@ -12,6 +12,7 @@ function createController() {
   const controller = new RunController(
     runService as never,
     artifactStore as never,
+    { authorizeTurn: jest.fn() } as never,
   );
   return { controller, runService, artifactStore };
 }

@@ -84,3 +84,40 @@ struct OLOActionReceiptContract: Codable, Sendable, Hashable {
     let evidence: [String: String]
     let providerRef: String?
 }
+
+enum OLODeviceStatusContract: String, Codable, Sendable {
+    case active
+    case revoked
+    case deregistered
+}
+
+struct OLODeviceRegistrationContract: Codable, Sendable, Hashable {
+    let subjectId: String
+    let bodyId: String
+    let name: String?
+    let platform: String?
+}
+
+struct OLODeviceContract: Codable, Sendable, Hashable {
+    let id: String
+    let subjectId: String
+    let bodyId: String
+    let name: String?
+    let platform: String?
+    let status: OLODeviceStatusContract
+    let credentialVersion: Int
+    let lastSeenAt: Date?
+    let revokedAt: Date?
+    let deregisteredAt: Date?
+    let createdAt: Date
+    let updatedAt: Date
+}
+
+struct OLODeviceCredentialContract: Codable, Sendable, Hashable {
+    let device: OLODeviceContract
+    let credential: String
+}
+
+struct OLODeviceRevocationContract: Codable, Sendable, Hashable {
+    let reason: String?
+}

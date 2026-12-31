@@ -11,7 +11,7 @@ from olo_api.voice_pipeline import VoiceTurn
 
 TURN = VoiceTurn("person_1", "session_1", "你好", "iphone_1", str(uuid4()))
 PAYLOAD = GatewayAgentHost.payload(TURN)
-KEY = "ocean_sk_fixture"
+KEY = "ocean_olo_fixture"
 
 
 def snapshot(status="succeeded"):

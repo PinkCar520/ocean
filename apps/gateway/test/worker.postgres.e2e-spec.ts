@@ -72,6 +72,8 @@ import { SpaceService } from '../src/space/space.service';
 import { ArtifactStore } from '../src/artifact/artifact.store';
 import { MetricsService } from '../src/obs/metrics.service';
 import { AuditService } from '../src/audit/audit.service';
+import { OloDeviceController } from '../src/olo/olo-device.controller';
+import { OloDeviceService } from '../src/olo/olo-device.service';
 import { ToolRegistry } from '../src/tool/tool.registry';
 import { RunRunner } from '../src/worker/run-runner';
 import { GatewayCoreLifecycle } from '../src/worker/core-lifecycle';
@@ -259,9 +261,11 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController, AuthController, OAuthController, WorkspaceHostController, WorkspaceController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController, AuthController, OAuthController, WorkspaceHostController, WorkspaceController, OloDeviceController], providers: [
    { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
+   { provide: AuditService, useValue: new AuditService(db) },
+   { provide: OloDeviceService, useValue: new OloDeviceService(db, spaces, new AuditService(db)) },
    { provide: SkillOrchestrator, useValue: {
     getAvailableModels: () => modelRegistry.getAvailableModels(),
     streamResponse: (...args: Parameters<SkillOrchestrator['streamResponse']>) => legacyChat.streamResponse(...args),
@@ -370,42 +374,47 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await request(app.getHttpServer()).post('/api/runs').send({ space: { id: spaceId, type: 'work' }, input: 'hello' }).expect(401);
   expect(await db.agentRun.count({ where: { userId } })).toBe(0);
  });
- it('accepts only a provisioned OLO server key and executes a durable text-only Life Run', async () => {
-  const lifeId = 'olo-e2e-' + randomUUID();
-  const previous = process.env.OCEAN_OLO_AGENT_BINDING;
-  const key = await app.get(ApiKeyService).createApiKey(userId, { name: 'OLO fixture' });
-  const otherKey = await app.get(ApiKeyService).createApiKey(userId, { name: 'Unbound fixture' });
+ it('accepts only a registered device credential and executes a durable text-only Life Run', async () => {
+  const lifeId = `life-${userId}`;
+  const key = await app.get(ApiKeyService).createApiKey(userId, { name: 'Unbound fixture' });
   const endpoint = '/api/runs/olo';
   const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
    turnId: randomUUID(), transcript: 'OLO text-only fixture' };
   let runId: string | undefined;
-  await db.space.create({ data: { id: lifeId, slug: lifeId, name: 'OLO fixture', type: 'life' } });
-  await db.membership.create({ data: { userId, spaceId: lifeId } });
+  let deviceId: string | undefined;
   try {
-   delete process.env.OCEAN_OLO_AGENT_BINDING;
-   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(503);
-   process.env.OCEAN_OLO_AGENT_BINDING = JSON.stringify({ userId, spaceId: lifeId, subjectId: turn.subjectId,
-    bodyId: turn.sourceBodyId, apiKeyHash: createHash('sha256').update(key.key).digest('hex') });
    await request(app.getHttpServer()).post(endpoint).send(turn).expect(401);
+   await request(app.getHttpServer()).post(endpoint)
+    .auth(`ocean_olo_${'c'.repeat(64)}`, { type: 'bearer' }).send(turn).expect(403);
+   const registered = await request(app.getHttpServer()).post('/api/olo/devices/register')
+    .auth(auth(), { type: 'bearer' })
+    .send({ subjectId: turn.subjectId, bodyId: turn.sourceBodyId, name: 'Fixture phone', platform: 'ios' })
+    .expect(201);
+   deviceId = registered.body.data.device.id;
+   const credential = registered.body.data.credential as string;
+   expect(credential).toMatch(/^ocean_olo_[0-9a-f]{64}$/);
+   expect(JSON.stringify(registered.body.data.device)).not.toContain(credential);
    await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' }).send(turn).expect(403);
-   await request(app.getHttpServer()).post(endpoint).auth(otherKey.key, { type: 'bearer' }).send(turn).expect(403);
-   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' }).send(turn).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
     .send({ ...turn, sourceBodyId: 'unbound' }).expect(403);
-   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
     .send({ ...turn, toolNames: ['echo'] }).expect(400);
+   await request(app.getHttpServer()).get('/api/olo/devices')
+    .auth(credential, { type: 'bearer' }).expect(403);
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(0);
-   const first = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(201);
+   const first = await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' }).send(turn).expect(201);
    runId = first.body.run.id;
-   const second = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(201);
+   const second = await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' }).send(turn).expect(201);
    expect(second.body.run.id).toBe(runId);
-   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
     .send({ ...turn, transcript: 'changed' }).expect(409);
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
    expect(first.body.run.metadata).toMatchObject({ productProfile: 'olo', nonInteractive: true, toolNames: [] });
    const sessionId = first.body.run.metadata.sessionId;
    expect(typeof sessionId).toBe('string');
    const follow = { ...turn, turnId: randomUUID(), transcript: 'OLO continuity question' };
-   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(follow).expect(409);
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' }).send(follow).expect(409);
    expect(await db.message.count({ where: { sessionId } })).toBe(1);
    worker.start();
    try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
@@ -413,9 +422,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(steps.some(step => step.kind === 'model_call' && step.status === 'succeeded')).toBe(true);
    expect(steps.some(step => step.kind === 'tool_call')).toBe(false);
    expect(replayRuntime(runId!, await new PrismaRuntimeEventStore(db).read(runId!)).state).toBe('completed');
-   const next = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(follow).expect(201);
+   const next = await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' }).send(follow).expect(201);
    expect(next.body.run.metadata.sessionId).toBe(sessionId);
-   const isolated = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+   const isolated = await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
     .send({ ...turn, sessionId: 'different_session', turnId: randomUUID(), transcript: 'OLO isolated question' }).expect(201);
    expect(isolated.body.run.metadata.sessionId).not.toBe(sessionId);
    worker.start();
@@ -429,15 +438,37 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(answer?.parentId).toBe(question?.id);
    expect(question?.parentId).toBe(priorReply?.id);
    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } }))).toMatchObject({ userId, spaceId: lifeId, channel: 'olo' });
+   const intent = await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
+    .send({ kind: 'intent', subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+     sessionId: 'intent_session', turnId: randomUUID(),
+     intent: { id: 'task_fixture', subjectId: turn.subjectId, rawIntent: 'OLO intent fixture' } }).expect(201);
+   expect(intent.body.run).toMatchObject({ input: 'OLO intent fixture',
+    metadata: { oloTurn: { kind: 'intent', intentId: 'task_fixture' } } });
+   const intentReplay = await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
+    .send({ kind: 'intent', subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+     sessionId: 'intent_session', turnId: intent.body.run.metadata.oloTurn.turnId,
+     intent: { id: 'task_fixture', subjectId: turn.subjectId, rawIntent: 'OLO intent fixture' } }).expect(201);
+   expect(intentReplay.body.run.id).toBe(intent.body.run.id);
+   worker.start();
+   try { await waitFor(intent.body.run.id, 'succeeded'); } finally { worker.stop(); }
+   await request(app.getHttpServer()).post(`/api/olo/devices/${deviceId}/revoke`)
+    .auth(auth(), { type: 'bearer' }).send({ reason: 'fixture complete' }).expect(201);
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
+    .send({ ...turn, turnId: randomUUID(), transcript: 'after revoke' }).expect(403);
+   const auditActions = (await db.auditLog.findMany({ where: { spaceId: lifeId },
+    select: { action: true } })).map(row => row.action);
+   expect(auditActions).toEqual(expect.arrayContaining([
+    'olo.device.registered', 'olo.device.revoked', 'olo.device.rejected',
+   ]));
   } finally {
-   if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
-   else process.env.OCEAN_OLO_AGENT_BINDING = previous;
    worker.stop();
    await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
    await db.session.deleteMany({ where: { spaceId: lifeId } });
+   await db.auditLog.deleteMany({ where: { spaceId: lifeId } });
+   await db.oloDevice.deleteMany({ where: { userId } });
    await db.membership.deleteMany({ where: { spaceId: lifeId } });
-   await db.space.delete({ where: { id: lifeId } });
-   await db.apiKey.deleteMany({ where: { id: { in: [key.id, otherKey.id] } } });
+   await db.space.deleteMany({ where: { id: lifeId } });
+   await db.apiKey.deleteMany({ where: { id: key.id } });
   }
  }, 15000);
 
@@ -446,18 +477,16 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  const oloIntegration = process.env.OCEAN_E2E_OLO_PYTHON ? it : it.skip;
  oloIntegration('executes real OLO HTTP -> Python Host -> Gateway -> PostgreSQL -> Worker and recovers reply after OLO restart', async () => {
   const python = process.env.OCEAN_E2E_OLO_PYTHON!;
-  const lifeId = 'olo-live-' + randomUUID();
-  const previous = process.env.OCEAN_OLO_AGENT_BINDING;
-  const credential = await app.get(ApiKeyService).createApiKey(userId, { name: 'OLO live fixture' });
+  const lifeId = `life-${userId}`;
   const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
    turnId: randomUUID(), transcript: 'OLO cross-service fixture' };
-  await db.space.create({ data: { id: lifeId, slug: lifeId, name: 'OLO live fixture', type: 'life' } });
-  await db.membership.create({ data: { userId, spaceId: lifeId } });
+  const credential = await app.get(OloDeviceService).register(userId,
+   { subjectId: turn.subjectId, bodyId: turn.sourceBodyId });
   const script = resolve(__dirname, '../../../products/olo/services/api/tests/fixtures/remote_agent_live.py');
   const env: NodeJS.ProcessEnv = {
    PATH: process.env.PATH, LANG: 'C.UTF-8', PYTHONUTF8: '1', OLO_REPOSITORY: 'memory',
    OLO_REMOTE_AGENT_TOKEN: randomBytes(32).toString('hex'),
-   OLO_REMOTE_AGENT_GATEWAY_URL: await app.getUrl(), OLO_REMOTE_AGENT_API_KEY: credential.key,
+   OLO_REMOTE_AGENT_GATEWAY_URL: await app.getUrl(), OLO_REMOTE_AGENT_API_KEY: credential.credential,
    OLO_VOICE_CAPTURE_SUBJECT_ID: turn.subjectId, OLO_VOICE_CAPTURE_BODY_ID: turn.sourceBodyId,
    OCEAN_OLO_FIXTURE_TURN: JSON.stringify(turn),
   };
@@ -469,8 +498,6 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   };
   try {
    worker.stop();
-   process.env.OCEAN_OLO_AGENT_BINDING = JSON.stringify({ userId, spaceId: lifeId, subjectId: turn.subjectId,
-    bodyId: turn.sourceBodyId, apiKeyHash: createHash('sha256').update(credential.key).digest('hex') });
    const pending = await invoke('submit');
    expect(pending).toMatchObject({ status: 'queued', message: null });
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
@@ -491,13 +518,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(replayRuntime(pending.runId, await new PrismaRuntimeEventStore(db).read(pending.runId)).state).toBe('completed');
   } finally {
    worker.stop();
-   if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
-   else process.env.OCEAN_OLO_AGENT_BINDING = previous;
    await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
    await db.session.deleteMany({ where: { spaceId: lifeId } });
+   await db.auditLog.deleteMany({ where: { spaceId: lifeId } });
+   await db.oloDevice.deleteMany({ where: { userId } });
    await db.membership.deleteMany({ where: { spaceId: lifeId } });
-   await db.space.delete({ where: { id: lifeId } });
-   await db.apiKey.deleteMany({ where: { id: credential.id } });
+   await db.space.deleteMany({ where: { id: lifeId } });
   }
  }, 60000);
 

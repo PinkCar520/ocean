@@ -22,13 +22,14 @@ import {
 
 import { ArtifactStore } from '../artifact/artifact.store';
 import { RunService } from './run.service';
-import { requireOloAgentBinding } from '../config/olo-agent-binding';
+import { OloDeviceService } from '../olo/olo-device.service';
 
 @Controller('api/runs')
 export class RunController {
   constructor(
     private readonly runService: RunService,
     private readonly artifactStore: ArtifactStore,
+    private readonly oloDevices: OloDeviceService,
   ) {}
 
   /**
@@ -109,17 +110,17 @@ export class RunController {
     return this.runService.list(this.userId(request), spaceId, parsed.data);
   }
 
-  /** Explicit remote text-only OLO turn. The global SsoAuthGuard must
-   * authenticate the exact provisioned server credential before this call. */
+  /** Explicit device turn (voice transcript or Intent). The global
+   * SsoAuthGuard authenticates the registered device credential; the
+   * turn's subject and body must match that registration. */
   @Post('olo')
   async createOloTurn(@Body() body: unknown, @Req() request: any) {
     const userId = this.userId(request);
     const parsed = oloAgentTurnSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid OLO Agent turn.');
     const turn = parsed.data;
-    const binding = requireOloAgentBinding(userId, request.user?.authType,
-      request.headers?.authorization, turn.subjectId, turn.sourceBodyId);
-    return this.runService.createOloTurn(userId, binding.spaceId, turn);
+    const authorized = await this.oloDevices.authorizeTurn(request.user, turn);
+    return this.runService.createOloTurn(userId, authorized.spaceId, turn);
   }
 
   @Post()

@@ -133,3 +133,55 @@ export type ActionCreateContract = z.infer<typeof actionCreateSchema>;
 export type ActionResultContract = z.infer<typeof actionResultSchema>;
 export type ActionStatusContract = z.infer<typeof actionStatusSchema>;
 export type ActionReceiptContract = z.infer<typeof actionReceiptSchema>;
+
+const deviceIdSchema = z.string().min(1).max(200)
+  .refine((value) => value.trim().length > 0 && !value.includes('\u0000'));
+
+export const deviceStatusSchema = z.enum(['active', 'revoked', 'deregistered']);
+
+export const deviceRegistrationSchema = z
+  .object({
+    subjectId: deviceIdSchema,
+    bodyId: deviceIdSchema,
+    name: z.string().trim().min(1).max(128).optional(),
+    platform: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+
+export const deviceSchema = z
+  .object({
+    id: z.string().min(1),
+    subjectId: deviceIdSchema,
+    bodyId: deviceIdSchema,
+    name: z.string().max(128).nullable().optional(),
+    platform: z.string().max(64).nullable().optional(),
+    status: deviceStatusSchema,
+    credentialVersion: z.number().int().min(1),
+    lastSeenAt: rfc3339Schema.nullable().optional(),
+    revokedAt: rfc3339Schema.nullable().optional(),
+    deregisteredAt: rfc3339Schema.nullable().optional(),
+    createdAt: rfc3339Schema,
+    updatedAt: rfc3339Schema,
+  })
+  .strict();
+
+/** Registration and rotation responses. The plaintext credential is
+ * returned exactly once; only its hash is stored server-side. */
+export const deviceCredentialSchema = z
+  .object({
+    device: deviceSchema,
+    credential: z.string().regex(/^ocean_olo_[0-9a-f]{64}$/),
+  })
+  .strict();
+
+export const deviceRevocationSchema = z
+  .object({
+    reason: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict();
+
+export type DeviceStatusContract = z.infer<typeof deviceStatusSchema>;
+export type DeviceRegistrationContract = z.infer<typeof deviceRegistrationSchema>;
+export type DeviceContract = z.infer<typeof deviceSchema>;
+export type DeviceCredentialContract = z.infer<typeof deviceCredentialSchema>;
+export type DeviceRevocationContract = z.infer<typeof deviceRevocationSchema>;

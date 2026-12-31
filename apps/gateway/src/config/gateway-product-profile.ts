@@ -1,5 +1,4 @@
 import { runToolNamesSchema } from '@ocean/contracts';
-import { oloAgentBinding } from './olo-agent-binding';
 
 /** Operator-owned, optional ceiling for the shared Gateway deployment.
  * It is not a client-selected identity or an authorization grant.
@@ -18,7 +17,6 @@ export function gatewayProductToolNames(env: Record<string, unknown> = process.e
 
 export function validateGatewayProductConfig(config: Record<string, unknown>): Record<string, unknown> {
   gatewayProductToolNames(config);
-  oloAgentBinding(config);
   return config;
 }
 
