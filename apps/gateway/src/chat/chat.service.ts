@@ -7,6 +7,7 @@ import type { UIMessageChunk } from 'ai';
 import { RunService } from '../run/run.service';
 import { setTimeout as delay } from 'node:timers/promises';
 import { preciseAllowRulePattern, type SpeechTextSource } from '@ocean/core';
+import { isLifeForcedConfirmationRuleId } from '../olo/olo-life-policy';
 
 const RUN_POLL_MS = 150;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
@@ -284,8 +285,11 @@ export class ChatService {
             onChunk({
               type: 'data-run-approval', transient: true,
               data: { id: event.approval.id, runId, toolName: call.name, args: call.input,
-                ...(preciseAllowRulePattern(call.name, call.input)
-                  ? { rulePattern: preciseAllowRulePattern(call.name, call.input) } : {}),
+                ...(isLifeForcedConfirmationRuleId(event.approval.ruleId)
+                  ? { forcedConfirmation: event.approval.ruleId!.endsWith(':payment')
+                    ? 'payment' as const : 'message' as const }
+                  : preciseAllowRulePattern(call.name, call.input)
+                    ? { rulePattern: preciseAllowRulePattern(call.name, call.input) } : {}),
                 ...(event.approval.expiresAt ? { expiresAt: Date.parse(event.approval.expiresAt) } : {}),
                 ...(sdkApproval && { toolCallId: event.approval.toolCallId }) },
             });

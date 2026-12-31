@@ -17,3 +17,16 @@ export function runInteractionMode(metadata: unknown): PermissionMode | undefine
     && interactionModeSource !== 'subagent') return undefined;
   return isPermissionMode(interactionMode) ? interactionMode : undefined;
 }
+
+/**
+ * Life-scene conservative profile (DESIGN.md §4.7), stamped by the
+ * server at OLO turn creation together with productProfile='olo'.
+ * Both markers are required and client metadata carrying either one
+ * is stripped at Run creation, so a forged profile cannot narrow or
+ * widen another Run's permission chain.
+ */
+export function isLifeConservativeRun(metadata: unknown): boolean {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
+  const { productProfile, lifePermissionProfile } = metadata as Record<string, unknown>;
+  return productProfile === 'olo' && lifePermissionProfile === 'conservative';
+}

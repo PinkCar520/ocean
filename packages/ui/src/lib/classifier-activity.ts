@@ -14,6 +14,8 @@ export interface ClassifierEvent {
   toolName: string;
   outcome: ClassifierOutcome;
   shadow: boolean;
+  /** Life-scene device turn verdict (DESIGN.md §4.7). */
+  lifeScene: boolean;
   reason: string;
   model?: string;
   latencyMs?: number;
@@ -47,6 +49,7 @@ export function parseClassifierEvents(payload: unknown): ClassifierEvent[] {
         : typeof input.toolName === 'string' ? input.toolName : '',
       outcome,
       shadow: outcome.startsWith('shadow-'),
+      lifeScene: input.scene === 'olo-life',
       reason: typeof input.reason === 'string' ? input.reason : '',
       model: typeof input.model === 'string' ? input.model : undefined,
       latencyMs: typeof input.latencyMs === 'number' ? input.latencyMs : undefined,

@@ -282,36 +282,6 @@ actor OLOControlPlaneClient {
         }
     }
 
-    /// Optional, explicit opt-in bridge for final Apple Speech transcripts.
-    /// Unlike the durable action outbox, this never persists the credential or
-    /// a personal transcript to disk. Failure does not block local execution.
-    func captureVoiceTranscript(
-        _ transcript: String,
-        subjectID: String,
-        sessionID: String,
-        bodyID: String,
-        token: String
-    ) async throws {
-        let url = baseURL.appending(path: "/v1/voice/turns")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "X-OLO-Voice-Token")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "subjectId": subjectID,
-            "sessionId": sessionID,
-            "sourceBodyId": bodyID,
-            "transcript": transcript
-        ])
-        let (_, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw OLOControlPlaneError.invalidResponse
-        }
-        guard http.statusCode == 202 else {
-            throw OLOControlPlaneError.server(statusCode: http.statusCode)
-        }
-    }
-
     /// Explicit remote text conversation; never enqueued into the local Action outbox.
     /// A timeout only ends the wait, not the durable server Run.
     func remoteAgentReply(
@@ -397,18 +367,27 @@ actor OLOControlPlaneClient {
         return try decoder.decode(Envelope.self, from: data).data
     }
 
-    func receipt(actionID: String) async throws -> OLOActionReceiptContract {
-        let url = baseURL.appending(path: "/v1/actions/\(actionID)/receipt")
-        let (data, response) = try await session.data(from: url)
+    /// Server-dispatched device actions awaiting claim
+    /// (GET /api/olo/device-actions) with the registered device
+    /// credential. The server permission chain already decided;
+    /// claiming only executes and reports receipts.
+    func fetchDeviceActions(credential: String) async throws -> [OLODeviceActionContract] {
+        var request = URLRequest(url: baseURL.appending(path: "/api/olo/device-actions"))
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw OLOControlPlaneError.invalidResponse
         }
         guard 200..<300 ~= http.statusCode else {
             throw OLOControlPlaneError.server(statusCode: http.statusCode)
         }
+        struct Envelope: Decodable { let data: OLODeviceActionListContract }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(OLOActionReceiptContract.self, from: data)
+        decoder.dateDecodingStrategy = .formatted(formatter)
+        return try decoder.decode(Envelope.self, from: data).data.items
     }
 
     private static let maxConflictAttempts = 3

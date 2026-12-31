@@ -239,6 +239,7 @@ describe('registry group declarations', () => {
       new GatewayCheckpointService(fakePrisma, {}),
       fakePrisma,
       { searchSimilarity: jest.fn() } as never,
+      { dispatch: jest.fn() } as never,
     );
     for (const tool of createMcpResourceTools({} as never)) {
       registry.register(tool);

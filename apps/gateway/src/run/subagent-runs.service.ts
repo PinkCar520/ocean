@@ -136,6 +136,17 @@ export class SubagentRunsService {
           subagentPolicy: policy as any,
           ...(fork && { registryFork: fork as unknown as Prisma.InputJsonObject }),
           ...(parentSettings?.nonInteractive === true && { nonInteractive: true }),
+          // Life-scene children keep the conservative profile and the
+          // turn identity, so the permission cap and device-action
+          // binding cannot be shed by delegating (DESIGN.md §4.7).
+          ...(parentSettings?.productProfile === 'olo'
+            && parentSettings?.lifePermissionProfile === 'conservative' && {
+            productProfile: 'olo',
+            lifePermissionProfile: 'conservative',
+            ...(parentSettings.oloTurn && typeof parentSettings.oloTurn === 'object'
+              ? { oloTurn: parentSettings.oloTurn }
+              : {}),
+          }),
           ...(parentMode && { interactionMode: parentMode, interactionModeSource: 'subagent' }),
           ...(inheritedTools !== undefined && { toolNames: inheritedTools }),
           ...preload,

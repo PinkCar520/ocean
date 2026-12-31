@@ -625,7 +625,7 @@ export function SideChatPane({
               args={cloudApproval.args}
               status="pending"
               rulePattern={cloudApproval.rulePattern}
-              ruleUnavailableScopes={cloudApproval.rulePattern ? [] : ['persistent']}
+              ruleUnavailableScopes={cloudApproval.forcedConfirmation ? ['auto', 'session', 'persistent'] : cloudApproval.rulePattern ? [] : ['persistent']}
               submitting={interactionState === 'sending'}
               responseError={interactionState === 'error'}
               onApprove={(note) => void decideCloud('approved', 'once', note)}

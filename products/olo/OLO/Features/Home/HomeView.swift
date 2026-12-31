@@ -457,11 +457,10 @@ struct HomeView: View {
             startRemote(request)
             return
         }
-        // The remote capture path is opt-in and observational. The existing
-        // local permission/confirmation flow remains authoritative.
-        if let sync = center.controlPlaneSync {
-            Task { await sync.captureVoiceTranscript(trimmed, sessionID: request.id) }
-        }
+        // Local execution follows the on-device confirmation flow;
+        // its terminal receipt is reported as an audit fact. Remote
+        // turns go through the durable Run above, never a capture
+        // side channel.
         withAnimation { center.state = .idle }
         speak("好的，我来处理。")
         route(request)

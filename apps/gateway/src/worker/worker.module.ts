@@ -16,6 +16,7 @@ import { AttachmentModule } from '../attachment/attachment.module';
 import { MetricsModule } from '../obs/metrics.module';
 import { AuditModule } from '../audit/audit.module';
 import { ToolModule } from '../tool/tool.module';
+import { OloModule } from '../olo/olo.module';
 import { RunRunner } from './run-runner';
 import { ToolExecutor } from './tool-executor';
 import { WorkerService } from './worker.service';
@@ -46,6 +47,7 @@ import { GatewayCoreLifecycle } from './core-lifecycle';
     AuditModule, // ToolExecutor 审计
     AiModule,
     ToolModule,
+    OloModule, // Device action dispatch for life-scene turns (DESIGN.md §4.7)
     MCPModule,
     PermissionModule,
   ],

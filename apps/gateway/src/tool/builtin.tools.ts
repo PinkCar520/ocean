@@ -58,6 +58,7 @@ const notifySendTool: Tool = {
   description:
     'Sends a notification to a recipient (external side effect). Requires user approval before execution.',
   requiresApproval: true,
+  lifeConfirmation: 'message',
   inputSchema: z.object({
     to: z.string().describe('recipient'),
     message: z.string().describe('notification body'),

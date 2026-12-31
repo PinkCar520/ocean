@@ -15,7 +15,6 @@ import uvicorn
 
 
 def main():
-    assert os.environ["OLO_REPOSITORY"] == "memory"
     from olo_api.main import app
 
     phase = sys.argv[1]

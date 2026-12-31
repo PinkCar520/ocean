@@ -12,10 +12,13 @@ OLO 是持续的个人智能层，理解 Context、预判需求，并在授权�
 
 ## System implementation
 
-OLO 正按 [Target Architecture v0.1](docs/architecture/OLO-Target-Architecture-v0.1.md)
-渐进改造为 Apple device plane + Python control plane。现有 `OLO/` 与
-`OLOWatch/` 在共享契约和后端稳定前保持原位；新增模块位于 `services/`、
-`packages/` 与 `evals/`。
+服务端只有一套执行与权限链：设备回合进入 Gateway 持久回合，
+与主对话共用工具注册表、权限判定与审计；生活场景档位上限为
+自动档，付款与发消息类动作逐次人工确认。提醒与起床闹钟是
+注册设备动作工具，服务端派发、设备执行并读回验证、回执回写
+回合审计。设备本地发起的动作只上报回执，本地确认只是审计
+事实，不作服务端判定依据。`services/api` 只保留显式远程回合
+转发，不持有任务、工具或权限状态。
 
 验证不依赖第三方包的数据集结构：
 
@@ -23,7 +26,7 @@ OLO 正按 [Target Architecture v0.1](docs/architecture/OLO-Target-Architecture-
 python3 evals/run.py evals/datasets/v0.1.jsonl --minimum 50
 ```
 
-安装开发依赖后运行后端测试和 API：
+安装开发依赖后运行后端测试：
 
 ```sh
 python3 -m venv .venv
@@ -31,16 +34,8 @@ python3 -m venv .venv
 .venv/bin/pytest
 ```
 
-Control Plane 默认要求 `OLO_DATABASE_URL` 并使用 PostgreSQL；API 启动时会按
-校验和顺序应用尚未执行的 SQL migration。内存 repository 仅供测试显式设置
-`OLO_REPOSITORY=memory`。可以直接启动本地 PostgreSQL 与 API：
-
-```sh
-docker compose up --build
-```
-
 iOS 合同由共享 JSON Schema 生成并在测试中检查是否过期。共享契约（`openapi.yaml`、
-`schemas/domain.schema.json`、`generate_swift.py`）已上提到 monorepo 根部的
+`schemas/domain.schema.json`、`generate_swift.py`）在 monorepo 根部的
 `packages/contracts/`（Ocean 与 OLO 共用的单一权威源），在 monorepo 根目录运行：
 
 ```sh
@@ -48,11 +43,11 @@ python3 packages/contracts/generate_swift.py
 python3 packages/contracts/generate_swift.py --check
 ```
 
-在 OLO scheme 中设置 `OLO_CONTROL_PLANE_URL`（模拟器通常为
-`http://127.0.0.1:8000`）即可启用同步。Observation、Intent、permission decision、
-Action 状态使用持久化 outbox 按序上传，服务端在 verified 后形成可由 iOS 解码的
-Action Receipt。Reminder 与 Wake 的 Apple 动作也会写入设备本地 Receipt ledger，
-Actions 页面显示验证证据、待同步数量、同步错误和手动重试入口；未设置地址或网络
-失败时，本地执行、权限检查、取消与读回验证仍然独立工作。
+在 OLO scheme 中设置 `OLO_CONTROL_PLANE_URL` 与注册设备凭证
+`OLO_DEVICE_CREDENTIAL` 即可启用同步：感知记录、记忆候选与
+设备动作回执使用持久化 outbox 按序上传，服务端派发的设备
+动作在同步时领取执行。未设置地址或网络失败时，本地执行、
+系统权限检查、取消与读回验证仍然独立工作，回执在本地账本
+排队等待上报。
 
 行业趋同判断与动态证据见 [AI Device & Industry Convergence](docs/research/OLO-AI-Device-Industry-Convergence.md)。OLO 认可 Persistent Personal Agent、Ambient Intelligence 与 One AI · Many Bodies 正在成为下一代个人计算范式。

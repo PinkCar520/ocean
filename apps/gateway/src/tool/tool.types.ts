@@ -48,6 +48,13 @@ export interface Tool {
    * 先创建 pending 审批并将 Run 置 waiting_for_approval；审批通过后才执行。
    */
   requiresApproval?: boolean;
+  /**
+   * Life-scene forced-confirmation category (DESIGN.md §4.7).
+   * Payment and message tools must declare it at registration; in a
+   * device turn every call then requires a per-call human approval
+   * that no rule, classifier verdict, session grant or hook replaces.
+   */
+  lifeConfirmation?: 'payment' | 'message';
   permissionServer?: (input: Record<string, unknown>) => string | undefined;
   permissionName?: (input: Record<string, unknown>) => string;
   /** Trusted execution metadata; unknown writes default to non-idempotent. */

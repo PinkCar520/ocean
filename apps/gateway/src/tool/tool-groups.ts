@@ -92,6 +92,16 @@ export const MEMORY_GROUP_TOOL_NAMES = ['memory'] as const;
  */
 export const KNOWLEDGE_GROUP_TOOL_NAMES = ['rag_search'] as const;
 
+/**
+ * 生活场景设备动作工具（DESIGN.md §4.7）：只进设备回合的服务端
+ * 盖章工具面，不进 work/code 分组——主对话不能借此派发设备动作，
+ * 设备回合也不能借分组拿到 work 工具面。
+ */
+export const OLO_DEVICE_GROUP_TOOL_NAMES = [
+  'device_reminder_create',
+  'device_wake_schedule',
+] as const;
+
 /** device 组：经 device RPC 到 Desktop host 的本地文件面。 */
 export const DEVICE_GROUP_TOOL_NAMES = [
   'NotebookRead',
@@ -144,6 +154,7 @@ export const DECLARED_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...CODE_LOCAL_TOOL_NAMES,
   ...MEMORY_GROUP_TOOL_NAMES,
   ...KNOWLEDGE_GROUP_TOOL_NAMES,
+  ...OLO_DEVICE_GROUP_TOOL_NAMES,
 ]);
 
 /**

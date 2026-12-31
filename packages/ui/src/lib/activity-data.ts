@@ -186,6 +186,7 @@ export interface SideChatApproval {
   args: Record<string, unknown>;
   expiresAt?: number;
   rulePattern?: string;
+  forcedConfirmation?: 'payment' | 'message';
 }
 
 export interface SideChatInquiry {
@@ -253,6 +254,9 @@ export function parseSideChatChunk(line: string): {
             ? { expiresAt: data.expiresAt } : {}),
           ...(typeof data.rulePattern === 'string'
             ? { rulePattern: data.rulePattern } : {}),
+          ...(data.forcedConfirmation === 'payment'
+            || data.forcedConfirmation === 'message'
+            ? { forcedConfirmation: data.forcedConfirmation } : {}),
         },
       };
     }

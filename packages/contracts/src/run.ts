@@ -168,7 +168,7 @@ export type RunEvent = z.infer<typeof runEventSchema>;
 /** An absent scope inherits the Host catalog; an explicit empty scope enables no tools. Invalid scopes must never broaden access. */
 export const runToolNamesSchema = z.array(z.string().min(1)).optional();
 
-/** Separate, explicit cloud Agent turn; capture-only clients must not use
+/** Separate, explicit cloud Agent turn; local device flows must not use
  * this implicitly. Voice turns carry a transcript; non-voice turns carry
  * an Intent. Both normalize to the same durable Run input shape. */
 const oloTurnIdSchema = z.string().min(1).max(200).refine(value => value.trim().length > 0 && !value.includes('\u0000'));

@@ -43,7 +43,7 @@ export function RunInteractionPanel({ interaction, t, onPermissionModeChange }: 
                 args={pendingApproval.args}
                 status="pending"
                 rulePattern={pendingApproval.rulePattern}
-                ruleUnavailableScopes={pendingApproval.rulePattern ? [] : ['persistent']}
+                ruleUnavailableScopes={pendingApproval.forcedConfirmation ? ['auto', 'session', 'persistent'] : pendingApproval.rulePattern ? [] : ['persistent']}
                 submitting={approvalState === 'sending' || approvalState === 'sent'}
                 responseError={approvalState === 'error'}
                 onApprove={(note) => void handleApprovalResponse('approved', 'once', note)}

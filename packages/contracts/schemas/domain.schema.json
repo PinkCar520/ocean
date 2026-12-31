@@ -9,10 +9,13 @@
     "Observation",
     "Intent",
     "Capability",
-    "PermissionDecision",
-    "ActionCreate",
-    "ActionResult",
-    "ActionReceipt",
+    "DeviceActionStatus",
+    "DeviceActionOrigin",
+    "LocalConfirmationReport",
+    "DeviceAction",
+    "DeviceActionReceiptReport",
+    "LocalDeviceActionReceipt",
+    "DeviceActionList",
     "DeviceStatus",
     "DeviceRegistration",
     "Device",
@@ -91,62 +94,83 @@
         "supportsCancel": {"type": "boolean"}
       }
     },
-    "PermissionDecision": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["subjectId", "capability", "purpose", "planRevision", "decision", "reason"],
-      "x-swift-name": "OLOPermissionDecisionContract",
-      "properties": {
-        "subjectId": {"type": "string"},
-        "capability": {"type": "string"},
-        "purpose": {"type": "string"},
-        "planRevision": {"type": "integer", "minimum": 1},
-        "decision": {"type": "string", "enum": ["allow", "confirmed", "authenticated", "deny"]},
-        "reason": {"type": "string"}
-      }
+    "DeviceActionStatus": {
+      "type": "string",
+      "enum": ["prepared", "submitted", "accepted", "rejected", "outcome_unknown", "completed", "verified", "expired"],
+      "x-swift-name": "OLODeviceActionStatusContract",
+      "x-swift-cases": {"outcome_unknown": "outcomeUnknown"}
     },
-    "ActionCreate": {
+    "DeviceActionOrigin": {
+      "type": "string",
+      "enum": ["server", "local"],
+      "x-swift-name": "OLODeviceActionOriginContract"
+    },
+    "LocalConfirmationReport": {
+      "type": "string",
+      "enum": ["confirmed", "denied", "not_required"],
+      "x-swift-name": "OLOLocalConfirmationReportContract",
+      "x-swift-cases": {"not_required": "notRequired"}
+    },
+    "DeviceAction": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "requestId", "subjectId", "taskId", "planId", "planRevision", "capability", "arguments", "permissionDecision"],
-      "x-swift-name": "OLOActionCreateContract",
+      "required": ["id", "capability", "toolName", "origin", "status", "arguments", "summary", "evidence", "createdAt", "updatedAt"],
+      "x-swift-name": "OLODeviceActionContract",
       "properties": {
         "id": {"type": "string", "pattern": "^act_"},
-        "requestId": {"type": "string"},
-        "subjectId": {"type": "string"},
-        "taskId": {"type": "string", "pattern": "^task_"},
-        "planId": {"type": "string", "pattern": "^plan_"},
-        "planRevision": {"type": "integer", "minimum": 1},
-        "capability": {"type": "string"},
+        "capability": {"type": "string", "minLength": 1},
+        "toolName": {"type": "string", "minLength": 1},
+        "origin": {"$ref": "#/$defs/DeviceActionOrigin"},
+        "status": {"$ref": "#/$defs/DeviceActionStatus"},
         "arguments": {"type": "object", "additionalProperties": {"type": "string"}},
-        "permissionDecision": {"type": "string"}
+        "runId": {"type": ["string", "null"]},
+        "toolCallId": {"type": ["string", "null"]},
+        "providerRef": {"type": ["string", "null"]},
+        "summary": {"type": "string"},
+        "evidence": {"type": "object", "additionalProperties": {"type": "string"}},
+        "localConfirmation": {"$ref": "#/$defs/LocalConfirmationReport"},
+        "expiresAt": {"type": ["string", "null"], "format": "date-time"},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
       }
     },
-    "ActionResult": {
+    "DeviceActionReceiptReport": {
       "type": "object",
       "additionalProperties": false,
       "required": ["status", "evidence", "summary"],
-      "x-swift-name": "OLOActionResultContract",
+      "x-swift-name": "OLODeviceActionReceiptReportContract",
       "properties": {
-        "status": {"type": "string"},
+        "status": {"type": "string", "enum": ["submitted", "accepted", "rejected", "outcome_unknown", "completed", "verified"]},
         "providerRef": {"type": ["string", "null"]},
         "evidence": {"type": "object", "additionalProperties": {"type": "string"}},
-        "summary": {"type": "string"}
+        "summary": {"type": "string"},
+        "localConfirmation": {"$ref": "#/$defs/LocalConfirmationReport"}
       }
     },
-    "ActionReceipt": {
+    "LocalDeviceActionReceipt": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["actionId", "requestId", "capability", "status", "summary", "evidence"],
-      "x-swift-name": "OLOActionReceiptContract",
+      "required": ["id", "capability", "toolName", "arguments", "status", "evidence", "summary", "localConfirmation"],
+      "x-swift-name": "OLOLocalDeviceActionReceiptContract",
       "properties": {
-        "actionId": {"type": "string", "pattern": "^act_"},
-        "requestId": {"type": "string", "minLength": 1},
+        "id": {"type": "string", "pattern": "^act_"},
         "capability": {"type": "string", "minLength": 1},
-        "status": {"type": "string", "enum": ["prepared", "submitted", "accepted", "rejected", "outcome_unknown", "completed", "verified"]},
-        "summary": {"type": "string"},
+        "toolName": {"type": "string", "minLength": 1},
+        "arguments": {"type": "object", "additionalProperties": {"type": "string"}},
+        "status": {"type": "string", "enum": ["rejected", "outcome_unknown", "completed", "verified"]},
+        "providerRef": {"type": ["string", "null"]},
         "evidence": {"type": "object", "additionalProperties": {"type": "string"}},
-        "providerRef": {"type": ["string", "null"]}
+        "summary": {"type": "string"},
+        "localConfirmation": {"$ref": "#/$defs/LocalConfirmationReport"}
+      }
+    },
+    "DeviceActionList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "x-swift-name": "OLODeviceActionListContract",
+      "properties": {
+        "items": {"type": "array", "items": {"$ref": "#/$defs/DeviceAction"}}
       }
     },
     "DeviceStatus": {

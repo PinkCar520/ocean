@@ -1,5 +1,6 @@
 import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, resolveAutoDecision as resolveCoreAutoDecision, type PermissionDecision, type ClassifyFn, type ClassifierAuditRecord, type ClassifierBreakerState, type ClassifierBreakerStore } from '@ocean/core';
 import { ClassifierBreakerDbStore, breakerSessionKey } from './classifier-breaker.store';
+import { capLifePermissionMode } from '../olo/olo-life-policy';
 import { AUTO_CLASSIFIER } from './auto-classifier.token';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
@@ -260,9 +261,15 @@ export class PermissionService {
   /**
    * Effective settings for one user under an optional session mode.
    * Mode resolution: managed (ceiling) ?? session ?? user layer ?? 'auto'.
+   * Life-scene device turns (DESIGN.md §4.7) cap the resolved mode at
+   * auto: bypass from any layer is downgraded, manual stays manual.
    * Returns undefined when the policy was never loaded (fail closed).
    */
-  effectiveSettings(userId: string, sessionMode?: PermissionMode): PermissionSettings | undefined {
+  effectiveSettings(
+    userId: string,
+    sessionMode?: PermissionMode,
+    lifeConservative = false,
+  ): PermissionSettings | undefined {
     const snap = this.snapshot(userId);
     if (!snap) return undefined;
     if (snap.invalid) {
@@ -278,7 +285,9 @@ export class PermissionService {
       ? { ...user.autoPolicies, ...managed.autoPolicies }
       : undefined;
     return {
-      mode: managed.mode ?? sessionMode ?? user.mode ?? 'auto',
+      mode: lifeConservative
+        ? capLifePermissionMode(managed.mode ?? sessionMode ?? user.mode ?? 'auto')
+        : managed.mode ?? sessionMode ?? user.mode ?? 'auto',
       ...(autoPolicies !== undefined && { autoPolicies }),
       planning: managed.planning ?? user.planning ?? false,
       classifier: managed.classifier ?? user.classifier,
@@ -292,8 +301,12 @@ export class PermissionService {
    * Merged effective settings (compatibility name for loadSettings).
    * Fail-closed deny-all when the user's policy was not loaded.
    */
-  loadSettings(userId: string, sessionMode?: PermissionMode): PermissionSettings {
-    return this.effectiveSettings(userId, sessionMode) ?? {
+  loadSettings(
+    userId: string,
+    sessionMode?: PermissionMode,
+    lifeConservative = false,
+  ): PermissionSettings {
+    return this.effectiveSettings(userId, sessionMode, lifeConservative) ?? {
       mode: 'manual',
       rules: [{ action: 'deny', pattern: '*', comment: 'Permission policy not loaded; denying by default.' }],
     };
@@ -305,8 +318,11 @@ export class PermissionService {
     args?: unknown,
     mcpServer?: string,
     sessionMode?: PermissionMode,
+    lifeConservative = false,
   ): PermissionAction {
-    return this.evaluateToolDecision(userId, toolName, args, mcpServer, sessionMode).action;
+    return this.evaluateToolDecision(
+      userId, toolName, args, mcpServer, sessionMode, lifeConservative,
+    ).action;
   }
 
   /** Full decision used by Worker audit/denial messages. */
@@ -316,6 +332,7 @@ export class PermissionService {
     args?: unknown,
     mcpServer?: string,
     sessionMode?: PermissionMode,
+    lifeConservative = false,
   ): PermissionDecision {
     const snap = this.snapshot(userId);
     if (!snap) {
@@ -327,7 +344,7 @@ export class PermissionService {
         source: 'invalid',
       };
     }
-    const settings = this.effectiveSettings(userId, sessionMode)!;
+    const settings = this.effectiveSettings(userId, sessionMode, lifeConservative)!;
     const decision = evaluatePermissionDecision(toolName, settings, snap.rules, args, mcpServer, {
       policyVersion: this.policyVersion(snap, settings.mode ?? 'auto'),
     });
@@ -350,6 +367,8 @@ export class PermissionService {
       mcpServer?: string;
       sessionKey?: string;
       sessionMode?: PermissionMode;
+      /** Life-scene device turn: cap bypass at auto (DESIGN.md §4.7). */
+      lifeConservative?: boolean;
       userRequest?: string;
       /** Run's main model id, selects the classifier provider tier. */
       modelId?: string;
@@ -357,9 +376,9 @@ export class PermissionService {
     } = {},
   ): Promise<PermissionDecision> {
     await this.ensureUserPolicy(userId);
-    const settings = this.loadSettings(userId, options.sessionMode);
+    const settings = this.loadSettings(userId, options.sessionMode, options.lifeConservative);
     const decision = options.decision
-      ?? this.evaluateToolDecision(userId, toolName, args, options.mcpServer, options.sessionMode);
+      ?? this.evaluateToolDecision(userId, toolName, args, options.mcpServer, options.sessionMode, options.lifeConservative);
     let breaker: ClassifierBreakerStore;
     try {
       breaker = this.classifierBreaker(userId, options.sessionKey);
@@ -407,10 +426,14 @@ export class PermissionService {
    * Policy fingerprint pinning user + row version + managed files +
    * effective mode, so approvals/audit record exactly what decided.
    */
-  getPolicyVersion(userId: string, sessionMode?: PermissionMode): string {
+  getPolicyVersion(
+    userId: string,
+    sessionMode?: PermissionMode,
+    lifeConservative = false,
+  ): string {
     const snap = this.snapshot(userId);
     if (!snap) return this.unloadedPolicyVersion(userId);
-    const mode = this.effectiveSettings(userId, sessionMode)?.mode ?? 'auto';
+    const mode = this.effectiveSettings(userId, sessionMode, lifeConservative)?.mode ?? 'auto';
     return this.policyVersion(snap, mode);
   }
 
@@ -453,8 +476,12 @@ export class PermissionService {
   }
 
   /** Effective permission mode for the user under an optional session mode. */
-  getMode(userId: string, sessionMode?: PermissionMode): PermissionMode {
-    return this.loadSettings(userId, sessionMode).mode ?? 'auto';
+  getMode(
+    userId: string,
+    sessionMode?: PermissionMode,
+    lifeConservative = false,
+  ): PermissionMode {
+    return this.loadSettings(userId, sessionMode, lifeConservative).mode ?? 'auto';
   }
 
   /** Auto sub-policies configured alongside mode: 'auto', if any. */

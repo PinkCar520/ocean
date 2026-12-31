@@ -1069,6 +1069,60 @@ describe('RunService', () => {
     }
   });
 
+  it('strips forged life-scene markers from ordinary Run creation (DESIGN.md §4.7)', async () => {
+    const snapshot = await service.create('user_1', {
+      space: { id: 'work', type: 'work' }, input: 'hello',
+      metadata: {
+        productProfile: 'olo',
+        lifePermissionProfile: 'conservative',
+        oloTurn: { subjectId: 'person_1', sourceBodyId: 'iphone_1' },
+        interactionMode: 'bypass',
+      },
+    } as never);
+    const metadata = snapshot.run.metadata as Record<string, unknown>;
+    expect(metadata.productProfile).toBeUndefined();
+    expect(metadata.lifePermissionProfile).toBeUndefined();
+    expect(metadata.oloTurn).toBeUndefined();
+    expect(metadata.interactionMode).toBeUndefined();
+  });
+
+  it('forced life confirmation approves once only: auto/session/persistent are refused', async () => {
+    const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'send' });
+    const runId = snapshot.run.id;
+    const approvalId = seedApproval({
+      runId, status: 'pending', sessionId: 'session_1',
+      policyRuleId: 'life:forced-confirmation:message',
+      stepInput: { id: 'tc_1', name: 'notify.send', input: { to: 'alice', message: 'hi' } },
+    });
+    for (const scope of ['auto', 'session', 'persistent'] as const) {
+      await expect(service.decideApproval(runId, approvalId, 'user_1', 'approved', scope))
+        .rejects.toThrow('one-time confirmation');
+    }
+    expect(approvals.get(approvalId).status).toBe('pending');
+    await service.decideApproval(runId, approvalId, 'user_1', 'approved', 'once');
+    expect(approvals.get(approvalId)).toMatchObject({ status: 'approved', scope: 'once' });
+  });
+
+  it('pending interaction projection carries forcedConfirmation without a rule pattern', async () => {
+    const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'pay' });
+    const runId = snapshot.run.id;
+    runs.get(runId).metadata = { sessionId: 'session_1', chatUserMessageId: 'msg_1' };
+    runs.get(runId).status = 'waiting_for_approval';
+    seedApproval({
+      runId, status: 'pending',
+      policyRuleId: 'life:forced-confirmation:payment',
+      stepInput: { id: 'tc_1', name: 'pay_invoice', input: { amount: 1 } },
+    });
+    (prisma as any).agentRun.findFirst = jest.fn(async () => runs.get(runId));
+    const pending = await service.getPendingChatInteraction('session_1', 'user_1', ['msg_1']);
+    expect(pending).toMatchObject({
+      kind: 'approval',
+      data: { forcedConfirmation: 'payment', toolName: 'notify.send' },
+    });
+    expect((pending as any).data.rulePattern).toBeUndefined();
+  });
+
+
 });
 
 describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', () => {
@@ -1245,5 +1299,6 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
       ForbiddenException,
     );
   });
+
 
 });
