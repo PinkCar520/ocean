@@ -585,35 +585,42 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
       // saved first and tested as the saved endpoint, so a draft
       // can never aim the gateway, with a typed key, at an
       // arbitrary host.
-      let endpoint: URL;
-      if (draft.baseUrl !== undefined && urlChanged) {
-        endpoint = await assertOutboundUrlResolvesAllowed(baseUrl);
-        if (![
-          'api.deepseek.com',
-          'api.anthropic.com',
-          'generativelanguage.googleapis.com',
-          'dashscope.aliyuncs.com',
-          'api.openai.com',
-          'localhost',
-          '127.0.0.1',
-          '::1',
-        ].includes(endpoint.hostname)) {
-          return fail(
-            'Save this Base URL first, then run the connectivity test against the saved endpoint.',
-          );
-        }
-      } else {
-        if (!savedBaseUrl) return fail('No Base URL configured for this provider.');
-        endpoint = await assertOutboundUrlResolvesAllowed(savedBaseUrl);
-      }
-      response = await fetch(new URL(
-        `${endpoint.pathname.replace(/\/+$/, '')}/models`, endpoint,
-      ), {
+      const requestInit: RequestInit = {
         method: 'GET',
         headers,
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
-      });
+      };
+      if (draft.baseUrl !== undefined && urlChanged) {
+        const endpoint = await assertOutboundUrlResolvesAllowed(baseUrl);
+        switch (endpoint.hostname) {
+          case 'api.deepseek.com':
+          case 'api.anthropic.com':
+          case 'generativelanguage.googleapis.com':
+          case 'dashscope.aliyuncs.com':
+          case 'api.openai.com':
+          case 'localhost':
+          case '127.0.0.1':
+          case '::1':
+            break;
+          default:
+            return fail(
+              'Save this Base URL first, then run the connectivity test against the saved endpoint.',
+            );
+        }
+        response = await fetch(new URL(
+          `${endpoint.pathname.replace(/\/+$/, '')}/models`, endpoint,
+        ), requestInit);
+      } else {
+        if (!savedBaseUrl) {
+          return fail('No Base URL configured for this provider.');
+        }
+        const endpoint =
+          await assertOutboundUrlResolvesAllowed(savedBaseUrl);
+        response = await fetch(new URL(
+          `${endpoint.pathname.replace(/\/+$/, '')}/models`, endpoint,
+        ), requestInit);
+      }
     } catch (error) {
       const timedOut =
         error instanceof Error &&
