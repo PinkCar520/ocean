@@ -87,9 +87,8 @@ def configure(monkeypatch):
     monkeypatch.setenv("OLO_REMOTE_AGENT_TOKEN", "remote-fixture")
     monkeypatch.setenv("OLO_REMOTE_AGENT_GATEWAY_URL", "https://gateway.example")
     monkeypatch.setenv("OLO_REMOTE_AGENT_API_KEY", KEY)
-    monkeypatch.setenv("OLO_VOICE_CAPTURE_SUBJECT_ID", TURN.subject_id)
-    monkeypatch.setenv("OLO_VOICE_CAPTURE_BODY_ID", TURN.source_body_id)
-    monkeypatch.setenv("OLO_VOICE_CAPTURE_TOKEN", "capture-fixture")
+    monkeypatch.setenv("OLO_REMOTE_AGENT_SUBJECT_ID", TURN.subject_id)
+    monkeypatch.setenv("OLO_REMOTE_AGENT_BODY_ID", TURN.source_body_id)
 
 
 def test_explicit_api_is_separate_and_pending_then_completed(monkeypatch):
@@ -105,7 +104,7 @@ def test_explicit_api_is_separate_and_pending_then_completed(monkeypatch):
     path = "/v1/agent/turns"
     headers = {"X-OLO-Agent-Token": "remote-fixture"}
     assert client.post(path, json=PAYLOAD).status_code == 401
-    assert client.post(path, headers={"X-OLO-Agent-Token": "capture-fixture"},
+    assert client.post(path, headers={"X-OLO-Agent-Token": "wrong-fixture"},
                        json=PAYLOAD).status_code == 401
     assert client.post(path, headers=headers, json={**PAYLOAD, "sourceBodyId": "other"}).status_code == 403
     assert client.post(path, headers=headers, json={**PAYLOAD, "toolNames": ["echo"]}).status_code == 422

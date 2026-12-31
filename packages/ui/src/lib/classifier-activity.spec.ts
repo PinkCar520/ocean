@@ -20,6 +20,14 @@ describe('parseClassifierEvents', () => {
     expect(JSON.stringify(events)).not.toContain('secret');
     expect(JSON.stringify(events)).not.toContain('curl');
   });
+  it('marks life-scene device turn verdicts', () => {
+    const events = parseClassifierEvents({ data: [
+      row({ outcome: 'allow', reason: 'reminder', scene: 'olo-life' }),
+      row({ outcome: 'allow', reason: 'other' }, { id: 'a2' }),
+    ]});
+    expect(events[0].lifeScene).toBe(true);
+    expect(events[1].lifeScene).toBe(false);
+  });
   it('drops malformed rows and non-array payloads', () => {
     expect(parseClassifierEvents(null)).toEqual([]);
     expect(parseClassifierEvents({ data: [row({ outcome: 'nope' }), null, {}] })).toEqual([]);

@@ -9,7 +9,7 @@ const t = (key: string) => key.split('.').reduce<unknown>(
 
 const event = (over: Partial<ClassifierEvent>): ClassifierEvent => ({
   id: 'a1', at: '2026-12-17T13:00:00Z', toolName: 'bash', outcome: 'block',
-  shadow: false, reason: 'remote code execution', paused: false,
+  shadow: false, lifeScene: false, reason: 'remote code execution', paused: false,
   consecutiveBlocks: 1, totalBlocks: 1, consecutiveNoVerdict: 0, ...over,
 });
 
@@ -18,11 +18,13 @@ describe('ClassifierActivityView', () => {
     const html = renderToStaticMarkup(<ClassifierActivityView t={t} events={[
       event({ outcome: 'fallback-ask', paused: true, reason: 'paused after blocks' }),
       event({ id: 'a2', outcome: 'shadow-block', shadow: true }),
+      event({ id: 'a3', outcome: 'allow', lifeScene: true, toolName: 'device_reminder_create' }),
     ]} />);
     expect(html).toContain('本会拦截');
     expect(html).toContain('remote code execution');
     expect(html).toContain('shadow（仅观察）');
     expect(html).toContain('Auto 已暂停');
+    expect(html).toContain('生活场景');
   });
   it('renders load failure distinct from empty state', () => {
     const html = renderToStaticMarkup(<ClassifierActivityView t={t} events={[]} loadFailed />);

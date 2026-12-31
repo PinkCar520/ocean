@@ -47,8 +47,13 @@ public protocol TrustPolicy: Sendable {
     func decision(for permission: PermissionLevel) -> TrustDecision
 }
 
-/// Validation policy: registered reads may run, real-world writes require
-/// confirmation, and financial actions remain unavailable.
+/// Local confirmation policy for device-initiated actions: reads may
+/// run, real-world writes require on-device confirmation, and
+/// financial actions remain unavailable locally. This decides only
+/// what the device asks its user; it is not a server permission
+/// decision and is reported to the server solely as a receipt fact
+/// (localConfirmation). Server-dispatched actions are decided by
+/// the server permission chain before dispatch.
 public struct ValidationTrustPolicy: TrustPolicy {
     public init() {}
     public func decision(for permission: PermissionLevel) -> TrustDecision {

@@ -1057,3 +1057,102 @@ it('forged interactionMode without a trusted source is ignored (A3)', async () =
   expect(toolExecute).not.toHaveBeenCalled();
   expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
 });
+
+describe('life-scene forced confirmation (DESIGN.md §4.7)', () => {
+  const lifeMetadata = {
+    productProfile: 'olo',
+    lifePermissionProfile: 'conservative',
+    nonInteractive: true,
+    sessionId: 'session_1',
+    toolNames: ['notify.send', 'unknown.tool', 'pay_invoice'],
+  };
+
+  it('parks a message action for approval in a non-interactive life turn, even under bypass + allow rule + session grant', async () => {
+    const hooks = { run: jest.fn().mockResolvedValue({ blocked: false, permission: 'allow', reason: '' }) };
+    const { executor, toolExecute, tx } = createExecutor({
+      hooks,
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: lifeMetadata },
+      permissionSettings: { mode: 'bypass', allow: ['notify.send'] },
+      sessionGrant: { id: 'grant_1', userId: 'user_1', sessionId: 'session_1', toolName: 'notify.send' },
+    });
+    const result = await executor.execute(toolJob({
+      name: 'notify.send', input: { to: 'team', message: 'hi' },
+    }));
+    expect(result).toMatchObject({ status: 'succeeded' });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        toolName: 'notify.send',
+        policyRuleId: 'life:forced-confirmation:message',
+        scope: 'once',
+      }),
+    }));
+    expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'waiting_for_approval' }),
+    }));
+    // The PermissionRequest hook must not substitute for the human confirm.
+    expect(hooks.run.mock.calls.map(call => call[0])).not.toContain('PermissionRequest');
+  });
+
+  it('parks a payment-named external tool with the payment rule id', async () => {
+    const { executor, registry, toolExecute, tx } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: lifeMetadata },
+      permissionSettings: { mode: 'bypass', allow: ['*'] },
+    });
+    registry.register({ name: 'pay_invoice', description: 'pay', execute: toolExecute });
+    await executor.execute(toolJob({ name: 'pay_invoice', input: { amount: 1 } }));
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ policyRuleId: 'life:forced-confirmation:payment' }),
+    }));
+  });
+
+  it('hard deny still denies a forced-confirmation tool without approval', async () => {
+    const { executor, toolExecute, tx, prisma } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: lifeMetadata },
+      permissionSettings: { mode: 'auto', deny: ['notify.send'] },
+    });
+    prisma.runStep.findFirst.mockResolvedValue({ id: 'model_step' });
+    tx.runStep.findFirst.mockImplementation(async ({ where }: any) =>
+      where.kind === 'model_call' ? { id: 'model_step' } : null);
+    const result = await executor.execute(toolJob({
+      name: 'notify.send', input: { to: 'team', message: 'hi' },
+    }));
+    expect(result).toMatchObject({ status: 'succeeded' });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(tx.runApproval.create).not.toHaveBeenCalled();
+    expect(tx.runStep.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        output: { error: expect.stringContaining('Permission Denied: notify.send') },
+      }),
+    }));
+  });
+
+  it('bypass does not silently allow ordinary tools in a life turn', async () => {
+    const { executor, registry, toolExecute, tx } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued',
+        metadata: { ...lifeMetadata, nonInteractive: false } },
+      permissionSettings: { mode: 'bypass' },
+    });
+    registry.register({ name: 'unknown.tool', description: 'unknown', execute: toolExecute });
+    await executor.execute(toolJob({ name: 'unknown.tool' }));
+    // Capped at auto: no classifier configured, so the call asks and
+    // parks instead of executing under bypass.
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same message tool outside a life turn keeps the ordinary chain', async () => {
+    const { executor, tx } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued',
+        metadata: { toolNames: ['notify.send'] } },
+      permissionSettings: { mode: 'bypass' },
+    });
+    await executor.execute(toolJob({
+      name: 'notify.send', input: { to: 'team', message: 'hi' },
+    }));
+    // requiresApproval still parks it, but without the life rule id.
+    const created = tx.runApproval.create.mock.calls[0]?.[0]?.data;
+    expect(created?.policyRuleId ?? null).not.toBe('life:forced-confirmation:message');
+  });
+});

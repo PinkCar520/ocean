@@ -75,6 +75,7 @@ export class WorkerAgentTools implements OnModuleInit {
     });
     this.registry.register({
       name: 'send_team_message',
+      lifeConfirmation: 'message',
       description: 'Deliver a message to another Ocean Run in the current team.',
       inputSchema: messageInput,
       effect: 'idempotent-write',

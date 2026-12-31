@@ -33,6 +33,7 @@ model User {
   oloDevices         OloDevice[]
   oloObservations    OloObservation[]
   oloProactiveNotifications OloProactiveNotification[]
+  oloDeviceActions  OloDeviceAction[]
   skillInstallations SkillInstallation[]
   apiKeys            ApiKey[]
   loginSessions      LoginSession[]
@@ -180,6 +181,7 @@ model AgentRun {
   coreEvents     RuntimeCoreEvent[]
   steps          RunStep[]
   approvals      RunApproval[]
+  oloDeviceActions OloDeviceAction[]
   artifacts      RunArtifact[]
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
@@ -511,6 +513,7 @@ model OloDevice {
   // gaps and late arrivals against this watermark instead of blocking.
   lastObservationSequence Int @default(0)
   observations      OloObservation[]
+  deviceActions     OloDeviceAction[]
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -580,6 +583,46 @@ model OloProactiveNotification {
   @@index([userId, status, createdAt])
   @@index([userId, eventKey, proposedAt])
   @@map("olo_proactive_notifications")
+}
+
+// One device action (DESIGN.md 4.7). origin=server rows are created
+// only after the shared permission chain allowed the tool call in a
+// durable Run; the device then reports execution receipts against
+// the row. origin=local rows are receipts for actions the device
+// executed on its own: audit facts only, never authorization.
+// status: prepared | submitted | accepted | rejected |
+// outcome_unknown | completed | verified | expired.
+model OloDeviceAction {
+  id                String    @id
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId          String
+  device            OloDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  subjectId         String
+  bodyId            String
+  runId             String?
+  run               AgentRun? @relation(fields: [runId], references: [id], onDelete: Cascade)
+  toolCallId        String?
+  toolName          String
+  capability        String
+  origin            String // server | local
+  status            String    @default("prepared")
+  arguments         Json
+  providerRef       String?
+  evidence          Json      @default("{}")
+  summary           String    @default("")
+  // Device-reported local confirmation fact; audit display only.
+  localConfirmation String?
+  payloadHash       String
+  expiresAt         DateTime?
+  verifiedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([runId, toolCallId])
+  @@index([deviceId, status, createdAt])
+  @@index([userId, runId])
+  @@map("olo_device_actions")
 }
 
 model Session {

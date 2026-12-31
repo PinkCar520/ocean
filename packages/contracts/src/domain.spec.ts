@@ -4,10 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
-  actionCreateSchema,
-  actionReceiptSchema,
-  actionResultSchema,
   capabilitySchema,
+  deviceActionListSchema,
+  deviceActionOriginSchema,
+  deviceActionReceiptReportSchema,
+  deviceActionSchema,
+  deviceActionStatusSchema,
+  localConfirmationReportSchema,
+  localDeviceActionReceiptSchema,
   deviceCredentialSchema,
   deviceRegistrationSchema,
   deviceRevocationSchema,
@@ -25,7 +29,6 @@ import {
   proactiveNotificationStatusSchema,
   proactiveNotificationStatusUpdateSchema,
   observationSourceSchema,
-  permissionDecisionSchema,
   sensitivitySchema,
 } from './index.js';
 
@@ -45,10 +48,13 @@ describe('OLO domain contract bindings', () => {
         'Observation',
         'Intent',
         'Capability',
-        'PermissionDecision',
-        'ActionCreate',
-        'ActionResult',
-        'ActionReceipt',
+        'DeviceActionStatus',
+        'DeviceActionOrigin',
+        'LocalConfirmationReport',
+        'DeviceAction',
+        'DeviceActionReceiptReport',
+        'LocalDeviceActionReceipt',
+        'DeviceActionList',
         'DeviceStatus',
         'DeviceRegistration',
         'Device',
@@ -83,10 +89,13 @@ describe('OLO domain contract bindings', () => {
   memorySnapshotItemSchema,
   memorySnapshotSchema,
       capabilitySchema,
-      permissionDecisionSchema,
-      actionCreateSchema,
-      actionResultSchema,
-      actionReceiptSchema,
+      deviceActionStatusSchema,
+      deviceActionOriginSchema,
+      localConfirmationReportSchema,
+      deviceActionSchema,
+      deviceActionReceiptReportSchema,
+      localDeviceActionReceiptSchema,
+      deviceActionListSchema,
       deviceStatusSchema,
       deviceRegistrationSchema,
       deviceSchema,
@@ -207,20 +216,64 @@ describe('OLO domain contract bindings', () => {
       .toBe(false);
   });
 
-  it('round-trips an action receipt', () => {
-    const receipt = {
-      actionId: 'act_01',
-      requestId: 'req_01',
-      capability: 'local.file_edit',
-      status: 'verified',
-      summary: 'edited file',
-      evidence: { readBack: 'ok' },
+  it('round-trips a device action and its receipt report', () => {
+    const action = {
+      id: 'act_01',
+      capability: 'apple.reminders.create.v1',
+      toolName: 'device_reminder_create',
+      origin: 'server',
+      status: 'prepared',
+      arguments: { title: 'Buy milk', dueDate: '2027-01-01T09:00:00+08:00' },
+      runId: 'run_1',
+      toolCallId: 'call_1',
       providerRef: null,
+      summary: '',
+      evidence: {},
+      expiresAt: '2027-01-02T09:00:00+08:00',
+      createdAt: '2027-01-01T08:00:00+08:00',
+      updatedAt: '2027-01-01T08:00:00+08:00',
     };
+    expect(deviceActionSchema.parse(action)).toEqual(action);
+    expect(deviceActionListSchema.parse({ items: [action] }))
+      .toEqual({ items: [action] });
 
-    expect(actionReceiptSchema.parse(receipt)).toEqual({
-      ...receipt,
-      providerRef: null,
-    });
+    const report = {
+      status: 'verified',
+      providerRef: 'reminder_1',
+      evidence: { identifier: 'reminder_1' },
+      summary: 'Verified by read-back',
+      localConfirmation: 'confirmed',
+    };
+    expect(deviceActionReceiptReportSchema.parse(report)).toEqual(report);
+    // A verified receipt without read-back evidence is not a receipt.
+    expect(deviceActionReceiptReportSchema.safeParse({
+      ...report, evidence: {},
+    }).success).toBe(false);
+    // The device cannot report server-owned states.
+    expect(deviceActionReceiptReportSchema.safeParse({
+      ...report, status: 'prepared',
+    }).success).toBe(false);
+    // No permission-decision field exists to smuggle authorization in.
+    expect(deviceActionReceiptReportSchema.safeParse({
+      ...report, permissionDecision: 'confirmed',
+    }).success).toBe(false);
+  });
+
+  it('round-trips a local device action receipt as fact only', () => {
+    const receipt = {
+      id: 'act_local_1',
+      capability: 'apple.alarms.schedule.v1',
+      toolName: 'wake.alarm.schedule',
+      arguments: { wakeDate: '2027-01-01T07:00:00+08:00' },
+      status: 'verified',
+      providerRef: 'alarm_1',
+      evidence: { alarmID: 'alarm_1' },
+      summary: 'Verified by read-back',
+      localConfirmation: 'confirmed',
+    };
+    expect(localDeviceActionReceiptSchema.parse(receipt)).toEqual(receipt);
+    expect(localDeviceActionReceiptSchema.safeParse({
+      ...receipt, status: 'prepared',
+    }).success).toBe(false);
   });
 });

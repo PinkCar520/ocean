@@ -40,7 +40,7 @@ export interface ApprovalCardProps {
   /** Precise rule the session/persistent scopes would write. */
   rulePattern?: string;
   /** Rule scopes that cannot express this call; shown with the reason. */
-  ruleUnavailableScopes?: Array<'session' | 'persistent'>;
+  ruleUnavailableScopes?: Array<'auto' | 'session' | 'persistent'>;
   /** Scopes this entry cannot honor, each with its reason. */
   scopeUnavailableReason?: Partial<Record<'auto' | 'session' | 'persistent', string>>;
   /** Workspace the call runs against, when the host knows it. */
@@ -133,7 +133,7 @@ export function ApprovalCard({
       description: t('approval.scope.once_desc'), shortcut: '⌘⏎' },
     { scope: 'auto', label: t('approval.scope.auto'),
       description: t('approval.scope.auto_desc'),
-      unavailable: !!scopeUnavailableReason?.auto,
+      unavailable: ruleUnavailableScopes?.includes('auto') || !!scopeUnavailableReason?.auto,
       unavailableReason: scopeUnavailableReason?.auto },
     { scope: 'session', label: t('approval.scope.session'),
       description: rulePattern

@@ -1,4 +1,8 @@
-import { runInteractionMode } from './run-permission';
+import { isLifeConservativeRun, runInteractionMode } from './run-permission';
+import {
+  lifeConfirmationCategory,
+  lifeForcedConfirmationRuleId,
+} from '../olo/olo-life-policy';
 import { memoryDomainForRun } from '../life/memory-policy';
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
@@ -196,13 +200,16 @@ export class ToolExecutor {
       // mode is the effective mode (managed mode remains the ceiling).
       await this.permissions.ensureUserPolicy(userId);
       const sessionMode = runInteractionMode(runCheck.metadata);
+      // Life-scene device turn (DESIGN.md §4.7): bypass caps at auto
+      // and payment/message actions force per-call confirmation.
+      const lifeConservative = isLifeConservativeRun(runCheck.metadata);
       try { effectiveTools = planningToolScope(intersectGatewayToolNames(toolScope.data), interaction?.planOnly || interaction?.reviewBeforeExecution); }
       catch { throw new TerminalToolError('Invalid Gateway product tool scope.'); }
       let activationVerified: boolean;
       try {
         assertSelectedSkillBindings(runCheck.metadata);
         await assertSubagentSkillPreloads(this.prisma, userId, runCheck.parentRunId, runCheck.metadata,
-          slug => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode));
+          slug => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode, lifeConservative));
         activationVerified = await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
       } catch (error) { throw new TerminalToolError((error as Error).message); }
       if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), toolCall.name)) throw new TerminalToolError('Subagent policy denied tool');
@@ -236,7 +243,16 @@ export class ToolExecutor {
       if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
-      const ruleDecision = this.permissions.evaluateToolDecision(userId, permissionName, toolCall.input, server, sessionMode);
+      const ruleDecision = this.permissions.evaluateToolDecision(
+        userId, permissionName, toolCall.input, server, sessionMode, lifeConservative,
+      );
+      const lifeForcedCategory = lifeConservative
+        ? lifeConfirmationCategory({
+          toolName: toolCall.name,
+          permissionName,
+          declared: tool.lifeConfirmation,
+        })
+        : undefined;
       // Auto classifier reviews only a default ask; audit every verdict.
       // userRequest is the ROOT run's stored user input (AgentRun.input is
       // already persisted at creation; a child run's input is the parent
@@ -253,11 +269,26 @@ export class ToolExecutor {
         rootInput = ancestor.input;
         ancestorId = ancestor.parentRunId;
       }
-      const decision = await this.permissions.resolveAutoDecision(
+      // Forced-confirmation actions never reach the classifier: a
+      // classifier allow must not substitute for the human confirm.
+      // A hard deny still wins and stays a deny.
+      const decision: PermissionDecision = lifeForcedCategory
+        && ruleDecision.action !== 'deny'
+        ? {
+          ...ruleDecision,
+          action: 'ask',
+          source: 'rule',
+          ruleId: lifeForcedConfirmationRuleId(lifeForcedCategory),
+          reason: lifeForcedCategory === 'payment'
+            ? 'Payment actions in the life scene always require human confirmation.'
+            : 'Message actions in the life scene always require human confirmation.',
+        }
+        : await this.permissions.resolveAutoDecision(
         userId, permissionName, toolCall.input, {
           decision: ruleDecision,
           mcpServer: server,
           sessionMode,
+          lifeConservative,
           userRequest: rootInput || undefined,
           modelId: typeof (runCheck.metadata as { modelId?: unknown } | null)?.modelId === 'string'
             ? (runCheck.metadata as { modelId: string }).modelId
@@ -272,7 +303,7 @@ export class ToolExecutor {
               spaceId: runCheck.spaceId,
               runId,
               toolName: toolCall.name,
-              inputJson: { ...record },
+              inputJson: { ...record, ...(lifeConservative ? { scene: 'olo-life' } : {}) },
               authorization: record.outcome,
             }).catch(() => { /* audit failure must not change authorization */ });
           },
@@ -281,7 +312,7 @@ export class ToolExecutor {
       recordPermissionDecision('worker', { runId, jobId: job.id, invocationId: toolCall.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
-      const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode);
+      const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(userId, REGISTRY_SKILL_TOOL, { skill_name: slug }, undefined, sessionMode, lifeConservative);
       const dynamicSkills = this.core
         ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
@@ -345,14 +376,15 @@ export class ToolExecutor {
       ]);
       const activationRequiresApproval = !!dynamicReceipt?.allowedTools?.length && !skillActivationAuthorizesCommand(decision);
       const commandScopes = () => selectedSkillCommandScopes(runCheck.metadata,
-        slug => this.permissions.evaluateToolDecision(userId, 'activate_skill', { skill_name: slug }, undefined, sessionMode), activationVerified);
+        slug => this.permissions.evaluateToolDecision(userId, 'activate_skill', { skill_name: slug }, undefined, sessionMode, lifeConservative), activationVerified);
       let commandAllowed = false;
       try {
         const command = skillCommandAllows([toolCall.name], commandScopes(), decision,
           Boolean(tool.requiresApproval || childMcpCall || skillRequiresApproval || activationRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
-        commandAllowed = toolCall.name !== REGISTRY_SKILL_TOOL && command;
+        commandAllowed = toolCall.name !== REGISTRY_SKILL_TOOL && command && !lifeForcedCategory;
       } catch (error) { throw new TerminalToolError((error as Error).message); }
       const requiresApproval = tool.requiresApproval || childMcpCall || skillRequiresApproval || activationRequiresApproval ||
+        Boolean(lifeForcedCategory) ||
         (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
       // Bind approval artifacts to the frozen, server-validated Skill selection.
       // Keep the live host policy version separate for hook and replacement checks.
@@ -390,7 +422,10 @@ export class ToolExecutor {
       if (!permissionDenial && requiresApproval) {
         sessionGranted = Boolean(!priorSDKApproval && sessionId && decision.source !== 'rule'
           && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, approvalDecision.policyVersion));
-        if (!sessionGranted && nonInteractive) {
+        // Forced confirmation hangs on the approval gate even in a
+        // non-interactive device turn; it is never auto-allowed or
+        // silently denied for lack of a live prompt.
+        if (!sessionGranted && nonInteractive && !lifeForcedCategory) {
           const verdict: HookRunResult | null = priorSDKApproval ? { blocked: false, reason: '' }
             : await this.runBeforeToolHook('PermissionRequest', runId, runCheck.spaceId, hookInput)
             .catch((error): HookRunResult => ({ blocked: true, reason: error instanceof Error ? error.message : String(error) }));
@@ -405,7 +440,7 @@ export class ToolExecutor {
             return { jobId: job.id, runId, status: 'succeeded' };
           }
           hookGranted = verdict.permission === 'allow';
-          if (hookGranted && this.permissions.getPolicyVersion(userId, sessionMode) !== decision.policyVersion) {
+          if (hookGranted && this.permissions.getPolicyVersion(userId, sessionMode, lifeConservative) !== decision.policyVersion) {
             permissionDenial = 'Permission settings changed while the hook was deciding.';
             hookGranted = false;
           }
@@ -473,7 +508,7 @@ export class ToolExecutor {
           const replacement = parsed.data as Record<string, unknown>;
           const name = tool.permissionName?.(replacement) ?? toolCall.name;
           const replacementServer = tool.permissionServer?.(replacement);
-          const replacementDecision = this.permissions.evaluateToolDecision(userId, name, replacement, replacementServer, sessionMode);
+          const replacementDecision = this.permissions.evaluateToolDecision(userId, name, replacement, replacementServer, sessionMode, lifeConservative);
           if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), name)
             || !permitsSubagentMcpServer(childMcpPolicy, toolCall.name, replacementServer)
             || replacementDecision.action === 'deny' || replacementDecision.policyVersion !== decision.policyVersion) {
@@ -483,7 +518,7 @@ export class ToolExecutor {
             const updatedPreHook = await this.runBeforeToolHook('PreToolUse', runId, runCheck.spaceId, { ...hookInput, tool_input: executionInput });
             if (!updatedPreHook) return { jobId: job.id, runId, status: 'succeeded' };
             if (updatedPreHook.blocked) permissionDenial = updatedPreHook.reason || 'Hook blocked the replacement tool input.';
-            if (this.permissions.getPolicyVersion(userId, sessionMode) !== decision.policyVersion) {
+            if (this.permissions.getPolicyVersion(userId, sessionMode, lifeConservative) !== decision.policyVersion) {
               permissionDenial = 'Permission settings changed before the replacement could execute.';
             }
           }
@@ -495,7 +530,7 @@ export class ToolExecutor {
       if (hasSkillSelection && !permissionDenial) {
         const live = this.permissions.evaluateToolDecision(
           userId, tool.permissionName?.(executionInput) ?? toolCall.name, executionInput,
-          tool.permissionServer?.(executionInput), sessionMode,
+          tool.permissionServer?.(executionInput), sessionMode, lifeConservative,
         );
         if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
           permissionDenial = 'Permission settings changed before Skill tool execution.';
@@ -606,7 +641,7 @@ export class ToolExecutor {
               .update(canonicalPermissionInput(executionInput)).digest('hex'),
             inputKeys: Object.keys(executionInput).sort().slice(0, 64),
           },
-          authorization: (commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`) + `:mode:${this.permissions.getMode(userId, sessionMode)}`,
+          authorization: (commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`) + `:mode:${this.permissions.getMode(userId, sessionMode, lifeConservative)}`,
         });
         if (hasSkillSelection) {
           if (dynamicSkills.length) await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill);
@@ -615,7 +650,7 @@ export class ToolExecutor {
             throw new TerminalToolError('Skill command authorization changed before execution.');
           const live = this.permissions.evaluateToolDecision(
             userId, tool.permissionName?.(executionInput) ?? toolCall.name, executionInput,
-            tool.permissionServer?.(executionInput), sessionMode,
+            tool.permissionServer?.(executionInput), sessionMode, lifeConservative,
           );
           if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
             throw new TerminalToolError('Permission settings changed before Skill tool execution.');
