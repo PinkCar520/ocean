@@ -7,13 +7,19 @@ export interface ToastMessage {
   id: string;
   message: string;
   tone?: ToastTone;
+  title?: string;
+  durationMs?: number;
 }
 
 let toastListener: ((msg: ToastMessage) => void) | null = null;
 
-export const globalToast = (message: string, tone: ToastTone = 'info') => {
+export const globalToast = (
+  message: string,
+  tone: ToastTone = 'info',
+  options: { title?: string; durationMs?: number } = {},
+) => {
   if (toastListener) {
-    toastListener({ id: Math.random().toString(), message, tone });
+    toastListener({ id: Math.random().toString(), message, tone, ...options });
   }
 };
 
@@ -25,7 +31,7 @@ export function Toaster() {
       setToasts(prev => [...prev, msg]);
       setTimeout(() => {
         setToasts(prev => prev.filter(t => t.id !== msg.id));
-      }, 3500);
+      }, msg.durationMs ?? 3500);
     };
     return () => {
       toastListener = null;
@@ -41,9 +47,12 @@ export function Toaster() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
-            className="min-w-[240px] max-w-[calc(100vw-2rem)]"
+            className="min-w-[240px] max-w-[min(420px,calc(100vw-2rem))]"
           >
-            <Toast tone={t.tone} onDismiss={() => setToasts(prev => prev.filter(x => x.id !== t.id))}>{t.message}</Toast>
+            <Toast tone={t.tone} title={t.title}
+              onDismiss={() => setToasts(prev => prev.filter(x => x.id !== t.id))}>
+              {t.message}
+            </Toast>
           </motion.div>
         ))}
       </AnimatePresence>

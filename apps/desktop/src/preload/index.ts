@@ -396,8 +396,13 @@ const api = {
   startLocalDevServer: (request: {
     workspace: string
     name?: string
+    detectedScript?: string
     permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('local-dev-server-start', request),
+  saveAllLocalDevServers: (request: {
+    workspace: string
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<unknown> => ipcRenderer.invoke('local-dev-server-save-all', request),
   stopLocalDevServer: (workspace: string | { workspace: string; name: string }): Promise<unknown> =>
     ipcRenderer.invoke('local-dev-server-stop', workspace),
   restartLocalDevServer: (request: {

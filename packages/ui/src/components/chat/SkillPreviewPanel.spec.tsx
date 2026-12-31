@@ -80,7 +80,7 @@ describe('BrowserPane configuration surface', () => {
     );
     expect(html).toContain('data-browser-pane');
     expect(html).toContain('aria-label="服务器"');
-    expect(html).toContain('localhost:5173');
+    expect(html).toContain('检测开发服务器');
   });
 
   it('keeps URL preview and the servers menu in cloud', () => {
@@ -89,6 +89,7 @@ describe('BrowserPane configuration surface', () => {
     );
     expect(html).toContain('data-browser-pane');
     expect(html).toContain('aria-label="服务器"');
-    expect(html).toContain('localhost:5173');
+    expect(html).toContain(t('chat.browser_tab.url_placeholder'));
+    expect(html).not.toContain('检测开发服务器');
   });
 });

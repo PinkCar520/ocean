@@ -49,5 +49,16 @@ describe('management primitives', () => {
     const toast = renderToStaticMarkup(<Toast tone="error" onDismiss={() => {}}>Save failed</Toast>)
     expect(toast).toContain('role="alert"')
     expect(toast).toContain('aria-label="Dismiss notification"')
+    const warning = renderToStaticMarkup(
+      <Toast tone="warning" title="Unable to start desktop" onDismiss={() => {}}>
+        Port 5174 is in use by &quot;node&quot; (PID 7744).
+      </Toast>,
+    )
+    expect(warning).toContain('Unable to start desktop')
+    expect(warning).toContain('Port 5174 is in use by')
+    expect(warning).toContain('text-status-warning')
+    expect(warning).toContain('rounded-xl')
+    expect(warning).toContain('px-3 py-2')
+    expect(warning).not.toContain('rounded-3xl')
   })
 })
