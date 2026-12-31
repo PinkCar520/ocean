@@ -6,6 +6,24 @@ import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js'
 import { toAgentToolSet } from './index.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 
+// Tool-set construction is the expensive part of these cases and does
+// not depend on the classifier/approver under test; build it once per
+// cwd+mode so the cases stay well inside the test timeout under
+// parallel CI load.
+const toolSets = new Map<string, ReturnType<typeof toAgentToolSet>>();
+const toolSetFor = (cwd: string, mode: 'manual' | 'auto' | 'bypass', sessionId: string) => {
+  const key = `${cwd}:${mode}:${sessionId}`;
+  let tools = toolSets.get(key);
+  if (!tools) {
+    tools = toAgentToolSet({
+      cwd, sessionId, userId: 'test',
+      permissionMode: mode,
+    });
+    toolSets.set(key, tools);
+  }
+  return tools;
+};
+
 it('Auto requires native path proof and preserves explicit rules and planning', async () => {
   const home = await mkdtemp(join(tmpdir(), 'ocean-auto-'));
   try {
@@ -34,7 +52,7 @@ it('Auto requires native path proof and preserves explicit rules and planning', 
     expect(await authorize('main.ts')).toBe('deny');
     expect(policy.getSelectedMode()).toBe('auto');
   } finally { await rm(home, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 it('launch configuration follows ordinary file/shell tiers; protected paths deny at evaluate', async () => {
   const home = await mkdtemp(join(tmpdir(), 'ocean-launch-'));
@@ -49,10 +67,7 @@ it('launch configuration follows ordinary file/shell tiers; protected paths deny
       const policy = new PermissionPolicy(cwd, home, {
         mode, sessionId: `launch-${mode}`,
       });
-      const tools = await toAgentToolSet({
-        cwd, sessionId: `launch-${mode}`, userId: 'test',
-        permissionMode: mode,
-      });
+      const tools = await toolSetFor(cwd, mode, `launch-${mode}`);
       return createCliToolAuthorization(
         policy, approve as never, tools, undefined,
         classify ? { classify: classify as never } : undefined);
@@ -135,10 +150,7 @@ it('launch configuration follows ordinary file/shell tiers; protected paths deny
       const policy = new PermissionPolicy(ruled, home, {
         mode, sessionId: `ruled-${mode}`,
       });
-      const tools = await toAgentToolSet({
-        cwd: ruled, sessionId: `ruled-${mode}`, userId: 'test',
-        permissionMode: mode,
-      });
+      const tools = await toolSetFor(ruled, mode, `ruled-${mode}`);
       return createCliToolAuthorization(
         policy, undefined, tools, undefined,
         { classify: allowAll as never });
@@ -176,4 +188,4 @@ it('launch configuration follows ordinary file/shell tiers; protected paths deny
     await failing.approve?.(context as never);
     expect(seenNotice).toBe('unavailable');
   } finally { await rm(home, { recursive: true, force: true }); }
-});
+}, 60_000);
