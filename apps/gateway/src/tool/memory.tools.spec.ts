@@ -4,6 +4,7 @@ import { createMemoryTool } from './memory.tools';
 function fakePrisma(enabled: boolean, sensitiveTopics = false) {
   const memories: any[] = [{
     id: 'm1', content: '住在南京', type: 'note', tags: [], spaceId: 'life-u1',
+    source: 'chat', visibility: 'life', status: 'active',
   }];
   let seq = 1;
   const prisma: any = {
@@ -23,13 +24,20 @@ function fakePrisma(enabled: boolean, sensitiveTopics = false) {
     lifeMemory: {
       findMany: jest.fn(async ({ where }: any) => memories.filter(
         (row) => row.spaceId === where.spaceId
+          && (where.status === undefined || (row.status ?? 'active') === where.status)
+          && (where.visibility?.in === undefined
+            || where.visibility.in.includes(row.visibility ?? 'life'))
           && (!where.content?.contains
             || row.content.includes(where.content.contains)),
       )),
       findFirst: jest.fn(async ({ where }: any) => memories.find(
         (row) => row.spaceId === where.spaceId
           && (where.id === undefined || row.id === where.id)
-          && (where.content === undefined || row.content === where.content),
+          && (where.content === undefined || row.content === where.content)
+          && (where.visibility === undefined
+            || (typeof where.visibility === 'string'
+              ? (row.visibility ?? 'life') === where.visibility
+              : where.visibility.in.includes(row.visibility ?? 'life'))),
       ) ?? null),
       create: jest.fn(async ({ data }: any) => {
         const row = { id: `m${++seq}`, ...data };
@@ -91,8 +99,12 @@ describe('memory tool global switch (pause semantics)', () => {
       { action: 'save', content: '用户患有糖尿病', sensitiveTopic: true },
       { userId: 'u1' } as any);
     expect(result.saved).toBe(false);
+    expect(result.decision).toBe('ask');
     expect(result.error).toContain('sensitive-topic memory is off');
-    expect(memories).toHaveLength(1);
+    // Pending candidate: kept for owner confirmation, not active.
+    expect(memories).toHaveLength(2);
+    expect(memories[1].status).toBe('pending');
+    expect(result.pendingId).toBe(memories[1].id);
     // Unmarked ordinary topic facts still save.
     const ordinary: any = await tool.execute(
       { action: 'save', content: '用户支持党建模块的开发' },
@@ -121,5 +133,32 @@ describe('memory tool global switch (pause semantics)', () => {
     const result: any = await tool.execute({ action: 'list' }, { userId: 'u1' } as any);
     expect(result.memories).toHaveLength(1);
     expect(result.memories[0].content).toBe('住在南京');
+  });
+});
+
+describe('memory tool unified domains (DESIGN.md 4.6)', () => {
+  it('device turn writes life-domain source=olo and cannot see work memories', async () => {
+    const { prisma, memories } = fakePrisma(true);
+    memories.push({
+      id: 'm9', content: '项目事实', type: 'note', tags: [], spaceId: 'life-u1',
+      source: 'code', visibility: 'work', status: 'active',
+    });
+    const tool = createMemoryTool(prisma);
+    const saved: any = await tool.execute(
+      { action: 'save', content: '早上七点起床' },
+      { userId: 'u1', memoryDomain: 'olo' } as any);
+    expect(saved).toMatchObject({ saved: true, source: 'olo', visibility: 'life' });
+    const listed: any = await tool.execute(
+      { action: 'list' }, { userId: 'u1', memoryDomain: 'olo' } as any);
+    expect(listed.memories.map((m: any) => m.content)).not.toContain('项目事实');
+    expect(listed.memories.map((m: any) => m.content)).toContain('早上七点起床');
+    // Main dialogue sees both domains.
+    const chatListed: any = await tool.execute(
+      { action: 'list' }, { userId: 'u1', memoryDomain: 'chat' } as any);
+    expect(chatListed.memories.map((m: any) => m.content)).toContain('项目事实');
+    // Search returns citations and respects the domain.
+    const hits: any = await tool.execute(
+      { action: 'search', query: '项目' }, { userId: 'u1', memoryDomain: 'olo' } as any);
+    expect(hits.memories).toEqual([]);
   });
 });

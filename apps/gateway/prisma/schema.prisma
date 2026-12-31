@@ -1219,12 +1219,28 @@ model TerminalCommand {
 
 // ── Phase 6 6e：Life 投影数据模型 ───────────────────────────────
 
-// 个人记忆（归属用户专属 Life Space：life-<userId>；默认仅本人可见）
+// 统一长期记忆（DESIGN.md §4.6）：归属用户专属 Life Space
+// （life-<userId>），主对话/设备感知/代码任务共用同一张表与同一
+// 读写路径；来源标记与可见域分离，跨域不可见由服务端按回合域
+// 过滤。status=pending 为待确认候选，不参与召回/检索/索引。
 model LifeMemory {
   id      String   @id @default(uuid())
   content String   @db.Text
   tags    String[] @default([])
   type    String   @default("note") // note / reminder / preference / diary
+
+  source      String  @default("chat") // chat / olo / code
+  visibility  String  @default("life") // life / work
+  status      String  @default("active") // active / pending
+  sensitivity String  @default("personal") // public / personal / sensitive
+  confidence  Float   @default(1)
+  // 来源引用：会话/回合/感知记录标识，引用记忆时可追溯到出处。
+  sourceRef   String?
+  sessionId   String?
+  runId       String?
+  // 检索索引：内容哈希与向量同行存储，内容变更后哈希失配重建。
+  contentHash String?
+  embedding   Unsupported("vector(1536)")?
 
   spaceId String
   space   Space    @relation(fields: [spaceId], references: [id], onDelete: Restrict)
@@ -1233,6 +1249,8 @@ model LifeMemory {
   updatedAt DateTime @updatedAt
 
   @@index([spaceId])
+  @@index([spaceId, visibility, status])
+  @@index([spaceId, source])
   @@map("life_memories")
 }
 

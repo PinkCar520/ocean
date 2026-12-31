@@ -13,7 +13,7 @@ describe('rag_search tool (18A)', () => {
       { query: 'limit', limit: 3 },
       { runId: 'r1', userId: 'db-1' },
     );
-    expect(searchSimilarity).toHaveBeenCalledWith('limit', 3, 'W1');
+    expect(searchSimilarity).toHaveBeenCalledWith('limit', 3, 'W1', { memoryDomain: 'chat' });
     expect(out).toEqual({
       status: 'Success',
       results: [{ title: 'Doc', content: 'body', score: 0.5 }],

@@ -16,6 +16,11 @@ export interface ToolContext {
   userId: string;
   spaceId?: string;
   toolCallId?: string;
+  /** Trusted Worker-stamped memory domain for this run (DESIGN.md
+   * §4.6): chat sees both visibility domains, olo life only, work
+   * work only. Never a tool input. */
+  memoryDomain?: 'chat' | 'olo' | 'work';
+  sessionId?: string;
   /** Trusted Worker-only connection descriptor, not a tool input. */
   inlineMcpServer?: MCPServerConfig;
   inlineMcpSession?: InlineMcpSession;

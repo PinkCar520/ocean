@@ -199,7 +199,10 @@ export class RunService {
         await tx.session.update({ where: { id: sessionId }, data: { updatedAt: new Date() } });
         const request: CreateRunRequest = {
           space: { id: space.id, type: 'life' }, input: turn.text, idempotencyKey,
-          metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true, toolNames: [],
+          metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true,
+            // Unified memory (DESIGN.md §4.6): device turns share the
+            // main dialogue's memory read/write path, life-domain only.
+            toolNames: ['memory'],
             sessionId, chatUserMessageId: message.id, chatHistory: history },
         };
         return { snapshot: await this.createInTransaction(tx, userId, request, space) };
@@ -218,7 +221,7 @@ export class RunService {
     const stored = metadata?.oloTurn as Record<string, unknown> | undefined;
     if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||
         snapshot.run.input !== turn.text || metadata?.productProfile !== 'olo' ||
-        metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 0 ||
+        metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 1 || metadata.toolNames[0] !== 'memory' ||
         !stored || Object.keys(stored).length !== Object.keys(identity).length ||
         Object.entries(identity).some(([key, value]) => stored[key] !== value))
       throw new ConflictException('OLO turn identity already used with a different request.');

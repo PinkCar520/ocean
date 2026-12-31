@@ -38,6 +38,10 @@ export class LifeController {
         content: body.content,
         tags: body.tags,
         type: body.type,
+        visibility:
+          body.visibility === 'life' || body.visibility === 'work'
+            ? body.visibility
+            : undefined,
       }),
     };
   }
@@ -52,6 +56,10 @@ export class LifeController {
         content: body.content,
         tags: body.tags,
         type: body.type,
+        visibility:
+          body.visibility === 'life' || body.visibility === 'work'
+            ? body.visibility
+            : undefined,
       }),
     };
   }
@@ -63,6 +71,17 @@ export class LifeController {
     return {
       success: true,
       data: await this.lifeService.deleteMemory(userId, id),
+    };
+  }
+
+  /** 批准待确认候选：批准后才参与召回与检索。 */
+  @Post('memories/:id/approve')
+  async approveMemory(@Param('id') id: string, @Req() req: any) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    return {
+      success: true,
+      data: await this.lifeService.approveMemory(userId, id),
     };
   }
 

@@ -33,6 +33,8 @@ def swift_type(schema: dict[str, Any], definitions: dict[str, Any]) -> str:
         result = "Bool"
     elif base_type == "object" and schema.get("additionalProperties", {}).get("type") == "string":
         result = "[String: String]"
+    elif base_type == "array":
+        result = f"[{swift_type(schema['items'], definitions)}]"
     else:
         raise ValueError(f"unsupported contract schema: {schema}")
     return f"{result}?" if nullable else result

@@ -1373,7 +1373,18 @@
       "save_failed": "Save failed",
       "local_sync_failed": "Could not sync this switch to local settings on this device, so local chats may not follow it yet. Check that the local host is running and no managed policy locks the setting, then reopen Memory settings.",
       "sensitive_topics": "Sensitive topics",
-      "sensitive_topics_desc": "When off (default), facts about sensitive personal topics such as health, religion, politics, race or ethnicity, or sexual orientation are not saved to memory. When on, Ocean may save them and shows a notice each time; you can view or delete them below. IDs, credentials and payment details are never saved either way."
+      "sensitive_topics_desc": "When off (default), facts about sensitive personal topics such as health, religion, politics, race or ethnicity, or sexual orientation do not take effect directly; they wait for your confirmation below. When on, Ocean may save them and shows a notice each time; you can view or delete them below. IDs, credentials and payment details are never saved either way.",
+      "source_chat": "Main chat",
+      "source_olo": "Device perception",
+      "source_code": "Code task",
+      "visibility_life": "Life domain",
+      "visibility_work": "Work domain",
+      "visibility_label": "Visibility domain",
+      "pending": "Pending confirmation",
+      "pending_desc": "Not in effect yet; not recalled or searched. Approve to activate, or delete.",
+      "approve": "Approve",
+      "move_to_life": "Move to life domain",
+      "move_to_work": "Move to work domain"
     }
   },
   "all_chats": {

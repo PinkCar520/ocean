@@ -26,6 +26,7 @@ function createHarness() {
   const devices: Row[] = [];
   const observations: Row[] = [];
   const notifications: Row[] = [];
+  const memories: Row[] = [];
   const auditRows: Row[] = [];
   let seq = 0;
 
@@ -76,7 +77,7 @@ function createHarness() {
     }),
     findMany: jest.fn(async ({ where, orderBy, take, select }: any = {}) => {
       let found = rows.filter((row) => matches(row, where));
-      for (const spec of [...(orderBy ?? [])].reverse()) {
+      for (const spec of [...(Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : [])].reverse()) {
         const [field, direction] = Object.entries(spec)[0] as [string, string];
         found = [...found].sort((a, b) => {
           const cmp = a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0;
@@ -136,7 +137,24 @@ function createHarness() {
       createdAt: new Date(1000 * seq),
       updatedAt: new Date(1000 * seq),
     })),
-    space: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id })) },
+    lifeMemory: table(memories, () => ({
+      tags: [],
+      type: 'note',
+      source: 'chat',
+      visibility: 'life',
+      status: 'active',
+      sensitivity: 'personal',
+      confidence: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })),
+    auditLog: table(auditRows, () => ({ createdAt: new Date() })),
+    userPreference: { findUnique: jest.fn(async () => null) },
+    membership: {
+      findUnique: jest.fn(async () => ({ id: 'membership-1', status: 'active' })),
+      create: jest.fn(async () => ({})),
+    },
+    space: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, type: 'life' })) },
   };
   // Advisory-lock double: records the lock SQL and serializes on the
   // lock key until the transaction ends, mirroring
@@ -188,6 +206,7 @@ function createHarness() {
     devices,
     observations,
     notifications,
+    memories,
     deviceService: new OloDeviceService(prisma, spaceService, audit),
     contextService: new OloContextService(prisma, audit),
   };
@@ -560,5 +579,87 @@ describe('OloContextService notification center', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(harness.observations).toHaveLength(1);
+  });
+});
+
+describe('OloContextService unified memory (DESIGN.md 4.6)', () => {
+  function candidateBody(overrides: Record<string, any> = {}) {
+    return {
+      sequence: overrides.sequence ?? 1,
+      observation: {
+        id: overrides.id ?? 'obs_mem_1',
+        schemaVersion: 1,
+        subjectId: 'person_1',
+        kind: 'memory.candidate',
+        payload: {
+          content: overrides.content ?? '用户通常早上七点起床',
+          ...(overrides.payload ?? {}),
+        },
+        source: { provider: 'fixture', bodyId: 'iphone_1', sourceRef: overrides.id ?? 'obs_mem_1' },
+        observedAt: PEAK_NOW.toISOString(),
+        receivedAt: PEAK_NOW.toISOString(),
+        confidence: overrides.confidence ?? 0.95,
+        sensitivity: overrides.sensitivity ?? 'personal',
+        permissionScope: 'memory.write',
+      },
+    };
+  }
+
+  it('adjudicates a device candidate into unified memory and replays idempotently', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const result = await harness.contextService.ingest(
+      device, candidateBody(), 'mem-key-1', PEAK_NOW,
+    );
+    expect(result.memoryDecision).toBe('store');
+    expect(result.memoryId).toBeTruthy();
+    expect(harness.memories).toHaveLength(1);
+    expect(harness.memories[0]).toMatchObject({
+      content: '用户通常早上七点起床',
+      source: 'olo',
+      visibility: 'life',
+      status: 'active',
+      sourceRef: 'obs_mem_1',
+    });
+    // Replay returns the same outcome without a second row.
+    const replay = await harness.contextService.ingest(
+      device, candidateBody(), 'mem-key-1', PEAK_NOW,
+    );
+    expect(replay.created).toBe(false);
+    expect(replay.memoryDecision).toBe('store');
+    expect(replay.memoryId).toBe(result.memoryId);
+    expect(harness.memories).toHaveLength(1);
+    // Snapshot is the read-only cache source: active life rows only.
+    const snapshot = await harness.contextService.memorySnapshot(device, PEAK_NOW);
+    expect(snapshot.items).toHaveLength(1);
+    expect(snapshot.items[0]).toMatchObject({
+      content: '用户通常早上七点起床', source: 'olo', visibility: 'life',
+    });
+    expect(snapshot.pendingCount).toBe(0);
+  });
+
+  it('restricted candidates are rejected and store nothing; low confidence pends', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const rejected = await harness.contextService.ingest(
+      device,
+      candidateBody({ id: 'obs_mem_r', sensitivity: 'restricted', content: '受限事实' }),
+      'mem-key-r', PEAK_NOW,
+    );
+    expect(rejected.memoryDecision).toBe('reject');
+    expect(rejected.memoryId).toBeUndefined();
+    expect(harness.memories).toHaveLength(0);
+
+    const asked = await harness.contextService.ingest(
+      device,
+      candidateBody({ id: 'obs_mem_a', sequence: 2, confidence: 0.5, content: '低置信事实' }),
+      'mem-key-a', PEAK_NOW,
+    );
+    expect(asked.memoryDecision).toBe('ask');
+    expect(harness.memories).toHaveLength(1);
+    expect(harness.memories[0].status).toBe('pending');
+    const snapshot = await harness.contextService.memorySnapshot(device, PEAK_NOW);
+    expect(snapshot.items).toHaveLength(0);
+    expect(snapshot.pendingCount).toBe(1);
   });
 });

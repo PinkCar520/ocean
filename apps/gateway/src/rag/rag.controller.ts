@@ -87,6 +87,9 @@ export class RAGController {
           title: r.title,
           content: r.content,
           score: r.rrf_score ?? r.distance,
+          ...(r.source === 'memory'
+            ? { source: 'memory', memoryId: r.memoryId, citation: r.citation }
+            : {}),
         })),
       },
     };

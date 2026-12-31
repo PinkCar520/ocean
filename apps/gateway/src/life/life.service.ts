@@ -8,6 +8,7 @@ import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 import {
   MemoryRejectedError,
+  approveMemory,
   forgetMemory,
   listMemories,
   memorySettings,
@@ -21,6 +22,7 @@ export interface CreateMemoryDto {
   content: string;
   tags?: string[];
   type?: 'note' | 'reminder' | 'preference' | 'diary';
+  visibility?: 'life' | 'work';
 }
 
 /**
@@ -60,15 +62,28 @@ export class LifeService {
     return listMemories(this.prisma, userId);
   }
 
-  /** 新建个人记忆（敏感类拒绝，与工具写回同口径）。 */
+  /** 新建记忆（本人手动录入即明确授权；与工具写回同裁决口径）。 */
   async createMemory(userId: string, dto: CreateMemoryDto) {
     await this.guard(userId);
     try {
-      const { memory } = await saveMemory(this.prisma, userId, dto);
+      const { memory } = await saveMemory(this.prisma, userId, {
+        ...dto,
+        source: 'chat',
+        domain: 'chat',
+        explicitUserRequest: true,
+      });
       return memory;
     } catch (error) {
       this.rethrow(error);
     }
+  }
+
+  /** 批准待确认候选（裁决 ask 的落点，批准后才参与召回/检索）。 */
+  async approveMemory(userId: string, memoryId: string) {
+    await this.guard(userId);
+    const approved = await approveMemory(this.prisma, userId, memoryId);
+    if (!approved) throw new NotFoundException(`Memory ${memoryId} not found`);
+    return approved;
   }
 
   /** 编辑记忆（管理 UI）。 */

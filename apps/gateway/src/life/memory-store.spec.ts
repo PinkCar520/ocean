@@ -1,6 +1,10 @@
 import {
   MemoryRejectedError,
+  adjudicateAndSaveMemory,
+  approveMemory,
   forgetMemory,
+  listMemories,
+  searchMemories,
   memoryGloballyEnabled,
   memoryInjectionBlock,
   memorySettings,
@@ -14,6 +18,7 @@ import {
 /** In-memory Prisma double covering exactly the store's queries. */
 function fakePrisma() {
   const memories: any[] = [];
+  const audits: any[] = [];
   const preferences = new Map<string, any>();
   let seq = 0;
   const prisma: any = {
@@ -32,11 +37,20 @@ function fakePrisma() {
         return next;
       }),
     },
+    auditLog: {
+      create: jest.fn(async ({ data }: any) => {
+        audits.push(data);
+        return { id: `a${audits.length}` };
+      }),
+    },
     lifeMemory: {
       findMany: jest.fn(async ({ where, take }: any) => {
         let rows = memories.filter(
           (row) =>
             row.spaceId === where.spaceId &&
+            (where.status === undefined || (row.status ?? 'active') === where.status) &&
+            (where.visibility?.in === undefined ||
+              where.visibility.in.includes(row.visibility ?? 'life')) &&
             (!where.content?.contains ||
               row.content.toLowerCase().includes(where.content.contains.toLowerCase())),
         );
@@ -48,7 +62,12 @@ function fakePrisma() {
           (row) =>
             row.spaceId === where.spaceId &&
             (where.id === undefined || row.id === where.id) &&
-            (where.content === undefined || row.content === where.content),
+            (where.content === undefined || row.content === where.content) &&
+            (where.visibility === undefined ||
+              (typeof where.visibility === 'string'
+                ? (row.visibility ?? 'life') === where.visibility
+                : where.visibility.in.includes(row.visibility ?? 'life'))) &&
+            (where.sourceRef === undefined || row.sourceRef === where.sourceRef),
         ) ?? null,
       ),
       create: jest.fn(async ({ data }: any) => {
@@ -82,7 +101,7 @@ function fakePrisma() {
       }),
     },
   };
-  return { prisma, memories };
+  return { prisma, memories, audits };
 }
 
 describe('memory-store (A5)', () => {
@@ -127,11 +146,14 @@ describe('memory-store (A5)', () => {
         deduplicated: false,
       });
     }
-    // Model-marked sensitive save is refused while the switch is off.
+    // Model-marked sensitive save waits as a pending candidate
+    // while the switch is off: not active, never recalled.
     await expect(saveMemory(prisma, 'u1', {
       content: '用户患有糖尿病', sensitiveTopic: true,
     })).rejects.toThrow(/sensitive-topic memory is off/);
-    expect(memories.some((row) => row.content.includes('糖尿病'))).toBe(false);
+    const pending = memories.find((row) => row.content.includes('糖尿病'));
+    expect(pending.status).toBe('pending');
+    expect(await memoryInjectionBlock(prisma, 'u1')).not.toContain('糖尿病');
     // Guidance states the off state to the model.
     expect(await memoryInjectionBlock(prisma, 'u1')).toContain('OFF');
     // Switch on: marked save stores, guidance states the on state.
@@ -141,9 +163,13 @@ describe('memory-store (A5)', () => {
       memoryEnabled: true,
       memorySensitiveTopicsEnabled: true,
     });
+    // Switch on: the same fact confirms the pending candidate
+    // instead of duplicating it.
     await expect(saveMemory(prisma, 'u1', {
       content: '用户患有糖尿病', sensitiveTopic: true,
-    })).resolves.toMatchObject({ deduplicated: false });
+    })).resolves.toMatchObject({ deduplicated: true });
+    expect(pending.status).toBe('active');
+    expect(memories.filter((row) => row.content.includes('糖尿病'))).toHaveLength(1);
     expect(await memoryInjectionBlock(prisma, 'u1')).toContain('ON');
     // Hard floor still refuses with the switch on, tags included.
     await expect(saveMemory(prisma, 'u1', {
@@ -207,10 +233,107 @@ describe('memory-store (A5)', () => {
     const block = await memoryInjectionBlock(prisma, 'u1');
     expect(block).toContain('[Ocean memory]');
     expect(block).toContain('memory tool');
-    expect(block).toContain('older memories omitted');
+    expect(block).toContain('more memories omitted');
     expect(block!.length).toBeLessThan(8_000);
     const noTool = await memoryInjectionBlock(prisma, 'u1', { read: false, write: false });
-    expect(noTool).toContain('older memories omitted.)');
+    expect(noTool).toContain('more memories omitted.)');
     expect(noTool).not.toContain('memory tool');
+  });
+});
+
+describe('unified memory (DESIGN.md 4.6)', () => {
+  it('device-perception write is visible in main dialogue; chat write visible to device turns', async () => {
+    const { prisma } = fakePrisma();
+    const fromDevice = await adjudicateAndSaveMemory(prisma, 'u1', {
+      content: '用户通常早上七点起床',
+      source: 'olo',
+      domain: 'olo',
+      confidence: 0.95,
+      sourceRef: 'obs_1',
+    });
+    expect(fromDevice.adjudication.decision).toBe('store');
+    expect(fromDevice.memory).toMatchObject({ source: 'olo', visibility: 'life', status: 'active' });
+    // Main dialogue recall sees it, with a citation handle.
+    const chatBlock = await memoryInjectionBlock(
+      prisma, 'u1', { read: true, write: true }, { domain: 'chat', query: '起床时间' },
+    );
+    expect(chatBlock).toContain('早上七点起床');
+    expect(chatBlock).toContain('source=olo');
+    // Chat write (life default) is visible to device turns.
+    await saveMemory(prisma, 'u1', { content: '用户偏好中文回答', source: 'chat', domain: 'chat' });
+    const deviceList = await listMemories(prisma, 'u1', 'olo');
+    expect(deviceList.map((row: any) => row.content)).toContain('用户偏好中文回答');
+    const deviceBlock = await memoryInjectionBlock(
+      prisma, 'u1', { read: true, write: true }, { domain: 'olo' },
+    );
+    expect(deviceBlock).toContain('偏好中文回答');
+  });
+
+  it('visibility domains isolate life and work in both directions', async () => {
+    const { prisma } = fakePrisma();
+    await saveMemory(prisma, 'u1', { content: '生活记录甲', source: 'olo', domain: 'olo' });
+    await saveMemory(prisma, 'u1', { content: '项目事实乙', source: 'code', domain: 'work' });
+    await saveMemory(prisma, 'u1', {
+      content: '主对话写的工作事实丙', source: 'chat', domain: 'chat', visibility: 'work',
+    });
+    // A device turn cannot widen its domain by requesting work.
+    const clamped = await adjudicateAndSaveMemory(prisma, 'u1', {
+      content: '设备试图写工作域丁', source: 'olo', domain: 'olo', visibility: 'work',
+    });
+    expect(clamped.memory?.visibility).toBe('life');
+
+    const deviceContents = (await listMemories(prisma, 'u1', 'olo')).map((r: any) => r.content);
+    expect(deviceContents).toContain('生活记录甲');
+    expect(deviceContents).not.toContain('项目事实乙');
+    expect(deviceContents).not.toContain('主对话写的工作事实丙');
+    const workContents = (await listMemories(prisma, 'u1', 'work')).map((r: any) => r.content);
+    expect(workContents).toContain('项目事实乙');
+    expect(workContents).toContain('主对话写的工作事实丙');
+    expect(workContents).not.toContain('生活记录甲');
+    // Cross-domain forget deletes nothing.
+    expect(await forgetMemory(prisma, 'u1', { query: '生活记录' }, 'work')).toEqual({ deleted: 0, ids: [] });
+    expect(await forgetMemory(prisma, 'u1', { query: '项目事实' }, 'olo')).toEqual({ deleted: 0, ids: [] });
+    // Search respects the domain too.
+    expect(await searchMemories(prisma, 'u1', '项目事实', 'olo')).toEqual([]);
+    expect((await searchMemories(prisma, 'u1', '项目事实', 'work')).length).toBeGreaterThan(0);
+  });
+
+  it('rejected candidates store nothing; ask candidates pend until approved', async () => {
+    const { prisma, memories, audits } = fakePrisma();
+    const rejected = await adjudicateAndSaveMemory(prisma, 'u1', {
+      content: '受限内容戊', source: 'olo', domain: 'olo', sensitivity: 'restricted',
+    });
+    expect(rejected.adjudication).toEqual({ decision: 'reject', reason: 'restricted_sensitivity' });
+    expect(memories).toHaveLength(0);
+
+    const asked = await adjudicateAndSaveMemory(prisma, 'u1', {
+      content: '低置信感知己', source: 'olo', domain: 'olo', confidence: 0.5,
+    });
+    expect(asked.adjudication).toEqual({ decision: 'ask', reason: 'low_confidence' });
+    expect(asked.memory?.status).toBe('pending');
+    // Pending never recalls or searches.
+    expect(await memoryInjectionBlock(prisma, 'u1')).not.toContain('低置信感知己');
+    expect(await searchMemories(prisma, 'u1', '低置信感知', 'chat')).toEqual([]);
+    // Owner approval activates it.
+    const approved = await approveMemory(prisma, 'u1', asked.memory!.id);
+    expect(approved?.status).toBe('active');
+    expect(await memoryInjectionBlock(prisma, 'u1')).toContain('低置信感知己');
+    // Every adjudication is audited without the content.
+    const actions = audits.map((row: any) => row.action);
+    expect(actions).toContain('memory.candidate.rejected');
+    expect(actions).toContain('memory.candidate.asked');
+    expect(actions).toContain('memory.candidate.approved');
+    expect(JSON.stringify(audits)).not.toContain('低置信感知己');
+    expect(JSON.stringify(audits)).not.toContain('受限内容戊');
+  });
+
+  it('relevance search ranks exact and tag hits with citations', async () => {
+    const { prisma } = fakePrisma();
+    await saveMemory(prisma, 'u1', { content: '用户住在南京，偏好清淡饮食', tags: ['饮食'] });
+    await saveMemory(prisma, 'u1', { content: 'Ocean 使用 pnpm 与 Turborepo', visibility: 'work', domain: 'chat' });
+    const hits = await searchMemories(prisma, 'u1', '南京饮食', 'chat');
+    expect(hits[0].content).toContain('南京');
+    expect(hits[0].citation).toContain('[memory:');
+    expect(await searchMemories(prisma, 'u1', '不存在的主题xyz', 'chat')).toEqual([]);
   });
 });

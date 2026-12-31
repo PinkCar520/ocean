@@ -16,6 +16,9 @@ interface LifeMemory {
   content: string;
   type: string;
   tags: string[];
+  source?: string;
+  visibility?: string;
+  status?: string;
   updatedAt: string;
 }
 
@@ -45,6 +48,7 @@ export function MemoryTab({
   const [sensitiveTopics, setSensitiveTopics] = useState<boolean | null>(null);
   const [memories, setMemories] = useState<LifeMemory[]>([]);
   const [draft, setDraft] = useState('');
+  const [draftVisibility, setDraftVisibility] = useState<'life' | 'work'>('life');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -195,7 +199,7 @@ export function MemoryTab({
           const content = draft.trim();
           if (!content) return;
           setDraft('');
-          void run(() => api.post('/api/life/memories', { content }));
+          void run(() => api.post('/api/life/memories', { content, visibility: draftVisibility }));
         }}
       >
         <Input
@@ -205,6 +209,16 @@ export function MemoryTab({
           aria-label={t('user_center.memory.add_placeholder')}
           maxLength={2000}
         />
+        <select
+          aria-label={t('user_center.memory.visibility_label')}
+          value={draftVisibility}
+          disabled={busy}
+          onChange={(event) => setDraftVisibility(event.target.value as 'life' | 'work')}
+          className="rounded-md border border-border bg-background px-2 text-sm text-foreground"
+        >
+          <option value="life">{t('user_center.memory.visibility_life')}</option>
+          <option value="work">{t('user_center.memory.visibility_work')}</option>
+        </select>
         <Button type="submit" disabled={busy || !draft.trim()}>
           <Plus className="w-4 h-4" /> {t('user_center.memory.add')}
         </Button>
@@ -251,13 +265,46 @@ export function MemoryTab({
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {memory.type}
+                    {' · '}
+                    {t(`user_center.memory.source_${memory.source ?? 'chat'}`, memory.source ?? 'chat')}
+                    {' · '}
+                    {t(`user_center.memory.visibility_${memory.visibility ?? 'life'}`, memory.visibility ?? 'life')}
                     {memory.tags?.length ? ` · ${memory.tags.join(', ')}` : ''}
                   </p>
+                  {memory.status === 'pending' && (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                      {t('user_center.memory.pending')} — {t('user_center.memory.pending_desc')}
+                    </p>
+                  )}
                 </>
               )}
             </div>
             {editingId !== memory.id && (
               <>
+                {memory.status === 'pending' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void run(() => api.post(`/api/life/memories/${encodeURIComponent(memory.id)}/approve`, {}))}
+                  >
+                    {t('user_center.memory.approve')}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void run(() => api.patch(`/api/life/memories/${encodeURIComponent(memory.id)}`, {
+                    visibility: memory.visibility === 'work' ? 'life' : 'work',
+                  }))}
+                >
+                  {memory.visibility === 'work'
+                    ? t('user_center.memory.move_to_life')
+                    : t('user_center.memory.move_to_work')}
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"

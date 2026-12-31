@@ -1,4 +1,5 @@
 import { runInteractionMode } from './run-permission';
+import { memoryDomainForRun } from '../life/memory-policy';
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
@@ -166,7 +167,7 @@ export class ToolExecutor {
       //    业务错误直接终态，不把 Run 置 running 后再失败
       const runCheck = await this.prisma.agentRun.findUnique({
         where: { id: runId },
-        select: { id: true, userId: true, priority: true, spaceId: true, status: true, metadata: true, parentRunId: true, input: true },
+        select: { id: true, userId: true, priority: true, spaceId: true, spaceType: true, status: true, metadata: true, parentRunId: true, input: true },
       });
       if (!runCheck) {
         return {
@@ -630,7 +631,19 @@ export class ToolExecutor {
         try {
           output = await traceWorkerTool({ runId, stepId: step.id, invocationId: toolCall.id }, async () => {
             recordToolAuthorization('worker', { runId, stepId: step.id, invocationId: toolCall.id }, commandAllowed ? 'command' : sessionGranted ? 'session' : hookGranted ? 'hook' : requiresApproval ? 'approval' : 'policy');
-            const context = { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id };
+            const context = {
+              runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id,
+              // Unified memory domain is server-stamped from the run
+              // row, never from tool input (DESIGN.md §4.6).
+              memoryDomain: memoryDomainForRun({
+                spaceType: runCheck.spaceType,
+                productProfile: (runCheck.metadata as { productProfile?: unknown } | null)?.productProfile,
+                chatUserMessageId: (runCheck.metadata as { chatUserMessageId?: unknown } | null)?.chatUserMessageId,
+              }),
+              sessionId: typeof (runCheck.metadata as { sessionId?: unknown } | null)?.sessionId === 'string'
+                ? (runCheck.metadata as { sessionId: string }).sessionId
+                : undefined,
+            };
             if (inlineMcpServer) {
               // Re-read the operator config at the actual execution boundary.
               const current = resolveInlineMcp(childMcpPolicy, server);

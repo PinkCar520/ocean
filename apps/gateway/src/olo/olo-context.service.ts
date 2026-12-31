@@ -14,6 +14,7 @@ import {
   proactiveNotificationStatusSchema,
   proactiveNotificationStatusUpdateSchema,
   PROACTIVE_NOTIFICATION_STATUS_LABELS,
+  type MemorySnapshotContract,
   type ObservationIngestResultContract,
   type ProactiveNotificationActionContract,
   type ProactiveNotificationContract,
@@ -22,6 +23,10 @@ import {
 } from '@ocean/contracts';
 import { priceTierAt } from '@ocean/core';
 import { AuditService } from '../audit/audit.service';
+import {
+  adjudicateAndSaveMemory,
+  listMemories,
+} from '../life/memory-store';
 import { SpaceService } from '../space/space.service';
 import type { AuthenticatedOloDevice } from './olo-device.service';
 import {
@@ -32,6 +37,13 @@ import {
 } from './olo-context';
 
 export const OLO_OBSERVATION_INGESTED_ACTION = 'olo.observation.ingested';
+/** Observation kind carrying a unified-memory candidate (DESIGN.md
+ * §4.6): payload.content is the fact; payload.type/tags (comma
+ * separated), payload.explicitUserRequest and payload.sensitiveTopic
+ * are the literal 'true' when set. The device offline queue submits
+ * candidates through this same ingest path, so ordering and
+ * idempotency are the observation outbox semantics. */
+export const MEMORY_CANDIDATE_KIND = 'memory.candidate';
 export const OLO_OBSERVATION_REJECTED_ACTION = 'olo.observation.rejected';
 export const OLO_PROACTIVE_SUGGESTED_ACTION = 'olo.proactive.suggested';
 export const OLO_NOTIFICATION_READ_ACTION = 'olo.notification.read';
@@ -177,6 +189,12 @@ export class OloContextService {
             where: { id: device.deviceId },
             select: { lastObservationSequence: true },
           });
+          const priorMemory = observation.kind === MEMORY_CANDIDATE_KIND
+            ? await tx.lifeMemory.findFirst({
+                where: { spaceId, sourceRef: row.id },
+                select: { id: true, status: true },
+              })
+            : null;
           return {
             observationId: row.id,
             created: false,
@@ -185,6 +203,16 @@ export class OloContextService {
             gapDetected: false,
             outOfOrder: false,
             suggestionCount: 0,
+            ...(observation.kind === MEMORY_CANDIDATE_KIND
+              ? {
+                  memoryDecision: priorMemory
+                    ? priorMemory.status === 'active'
+                      ? ('store' as const)
+                      : ('ask' as const)
+                    : ('reject' as const),
+                  ...(priorMemory ? { memoryId: priorMemory.id } : {}),
+                }
+              : {}),
           };
         };
         const byKey = await tx.oloObservation.findUnique({
@@ -266,6 +294,9 @@ export class OloContextService {
           },
           tx,
         );
+        const memoryOutcome = observation.kind === MEMORY_CANDIDATE_KIND
+          ? await this.adjudicateMemoryCandidate(tx, device, observation)
+          : undefined;
         const suggestionCount = await this.evaluate(tx, device, now, lastSequence);
         return {
           observationId: observation.id,
@@ -275,6 +306,14 @@ export class OloContextService {
           gapDetected,
           outOfOrder,
           suggestionCount,
+          ...(memoryOutcome
+            ? {
+                memoryDecision: memoryOutcome.adjudication.decision,
+                ...(memoryOutcome.memory
+                  ? { memoryId: memoryOutcome.memory.id }
+                  : {}),
+              }
+            : {}),
         };
       });
     } catch (error) {
@@ -290,6 +329,83 @@ export class OloContextService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Adjudicate one device memory candidate inside the ingest
+   * transaction: observation, memory row and adjudication audit
+   * commit or roll back together. Device candidates are life-domain
+   * by construction; sensitivity and confidence come from the
+   * observation contract, never from payload claims.
+   */
+  private async adjudicateMemoryCandidate(
+    tx: Prisma.TransactionClient,
+    device: AuthenticatedOloDevice,
+    observation: {
+      id: string;
+      payload: Record<string, string>;
+      confidence: number;
+      sensitivity: string;
+    },
+  ) {
+    const payload = observation.payload;
+    return adjudicateAndSaveMemory(
+      tx as unknown as PrismaClient,
+      device.userId,
+      {
+        content: payload.content ?? '',
+        type: payload.type,
+        tags: payload.tags
+          ? payload.tags.split(',').map((tag) => tag.trim()).filter(Boolean)
+          : undefined,
+        sensitiveTopic: payload.sensitiveTopic === 'true',
+        source: 'olo',
+        domain: 'olo',
+        visibility: 'life',
+        sensitivity: observation.sensitivity as never,
+        confidence: observation.confidence,
+        explicitUserRequest: payload.explicitUserRequest === 'true',
+        sourceRef: observation.id,
+      },
+    );
+  }
+
+  /**
+   * Read-only unified-memory snapshot for a registered device: the
+   * cache source. Active life-domain rows only; pending candidates
+   * are counted so the device can prompt the owner, never shipped
+   * as recallable facts.
+   */
+  async memorySnapshot(
+    device: AuthenticatedOloDevice,
+    now: Date = new Date(),
+  ): Promise<MemorySnapshotContract> {
+    const [memories, pendingCount] = await Promise.all([
+      listMemories(this.prisma, device.userId, 'olo'),
+      this.prisma.lifeMemory.count({
+        where: {
+          spaceId: SpaceService.lifeSpaceIdFor(device.userId),
+          visibility: 'life',
+          status: 'pending',
+        },
+      }),
+    ]);
+    return {
+      items: memories.map((memory) => ({
+        id: memory.id,
+        content: memory.content,
+        type: memory.type as MemorySnapshotContract['items'][number]['type'],
+        tags: memory.tags,
+        source: (memory.source ?? 'chat') as MemorySnapshotContract['items'][number]['source'],
+        visibility: 'life' as const,
+        sensitivity: (memory.sensitivity ?? 'personal') as MemorySnapshotContract['items'][number]['sensitivity'],
+        confidence: memory.confidence ?? 1,
+        createdAt: memory.createdAt.toISOString(),
+        updatedAt: memory.updatedAt.toISOString(),
+      })),
+      pendingCount,
+      generatedAt: now.toISOString(),
+    };
   }
 
   /** Evaluate the subject's current view and persist suggestions. */
