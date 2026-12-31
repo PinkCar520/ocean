@@ -119,8 +119,9 @@ export class RunService {
   async createOloTurn(userId: string, spaceId: string, turn: OloAgentTurn): Promise<RunSnapshot> {
     const space = await this.spaceService.requireAccessibleSpace(userId, spaceId);
     if (space.type !== 'life') throw new ForbiddenException('OLO Agent Host requires an accessible Life Space.');
-    const identity = { subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
-      sessionId: turn.sessionId, turnId: turn.turnId };
+    const identity: Record<string, string> = { subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+      sessionId: turn.sessionId, turnId: turn.turnId, kind: turn.kind,
+      intentId: turn.intentId ?? '' };
     const idempotencyKey = 'olo-turn:' + createHash('sha256')
       .update(JSON.stringify([turn.subjectId, turn.sourceBodyId, turn.turnId])).digest('hex');
     const sessionId = 'olo-session:' + createHash('sha256')
@@ -193,11 +194,11 @@ export class RunService {
           parentId = reply.id;
         }
         const message = await tx.message.create({ data: {
-          sessionId, parentId, role: 'user', content: turn.transcript,
+          sessionId, parentId, role: 'user', content: turn.text,
         } });
         await tx.session.update({ where: { id: sessionId }, data: { updatedAt: new Date() } });
         const request: CreateRunRequest = {
-          space: { id: space.id, type: 'life' }, input: turn.transcript, idempotencyKey,
+          space: { id: space.id, type: 'life' }, input: turn.text, idempotencyKey,
           metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true, toolNames: [],
             sessionId, chatUserMessageId: message.id, chatHistory: history },
         };
@@ -216,9 +217,10 @@ export class RunService {
     const metadata = snapshot.run.metadata;
     const stored = metadata?.oloTurn as Record<string, unknown> | undefined;
     if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||
-        snapshot.run.input !== turn.transcript || metadata?.productProfile !== 'olo' ||
+        snapshot.run.input !== turn.text || metadata?.productProfile !== 'olo' ||
         metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 0 ||
-        !stored || Object.entries(identity).some(([key, value]) => stored[key] !== value))
+        !stored || Object.keys(stored).length !== Object.keys(identity).length ||
+        Object.entries(identity).some(([key, value]) => stored[key] !== value))
       throw new ConflictException('OLO turn identity already used with a different request.');
     return snapshot;
   }

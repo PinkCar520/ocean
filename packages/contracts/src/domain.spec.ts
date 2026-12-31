@@ -8,6 +8,11 @@ import {
   actionReceiptSchema,
   actionResultSchema,
   capabilitySchema,
+  deviceCredentialSchema,
+  deviceRegistrationSchema,
+  deviceRevocationSchema,
+  deviceSchema,
+  deviceStatusSchema,
   intentSchema,
   observationSchema,
   observationSourceSchema,
@@ -35,6 +40,11 @@ describe('OLO domain contract bindings', () => {
         'ActionCreate',
         'ActionResult',
         'ActionReceipt',
+        'DeviceStatus',
+        'DeviceRegistration',
+        'Device',
+        'DeviceCredential',
+        'DeviceRevocation',
       ].sort(),
     );
   });
@@ -50,6 +60,11 @@ describe('OLO domain contract bindings', () => {
       actionCreateSchema,
       actionResultSchema,
       actionReceiptSchema,
+      deviceStatusSchema,
+      deviceRegistrationSchema,
+      deviceSchema,
+      deviceCredentialSchema,
+      deviceRevocationSchema,
     ]) {
       expect(schema).toBeDefined();
     }
@@ -79,6 +94,30 @@ describe('OLO domain contract bindings', () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it('round-trips a device registration and one-time credential', () => {
+    const registration = {
+      subjectId: 'person_1', bodyId: 'iphone_1', name: 'Phone', platform: 'ios',
+    };
+    expect(deviceRegistrationSchema.parse(registration)).toEqual(registration);
+    const issued = {
+      device: {
+        id: 'device_1', subjectId: 'person_1', bodyId: 'iphone_1',
+        name: 'Phone', platform: 'ios', status: 'active',
+        credentialVersion: 1, lastSeenAt: null, revokedAt: null,
+        deregisteredAt: null,
+        createdAt: '2026-12-31T00:00:00+08:00',
+        updatedAt: '2026-12-31T00:00:00+08:00',
+      },
+      credential: `ocean_olo_${'a'.repeat(64)}`,
+    };
+    expect(deviceCredentialSchema.parse(issued)).toEqual(issued);
+    expect(deviceCredentialSchema.safeParse({
+      ...issued, credential: 'ocean_sk_fixture',
+    }).success).toBe(false);
+    expect(deviceRevocationSchema.parse({ reason: 'lost' })).toEqual({ reason: 'lost' });
+    expect(deviceRevocationSchema.parse({})).toEqual({});
   });
 
   it('round-trips an action receipt', () => {

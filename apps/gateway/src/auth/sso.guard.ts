@@ -1,7 +1,9 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -10,6 +12,7 @@ import { isSsoRequestTrusted } from './sso-trust';
 import { UserService } from './user.service';
 import { ApiKeyService } from './api-key.service';
 import { OCEAN_SESSION_COOKIE, readCookie } from './auth-cookie';
+import { OloDeviceService } from '../olo/olo-device.service';
 
 export const IS_PUBLIC_KEY = 'isPublic';
 
@@ -20,6 +23,7 @@ export class SsoAuthGuard implements CanActivate {
     private jwtService: JwtService,
     private userService: UserService,
     private apiKeyService: ApiKeyService,
+    @Optional() private oloDevices?: OloDeviceService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -33,10 +37,34 @@ export class SsoAuthGuard implements CanActivate {
     const authHeader = request.headers['authorization'] || '';
     const xSsoToken = request.headers['x-sso-token'];
 
-    // ── 1. API Key ──
     const bearerToken = authHeader.startsWith('Bearer ')
       ? authHeader.slice(7)
       : authHeader;
+
+    // ── 0. Registered device credential ──
+    // Least privilege: a device credential submits device turns only.
+    // Unknown, revoked and deregistered devices are all forbidden;
+    // known-device rejections are audited by the device service.
+    if (bearerToken.startsWith('ocean_olo_')) {
+      const device = await this.oloDevices?.authenticate(bearerToken);
+      if (!device) {
+        throw new ForbiddenException('Device is not registered or its credential is no longer valid.');
+      }
+      const path = String(request.url ?? '').split('?')[0];
+      if (request.method !== 'POST' || path !== '/api/runs/olo') {
+        throw new ForbiddenException('Device credentials may only submit device turns.');
+      }
+      request.user = {
+        workId: device.workId,
+        dbId: device.userId,
+        role: 'device',
+        authType: 'olo-device',
+        oloDevice: device,
+      };
+      return true;
+    }
+
+    // ── 1. API Key ──
     if (bearerToken.startsWith('ocean_sk_')) {
       const user = await this.apiKeyService.findUserByApiKey(bearerToken);
       if (user) {

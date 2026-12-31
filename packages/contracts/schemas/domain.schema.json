@@ -12,7 +12,12 @@
     "PermissionDecision",
     "ActionCreate",
     "ActionResult",
-    "ActionReceipt"
+    "ActionReceipt",
+    "DeviceStatus",
+    "DeviceRegistration",
+    "Device",
+    "DeviceCredential",
+    "DeviceRevocation"
   ],
   "$defs": {
     "Sensitivity": {
@@ -134,6 +139,63 @@
         "evidence": {"type": "object", "additionalProperties": {"type": "string"}},
         "providerRef": {"type": ["string", "null"]}
       }
+    },
+    "DeviceStatus": {
+      "type": "string",
+      "enum": ["active", "revoked", "deregistered"],
+      "x-swift-name": "OLODeviceStatusContract"
+    },
+    "DeviceRegistration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subjectId", "bodyId"],
+      "x-swift-name": "OLODeviceRegistrationContract",
+      "properties": {
+        "subjectId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "bodyId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "platform": {"type": "string", "minLength": 1, "maxLength": 64}
+      }
+    },
+    "Device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "subjectId", "bodyId", "status", "credentialVersion", "createdAt", "updatedAt"],
+      "x-swift-name": "OLODeviceContract",
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "subjectId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "bodyId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "name": {"type": ["string", "null"], "maxLength": 128},
+        "platform": {"type": ["string", "null"], "maxLength": 64},
+        "status": {"$ref": "#/$defs/DeviceStatus"},
+        "credentialVersion": {"type": "integer", "minimum": 1},
+        "lastSeenAt": {"type": ["string", "null"], "format": "date-time"},
+        "revokedAt": {"type": ["string", "null"], "format": "date-time"},
+        "deregisteredAt": {"type": ["string", "null"], "format": "date-time"},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "DeviceCredential": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device", "credential"],
+      "x-swift-name": "OLODeviceCredentialContract",
+      "properties": {
+        "device": {"$ref": "#/$defs/Device"},
+        "credential": {"type": "string", "pattern": "^ocean_olo_[0-9a-f]{64}$"}
+      }
+    },
+    "DeviceRevocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "x-swift-name": "OLODeviceRevocationContract",
+      "properties": {
+        "reason": {"type": "string", "minLength": 1, "maxLength": 500}
+      }
     }
+
   }
 }

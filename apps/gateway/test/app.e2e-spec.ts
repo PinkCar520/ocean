@@ -11,6 +11,7 @@ import { RunController } from '../src/run/run.controller';
 import { ExternalApprovalController } from '../src/run/external-approval.controller';
 import { RunService } from '../src/run/run.service';
 import { ArtifactStore } from '../src/artifact/artifact.store';
+import { OloDeviceService } from '../src/olo/olo-device.service';
 
 describe('Gateway HTTP boundary', () => {
  let app: INestApplication;
@@ -28,6 +29,7 @@ describe('Gateway HTTP boundary', () => {
    providers: [
     { provide: RunService, useValue: service },
     { provide: ArtifactStore, useValue: {} },
+    { provide: OloDeviceService, useValue: { authorizeTurn: async () => { throw new Error('no device'); } } },
     { provide: JwtService, useValue: jwt },
     { provide: UserService, useValue: { getUserFullProfile: async () => ({ name: 'Tester' }) } },
     { provide: ApiKeyService, useValue: { findUserByApiKey: async () => null } },

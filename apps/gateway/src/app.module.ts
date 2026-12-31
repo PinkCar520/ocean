@@ -25,6 +25,7 @@ import { RAGModule } from './rag/rag.module';
 import { SkillModule } from './skill/skill.module';
 import { RunModule } from './run/run.module';
 import { WorkspaceModule } from './workspace/workspace.module';
+import { OloModule } from './olo/olo.module';
 
 /**
  * AppModule
@@ -46,6 +47,7 @@ import { WorkspaceModule } from './workspace/workspace.module';
     UploadModule, // 文件上传模块
     SessionModule, // 会话漫游数据接口模块
     WorkspaceModule,
+    OloModule, // Registered device identity (global, guard + Run share it)
     AuditModule, // Phase 7 7b：审计日志（全局）
     PrivacyModule,
     SkillRegistryModule, // 技能注册中心

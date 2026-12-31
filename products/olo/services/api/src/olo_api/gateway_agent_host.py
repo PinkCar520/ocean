@@ -52,7 +52,7 @@ class GatewayAgentHost:
                     parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1")
                 ))):
             raise ValueError("invalid remote Gateway origin")
-        if not api_key.startswith("ocean_sk_") or not api_key.isascii() or not api_key.strip():
+        if not api_key.startswith("ocean_olo_") or not api_key.isascii() or not api_key.strip():
             raise ValueError("invalid remote Gateway credential")
         self.endpoint = gateway_url.rstrip("/") + "/api/runs/olo"
         self.api_key = api_key

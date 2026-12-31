@@ -30,6 +30,7 @@ model User {
   receivedChatShares ConversationShare[]
   workspaces         Workspace[]
   workspaceHosts     WorkspaceHost[]
+  oloDevices         OloDevice[]
   skillInstallations SkillInstallation[]
   apiKeys            ApiKey[]
   loginSessions      LoginSession[]
@@ -483,6 +484,32 @@ model WorkspaceHost {
 
   @@index([userId, revokedAt])
   @@map("workspace_hosts")
+}
+
+// Registered device identity: one row per physical body, owned by one
+// user and bound to one subject. Only the credential hash is stored;
+// the plaintext credential is returned once at registration/rotation.
+// status: active | revoked | deregistered. Revoked and deregistered
+// devices keep their row so later calls stay attributable in audit.
+model OloDevice {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId         String
+  bodyId            String    @unique
+  name              String?
+  platform          String?
+  credentialHash    String    @unique
+  credentialVersion Int       @default(1)
+  status            String    @default("active")
+  revokedAt         DateTime?
+  deregisteredAt    DateTime?
+  lastSeenAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, status])
+  @@map("olo_devices")
 }
 
 model Session {
