@@ -255,12 +255,14 @@ export class ToolRuntime {
           '在开发者本地工作站执行 Shell 指令（编译、测试、安装依赖等）。',
         inputSchema: z.object({
           command: z.string().describe('要执行的完整 Shell 指令'),
+          description: z.string().max(200).optional().describe('用用户语言一句话说明这条命令要做什么，作为活动标题展示；不影响权限判定'),
         }),
-        execute: async ({ command }) => {
+        execute: async (input: { command: string; description?: string }) => {
+          const { command, description } = input;
           const result = await this.rpcGateway.sendToCli(
             currentUserId,
             'bash',
-            { command, sessionId },
+            { command, description, sessionId },
           );
           return {
             status: 'Success',
@@ -279,16 +281,17 @@ export class ToolRuntime {
           '在开发者本地工作站的 workspace 中执行 PowerShell 指令；每次执行都需要审批。',
         inputSchema: z.object({
           command: z.string().min(1).max(100_000).describe('PowerShell 命令'),
+          description: z.string().max(200).optional().describe('用用户语言一句话说明这条命令要做什么，作为活动标题展示；不影响权限判定'),
           cwd: z.string().optional().describe('workspace 内的工作目录'),
           timeout_ms: z.number().int().min(1_000).max(600_000).optional(),
         }),
         execute: async (input: any): Promise<any> => {
           if (!sessionId) return { error: 'PowerShell requires an authenticated session and approval context.' };
-          const { command, cwd, timeout_ms } = input;
+          const { command, description, cwd, timeout_ms } = input;
           const result = await this.rpcGateway.sendToCli(
             currentUserId,
             'powershell',
-            { command, cwd, timeout_ms, sessionId },
+            { command, description, cwd, timeout_ms, sessionId },
           );
           return {
             status: 'Success',

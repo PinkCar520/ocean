@@ -12,7 +12,7 @@ import {
   type SideChatMessage,
 } from '../../lib/activity-data';
 import {
-  answerInquiry, decideApproval, formatApprovalCountdown,
+  answerInquiry, decideApproval,
   selectPlanReviewMode,
 } from '../../lib/run-interaction';
 import { wireModelId } from '../../lib/model-selection';
@@ -635,9 +635,6 @@ export function SideChatPane({
                 void decideCloud('approved', scope, note)}
               expiresAt={cloudApproval.expiresAt}
               expiredLabel={t('chat.run_approval.expired')}
-              countdownLabel={(seconds) => t(
-                'chat.run_approval.countdown',
-                { time: formatApprovalCountdown(seconds) })}
               onReject={(feedback) =>
                 void decideCloud('denied', 'once', feedback)}
               className="mt-0 max-w-none shadow-none"
@@ -687,8 +684,6 @@ export function SideChatPane({
                   ? [] : ['session', 'persistent']}
                 expiresAt={localApproval.expiresAt}
                 expiredLabel={t('chat.local.approval_expired')}
-                countdownLabel={(seconds) => t(
-                  'chat.local.approval_countdown', { seconds })}
                 onApprove={(note) => answerLocal(true, { feedback: note })}
                 onApproveAuto={(note) => {
                   answerLocal(true, { feedback: note, mode: 'auto' });

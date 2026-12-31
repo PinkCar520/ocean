@@ -109,7 +109,6 @@ export function ApprovalPanel() {
           expiresAt={approval.expiresAt
             ? Date.parse(approval.expiresAt) : undefined}
           expiredLabel={t('chat.run_approval.expired')}
-          countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
           onApprove={(note) => void decide(approval.id, 'approved', 'once', note)}
           onApproveAlways={(scope, note) => {
             if (scope === 'session') {

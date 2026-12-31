@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  approvalTitleKey, isApprovalRefusal, parseHardDenial, presentToolCall,
-  toolErrorKey,
+  approvalTitleKey, foldCdPrefix, isApprovalRefusal, parseHardDenial,
+  presentToolCall, shellWrittenFiles, toolErrorKey,
 } from './approval-presentation';
 import { describeToolPart, groupToolParts, summarizeToolActivity } from './tool-activity';
 
@@ -39,6 +39,59 @@ describe('approval presentation', () => {
     expect(toolErrorKey(error)).toBe('chat.tool_activity.error_needs_approval');
     expect(toolErrorKey('Permission denied by user. User feedback: no'))
       .toBe('chat.tool_activity.error_denied_by_user');
+  });
+});
+
+describe('command title, cd folding and shell deliverables', () => {
+  it('carries the human description as title, one line and bounded', () => {
+    const call = presentToolCall('bash', {
+      command: 'npm test', description: '  运行\n单元测试  ',
+    });
+    expect(call.description).toBe('运行 单元测试');
+    expect(presentToolCall('bash', { command: 'ls' }).description).toBeUndefined();
+    expect(presentToolCall('file_write', { path: 'a', description: 'x' }).description)
+      .toBeUndefined();
+  });
+
+  it('folds literal cd prefixes and keeps dynamic commands as-is', () => {
+    expect(foldCdPrefix('cd /repo/ocean && npm test'))
+      .toEqual({ display: 'npm test', cwd: '/repo/ocean' });
+    expect(foldCdPrefix('cd "/my repo" && cd sub; ls'))
+      .toEqual({ display: 'ls', cwd: 'sub' });
+    expect(foldCdPrefix('cd $HOME && ls').cwd).toBeUndefined();
+    expect(foldCdPrefix('npm test').display).toBe('npm test');
+    const call = presentToolCall('bash', { command: 'cd /repo && ls -la' });
+    expect(call.displayCommand).toBe('ls -la');
+    expect(call.foldedCwd).toBe('/repo');
+    expect(call.command).toBe('cd /repo && ls -la');
+  });
+
+  it('extracts literal shell-written files, never dynamic targets', () => {
+    expect(shellWrittenFiles('cat > .ocean/launch.json <<EOF\n{}\nEOF'))
+      .toEqual(['launch.json']);
+    expect(shellWrittenFiles('echo hi | tee -a logs/out.txt && cp a.txt dist/b.txt'))
+      .toEqual(['out.txt', 'b.txt']);
+    expect(shellWrittenFiles('echo x > $OUT && ls > /dev/null')).toEqual([]);
+    expect(shellWrittenFiles(undefined)).toEqual([]);
+  });
+
+  it('localizes every failure shape, unknown ones generically', () => {
+    const cases: Array<[string, string]> = [
+      ['Command cancelled', 'error_cancelled'],
+      ['Command exited with code 1', 'error_exit_code'],
+      ['Command output exceeded the 5 MiB buffer limit', 'error_output_limit'],
+      ['EACCES: permission denied', 'error_permission'],
+      ['EEXIST: file already exists', 'error_exists'],
+      ['EISDIR: illegal operation on a directory', 'error_is_directory'],
+      ['fetch failed: ECONNREFUSED', 'error_network'],
+      ['429 Too Many Requests', 'error_rate_limit'],
+      ['Invalid timeout_ms: use an integer', 'error_invalid'],
+      ['something entirely unexpected happened', 'error_generic'],
+    ];
+    for (const [error, suffix] of cases) {
+      expect(toolErrorKey(error)).toBe(`chat.tool_activity.${suffix}`);
+    }
+    expect(toolErrorKey(undefined)).toBe('chat.tool_activity.error_generic');
   });
 });
 
@@ -80,6 +133,28 @@ describe('tool activity summary', () => {
     });
     expect(failed.status).toBe('failed');
     expect(failed.errorText).toContain('deny:rm');
+  });
+
+  it('reports mixed outcomes and shell deliverables', () => {
+    const infos = [
+      describeToolPart({
+        type: 'tool-invocation', toolName: 'bash', state: 'output-available',
+        input: { command: 'mkdir -p .ocean && cat > .ocean/launch.json' },
+        output: { ok: true },
+      }),
+      describeToolPart({
+        type: 'tool-invocation', toolName: 'bash', state: 'output-error',
+        input: { command: 'ls missing' },
+        output: { error: 'Command exited with code 1' },
+      }),
+    ];
+    const summary = summarizeToolActivity(infos);
+    expect(summary.outcome).toBe('mixed');
+    expect(summary.doneCount).toBe(1);
+    expect(summary.failedCount).toBe(1);
+    expect(summary.writtenFiles).toContain('launch.json');
+    const allFailed = summarizeToolActivity([infos[1]]);
+    expect(allFailed.outcome).toBe('failed');
   });
 
   it('groups only consecutive tool parts', () => {

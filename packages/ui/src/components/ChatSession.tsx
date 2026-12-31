@@ -2284,7 +2284,6 @@ export function ChatSession({
                   ruleUnavailableScopes={ask.rulePattern ? [] : ['session', 'persistent']}
                   expiresAt={ask.expiresAt}
                   expiredLabel={t('chat.local.approval_expired')}
-                  countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
                   onApprove={(note) => local.answerApproval(
                     ask.approvalId, ask.toolName, true, { feedback: note })}
                   onApproveAuto={(note) => {

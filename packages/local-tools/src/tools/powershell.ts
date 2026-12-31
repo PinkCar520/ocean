@@ -125,10 +125,11 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
     requiresApproval: true,
     inputSchema: z.object({
       command: z.string().min(1).max(100_000),
+      description: z.string().max(200).optional().describe('Short human-readable title for what this command does, in the user language. Shown as the activity title; never affects permission.'),
       cwd: z.string().optional(),
       timeout_ms: z.number().int().min(1_000).max(MAX_TIMEOUT_MS).optional(),
     }),
-    async execute(input: { command: string; cwd?: string; timeout_ms?: number }, context: ToolContext): Promise<ToolResult> {
+    async execute(input: { command: string; description?: string; cwd?: string; timeout_ms?: number }, context: ToolContext): Promise<ToolResult> {
       const security = new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots);
       const audit = security.auditPowerShellCommand(input.command);
       if (!audit.allowed) return { data: null, error: audit.reason ?? 'PowerShell command blocked by security policy', audit };

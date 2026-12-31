@@ -1,5 +1,6 @@
 import {
-  baseName, callLineDelta, presentToolCall, type ToolPresentation,
+  baseName, callLineDelta, presentToolCall, shellWrittenFiles,
+  type ToolPresentation,
 } from './approval-presentation';
 
 export type ToolPartStatus = 'running' | 'done' | 'failed';
@@ -66,6 +67,9 @@ export interface ToolActivitySummary {
   additions: number;
   deletions: number;
   failedCount: number;
+  doneCount: number;
+  /** done: all succeeded; failed: all failed; mixed: both present. */
+  outcome: 'done' | 'failed' | 'mixed';
   running?: ToolPartInfo;
 }
 
@@ -75,17 +79,23 @@ export function summarizeToolActivity(infos: ToolPartInfo[]): ToolActivitySummar
   const summary: ToolActivitySummary = {
     editedFiles: [], writtenFiles: [], readCount: 0, commandCount: 0,
     searchCount: 0, otherCount: 0, additions: 0, deletions: 0,
-    failedCount: 0,
+    failedCount: 0, doneCount: 0, outcome: 'done',
   };
   for (const info of infos) {
     if (info.status === 'running') summary.running = info;
     if (info.status === 'failed') summary.failedCount += 1;
     const { kind, path, target } = info.presentation;
     if (info.status === 'done') {
+      summary.doneCount += 1;
       if (kind === 'edit' && (path || target)) edited.add(baseName(path ?? target!));
       else if (kind === 'write' && (path || target)) written.add(baseName(path ?? target!));
       else if (kind === 'read') summary.readCount += 1;
-      else if (kind === 'command') summary.commandCount += 1;
+      else if (kind === 'command') {
+        summary.commandCount += 1;
+        for (const file of shellWrittenFiles(info.presentation.command)) {
+          written.add(file);
+        }
+      }
       else if (kind === 'search') summary.searchCount += 1;
       else summary.otherCount += 1;
       const delta = callLineDelta(info.presentation, info.result);
@@ -95,6 +105,8 @@ export function summarizeToolActivity(infos: ToolPartInfo[]): ToolActivitySummar
   }
   summary.editedFiles = [...edited];
   summary.writtenFiles = [...written];
+  summary.outcome = summary.failedCount === 0 ? 'done'
+    : summary.doneCount === 0 ? 'failed' : 'mixed';
   return summary;
 }
 

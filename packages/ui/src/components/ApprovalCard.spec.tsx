@@ -70,6 +70,27 @@ describe('ApprovalCard', () => {
       />,
     );
     expect(html).toContain('无法保存为精确规则');
+    // Both rule scopes unavailable: the main button must not promise
+    // "always allow".
+    expect(html).not.toContain('始终允许');
+    expect(html).toContain('允许');
+  });
+
+  it('shows the human description and folds the cd prefix', () => {
+    const html = renderToStaticMarkup(
+      <ApprovalCard
+        requestId="r3"
+        toolName="bash"
+        args={{ command: 'cd /repo/ocean && npm test', description: '运行单元测试' }}
+        status="pending"
+        rulePattern="bash(npm test)"
+        onApprove={() => undefined}
+        onReject={() => undefined}
+      />,
+    );
+    expect(html).toContain('运行单元测试');
+    expect(html).toContain('npm test');
+    expect(html).toContain('/repo/ocean');
   });
 });
 

@@ -20,6 +20,7 @@ import { BypassPermissionDialog } from '../BypassPermissionDialog';
 import { EnvironmentMenuSubmenu, EnvironmentSelector, type EnvironmentOption } from './EnvironmentSelector';
 import { BranchSelector, type BranchControl } from './BranchSelector';
 import { beautifyModelName } from '../../lib/chat-utils';
+import { openOverlay, registerOverlay } from '../../lib/overlay-mutex';
 import { AUTO_MODEL_ID, isAutoModelId } from '../../lib/model-selection';
 import { useProjects } from '../../lib/useProjects';
 import { useInstalledSkills } from '../../lib/useInstalledSkills';
@@ -382,6 +383,8 @@ export const ChatInput = React.memo(({
 
 
   const [isPermissionOpen, setIsPermissionOpen] = useState(false);
+  useEffect(() => registerOverlay('permission-popover',
+    () => setIsPermissionOpen(false)), []);
   const [bypassConfirmationOpen, setBypassConfirmationOpen] = useState(false);
   const permissionMode = initialPermissionMode;
   const permissionTier = PERMISSION_TIERS.find(tier => tier.mode === permissionMode);
@@ -1061,7 +1064,10 @@ export const ChatInput = React.memo(({
                   Same trigger/popup/tier behavior local and cloud;
                   hidden in incognito like the other context controls. */}
               {!hideContextControls && (
-            <DropdownMenu open={isPermissionOpen} onOpenChange={setIsPermissionOpen}>
+            <DropdownMenu open={isPermissionOpen} onOpenChange={(open) => {
+              if (open) openOverlay('permission-popover');
+              setIsPermissionOpen(open);
+            }}>
     <DropdownMenuTrigger asChild>
       <button
         className={cn(

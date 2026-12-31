@@ -58,10 +58,11 @@ export function createBashTool() {
     requiresApproval: true, // 本地执行 shell 前需用户在对话窗口批准（对齐 Codex trust 模型）
     inputSchema: z.object({
       command: z.string().describe('The shell command to execute'),
+      description: z.string().max(200).optional().describe('Short human-readable title for what this command does, in the user language (e.g. "Run the unit tests"). Shown as the activity title; never affects permission.'),
       timeout_ms: z.number().int().min(1).max(maxMs).optional().describe(`Command timeout in milliseconds (default ${defaultMs}, maximum ${maxMs})`),
       cwd: z.string().optional().describe('Working directory (defaults to context cwd)'),
     }),
-    async execute(input: { command: string; cwd?: string; timeout_ms?: number }, ctx: ToolContext): Promise<ToolResult> {
+    async execute(input: { command: string; description?: string; cwd?: string; timeout_ms?: number }, ctx: ToolContext): Promise<ToolResult> {
       const timeoutMs = input.timeout_ms ?? defaultMs;
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxMs) {
         return { data: null, error: `Invalid timeout_ms: use an integer between 1 and ${maxMs} milliseconds.` };

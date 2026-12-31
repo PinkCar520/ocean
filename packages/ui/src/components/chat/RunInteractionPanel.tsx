@@ -4,7 +4,6 @@ import { PlanReviewCard } from './PlanReviewCard';
 import { ApprovalCard } from '../ApprovalCard';
 import { InquiryWizardCard } from '../InquiryWizardCard';
 import type { useRunInteractions } from '../../lib/useRunInteractions';
-import { formatApprovalCountdown } from '../../lib/run-interaction';
 
 export function RunInteractionPanel({ interaction, t, onPermissionModeChange }: {
   interaction: ReturnType<typeof useRunInteractions>;
@@ -55,7 +54,6 @@ export function RunInteractionPanel({ interaction, t, onPermissionModeChange }: 
                 onApproveAlways={(ruleScope, note) => void handleApprovalResponse('approved', ruleScope, note)}
                 expiresAt={pendingApproval.expiresAt}
                 expiredLabel={t('chat.run_approval.expired')}
-                countdownLabel={(seconds) => t('chat.run_approval.countdown', { time: formatApprovalCountdown(seconds) })}
                 onReject={(feedback) => void handleApprovalResponse('denied', 'once', feedback)}
                 className="mt-0 max-w-none shadow-none"
               />

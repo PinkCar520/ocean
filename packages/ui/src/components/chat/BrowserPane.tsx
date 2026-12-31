@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, MousePointer2, RotateCw, Server, Pencil, Square, Type, X, Send, Check } from 'lucide-react';
 import { PaneMenu } from './PaneMenu';
+import { openOverlay, registerOverlay } from '../../lib/overlay-mutex';
+import { UI_LAYER } from '../ui/layers';
 import { inspectElement, drawBrowserMarks, type BrowserMark } from '../../lib/browser-inspector';
 import { normalizePreviewUrl } from '../../lib/activity-data';
 import {
@@ -253,6 +255,8 @@ export function BrowserPane({
   const [textPosition, setTextPosition] = useState<{ x: number; y: number } | null>(null);
   const [annotationText, setAnnotationText] = useState('');
   const [serverOpen, setServerOpen] = useState(false);
+  useEffect(() => registerOverlay('browser-server-menu',
+    () => setServerOpen(false)), []);
   const [showLogs, setShowLogs] = useState(false);
 
   const markLayer = useRef<SVGSVGElement | null>(null);
@@ -488,11 +492,11 @@ export function BrowserPane({
         }}>
           <button type="button" aria-label={t('chat.browser_tab.servers')}
             aria-expanded={serverOpen} title={t('chat.browser_tab.servers')}
-            onClick={() => { setServerOpen(!serverOpen); if (!serverOpen) void refresh(); }}
+            onClick={() => { if (!serverOpen) openOverlay('browser-server-menu'); setServerOpen(!serverOpen); if (!serverOpen) void refresh(); }}
             className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
             <Server className="size-4" />
           </button>
-          {serverOpen && <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-36 rounded-2xl border border-border bg-popover p-2 shadow-lg">
+          {serverOpen && <div role="menu" className={`absolute right-0 top-full ${UI_LAYER.popover} mt-1 w-44 rounded-2xl border border-border bg-popover p-2 shadow-lg`}>
             <p className="px-2 py-1 text-sm text-muted-foreground">{t('chat.browser_tab.servers')}</p>
             {(info?.servers ?? []).map(server => {
               const address = server.running?.url ?? (server.port ? `http://localhost:${server.port}` : null);

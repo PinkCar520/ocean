@@ -686,7 +686,6 @@
       "approval_rule_persistent": "持久规则（写入本地设置）",
       "approval_feedback": "拒绝理由（可选，会告知模型）",
       "approval_expired": "已自动拒绝（超时）",
-      "approval_countdown": "{{seconds}} 秒后自动拒绝",
       "attachments_too_large": "附件超过上限（最多 10 个、单个 25MiB、合计 50MiB）",
       "attachments_only_prompt": "请查看附件",
       "attachments_notice": "本地附件不会上传到 Ocean 服务器，但内容会随本次模型请求发送给模型服务商。",
@@ -770,7 +769,7 @@
       "edit_in_editor": "在 {{editor}} 中编辑配置",
       "pick_element_hint": "选择元素或添加标注 ⇧⌘S",
       "servers": "服务器",
-      "add_server": "添加服务器",
+      "add_server": "检测并添加开发服务器",
       "show_logs": "显示开发服务器日志",
       "no_logs": "暂无服务器日志",
       "annotate": "标注页面",
@@ -792,13 +791,13 @@
       "zoom": "缩放",
       "width": "预览宽度",
       "width_full": "全宽",
-      "dev_detected": "Dev 脚本：{{command}}",
+      "dev_detected": "开发脚本：{{command}}",
       "dev_none": "这个工作区没有 dev/start/preview 脚本。",
-      "dev_start": "启动 dev server",
+      "dev_start": "启动开发服务器",
       "dev_stop": "停止",
       "dev_restart": "重启",
       "dev_running": "正在运行 {{command}}（pid {{pid}}）",
-      "dev_confirm": "启动 dev server？",
+      "dev_confirm": "启动开发服务器？",
       "confirm": "确认",
       "cancel": "取消",
       "candidate_config": "端口 {{port}} 来自工作区配置{{reachable}}",
@@ -831,7 +830,7 @@
       "config_error": ".ocean/launch.json 无效：{{message}}",
       "config_hint": "dev server 覆盖配置在 .ocean/launch.json（script、port、url），下次探测时生效。",
       "setting_up": "Setting up preview",
-      "dev_stopped_note": "dev server 已停止。重启它，或关闭浏览器页签。",
+      "dev_stopped_note": "开发服务器已停止。重启它，或关闭浏览器页签。",
       "picked_element": "已选元素：{{html}}"
     },
     "skill_preview": {
@@ -918,7 +917,20 @@
       "reapprove_hint": "发送一条消息重新请求批准后继续。",
       "undo": "撤销",
       "details": "查看详情",
-      "reapprove_message": "请重新请求批准，并继续刚才未执行的操作。"
+      "reapprove_message": "请重新请求批准，并继续刚才未执行的操作。",
+      "failed_count": "{{count}} 项失败",
+      "error_cancelled": "操作已取消。",
+      "error_output_limit": "命令输出过大，已停止。",
+      "error_exists": "目标已存在，未完成。",
+      "error_is_directory": "目标是目录，未完成。",
+      "error_not_directory": "路径中有一段不是目录，未完成。",
+      "error_permission": "权限不足，未完成。",
+      "error_rate_limit": "请求过于频繁，请稍后再试。",
+      "error_network": "网络连接失败，未完成。",
+      "error_invalid": "参数无效，未执行。",
+      "error_exit_code": "命令执行失败（非零退出）。",
+      "error_server": "服务出错，未完成。",
+      "error_generic": "操作失败，未完成。"
     }
   },
   "dashboard": {
@@ -1104,7 +1116,13 @@
     "processes": "活跃进程",
     "logs": "节点日志",
     "terminal_placeholder": "等待指令输入...",
-    "cmd_placeholder": "输入指令..."
+    "cmd_placeholder": "输入指令...",
+    "online": "节点在线",
+    "offline": "节点离线",
+    "online_full": "本地节点：在线",
+    "offline_full": "本地节点：离线",
+    "online_hint": "本地节点已连接，可执行本地操作。",
+    "offline_hint": "运行 \"ocean daemon\" 启动本地节点，以启用本地执行。"
   },
   "bug": {
     "status": {
@@ -1448,7 +1466,8 @@
       "disabled": "自动档判定已禁用，因此需要您确认。",
       "shadow": "自动档判定处于影子模式（仅观察、不生效），因此需要您确认。",
       "paused": "自动档判定已熔断暂停（多次拦截后暂停），因此需要您确认；批准本次操作后恢复自动判定。"
-    }
+    },
+    "allow": "允许"
   },
   "tools": {
     "getPipelineStatus": "流水线状态",

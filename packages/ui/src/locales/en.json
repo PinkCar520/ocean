@@ -671,7 +671,6 @@
       "approval_rule_persistent": "Persistent rule (local settings)",
       "approval_feedback": "Reason for denying (optional, sent to the model)",
       "approval_expired": "Auto-denied (timed out)",
-      "approval_countdown": "Auto-denies in {{seconds}}s",
       "attachments_too_large": "Attachments exceed the limit (max 10 files, 25MiB each, 50MiB total)",
       "attachments_only_prompt": "Please look at the attachment",
       "attachments_notice": "Local attachments are not uploaded to the Ocean server, but their contents are sent to the model provider with this request.",
@@ -756,7 +755,7 @@
       "edit_in_editor": "Edit configuration in {{editor}}",
       "pick_element_hint": "Select element or annotate ⇧⌘S",
       "servers": "Servers",
-      "add_server": "Add server",
+      "add_server": "Detect and add dev servers",
       "show_logs": "Show development server logs",
       "no_logs": "No server logs yet",
       "annotate": "Annotate page",
@@ -904,7 +903,20 @@
       "reapprove_hint": "Send a message to request approval again and continue.",
       "undo": "Undo",
       "details": "Details",
-      "reapprove_message": "Please request approval again and continue the operation that did not run."
+      "reapprove_message": "Please request approval again and continue the operation that did not run.",
+      "failed_count": "{{count}} failed",
+      "error_cancelled": "The operation was cancelled.",
+      "error_output_limit": "Command output was too large; it was stopped.",
+      "error_exists": "The target already exists; nothing was done.",
+      "error_is_directory": "The target is a directory; nothing was done.",
+      "error_not_directory": "Part of the path is not a directory; nothing was done.",
+      "error_permission": "Permission was insufficient; nothing was done.",
+      "error_rate_limit": "Too many requests; try again later.",
+      "error_network": "The network connection failed; nothing was done.",
+      "error_invalid": "Invalid parameters; nothing ran.",
+      "error_exit_code": "The command failed (non-zero exit).",
+      "error_server": "The service returned an error; nothing was done.",
+      "error_generic": "The operation failed; nothing was done."
     }
   },
   "dashboard": {
@@ -1089,7 +1101,13 @@
     "processes": "Active Processes",
     "logs": "Node Logs",
     "terminal_placeholder": "Awaiting command input...",
-    "cmd_placeholder": "Type a command..."
+    "cmd_placeholder": "Type a command...",
+    "online": "Node on",
+    "offline": "Node off",
+    "online_full": "Local node: online",
+    "offline_full": "Local node: offline",
+    "online_hint": "The local node is connected and ready.",
+    "offline_hint": "Start your local node with \"ocean daemon\" to enable local execution."
   },
   "bug": {
     "status": {
@@ -1433,7 +1451,8 @@
       "disabled": "Auto review is disabled, so this needs your confirmation.",
       "shadow": "Auto review is in shadow mode (observation only), so this needs your confirmation.",
       "paused": "Auto review is paused after repeated blocks, so this needs your confirmation; approving this resumes it."
-    }
+    },
+    "allow": "Allow"
   },
   "tools": {
     "getPipelineStatus": "Pipeline Status",
