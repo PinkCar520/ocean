@@ -195,6 +195,8 @@ interface ChatInputProps {
   onMentionFilesChange?: (referencePaths: string[]) => void;
   /** Entry 7: add an additional folder mid-session (local only). */
   onAddFolder?: () => void;
+  /** Entry 7: switch the primary folder mid-session (local only). */
+  onSwitchFolder?: () => void;
   /** Per-chat memory switch (Anthropic shape): lives in the "+" menu,
    *  changeable only before the first message, locked afterwards.
    *  Absent hides the item (local / read-only composers). */
@@ -501,6 +503,7 @@ export const ChatInput = React.memo(({
   skillsError,
   onMentionFilesChange,
   onAddFolder,
+  onSwitchFolder,
   memory,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
@@ -1159,6 +1162,12 @@ export const ChatInput = React.memo(({
                     <DropdownMenuItem disabled={composerDisabled} onClick={onAddFolder} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
                       <FolderPlus className="w-4 h-4 text-muted-foreground shrink-0" />
                       <span className="text-sm font-medium text-foreground">{t('chat.local.add_folder')}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {localEnvironment && onSwitchFolder && (
+                    <DropdownMenuItem disabled={composerDisabled} onClick={onSwitchFolder} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
+                      <Folder className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span className="text-sm font-medium text-foreground">{t('chat.local.switch_folder')}</span>
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSub>
