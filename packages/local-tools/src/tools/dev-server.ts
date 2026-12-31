@@ -1,7 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import {
-  existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
-  statSync, writeFileSync,
+  closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync,
+  readFileSync, readdirSync, realpathSync, statSync, writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
@@ -87,9 +88,14 @@ function run(
 /** Read the launch configuration with its mtime for optimistic writes. */
 function readLaunchFile(root: string): { content: string; mtimeMs: number } {
   const file = join(root, '.ocean', 'launch.json');
-  const stat = statSync(file);
-  if (!stat.isFile()) throw new DevServerError('INVALID_LAUNCH_CONFIG', 'Invalid launch configuration.');
-  return { content: readFileSync(file, 'utf8'), mtimeMs: stat.mtimeMs };
+  const fd = openSync(file, 'r');
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new DevServerError('INVALID_LAUNCH_CONFIG', 'Invalid launch configuration.');
+    return { content: readFileSync(fd, 'utf8'), mtimeMs: stat.mtimeMs };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -108,12 +114,18 @@ function writeLaunchFile(
     writeFileSync(file, content, { flag: 'wx' });
     return;
   }
-  if (options.expectedMtimeMs !== undefined
-      && statSync(file).mtimeMs !== options.expectedMtimeMs) {
-    throw new DevServerError(
-      'LAUNCH_CONFIG_CHANGED', 'Launch configuration changed on disk; reload and retry.');
+  const fd = openSync(file, 'r+');
+  try {
+    if (options.expectedMtimeMs !== undefined
+        && fstatSync(fd).mtimeMs !== options.expectedMtimeMs) {
+      throw new DevServerError(
+        'LAUNCH_CONFIG_CHANGED', 'Launch configuration changed on disk; reload and retry.');
+    }
+    ftruncateSync(fd, 0);
+    writeSync(fd, content, 0, 'utf8');
+  } finally {
+    closeSync(fd);
   }
-  writeFileSync(file, content);
 }
 
 // ── Dev server (Browser tab) ─────────────────────────────────────────
