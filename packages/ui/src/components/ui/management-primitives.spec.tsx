@@ -56,7 +56,7 @@ describe('management primitives', () => {
     )
     expect(warning).toContain('Unable to start desktop')
     expect(warning).toContain('Port 5174 is in use by')
-    expect(warning).toContain('text-amber-500')
+    expect(warning).toContain('text-status-warning')
     expect(warning).toContain('rounded-xl')
     expect(warning).toContain('px-3 py-2')
     expect(warning).not.toContain('rounded-3xl')
