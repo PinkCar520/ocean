@@ -1,5 +1,6 @@
 import {
-  assertOutboundUrlAllowed, isMetadataHost,
+  assertOutboundUrlAllowed, assertOutboundUrlResolvesAllowed,
+  isMetadataHost,
 } from './outbound-url';
 
 describe('configured outbound endpoint guard', () => {
@@ -19,5 +20,16 @@ describe('configured outbound endpoint guard', () => {
     }
     expect(isMetadataHost('[fd00:ec2::254]')).toBe(true);
     expect(isMetadataHost('example.com')).toBe(false);
+  });
+
+  it('fetch-time guard allows literal local/LAN, refuses blocked space', async () => {
+    await expect(assertOutboundUrlResolvesAllowed(
+      'http://localhost:11434/v1')).resolves.toBeInstanceOf(URL);
+    await expect(assertOutboundUrlResolvesAllowed(
+      'http://192.168.1.10:8080/mcp')).resolves.toBeInstanceOf(URL);
+    await expect(assertOutboundUrlResolvesAllowed(
+      'http://169.254.169.254/latest/meta-data/')).rejects.toThrow();
+    await expect(assertOutboundUrlResolvesAllowed(
+      'http://[fe80::1]/mcp')).rejects.toThrow();
   });
 });

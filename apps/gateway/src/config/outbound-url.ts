@@ -1,3 +1,6 @@
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+
 /**
  * Guard for administrator-configured outbound endpoints (provider
  * Base URLs, remote connector URLs). Local and LAN endpoints are
@@ -35,6 +38,68 @@ export function assertOutboundUrlAllowed(raw: string): URL {
   }
   if (isMetadataHost(url.hostname)) {
     throw new Error('Endpoint URL must not target a metadata service.');
+  }
+  return url;
+}
+
+/** IPv4 ranges that are never a configured endpoint target. */
+function ipv4Class(address: string): 'blocked' | 'private' | 'public' {
+  const parts = address.split('.').map(Number);
+  const [a, b] = parts;
+  if (a === 169 && b === 254) return 'blocked'; // link-local, metadata
+  if (a === 0 || a >= 224) return 'blocked'; // unspecified, multicast, reserved
+  if (a === 100 && b >= 64 && b <= 127) return 'blocked'; // CGNAT metadata range
+  if (
+    a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+  ) return 'private';
+  return 'public';
+}
+
+function ipClass(address: string): 'blocked' | 'private' | 'public' {
+  if (isIP(address) === 4) return ipv4Class(address);
+  const lower = address.toLowerCase();
+  if (lower.startsWith('fe8') || lower.startsWith('fe9')
+    || lower.startsWith('fea') || lower.startsWith('feb')
+    || lower === '::' || lower.startsWith('ff')) return 'blocked';
+  if (lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd')) {
+    return 'private';
+  }
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  if (mapped) return ipv4Class(mapped[1]);
+  return 'public';
+}
+
+/**
+ * Fetch-time guard with DNS resolution. A literal loopback or
+ * private address (or `localhost`) is an administrator explicitly
+ * pointing at a local/LAN endpoint and stays allowed; a public
+ * hostname that resolves into private or blocked space is DNS
+ * rebinding and is refused. Metadata and link-local targets are
+ * refused in every form.
+ */
+export async function assertOutboundUrlResolvesAllowed(
+  raw: string,
+): Promise<URL> {
+  const url = assertOutboundUrlAllowed(raw);
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost')) return url;
+  if (isIP(host)) {
+    if (ipClass(host) === 'blocked') {
+      throw new Error('Endpoint URL must not target a metadata service.');
+    }
+    return url;
+  }
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new Error('Endpoint hostname does not resolve.');
+  }
+  if (addresses.length === 0
+    || addresses.some(({ address }) => ipClass(address) !== 'public')) {
+    throw new Error(
+      'Endpoint hostname resolves to a non-public address.');
   }
   return url;
 }

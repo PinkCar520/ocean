@@ -15,7 +15,10 @@ import {
   expandConnectorEnvMap,
 } from '../mcp/connector-env';
 import { MCPOAuthService } from '../mcp/mcp-oauth.service';
-import { assertOutboundUrlAllowed } from '../config/outbound-url';
+import {
+  assertOutboundUrlAllowed,
+  assertOutboundUrlResolvesAllowed,
+} from '../config/outbound-url';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 import { ConfigService } from '@nestjs/config';
@@ -158,10 +161,13 @@ export class MCPServerService {
     if (entries.length > 64) {
       throw new BadRequestException(`${field} has too many entries.`);
     }
-    const result: Record<string, string> = {};
+    const result: Record<string, string> = Object.create(null);
     for (const [key, entry] of entries) {
       if (
         !key ||
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype' ||
         key.length > 256 ||
         /[\r\n\0:]/.test(key) ||
         typeof entry !== 'string' ||
@@ -460,7 +466,7 @@ export class MCPServerService {
           return { status, latency: Date.now() - start, error };
         }
       }
-      assertOutboundUrlAllowed(server.url);
+      await assertOutboundUrlResolvesAllowed(server.url);
       const response =
         server.transport === 'http'
           ? await fetch(server.url, {

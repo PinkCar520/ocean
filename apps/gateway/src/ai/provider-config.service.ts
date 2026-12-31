@@ -20,7 +20,10 @@ import {
   isChatProviderId,
   type ChatProviderId,
 } from '../config/chat-provider.env';
-import { assertOutboundUrlAllowed } from '../config/outbound-url';
+import {
+  assertOutboundUrlAllowed,
+  assertOutboundUrlResolvesAllowed,
+} from '../config/outbound-url';
 import {
   setProviderConfigOverrides,
   type ProviderConfigOverride,
@@ -577,7 +580,7 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
     try {
       // Stored/environment base URLs bypass save-time validation;
       // re-check before credentials ride along.
-      assertOutboundUrlAllowed(baseUrl);
+      await assertOutboundUrlResolvesAllowed(baseUrl);
       response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
         method: 'GET',
         headers,
