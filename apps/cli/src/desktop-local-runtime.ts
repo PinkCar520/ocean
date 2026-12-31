@@ -7,6 +7,8 @@ import { z } from 'zod';
 import {
   AskUserQuestionTool,
   bindPlanFileTools,
+  communicationInstructions,
+  toolDivisionInstructions,
   createInteractiveAskUserQuestionTool,
   createInteractivePlanModeTools,
   isPlanModeTool,
@@ -424,7 +426,7 @@ export interface DesktopLocalRuntimeDeps {
 
 const CONVERSATION_SYSTEM_PROMPT = [
   'You are Ocean, running locally in Ocean Desktop.',
-  'Answer in the user\'s language, concisely and directly.',
+  communicationInstructions,
   'This local chat has no tools available: you cannot read or modify files, run commands, or browse.',
   'If the user asks for an action that needs tools, say so plainly instead of claiming you did it.',
 ].join('\n');
@@ -443,7 +445,8 @@ function workspaceSystemPrompt(
 ): string {
   return [
     'You are Ocean, running locally in Ocean Desktop with local tools.',
-    'Answer in the user\'s language, concisely and directly.',
+    communicationInstructions,
+    toolDivisionInstructions,
     `The bound workspace is ${workspace}. File, shell and git tools operate there;`,
     ...(additionalDirectories.length
       ? [`Additional session directories (also readable/writable under the same permission chain): ${additionalDirectories.join(', ')}.`]

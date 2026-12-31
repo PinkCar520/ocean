@@ -8,9 +8,18 @@ describe('buildEffectiveSystemPrompt', () => {
     const prompt = buildEffectiveSystemPrompt(base);
     expect(prompt).toContain('You are Ocean Code');
     expect(prompt).toContain('In both Manual and Auto');
-    expect(prompt).toContain('Be concise, direct, and task-focused');
+    expect(prompt).toContain('Be concise and direct');
     expect(prompt).toContain('Do not list all tools');
     expect(prompt).not.toContain('银行内网 AI 助手');
+  });
+
+  it('carries the shared tool-division and communication constraints', () => {
+    const prompt = buildEffectiveSystemPrompt(base);
+    expect(prompt).toContain('Do not use shell cat/sed/ls/head/tail/grep');
+    expect(prompt).toContain('Use the preview tool');
+    expect(prompt).toContain('human-readable description');
+    expect(prompt).toContain('Never ask yourself questions the user did not ask');
+    expect(prompt).toContain("Answer in the user's language for the whole reply");
   });
 
   it('preserves Git safety and requires verifiable task completion', () => {

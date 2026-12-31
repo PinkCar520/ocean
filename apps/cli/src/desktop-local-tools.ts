@@ -38,6 +38,7 @@ import type { LoadedSkill, ToolContext } from './types.js';
  * are host-registered by the runtime, not part of this list.
  */
 export const DESKTOP_LOCAL_TOOL_NAMES = [
+  'preview',
   'bash',
   'powershell',
   'file_read',

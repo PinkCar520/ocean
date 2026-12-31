@@ -798,6 +798,7 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
     'code.read', 'code.grep', 'code.glob', 'code.diff',
   ].includes(toolName)) return true;
 
+  if (toolName === 'preview') return args?.action === 'status';
   if (toolName === 'project_memory') return args?.action === 'list';
   if (toolName === 'memory') return args?.action === 'list';
 

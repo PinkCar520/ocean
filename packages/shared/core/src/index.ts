@@ -304,7 +304,7 @@ export { prepareToolIdentitySettings } from './tool-identity-settings-migration.
 export type { ToolIdentitySettingsBlocker, ToolIdentitySettingsPreparation } from './tool-identity-settings-migration.js';
 export { permissionRuleValueFromString, permissionRuleValueToString, escapeRuleContent, unescapeRuleContent, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 export type { PermissionRuleValue } from './permissions/permissionRuleParser.js';
-export { taskAnalysisInstructions, planningIntent } from './taskAnalysis.js';
+export { taskAnalysisInstructions, communicationInstructions, toolDivisionInstructions, planningIntent } from './taskAnalysis.js';
 export { createInteractivePlanModeTools, isPlanModeTool } from './planMode.js';
 export type { PlanningPermissionPort, PlanningFilePort, PlanningFileReview } from './planMode.js';
 export { reviewDigest, resolvePlanReview } from './planReview.js';

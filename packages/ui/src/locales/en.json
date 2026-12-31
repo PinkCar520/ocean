@@ -1435,7 +1435,8 @@
       "web": "Allow network access?",
       "skill": "Allow enabling this skill?",
       "skill_target": "Allow enabling skill {{target}}?",
-      "other": "Allow this operation?"
+      "other": "Allow this operation?",
+      "preview": "Allow controlling the dev server preview?"
     },
     "consequence": {
       "command": "The command runs in the working directory and may modify files or access the network.",
@@ -1446,7 +1447,8 @@
       "git": "The Git repository state may change.",
       "web": "A request will be sent to an external service.",
       "skill": "The skill's tools and guidance join this session.",
-      "other": "This operation runs immediately."
+      "other": "This operation runs immediately.",
+      "preview": "Starts, stops or restarts the local dev server process."
     },
     "working_directory": "Working directory",
     "add_note": "Add note",

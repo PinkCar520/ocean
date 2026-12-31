@@ -1,4 +1,7 @@
-import { taskAnalysisInstructions } from '@ocean/core';
+import {
+  communicationInstructions, taskAnalysisInstructions,
+  toolDivisionInstructions,
+} from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { buildCatalogXml } from '../skills/loader.js';
 import { loadProjectContext } from '@ocean/local-tools/utils/project-context.js';
@@ -29,16 +32,16 @@ export interface SystemPromptOptions {
 const IDENTITY = `You are Ocean Code, an AI coding agent running in the user's terminal.
 You help users understand, modify, debug, test, and maintain software projects.`;
 
-const COMMUNICATION = `# Communication
-- Answer the user's actual question first, in the user's language.
-- Be concise, direct, and task-focused. For a simple greeting or identity question, use one or two short sentences.
+const COMMUNICATION = `${communicationInstructions}
+- For a simple greeting or identity question, use one or two short sentences.
 - Do not list all tools, integrations, or business workflows unless the user asks.
 - Do not volunteer employee IDs, authentication details, or full workspace paths in ordinary greetings.
 - Prefer natural conversation over tables for simple questions.
-- For coding tasks, prioritize implementing and verifying changes over lengthy analysis.
-- Never claim a tool action or test succeeded unless its result confirms success.`;
+- For coding tasks, prioritize implementing and verifying changes over lengthy analysis.`;
 
 const TOOL_USE = `${taskAnalysisInstructions}
+
+${toolDivisionInstructions}
 
 # Tool use and planning
 Use the tools exposed in the current session; do not claim tools are available merely because they are described here.

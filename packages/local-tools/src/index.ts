@@ -15,6 +15,8 @@ export { createGlobTool } from './tools/GlobTool/GlobTool.js';
 export { createGrepTool } from './tools/GrepTool/GrepTool.js';
 export { createNotebookEditTool } from './tools/notebook-edit.js';
 export { createCheckpointTool } from './tools/checkpoint.js';
+export { createPreviewTool, previewManager, type PreviewResult } from './tools/preview.js';
+export { DevServerManager, DevServerError, type DevServerInfo } from './tools/dev-server.js';
 export { createGitAgentTool, gitPullCommand } from './tools/local/git-agent.js';
 export { createWorktreeTools, worktreeCreationParams, worktreeRemovalParams, type WorktreeBinding, type WorktreeStorage } from './tools/local/worktree.js';
 export { GitTool, buildGitArgs, type GitParams } from './tools/local/git.js';
@@ -33,6 +35,7 @@ export { Checkpoints } from './utils/checkpoints.js';
  */
 export const LOCAL_TOOL_NAMES = [
   'checkpoint',
+  'preview',
   'bash',
   'powershell',
   'file_read',
