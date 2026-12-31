@@ -116,6 +116,8 @@ type LocalChatEvent =
     }
   | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
   | { type: 'warning'; message: string }
+  | { type: 'history-save-error'; sessionId: string; message: string }
+  | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
@@ -195,9 +197,15 @@ function getWorkspaceHostBridge() {
       }) => Promise<void>;
       listLocalSkills?: LocalSessionBridge['listLocalSkills'];
       cancelLocalChat?: (requestId: string) => Promise<void>;
-      loadLocalHistory?: (
-        sessionId: string, workspace?: string
-      ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
+      loadLocalHistory?: LocalSessionBridge['loadLocalHistory'];
+      listLocalSessions?: LocalSessionBridge['listLocalSessions'];
+      searchLocalSessions?: LocalSessionBridge['searchLocalSessions'];
+      setLocalSessionArchived?: LocalSessionBridge['setLocalSessionArchived'];
+      deleteLocalSession?: LocalSessionBridge['deleteLocalSession'];
+      renameLocalSession?: LocalSessionBridge['renameLocalSession'];
+      setLocalSessionPinned?: LocalSessionBridge['setLocalSessionPinned'];
+      exportLocalSession?: LocalSessionBridge['exportLocalSession'];
+      retryLocalHistorySave?: LocalSessionBridge['retryLocalHistorySave'];
       listLocalSideChats?: LocalSessionBridge['listLocalSideChats'];
       deleteLocalSideChat?: LocalSessionBridge['deleteLocalSideChat'];
       clearLocalSideChat?: LocalSessionBridge['clearLocalSideChat'];
@@ -564,32 +572,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     navigate('/');
   };
 
-  // ── Server-First 会话管理 ──
-  const {
-    isInitialized,
-    conversations,
-    currentMessages,
-    isLoadingMessages,
-    createSession,
-    handleNewChat,
-    loadConversation,
-    handleRenameChat,
-    updateConversationMetadata,
-    deleteConversation,
-    handleDeleteConversations,
-    onStreamFinished,
-    refreshConversations,
-  } = useConversations({
-    client: desktopChatHost.transport.api,
-    token,
-    sessionId: sessionIdFromUrl ?? null,
-    navigate,
-    onAuthExpired: handleLogout,
-    onUserProfile: setUser,
-    t,
-    homePath: '/',
-  });
-
   // Stable bridge identity: consumers key effects on it, and a
   // fresh object per render reset the local message flow.
   const localBridge = useMemo(() => {
@@ -605,6 +587,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             bridge.setLocalMemorySensitiveTopics,
           cancelLocalChat: bridge.cancelLocalChat,
           loadLocalHistory: bridge.loadLocalHistory,
+          listLocalSessions: bridge.listLocalSessions,
+          searchLocalSessions: bridge.searchLocalSessions,
+          setLocalSessionArchived: bridge.setLocalSessionArchived,
+          deleteLocalSession: bridge.deleteLocalSession,
+          renameLocalSession: bridge.renameLocalSession,
+          setLocalSessionPinned: bridge.setLocalSessionPinned,
+          exportLocalSession: bridge.exportLocalSession,
+          retryLocalHistorySave: bridge.retryLocalHistorySave,
           listLocalSideChats: bridge.listLocalSideChats,
           deleteLocalSideChat: bridge.deleteLocalSideChat,
           clearLocalSideChat: bridge.clearLocalSideChat,
@@ -667,6 +657,53 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         }
       : undefined;
   }, [workspaceHostHealth]);
+
+  // ── Server-First 会话管理 ──
+  const {
+    isInitialized,
+    conversations,
+    archivedConversations,
+    listError,
+    actionError,
+    retryAction,
+    currentMessages,
+    isLoadingMessages,
+    messagesError,
+    retryMessages,
+    createSession,
+    handleNewChat,
+    loadConversation,
+    handleRenameChat,
+    updateConversationMetadata,
+    archiveConversation,
+    restoreConversation,
+    exportConversation,
+    searchConversations,
+    deleteConversation,
+    handleDeleteConversations,
+    onStreamFinished,
+    refreshConversations,
+  } = useConversations({
+    client: desktopChatHost.transport.api,
+    token,
+    sessionId: sessionIdFromUrl ?? null,
+    navigate,
+    onAuthExpired: handleLogout,
+    onUserProfile: setUser,
+    t,
+    localSessions: localBridge,
+    homePath: '/',
+  });
+
+  // Node coming online late self-heals the merged list (docs/architecture/session-reliability.md).
+  const previousHealthRef = useRef(workspaceHostHealth);
+  useEffect(() => {
+    const previous = previousHealthRef.current;
+    previousHealthRef.current = workspaceHostHealth;
+    if (previous !== 'online' && workspaceHostHealth === 'online') {
+      void refreshConversations();
+    }
+  }, [refreshConversations, workspaceHostHealth]);
 
   const localWorkspaces = workspaceHostInfo
     ? workspaces.filter(workspace => workspace.hostId === workspaceHostInfo.hostId)
@@ -801,6 +838,15 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         onRenameConversation={handleRenameChat}
         onDeleteConversation={handleDeleteChat}
         onPinConversation={(id, pinned) => { void updateConversationMetadata(id, { pinned }).catch(console.error); }}
+        archivedConversations={archivedConversations}
+        listError={listError}
+        actionError={actionError}
+        onRetryList={() => { void refreshConversations(); }}
+        onRetryAction={() => { void retryAction(); }}
+        onArchiveConversation={(id) => { void archiveConversation(id); }}
+        onRestoreConversation={(id) => { void restoreConversation(id); }}
+        onExportConversation={(id) => { void exportConversation(id); }}
+        onSearchConversations={searchConversations}
         user={user}
         onLogout={handleLogout}
         token={token}
@@ -867,13 +913,15 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 createSession={createSession}
                 onStreamFinished={onStreamFinished}
                 onRenameConversation={(id, title) => handleRenameChat(id, title, true)}
-                conversation={conversations.find(chat => chat.id === sessionIdFromUrl)}
+                conversation={[...conversations, ...archivedConversations].find(chat => chat.id === sessionIdFromUrl)}
                 onUpdateConversation={updateConversationMetadata}
                 onDeleteConversation={deleteConversation}
                 getConversationLink={(id) => new URL(`/app/chat/${encodeURIComponent(id)}`, __OCEAN_WEB_URL__).href}
                 reserveDesktopWindowControls={isSidebarCollapsed}
                 alignSidebarToggleWithHeader
                 isLoadingHistory={isLoadingMessages}
+                historyError={messagesError}
+                onRetryHistory={retryMessages}
                 onMainTabChange={handleMainTabChange}
                 onOpenProject={openProject}
                 t={t}
@@ -882,9 +930,12 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             </div>
           ) : activeTab === 'all_chats' ? (
             <AllChatsManager
-              conversations={conversations}
+              conversations={[...conversations, ...archivedConversations]}
               onLoadConversation={loadConversationAndActivate}
               onDeleteConversations={handleDeleteConversations}
+              onSearchConversations={searchConversations}
+              actionError={actionError}
+              onRetryAction={() => { void retryAction(); }}
             />
           ) : activeTab === 'workflows' ? (
             <WorkProjection token={token} />

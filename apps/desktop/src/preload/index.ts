@@ -80,6 +80,8 @@ export type LocalChatEvent =
     }
   | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
   | { type: 'warning'; message: string }
+  | { type: 'history-save-error'; sessionId: string; message: string }
+  | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string }
 
@@ -112,10 +114,38 @@ export interface LocalChatRequest {
   memoryEnabled?: boolean
 }
 
+export interface LocalHistoryResult {
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>
+  workspacePath: string | null
+  exists: boolean
+  richTranscript?: boolean
+  unreadable?: boolean
+  error?: string
+  saveError?: string
+}
+
+export interface LocalSessionSummary {
+  id: string
+  title: string
+  workspacePath: string | null
+  createdAt: string
+  updatedAt: string
+  messageCount: number
+  pinned: boolean
+  archivedAt: string | null
+}
+
+export interface LocalSessionSearchHit extends LocalSessionSummary {
+  snippet: string
+  matchIn: 'title' | 'body'
+}
+
 export interface LocalSideChat {
   id: string
   title: string
   messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  richTranscript?: boolean
+  saveError?: string
   additionalDirectories: string[]
   createdAt: string
   updatedAt: string
@@ -238,8 +268,28 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-chat-cancel', requestId),
   loadLocalHistory: (
     sessionId: string, workspace?: string
-  ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> =>
+  ): Promise<LocalHistoryResult> =>
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
+  listLocalSessions: (): Promise<{
+    sessions: LocalSessionSummary[]; unreadableCount: number; sideUnreadableCount?: number
+  }> => ipcRenderer.invoke('workspace-host-local-sessions', { action: 'list' }),
+  searchLocalSessions: (query: string): Promise<{
+    hits: LocalSessionSearchHit[]; unreadableCount: number; sideUnreadableCount?: number; truncated?: boolean
+  }> => ipcRenderer.invoke('workspace-host-local-sessions', { action: 'search', query }),
+  setLocalSessionArchived: (id: string, archived: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'archive', id, archived }),
+  deleteLocalSession: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'delete', id }),
+  renameLocalSession: (id: string, title: string): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'rename', id, title }),
+  setLocalSessionPinned: (id: string, pinned: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'pin', id, pinned }),
+  exportLocalSession: (
+    id: string
+  ): Promise<{ filename: string; markdown: string }> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'export', id }),
+  retryLocalHistorySave: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'retry-save', id }),
   // Side chats (DESIGN.md §5.2): persisted local sessions owned by
   // the main session; list/delete/clear go through the host process.
   listLocalSideChats: (parentSessionId: string): Promise<LocalSideChat[]> =>

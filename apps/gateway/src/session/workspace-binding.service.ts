@@ -44,7 +44,12 @@ export interface BindingSessionRow {
   bindingBranch: string | null;
   bindingBranchVerified?: boolean | null;
   boundAt: Date | null;
-  workspace?: { id: string; name: string; status?: string } | null;
+  workspace?: {
+    id: string;
+    name: string;
+    status?: string;
+    roots?: unknown;
+  } | null;
   bindingRepository?: {
     id: string;
     name: string;
@@ -64,7 +69,7 @@ export interface WorkspaceBindingSummary {
 
 /** Prisma include：绑定目标关系（GET/list 共用，避免 N+1）。 */
 export const WORKSPACE_BINDING_INCLUDE = {
-  workspace: { select: { id: true, name: true, status: true } },
+  workspace: { select: { id: true, name: true, status: true, roots: true } },
   bindingRepository: {
     select: { id: true, name: true, defaultBranch: true },
   },
@@ -139,6 +144,31 @@ export function normalizeWorkspaceBinding(
       repository.defaultBranch !== undefined &&
       branch === repository.defaultBranch,
   };
+}
+
+/**
+ * Bound workspace primary root path for list rows (docs/architecture/session-reliability.md):
+ * only a live local binding has one; unbound, cloud-bound, stale or
+ * malformed roots are null so the UI never guesses a folder.
+ */
+export function workspacePathOf(session: BindingSessionRow): string | null {
+  if (session.bindingEnvironment !== 'local' || !session.workspaceId) {
+    return null;
+  }
+  const workspace = session.workspace;
+  if (!workspace || workspace.id !== session.workspaceId
+      || (workspace.status !== undefined && workspace.status !== 'active')
+      || !Array.isArray(workspace.roots)) {
+    return null;
+  }
+  const primary = workspace.roots.find(
+    (root): root is { role: string; path: string } =>
+      Boolean(root) && typeof root === 'object'
+      && (root as { role?: unknown }).role === 'primary'
+      && typeof (root as { path?: unknown }).path === 'string'
+      && Boolean((root as { path: string }).path.trim()),
+  );
+  return primary?.path ?? null;
 }
 
 export function summarizeWorkspaceBinding(

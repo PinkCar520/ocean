@@ -40,7 +40,12 @@ import { createCliClassifier } from './llm/auto-classifier.js';
 import { runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { preferencePath } from './llm/modelSelection.js';
 import { getAutoUserId } from './utils/auth.js';
-import { SessionStore } from './utils/session-store.js';
+import {
+  SessionStore, searchSnippet, sessionExportFilename,
+  sessionExportMarkdown, sessionMessageText,
+  type LocalSessionScan, type LocalSessionSearchResult,
+  type PendingHistoryRecord, type StoredSession,
+} from './utils/session-store.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { createAgentMcpHost } from './tools/index.js';
 import { McpClientManager } from './mcp/client.js';
@@ -215,6 +220,12 @@ export type DesktopLocalChatEvent =
       type: 'warning';
       message: string;
     }
+  | {
+      /** Local history save failed (docs/architecture/session-reliability.md): the turn result stands,
+       * the host keeps the pending turns for retryHistorySave. */
+      type: 'history-save-error'; sessionId: string; message: string;
+    }
+  | { type: 'history-saved'; sessionId: string }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
   | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
   | { type: 'error'; message: string };
@@ -317,6 +328,12 @@ export interface DesktopLocalSideChat {
   id: string;
   title: string;
   messages: DesktopLocalChatMessage[];
+  /** Stored transcript is richer than plain text; messages stay
+   * empty and the surface says so instead of hiding the row. */
+  richTranscript?: boolean;
+  /** Latest turns could not be saved to this machine (docs/architecture/session-reliability.md);
+   * messages carry the pending sequence and retry stays open. */
+  saveError?: string;
   additionalDirectories: string[];
   createdAt: string;
   updatedAt: string;
@@ -326,6 +343,28 @@ export interface DesktopLocalSkillInfo {
   name: string;
   description: string;
   source?: 'plugin' | 'user' | 'project';
+}
+
+/** Local history read by session id alone (docs/architecture/session-reliability.md). */
+export interface DesktopLocalHistoryResult {
+  turns: DesktopLocalChatMessage[];
+  /** Stored workspace to restore the folder identifier; null when
+   * the session was never folder-bound or does not exist yet. */
+  workspacePath: string | null;
+  exists: boolean;
+  /** Stored transcript has tool/rich turns the plain-text surface
+   * cannot show; turns is empty and must not be overwritten. */
+  richTranscript?: boolean;
+  /** A session file exists but could not be read (corrupt or
+   * unsupported): explicit failure, never an empty history. The
+   * file's presence is local-session evidence even when the row
+   * carries no environment stamp. */
+  unreadable?: boolean;
+  error?: string;
+  /** Latest turns are pending a failed save (docs/architecture/session-reliability.md): turns carries
+   * the pending sequence, the banner shows on every reopen until
+   * a retry lands, including after an app restart. */
+  saveError?: string;
 }
 
 export interface DesktopLocalRuntime {
@@ -341,7 +380,19 @@ export interface DesktopLocalRuntime {
    * Local-only: reads ~/.ocean/sessions, never the Gateway. */
   loadHistory(
     sessionId: string, workspace?: string,
-  ): Promise<DesktopLocalChatMessage[]>;
+  ): Promise<DesktopLocalHistoryResult>;
+  /** Local main sessions for the sidebar merge (docs/architecture/session-reliability.md). */
+  listLocalSessions(): Promise<LocalSessionScan>;
+  searchLocalSessions(query: string): Promise<LocalSessionSearchResult>;
+  setLocalSessionArchived(id: string, archived: boolean): Promise<boolean>;
+  deleteLocalSession(id: string): Promise<boolean>;
+  renameLocalSession(id: string, title: string): Promise<boolean>;
+  setLocalSessionPinned(id: string, pinned: boolean): Promise<boolean>;
+  exportLocalSession(
+    id: string,
+  ): Promise<{ filename: string; markdown: string }>;
+  /** Retry a failed local history save; true when nothing pending. */
+  retryHistorySave(sessionId: string): Promise<boolean>;
   /** Persisted side chats owned by one main session, oldest first. */
   listSideChats(parentSessionId: string): Promise<DesktopLocalSideChat[]>;
   /** Delete one side chat session; refuses non-side-chat sessions. */
@@ -524,71 +575,85 @@ function textTurns(messages: readonly ModelMessage[]): DesktopLocalChatMessage[]
 }
 
 /**
- * Local-only history persistence (parity batch A): reuse the CLI
- * SessionStore so a Desktop local session survives panel close and app
- * restart, in the same ~/.ocean/sessions format. Nothing is uploaded;
- * Gateway sync stays an explicit, separate opt-in. Best-effort: a
- * storage failure never fails the run.
+ * Local-only history persistence: reuse the CLI SessionStore so a
+ * Desktop local session survives panel close and app restart, in
+ * the same ~/.ocean/sessions format. Nothing is uploaded; Gateway
+ * sync stays an explicit, separate opt-in.
+ *
+ * Identity is the session id alone (docs/architecture/session-reliability.md): reads never filter by a
+ * guessed workspace, the stored workspace is returned with the
+ * turns, and saves keep the stored home workspace even when the
+ * tool root moved mid-session. A missing file is empty history;
+ * corrupt/rich transcripts and save failures surface, never
+ * masquerade as empty.
  */
-async function loadLocalHistory(
-  store: SessionStore | undefined, sessionId: string, workspace: string,
-): Promise<DesktopLocalChatMessage[] | undefined> {
-  if (!store) return undefined;
-  try {
-    const session = await store.loadPersisted(sessionId, workspace);
-    return textTurns(session.messages);
-  } catch {
-    return undefined;
-  }
+async function readLocalHistory(
+  store: SessionStore, sessionId: string,
+): Promise<{ session: StoredSession; turns: DesktopLocalChatMessage[] | undefined }> {
+  const session = await store.loadById(sessionId);
+  return { session, turns: textTurns(session.messages) };
 }
 
 async function saveLocalHistory(
-  store: SessionStore | undefined, sessionId: string, workspace: string,
+  store: SessionStore, sessionId: string, workspace: string,
   turns: readonly DesktopLocalChatMessage[],
   sideChat?: { parentSessionId: string; additionalDirectories?: string[] },
+  workspaceBound = true,
+  title?: string,
 ): Promise<void> {
-  if (!store || turns.length === 0) return;
+  if (turns.length === 0) return;
+  let homeWorkspace = workspace;
   try {
-    // A side chat keeps the workspace it was created under even if
-    // the main session later switches folders.
-    if (sideChat) {
-      const owned = (await store.listSideChats(sideChat.parentSessionId))
-        .find((row) => row.id === sessionId);
-      if (owned) workspace = owned.workspace;
+    const existing = await store.loadById(sessionId);
+    // First bound save fixes the home workspace; later saves keep
+    // it. A record first saved unbound adopts the folder bound
+    // later (docs/architecture/session-reliability.md attribution upgrade) instead of keeping the
+    // host default root as a fake bound folder.
+    homeWorkspace = existing.workspaceBound === false && workspaceBound
+      ? workspace
+      : existing.workspace;
+    if (textTurns(existing.messages) === undefined) {
+      throw new Error(
+        'Local history contains tool or rich turns and cannot be '
+        + 'overwritten from the plain-text surface.');
     }
-    try {
-      const existing = await store.loadPersisted(sessionId, workspace);
-      if (textTurns(existing.messages) === undefined) return;
-      if (sideChat && existing.sideChat
-          && existing.sideChat.parentSessionId !== sideChat.parentSessionId) {
-        return;
-      }
-    } catch {
-      store.createDraft(workspace,
-        sideChat ? 'Side chat' : 'New session', sessionId);
+    if (sideChat && existing.sideChat
+        && existing.sideChat.parentSessionId !== sideChat.parentSessionId) {
+      throw new Error('Side chat belongs to a different main session.');
     }
-    const firstUser = turns.find(turn => turn.role === 'user')?.content;
-    await store.save(sessionId, workspace,
-      turns.map(turn => ({ role: turn.role, content: turn.content })),
-      sideChat ? {
+    if (!sideChat && existing.sideChat) {
+      throw new Error('Session is a side chat of another main session.');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    store.createDraft(workspace,
+      sideChat ? 'Side chat' : 'New session', sessionId);
+  }
+  const firstUser = turns.find(turn => turn.role === 'user')?.content;
+  await store.save(sessionId, homeWorkspace,
+    turns.map(turn => ({ role: turn.role, content: turn.content })),
+    {
+      workspaceBound,
+      ...(sideChat ? {
         sideChat,
-        title: firstUser?.trim().split('\n')[0]?.trim().slice(0, 200),
-      } : {});
-  } catch { /* best-effort local persistence */ }
+        title: title
+          ?? firstUser?.trim().split('\n')[0]?.trim().slice(0, 200),
+      } : title ? { title } : {}),
+    });
 }
 
 /** Rewind truncation: same store and plain-text guard as save, but a
  * failure surfaces instead of silently keeping the truncated turns. */
 async function truncateLocalHistory(
-  store: SessionStore | undefined, sessionId: string, workspace: string,
+  store: SessionStore | undefined, sessionId: string,
   turns: readonly DesktopLocalChatMessage[],
 ): Promise<void> {
   if (!store) return;
-  const existing = await store.loadPersisted(sessionId, workspace);
-  if (textTurns(existing.messages) === undefined) {
+  const { session, turns: stored } = await readLocalHistory(store, sessionId);
+  if (stored === undefined) {
     throw new Error('Local history is not plain text; rewind cannot truncate it.');
   }
-  await store.save(sessionId, workspace,
+  await store.save(sessionId, session.workspace,
     turns.map(turn => ({ role: turn.role, content: turn.content })));
 }
 
@@ -621,6 +686,164 @@ export async function createDesktopLocalRuntime(
     ?? (deps.runEphemeral ? undefined
       : new SessionStore(path.join(deps.home ?? homedir(), '.ocean', 'sessions')));
   const defaultWorkspace = deps.workspace ?? process.cwd();
+  // Failed local history saves (docs/architecture/session-reliability.md): the latest complete turn
+  // sequence per session stays here for retry, so a later turn
+  // supersedes it without losing the middle turns. The record is
+  // persisted beside the session files (docs/architecture/session-reliability.md): switching away and
+  // back, or restarting the app, reopens with the pending turns
+  // and the save-failure banner instead of a stale file. Saves
+  // for one session serialize, so a retry and a new turn can
+  // never race an older sequence over a newer one.
+  interface PendingHistorySave {
+    workspace: string;
+    turns: DesktopLocalChatMessage[];
+    sideChat?: { parentSessionId: string; additionalDirectories?: string[] };
+    workspaceBound: boolean;
+    title?: string;
+    archivedAt?: string | null;
+    pinned?: boolean;
+    createdAt?: string;
+  }
+  const pendingHistorySaves = new Map<string, PendingHistoryRecord>();
+  let pendingUnreadableCount = 0;
+  if (sessionStore) {
+    try {
+      const recovered = await sessionStore.listPendingHistory();
+      for (const record of recovered.records) {
+        pendingHistorySaves.set(record.sessionId, record);
+      }
+      pendingUnreadableCount = recovered.unreadableCount;
+    } catch {
+      // Storage itself unreadable: list/read paths surface their
+      // own failures; recovery must not block runtime startup.
+      pendingUnreadableCount = 1;
+    }
+  }
+  const persistPending = async (
+    record: PendingHistoryRecord,
+  ): Promise<boolean> => {
+    pendingHistorySaves.set(record.sessionId, record);
+    try {
+      await sessionStore?.writePendingHistory(record);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const clearPending = async (sessionId: string): Promise<void> => {
+    // A pending record that survives a delete/save would
+    // resurrect the session after restart: failure surfaces.
+    await sessionStore?.clearPendingHistory(sessionId);
+    pendingHistorySaves.delete(sessionId);
+  };
+  /** Metadata rides the pending record only when no session file
+   * exists yet; with a file, the file write is the fact and a
+   * failed write must not move list state ahead of it (docs/architecture/session-reliability.md). */
+  const pendingOnly = async (id: string): Promise<boolean> => {
+    if (!sessionStore) return false;
+    try {
+      return !(await sessionStore.hasSessionFile(id));
+    } catch {
+      return false;
+    }
+  };
+  const saveChains = new Map<string, Promise<unknown>>();
+  const attemptHistorySaveOnce = async (
+    sessionId: string,
+    pending: PendingHistorySave,
+    emit?: (event: DesktopLocalChatEvent) => void,
+  ): Promise<boolean> => {
+    if (!sessionStore) return true;
+    const previous = pendingHistorySaves.get(sessionId);
+    // Metadata applied to the pending record (archive/pin/rename
+    // while pending-only) survives into this attempt unless the
+    // attempt itself carries a newer value.
+    pending = {
+      ...pending,
+      title: pending.title ?? previous?.title,
+      archivedAt: pending.archivedAt ?? previous?.archivedAt,
+      pinned: pending.pinned ?? previous?.pinned,
+      createdAt: pending.createdAt ?? previous?.createdAt,
+    };
+    try {
+      await saveLocalHistory(
+        sessionStore, sessionId, pending.workspace, pending.turns,
+        pending.sideChat, pending.workspaceBound, pending.title);
+      // Metadata applied while only the pending record existed
+      // lands on the file now (docs/architecture/session-reliability.md pending-only archive/pin).
+      if (!pending.sideChat) {
+        if (pending.archivedAt !== undefined) {
+          await sessionStore.setLocalArchived(
+            sessionId, pending.archivedAt !== null);
+        }
+        if (pending.pinned !== undefined) {
+          await sessionStore.setLocalPinned(sessionId, pending.pinned);
+        }
+      }
+      // Only the attempt that still owns the pending slot clears
+      // it; a newer queued sequence keeps its own record.
+      if (pendingHistorySaves.get(sessionId) === previous) {
+        const hadPending = pendingHistorySaves.has(sessionId);
+        await clearPending(sessionId);
+        if (hadPending) emit?.({ type: 'history-saved', sessionId });
+      }
+      return true;
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message : 'Local history could not be saved.';
+      const stamp = new Date().toISOString();
+      const persisted = await persistPending({
+        version: 1,
+        sessionId,
+        workspace: pending.workspace,
+        workspaceBound: pending.workspaceBound,
+        ...(pending.sideChat ? { sideChat: pending.sideChat } : {}),
+        turns: pending.turns,
+        message,
+        ...(pending.title ? { title: pending.title } : {}),
+        ...(pending.archivedAt !== undefined
+          ? { archivedAt: pending.archivedAt } : {}),
+        ...(pending.pinned !== undefined
+          ? { pinned: pending.pinned } : {}),
+        createdAt: pending.createdAt ?? previous?.createdAt ?? stamp,
+        updatedAt: stamp,
+      });
+      emit?.({
+        type: 'history-save-error', sessionId,
+        message: persisted ? message
+          : `${message} The pending record itself could not be `
+            + 'persisted; retry before restarting the app.',
+      });
+      return false;
+    }
+  };
+  const attemptHistorySave = (
+    sessionId: string,
+    pending: PendingHistorySave,
+    emit?: (event: DesktopLocalChatEvent) => void,
+  ): Promise<boolean> => {
+    const run = (saveChains.get(sessionId) ?? Promise.resolve())
+      .then(() => attemptHistorySaveOnce(sessionId, pending, emit));
+    saveChains.set(sessionId, run.catch(() => undefined));
+    return run;
+  };
+  const pendingTitle = (record: PendingHistoryRecord): string =>
+    record.title
+    ?? record.turns.find((turn) => turn.role === 'user')
+      ?.content.trim().split('\n')[0]?.trim().slice(0, 200)
+    ?? 'New session';
+  const pendingSummary = (record: PendingHistoryRecord) => ({
+    id: record.sessionId,
+    title: pendingTitle(record),
+    workspacePath: record.workspaceBound ? record.workspace : null,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    messageCount: record.turns.length,
+    pinned: record.pinned === true,
+    archivedAt: record.archivedAt ?? null,
+  });
+  const mainPending = (): PendingHistoryRecord[] =>
+    [...pendingHistorySaves.values()].filter((record) => !record.sideChat);
   // Turn checkpoint rewind (#5): manifest under ~/.ocean/rewind, file
   // snapshots are the write tools' own ~/.ocean/checkpoints journals.
   let rewindPromise: Promise<LocalRewind> | undefined;
@@ -703,8 +926,7 @@ export async function createDesktopLocalRuntime(
     if ((extraRoots === undefined || effectiveWorkspace === undefined)
         && sessionStore) {
       try {
-        const session = await sessionStore.loadPersisted(
-          sessionId, workspace);
+        const session = await sessionStore.loadById(sessionId);
         extraRoots ??= session.sideChat?.additionalDirectories ?? [];
         effectiveWorkspace ??= session.worktree?.path;
       } catch { /* no persisted session: workspace roots only */ }
@@ -815,41 +1037,324 @@ export async function createDesktopLocalRuntime(
         };
       }
     },
-    async loadHistory(sessionId, workspace) {
-      const turns = await loadLocalHistory(
-        sessionStore, sessionId, workspace ?? defaultWorkspace);
-      if (turns?.length) return turns;
-      // Panel-era turns without a bound workspace were stored under the
-      // default workspace; fall back so reopening still restores them.
-      if (workspace !== undefined && workspace !== defaultWorkspace) {
-        return await loadLocalHistory(sessionStore, sessionId, defaultWorkspace) ?? [];
+    async loadHistory(sessionId) {
+      if (!sessionStore) {
+        return { turns: [], workspacePath: null, exists: false };
       }
-      return turns ?? [];
+      // Pending unsaved turns are the latest complete sequence;
+      // they win over the older file until a save lands (docs/architecture/session-reliability.md),
+      // and the save failure re-surfaces on every reopen.
+      const pending = pendingHistorySaves.get(sessionId);
+      const saveError = pending
+        ? { saveError: pending.message } : {};
+      try {
+        const { session, turns } = await readLocalHistory(
+          sessionStore, sessionId);
+        return {
+          turns: pending?.turns ?? turns ?? [],
+          workspacePath: session.workspaceBound === false
+            ? (pending?.workspaceBound ? pending.workspace : null)
+            : session.workspace,
+          exists: true,
+          ...(turns === undefined && !pending
+            ? { richTranscript: true } : {}),
+          ...saveError,
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          return {
+            turns: pending?.turns ?? [],
+            workspacePath: pending?.workspaceBound
+              ? pending.workspace : null,
+            // A pending-only session is a real local session.
+            exists: Boolean(pending),
+            ...saveError,
+          };
+        }
+        // Corrupt/unsupported file: explicit unreadable form with
+        // the pending sequence (if any) still shown, never an
+        // empty history and never a silent throw the UI could
+        // mistake for a cloud session (docs/architecture/session-reliability.md).
+        return {
+          turns: pending?.turns ?? [],
+          workspacePath: pending?.workspaceBound
+            ? pending.workspace : null,
+          exists: true,
+          unreadable: true,
+          error: error instanceof Error
+            ? error.message : 'Local history could not be read.',
+          ...saveError,
+        };
+      }
+    },
+    async listLocalSessions() {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const scan = await sessionStore.listLocalMainSessions();
+      // Pending-only sessions join the list (docs/architecture/session-reliability.md): unsaved turns
+      // are still a session the user can open, archive or export.
+      const byId = new Map(scan.sessions.map((row) => [row.id, row]));
+      for (const record of mainPending()) {
+        const existing = byId.get(record.sessionId);
+        byId.set(record.sessionId, existing
+          ? {
+              ...existing,
+              title: record.title ?? existing.title,
+              workspacePath: existing.workspacePath
+                ?? (record.workspaceBound ? record.workspace : null),
+              updatedAt: record.updatedAt > existing.updatedAt
+                ? record.updatedAt : existing.updatedAt,
+              messageCount: Math.max(
+                existing.messageCount, record.turns.length),
+              pinned: record.pinned ?? existing.pinned,
+              archivedAt: record.archivedAt !== undefined
+                ? record.archivedAt : existing.archivedAt,
+            }
+          : pendingSummary(record));
+      }
+      return {
+        sessions: [...byId.values()].sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt)
+          || a.id.localeCompare(b.id)),
+        unreadableCount: scan.unreadableCount + pendingUnreadableCount,
+        sideUnreadableCount: scan.sideUnreadableCount,
+      };
+    },
+    async searchLocalSessions(query) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const result = await sessionStore.searchLocalMainSessions(query);
+      const needle = query.trim().toLowerCase();
+      const hits = new Map(result.hits.map((hit) => [hit.id, hit]));
+      let pendingHits = 0;
+      for (const record of mainPending()) {
+        if (hits.has(record.sessionId)) continue;
+        const title = pendingTitle(record);
+        const body = record.turns
+          .find((turn) => turn.content.toLowerCase().includes(needle));
+        if (!title.toLowerCase().includes(needle) && !body) continue;
+        pendingHits += 1;
+        hits.set(record.sessionId, {
+          ...pendingSummary(record),
+          snippet: searchSnippet(
+            title.toLowerCase().includes(needle)
+              ? title : body!.content,
+            query.trim()),
+          matchIn: title.toLowerCase().includes(needle)
+            ? 'title' as const : 'body' as const,
+        });
+      }
+      const merged = [...hits.values()].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt)
+        || a.id.localeCompare(b.id));
+      return {
+        hits: merged.slice(0, 50),
+        unreadableCount: result.unreadableCount + pendingUnreadableCount,
+        sideUnreadableCount: result.sideUnreadableCount,
+        truncated: result.truncated || merged.length > 50
+          || (result.truncated && pendingHits > 0),
+      };
+    },
+    async setLocalSessionArchived(id, archived) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const pending = pendingHistorySaves.get(id);
+      if (pending && !pending.sideChat && await pendingOnly(id)) {
+        await persistPending({
+          ...pending,
+          archivedAt: archived ? new Date().toISOString() : null,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      const applied = await sessionStore.setLocalArchived(id, archived);
+      // Pending-only: the record carries the archive state until
+      // a save lands it on the file (docs/architecture/session-reliability.md).
+      return applied || Boolean(pending && !pending.sideChat);
+    },
+    async deleteLocalSession(id) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const hadPending = pendingHistorySaves.has(id)
+        || [...pendingHistorySaves.values()].some(
+          (record) => record.sideChat?.parentSessionId === id);
+      const deleted = await sessionStore.deleteLocalMain(id);
+      await clearPending(id);
+      for (const record of [...pendingHistorySaves.values()]) {
+        if (record.sideChat?.parentSessionId === id) {
+          await clearPending(record.sessionId);
+        }
+      }
+      return deleted || hadPending;
+    },
+    async renameLocalSession(id, title) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const pending = pendingHistorySaves.get(id);
+      if (pending && !pending.sideChat && await pendingOnly(id)) {
+        await persistPending({
+          ...pending, title: title.trim().slice(0, 200),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      const applied = await sessionStore.renameLocalMain(id, title);
+      return applied || Boolean(pending && !pending.sideChat);
+    },
+    async setLocalSessionPinned(id, pinned) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const pending = pendingHistorySaves.get(id);
+      if (pending && !pending.sideChat && await pendingOnly(id)) {
+        await persistPending({
+          ...pending, pinned,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      const applied = await sessionStore.setLocalPinned(id, pinned);
+      return applied || Boolean(pending && !pending.sideChat);
+    },
+    async exportLocalSession(id) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const pending = pendingHistorySaves.get(id);
+      let session: StoredSession;
+      try {
+        session = await sessionStore.loadById(id);
+      } catch (error) {
+        // Pending-only session (docs/architecture/session-reliability.md): export the pending sequence
+        // instead of failing on the missing file.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT'
+            && pending && !pending.sideChat) {
+          const title = pendingTitle(pending);
+          return {
+            filename: sessionExportFilename(title, id),
+            markdown: sessionExportMarkdown({
+              id,
+              title,
+              createdAt: pending.createdAt,
+              updatedAt: pending.updatedAt,
+              messages: pending.turns,
+            }),
+          };
+        }
+        throw error;
+      }
+      if (session.sideChat || session.subagent) {
+        throw new Error('Only a main session can be exported here.');
+      }
+      // Pending turns are newer than the file; export those, not
+      // the stale saved sequence. A rich file still exports rich.
+      if (pending && !pending.sideChat
+          && textTurns(session.messages) !== undefined) {
+        const title = pending.title ?? session.title;
+        return {
+          filename: sessionExportFilename(title, id),
+          markdown: sessionExportMarkdown({
+            id,
+            title,
+            createdAt: session.createdAt,
+            updatedAt: pending.updatedAt,
+            messages: pending.turns,
+          }),
+        };
+      }
+      const messages = session.messages.map((message) => {
+        const text = sessionMessageText(message);
+        const rich = Array.isArray(message.content)
+          ? message.content.flatMap((part) => {
+              if (part.type === 'tool-call') {
+                return [`[Tool call: ${part.toolName}]`];
+              }
+              if (part.type === 'tool-result') {
+                return [`[Tool result: ${part.toolName}]`];
+              }
+              return [];
+            })
+          : [];
+        return {
+          role: message.role,
+          content: [text, ...rich].filter(Boolean).join('\n\n'),
+        };
+      });
+      return {
+        filename: sessionExportFilename(session.title, session.id),
+        markdown: sessionExportMarkdown({
+          id: session.id,
+          title: session.title,
+          createdAt: session.createdAt,
+          updatedAt: session.updatedAt,
+          messages,
+        }),
+      };
+    },
+    async retryHistorySave(sessionId) {
+      const pending = pendingHistorySaves.get(sessionId);
+      if (!pending) return true;
+      const saved = await attemptHistorySave(sessionId, pending);
+      if (!saved) {
+        throw new Error('Local history still could not be saved.');
+      }
+      return true;
     },
     async listSideChats(parentSessionId) {
       if (!sessionStore) return [];
       const rows = await sessionStore.listSideChats(parentSessionId);
-      return rows.flatMap((row) => {
+      const byId = new Map<string, DesktopLocalSideChat>();
+      for (const row of rows) {
         const messages = textTurns(row.messages);
-        if (messages === undefined) return [];
-        return [{
+        const pending = pendingHistorySaves.get(row.id);
+        byId.set(row.id, {
           id: row.id,
           title: row.title === 'Side chat' ? '' : row.title,
-          messages,
+          messages: pending?.turns ?? messages ?? [],
+          ...(messages === undefined && !pending
+            ? { richTranscript: true } : {}),
+          ...(pending ? { saveError: pending.message } : {}),
           additionalDirectories:
             row.sideChat?.additionalDirectories ?? [],
           createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-        }];
-      });
+          updatedAt: pending?.updatedAt ?? row.updatedAt,
+        });
+      }
+      // Pending-only side chats survive restart in the list with
+      // their save failure visible (docs/architecture/session-reliability.md).
+      for (const record of pendingHistorySaves.values()) {
+        if (record.sideChat?.parentSessionId !== parentSessionId
+            || byId.has(record.sessionId)) continue;
+        byId.set(record.sessionId, {
+          id: record.sessionId,
+          title: record.title ?? '',
+          messages: record.turns,
+          saveError: record.message,
+          additionalDirectories:
+            record.sideChat.additionalDirectories ?? [],
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        });
+      }
+      return [...byId.values()].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+        || a.id.localeCompare(b.id));
     },
     async deleteSideChat(id, parentSessionId) {
       if (!sessionStore) throw new Error('Local session storage unavailable.');
-      return sessionStore.deleteSideChat(id, parentSessionId);
+      const pending = pendingHistorySaves.get(id);
+      const deleted = await sessionStore.deleteSideChat(id, parentSessionId)
+        .catch((error: unknown) => {
+          // Pending-only side chat: no file yet, deleting the
+          // pending record is the delete.
+          if (pending?.sideChat?.parentSessionId === parentSessionId) {
+            return false;
+          }
+          throw error;
+        });
+      if (pending?.sideChat?.parentSessionId === parentSessionId) {
+        await clearPending(id);
+        return true;
+      }
+      return deleted;
     },
     async clearSideChat(id, parentSessionId) {
       if (!sessionStore) throw new Error('Local session storage unavailable.');
-      return sessionStore.clearSideChat(id, parentSessionId);
+      const cleared = await sessionStore.clearSideChat(id, parentSessionId);
+      const pending = pendingHistorySaves.get(id);
+      if (pending?.sideChat?.parentSessionId === parentSessionId) {
+        await clearPending(id);
+        return true;
+      }
+      return cleared;
     },
     async updateSideChatDirectories(id, parentSessionId, directories) {
       if (!sessionStore) throw new Error('Local session storage unavailable.');
@@ -879,7 +1384,9 @@ export async function createDesktopLocalRuntime(
       // applyTurn previews first, so a conflict touches neither files
       // nor history; history truncation happens only after it returns.
       const mode = target.mode ?? 'both';
-      const turns = await loadLocalHistory(sessionStore, sessionId, workspace) ?? [];
+      const turns = sessionStore
+        ? (await readLocalHistory(sessionStore, sessionId)).turns ?? []
+        : [];
       let userTurns = 0;
       let retained = turns.length;
       for (let i = 0; i < turns.length; i++) {
@@ -893,7 +1400,7 @@ export async function createDesktopLocalRuntime(
       });
       if (result.conversationTruncated) {
         await truncateLocalHistory(
-          sessionStore, sessionId, workspace, turns.slice(0, retained));
+          sessionStore, sessionId, turns.slice(0, retained));
         return { ...result, retainedTurns: retained };
       }
       return result;
@@ -1418,9 +1925,38 @@ export async function createDesktopLocalRuntime(
             ? { delegationError: delegation.error } : {}),
         });
         const toolPaths = new Map<string, string>();
-        const storedTurns = await loadLocalHistory(sessionStore, sessionId, sessionWorkspace);
-        const priorTurns: DesktopLocalChatMessage[] = storedTurns?.length
-          ? storedTurns : [...(input.history ?? [])];
+        // History by id alone (docs/architecture/session-reliability.md): a corrupt or rich transcript
+        // refuses the turn explicitly instead of running on a
+        // guessed empty history and overwriting it afterwards.
+        let storedTurns: DesktopLocalChatMessage[] | undefined;
+        if (sessionStore) {
+          try {
+            const stored = await readLocalHistory(sessionStore, sessionId);
+            if (stored.turns === undefined
+                && !pendingHistorySaves.has(sessionId)) {
+              throw new Error(
+                'Local history contains tool or rich turns that the '
+                + 'plain-text surface cannot continue; nothing was sent '
+                + 'and the stored history is unchanged.');
+            }
+            storedTurns = stored.turns;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              throw error instanceof Error
+                && error.message.startsWith('Local history contains')
+                ? error
+                : new Error(
+                    'Local history could not be read: '
+                    + (error instanceof Error ? error.message : String(error))
+                    + ' Nothing was sent.');
+            }
+          }
+        }
+        const pendingTurns = pendingHistorySaves.get(sessionId)?.turns;
+        const priorTurns: DesktopLocalChatMessage[] = pendingTurns?.length
+          ? pendingTurns
+          : storedTurns?.length
+            ? storedTurns : [...(input.history ?? [])];
         const history: ModelMessage[] = priorTurns.map(message => ({
           role: message.role,
           content: message.content,
@@ -1606,17 +2142,23 @@ export async function createDesktopLocalRuntime(
           });
         } catch (error) {
           await Promise.all(checkpointRecords);
-          await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
-            [...priorTurns, { role: 'user', content: historyPrompt }],
-            sideChat);
+          await attemptHistorySave(sessionId, {
+            workspace: sessionWorkspace,
+            turns: [...priorTurns, { role: 'user', content: historyPrompt }],
+            sideChat,
+            workspaceBound: input.workspace !== undefined,
+          }, emit);
           throw error;
         }
         await Promise.all(checkpointRecords);
-        await saveLocalHistory(sessionStore, sessionId, sessionWorkspace,
-          [...priorTurns,
+        await attemptHistorySave(sessionId, {
+          workspace: sessionWorkspace,
+          turns: [...priorTurns,
             { role: 'user', content: historyPrompt },
             { role: 'assistant', content: result.text }],
-          sideChat);
+          sideChat,
+          workspaceBound: input.workspace !== undefined,
+        }, emit);
         await mcpManager?.disconnectAll().catch(() => undefined);
         emit({ type: 'completed', text: result.text, model, priceTier: tier });
         return { text: result.text, model, priceTier: tier };
@@ -1703,6 +2245,13 @@ export type DesktopLocalHostMessage =
     }
   | { type: 'local-branch'; requestId: string; workspacePath: string }
   | { type: 'local-history'; requestId: string; sessionId: string; workspace?: string }
+  | {
+      type: 'local-sessions'; requestId: string;
+      action: 'list' | 'search' | 'archive' | 'delete' | 'rename'
+        | 'pin' | 'export' | 'retry-save';
+      id?: string; query?: string; archived?: boolean;
+      pinned?: boolean; title?: string;
+    }
   | { type: 'local-side-chats'; requestId: string; parentSessionId: string }
   | {
       type: 'local-side-chat-delete' | 'local-side-chat-clear';
@@ -1803,7 +2352,7 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-worktrees' || type === 'local-worktree-remove'
     || type === 'local-branches' || type === 'local-branch-switch'
     || type === 'local-session-worktree'
-    || type === 'local-history'
+    || type === 'local-history' || type === 'local-sessions'
     || type === 'local-side-chats'
     || type === 'local-side-chat-delete'
     || type === 'local-side-chat-clear'
@@ -1966,15 +2515,76 @@ export function createDesktopLocalHostHandler(deps: {
           || (workspace !== undefined && (typeof workspace !== 'string'
             || !workspace || workspace.length > MAX_WORKSPACE_CHARS
             || !path.isAbsolute(workspace)))) {
-        deps.post({ type: 'local-history-result', requestId, turns: [] });
+        deps.post({
+          type: 'local-history-result', requestId,
+          error: 'Invalid local history request.',
+        });
         return true;
       }
       try {
-        const turns = await (await runtime()).loadHistory(
+        const result = await (await runtime()).loadHistory(
           sessionId, workspace as string | undefined);
-        deps.post({ type: 'local-history-result', requestId, turns });
-      } catch {
-        deps.post({ type: 'local-history-result', requestId, turns: [] });
+        deps.post({ type: 'local-history-result', requestId, result });
+      } catch (error) {
+        // Failure is explicit (docs/architecture/session-reliability.md), never an empty history.
+        deps.post({
+          type: 'local-history-result', requestId,
+          error: error instanceof Error
+            ? error.message : 'Local history could not be read.',
+        });
+      }
+      return true;
+    }
+    if (message.type === 'local-sessions') {
+      const { action, id, query, archived, pinned, title } = data as {
+        action?: unknown; id?: unknown; query?: unknown;
+        archived?: unknown; pinned?: unknown; title?: unknown;
+      };
+      const actions = [
+        'list', 'search', 'archive', 'delete', 'rename', 'pin',
+        'export', 'retry-save',
+      ];
+      const needsId = action !== 'list' && action !== 'search';
+      if (typeof action !== 'string' || !actions.includes(action)
+          || (needsId && !validRequestId(id))
+          || (action === 'search' && (typeof query !== 'string'
+            || !query.trim() || query.length > 200))
+          || (action === 'archive' && typeof archived !== 'boolean')
+          || (action === 'pin' && typeof pinned !== 'boolean')
+          || (action === 'rename' && (typeof title !== 'string'
+            || !title.trim() || title.length > 200))) {
+        deps.post({
+          type: 'local-sessions-result', requestId,
+          error: 'Invalid local session request.',
+        });
+        return true;
+      }
+      try {
+        const local = await runtime();
+        const result = action === 'list'
+          ? await local.listLocalSessions()
+          : action === 'search'
+            ? await local.searchLocalSessions(query as string)
+            : action === 'archive'
+              ? await local.setLocalSessionArchived(
+                  id as string, archived as boolean)
+              : action === 'delete'
+                ? await local.deleteLocalSession(id as string)
+                : action === 'rename'
+                  ? await local.renameLocalSession(id as string, title as string)
+                  : action === 'pin'
+                    ? await local.setLocalSessionPinned(
+                        id as string, pinned as boolean)
+                    : action === 'export'
+                      ? await local.exportLocalSession(id as string)
+                      : await local.retryHistorySave(id as string);
+        deps.post({ type: 'local-sessions-result', requestId, result });
+      } catch (error) {
+        deps.post({
+          type: 'local-sessions-result', requestId,
+          error: error instanceof Error
+            ? error.message : 'Local session request failed.',
+        });
       }
       return true;
     }
