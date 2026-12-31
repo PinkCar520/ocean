@@ -120,7 +120,7 @@ type LocalChatEvent =
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; referencePath?: string };
 
 interface LocalRuntimeStatus {
   model?: { id: string; provider: string };
@@ -203,6 +203,7 @@ function getWorkspaceHostBridge() {
       searchLocalSessions?: LocalSessionBridge['searchLocalSessions'];
       setLocalSessionArchived?: LocalSessionBridge['setLocalSessionArchived'];
       deleteLocalSession?: LocalSessionBridge['deleteLocalSession'];
+      clearLocalSession?: LocalSessionBridge['clearLocalSession'];
       renameLocalSession?: LocalSessionBridge['renameLocalSession'];
       setLocalSessionPinned?: LocalSessionBridge['setLocalSessionPinned'];
       exportLocalSession?: LocalSessionBridge['exportLocalSession'];
@@ -592,6 +593,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           searchLocalSessions: bridge.searchLocalSessions,
           setLocalSessionArchived: bridge.setLocalSessionArchived,
           deleteLocalSession: bridge.deleteLocalSession,
+          clearLocalSession: bridge.clearLocalSession,
           renameLocalSession: bridge.renameLocalSession,
           setLocalSessionPinned: bridge.setLocalSessionPinned,
           exportLocalSession: bridge.exportLocalSession,

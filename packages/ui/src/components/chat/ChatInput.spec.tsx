@@ -1,7 +1,7 @@
 import React from 'react';
 import { Check, Lock } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatInput, composerSkillCards, MemoryMenuItem, ModelSelectionMenuItems, ReasoningEffortMenuItems } from './ChatInput';
+import { AttachmentCard, ChatInput, composerSkillCards, MemoryMenuItem, ModelSelectionMenuItems, QueuedMessagesList, ReasoningEffortMenuItems } from './ChatInput';
 import type { SessionTokenUsage } from './TokenUsageIndicators';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WorkspaceProvider } from '../../contexts/WorkspaceContext';
@@ -164,11 +164,11 @@ describe('ChatInput skills menu source (local/cloud one menu)', () => {
     expect(composerSkillCards(true, cloud, undefined)).toEqual([]);
   });
 
-  it('local slash-unavailable copy does not blame skills/search/knowledge', () => {
+  it('system slash commands have copy in both locales', () => {
     for (const locale of [zh, en] as any[]) {
-      expect(locale.chat.local.unavailable).toBeTruthy();
-      expect(locale.chat.local.slash_unavailable).not.toMatch(/skill|技能/i);
-      expect(locale.chat.local.slash_unavailable).not.toMatch(/search|搜索/i);
+      expect(locale.chat.slash.clear_desc).toBeTruthy();
+      expect(locale.chat.slash.prompt_desc).toBeTruthy();
+      expect(locale.chat.slash.prompt_template).toBeTruthy();
     }
   });
 });
@@ -298,5 +298,74 @@ describe('ChatInput context bar after sending', () => {
   it('cloud folder chip hides after sending too', () => {
     expect(render(false, true)).toContain('data-cloud-folder');
     expect(render(true, true)).not.toContain('data-cloud-folder');
+  });
+});
+
+// Attachment cards and the send queue (docs/architecture/
+// composer-message-flow.md): thumbnail from attach time, failed
+// cards visible with reason + retry, queued sends visible and
+// cancellable — same components in main and side chat.
+describe('attachment card and queued messages', () => {
+  it('image card shows its thumbnail before upload finishes', () => {
+    const html = renderToStaticMarkup(
+      <AttachmentCard t={t} onRemove={() => undefined} file={{
+        id: 'a1', name: 'shot.png', contentType: 'image/png',
+        status: 'uploading', isUploading: true,
+        previewUrl: 'blob:preview-1',
+      }} />);
+    expect(html).toContain('data-attachment-thumbnail');
+    expect(html).toContain('blob:preview-1');
+    expect(html).toContain('shot.png');
+    expect(html).toContain('data-attachment-status="uploading"');
+  });
+
+  it('failed card stays visible with its reason and retry', () => {
+    const html = renderToStaticMarkup(
+      <AttachmentCard t={t} onRemove={() => undefined}
+        onRetry={() => undefined} file={{
+          id: 'a2', name: 'huge.bin',
+          contentType: 'application/octet-stream',
+          status: 'failed', isUploading: false,
+          errorReason: 'file-too-large',
+        }} />);
+    expect(html).toContain('data-attachment-status="failed"');
+    expect(html).toContain(zh.chat.attachment_failed['file-too-large']);
+    expect(html).toContain('data-attachment-retry');
+  });
+
+  it('ready reference/local cards preview on click, not dead controls', () => {
+    const onPreview = vi.fn();
+    for (const file of [
+      { id: 'r1', name: 'a.ts', contentType: 'application/octet-stream',
+        status: 'ready', isUploading: false, referencePath: '0:src/a.ts' },
+      { id: 'l1', name: 'note.txt', contentType: 'text/plain',
+        status: 'ready', isUploading: false, localDataBase64: 'aGk=' },
+    ]) {
+      const tree = AttachmentCard({
+        t, file, onRemove: () => undefined, onPreview,
+      }) as React.ReactElement<any>;
+      expect(tree.props.className).toContain('cursor-pointer');
+      tree.props.onClick();
+    }
+    expect(onPreview).toHaveBeenCalledTimes(2);
+    expect(onPreview.mock.calls[0][0].referencePath).toBe('0:src/a.ts');
+  });
+
+  it('queued sends list in order with cancel; failed keeps retry', () => {
+    const html = renderToStaticMarkup(
+      <QueuedMessagesList t={t}
+        onCancel={() => undefined} onRetry={() => undefined}
+        items={[
+          { id: 'q1', label: 'first queued', status: 'failed' },
+          { id: 'q2', label: 'second queued', status: 'waiting' },
+        ]} />);
+    expect(html.indexOf('first queued'))
+      .toBeLessThan(html.indexOf('second queued'));
+    expect(html).toContain(zh.chat.queue.failed);
+    expect(html).toContain(zh.chat.queue.waiting);
+    expect(html).toContain('data-queued-retry');
+    expect(html.match(/data-queued-cancel/g)).toHaveLength(2);
+    expect(renderToStaticMarkup(
+      <QueuedMessagesList t={t} items={[]} />)).toBe('');
   });
 });

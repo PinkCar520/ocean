@@ -167,7 +167,7 @@ export type LocalChatEvent =
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; referencePath?: string };
 
 export type LocalTerminalEvent =
   | { type: 'data'; data: string; generation?: number }
@@ -329,7 +329,7 @@ export async function saveMemorySensitiveTopics(input: {
 }
 
 export interface LocalHistoryResult {
-  turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+  turns: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
   workspacePath: string | null;
   exists: boolean;
   richTranscript?: boolean;
@@ -360,7 +360,9 @@ export interface LocalSessionSearchHit extends LocalSessionSummary {
 export interface LocalSideChatRecord {
   id: string;
   title: string;
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant'; content: string; skillName?: string;
+  }>;
   richTranscript?: boolean;
   saveError?: string;
   additionalDirectories: string[];
@@ -372,7 +374,7 @@ export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
     prompt: string;
-    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    history?: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
     sessionId?: string;
     /** Side chat ownership (DESIGN.md §5.2): main session id; the
      *  turn persists as the side chat's own local session. */
@@ -446,6 +448,11 @@ export interface LocalSessionBridge {
   clearLocalSideChat?: (
     id: string, parentSessionId: string,
   ) => Promise<boolean>;
+  /** Clear a local main session's messages, keeping the session,
+   *  its workspace attribution and metadata (main /clear — the
+   *  same semantics as the side chat clear). Absent on older
+   *  hosts, where /clear says so instead of pretending. */
+  clearLocalSession?: (id: string) => Promise<boolean>;
   updateLocalSideChatDirectories?: (
     id: string, parentSessionId: string, directories: string[],
   ) => Promise<boolean>;
@@ -1145,6 +1152,7 @@ export function recordSessionEnvironment(
 export interface LocalTurn {
   role: 'user' | 'assistant';
   content: string;
+  skillName?: string;
 }
 
 /** One message in the shared ChatSession message model. Local turns use
@@ -1169,7 +1177,12 @@ export function localTurnsToMessages(
     id: `local-${sessionId}-${index}`,
     role: turn.role,
     content: turn.content,
-    parts: [{ type: 'text', text: turn.content }],
+    parts: [
+      ...(turn.skillName
+        ? [{ type: 'skill', name: turn.skillName, provider: 'ocean' }]
+        : []),
+      { type: 'text', text: turn.content },
+    ],
   }));
 }
 
@@ -1292,7 +1305,14 @@ export function localRunAssistantMessage(
   const content = [state.text,
     state.status === 'error' ? state.error : undefined,
   ].filter(Boolean).join('\n\n');
-  return { id, role: 'assistant', content, parts };
+  return {
+    id, role: 'assistant', content, parts,
+    // A failed turn carries its error explicitly so the flow can
+    // offer retry on this message (the local retry entry), instead
+    // of the error being indistinguishable from reply text.
+    ...(state.status === 'error' && state.error
+      ? { error: state.error } : {}),
+  };
 }
 
 /**

@@ -97,12 +97,25 @@ export function useChatSession({
     return onFinishRef.current?.(...args);
   }, []);
 
+  // The SDK resolves sendMessage even when the turn failed (the
+  // failure lands in status/error), so success is judged from the
+  // SDK error state of this send, never from the promise alone.
+  const sendErrorRef = useRef<Error | null>(null);
+  const handleError = useCallback((error: Error) => {
+    sendErrorRef.current = error;
+  }, []);
+
   const { messages, sendMessage, status, setMessages, stop, error } = useChat({
     id: sessionId ?? 'new',
     transport,
     onFinish: handleFinish,
     onData: handleData,
+    onError: handleError,
   });
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const errorRef = useRef(error);
+  errorRef.current = error;
 
   // 当 SDK 的 messages 发生变化（流式过程中），同步更新到 UI 列表
   // 这里的策略是：在流式过程中，为了避免历史消息重复或 ID 冲突导致的闪烁，
@@ -168,7 +181,8 @@ export function useChatSession({
     }
 
     const { content, ...messageWithoutContent } = message;
-    return sendMessage({
+    sendErrorRef.current = null;
+    await sendMessage({
       ...messageWithoutContent,
       parts: message.parts ?? [{ type: 'text', text: content ?? '' }],
     }, {
@@ -188,7 +202,26 @@ export function useChatSession({
         parentId: incognito ? null : parentId,
       }
     });
+    // A failed turn rejects here so every caller (composer draft
+    // restore, edit/retry, queue) sees the truth instead of
+    // reporting a send that never landed.
+    const failure = sendErrorRef.current
+      ?? (statusRef.current === 'error' ? errorRef.current : null);
+    if (failure) throw failure;
   }, [sendMessage, token, selectedModelId, reasoningEffort, permissionMode, isSearchMode, isKnowledgeMode, sessionId, spaceId, currentLeafId, incognito]);
+
+  /** /clear on a cloud conversation: the SDK message list, the
+   *  stored tree and the active leaf all reset together, so the
+   *  next send starts a fresh root instead of branching off a
+   *  deleted message and cleared history cannot resurface. */
+  const clearConversation = useCallback(() => {
+    setMessages([]);
+    setFullTree([]);
+    setCurrentLeafId(null);
+    setData([]);
+    initializedRef.current = false;
+    sendErrorRef.current = null;
+  }, [setMessages]);
 
   // 切换分支
   const switchBranch = useCallback((nodeId: string) => {
@@ -213,6 +246,7 @@ export function useChatSession({
     titleGeneratedRef,
     data,
     switchBranch,
+    clearConversation,
     currentLeafId,
     setCurrentLeafId
   };

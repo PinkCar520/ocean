@@ -474,7 +474,10 @@
     "edit": {
       "save": "Save & Send",
       "hint": "⌘Enter to save, Esc to cancel",
-      "branch_hint": "Editing this message will create a new conversation branch. You can switch between branches using the arrows."
+      "branch_hint": "Editing this message will create a new conversation branch. You can switch between branches using the arrows.",
+      "attachments_not_carried": "Attachments on the original message are not resent with the edit",
+      "failed": "Edit resend failed; please retry",
+      "empty": "Edited message cannot be empty"
     },
     "branch": {
       "current": "Current Branch",
@@ -665,13 +668,11 @@
       "unavailable": "Not available in local sessions",
       "approval_once": "Allow once",
       "approval_session": "Allow for this session",
-      "slash_unavailable": "Knowledge mentions and /clear, /prompt are unavailable in local sessions",
       "approval_always": "Always allow",
       "approval_rule_session": "Session rule",
       "approval_rule_persistent": "Persistent rule (local settings)",
       "approval_feedback": "Reason for denying (optional, sent to the model)",
       "approval_expired": "Auto-denied (timed out)",
-      "attachments_too_large": "Attachments exceed the limit (max 10 files, 25MiB each, 50MiB total)",
       "attachments_only_prompt": "Please look at the attachment",
       "attachments_notice": "Local attachments are not uploaded to the Ocean server, but their contents are sent to the model provider with this request.",
       "add_folder": "Add folder",
@@ -965,7 +966,47 @@
       "error_exit_code": "The command failed (non-zero exit).",
       "error_server": "The service returned an error; nothing was done.",
       "error_generic": "The operation failed; nothing was done."
-    }
+    },
+    "send": "Send",
+    "stop": "Stop",
+    "voice_chat": "Start live voice chat",
+    "attachment_remove": "Remove attachment {{name}}",
+    "attachment_failed": {
+      "too-many": "Too many attachments (max 10)",
+      "file-too-large": "File exceeds the 25MiB limit",
+      "message-too-large": "Attachments exceed the 50MiB total limit",
+      "upload": "Upload failed",
+      "reference": "Referenced file could not be read"
+    },
+    "attachment_uploading_notice": "Attachments are still uploading; send when they finish",
+    "attachment_failed_notice": "An attachment failed; retry or remove it first",
+    "queue": {
+      "waiting": "Queued",
+      "failed": "Send failed",
+      "enqueue": "Queue message",
+      "cancel": "Cancel queued message: {{label}}",
+      "full": "Send queue is full; the draft stays in the composer"
+    },
+    "slash": {
+      "clear_desc": "Clear this conversation",
+      "prompt_desc": "Insert prompt template",
+      "prompt_template": "Goal:\nBackground:\nConstraints:\nExpected output:",
+      "clear_failed": "Could not clear the conversation: {{message}}",
+      "cleared": "Conversation cleared"
+    },
+    "mention": {
+      "search": "Web Search",
+      "search_desc": "Search the live web",
+      "knowledge": "Knowledge",
+      "truncated_matches": "Showing first {{shown}} of {{total}} matching files; keep typing to narrow",
+      "truncated_source": "File list truncated; keep typing to narrow",
+      "knowledge_desc": "Workspace documents and knowledge base"
+    },
+    "retry_failed": "Retry failed; please try again",
+    "reference_binary": "Referenced file is binary and cannot ride the message: {{path}}",
+    "reference_truncated": "Referenced file is truncated and cannot be sent in full: {{path}}",
+    "reference_too_large": "Referenced file exceeds the attachment limit: {{path}}",
+    "side_chat_edit_attachments": "Attachments on the original message are not resent with the edit"
   },
   "dashboard": {
     "title": "Engineering Insights",

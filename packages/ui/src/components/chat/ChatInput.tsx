@@ -30,6 +30,10 @@ import { useWorkspace } from '../../contexts/WorkspaceContext';
 import { globalToast } from '../GlobalToast';
 import { api } from '../../lib/api-client';
 import { useVoiceInput } from '../../lib/useVoiceInput';
+import {
+  buildMentionOptions, isFileMentionId, isSystemSlashCommand,
+  planPaste, type MentionFileOption, type SystemSlashCommand,
+} from '../../lib/composer';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -68,6 +72,18 @@ interface ChatInputProps {
   attachments: any[];
   addFiles: (files: File[]) => void;
   removeFile: (id: string) => void;
+  /** Retry one failed attachment card (same card, both surfaces). */
+  retryFile?: (id: string) => void;
+  /** Slash system command execution (/clear): the host clears its
+   *  own conversation — main or side, local or cloud. /prompt is
+   *  composer-local (template insert) and needs no host. */
+  onSystemCommand?: (command: SystemSlashCommand) => void;
+  /** Sends queued behind the running turn, in order. */
+  queuedMessages?: Array<{
+    id: string; label: string; status: 'waiting' | 'failed';
+  }>;
+  onCancelQueued?: (id: string) => void;
+  onRetryQueued?: (id: string) => void;
   isModelDropdownOpen: boolean;
   setIsModelDropdownOpen: (val: boolean) => void;
   isSearchMode: boolean;
@@ -160,6 +176,13 @@ interface ChatInputProps {
   /** Entry 7: @ workspace-file options in local sessions. id is the
    *  host reference "<rootIndex>:<relative path>". */
   localFileMentions?: Array<{ id: string; label: string; desc?: string }>;
+  /** @ workspace-file options in either environment: local bound
+   *  folders ("<rootIndex>:<path>") or the cloud bound repository
+   *  ("repo:<path>"). Same menu shape; only the source differs. */
+  fileMentions?: MentionFileOption[];
+  /** The @ file source listing hit its count/depth cap: the menu
+   *  says so instead of presenting a partial list as complete. */
+  fileMentionsTruncated?: boolean;
   /** Locally discovered skills (host catalog) for the skills menu,
    *  slash options and @ mentions in local sessions. Same menu shape
    *  as the cloud installed-skills list; only the source differs. */
@@ -284,6 +307,133 @@ export function composerSkillCards(
   }));
 }
 
+/** One attachment card on the draft: image thumbnail when the file
+ *  is an image (from the moment it is attached), name, and — when
+ *  the transfer or the cap check failed — the reason on the card
+ *  with retry and remove. Identical in the main composer and the
+ *  side chat, local and cloud. */
+export function AttachmentCard({ file, t, onRemove, onRetry, onPreview }: {
+  file: any;
+  t: any;
+  onRemove: (id: string) => void;
+  onRetry?: (id: string) => void;
+  onPreview?: (file: any) => void;
+}) {
+  const failed = file.status === 'failed';
+  const uploading = file.status === 'uploading' || file.isUploading;
+  const thumbnail = file.previewUrl
+    ?? (file.contentType?.startsWith('image/') ? file.url : undefined);
+  const previewable = Boolean(onPreview)
+    && (file.url || file.previewUrl || file.localDataBase64
+      || file.file || file.referencePath);
+  const reason = failed
+    ? t(`chat.attachment_failed.${file.errorReason ?? 'upload'}`)
+    : undefined;
+  return (
+    <div data-attachment-card data-attachment-status={file.status ?? (uploading ? 'uploading' : 'ready')}
+      className={cn(
+        "flex items-center gap-2 px-3.5 py-2 rounded-xl border group relative transition-all",
+        failed
+          ? "bg-status-danger-tint/10 border-status-danger/40"
+          : uploading
+            ? "bg-card/50 border-border/40"
+            : previewable
+            ? "bg-muted border-border/60 hover:border-primary/30 cursor-pointer hover:bg-card"
+            : "bg-muted border-border/60",
+      )}
+      onClick={() => {
+        if (!uploading && !failed && previewable) onPreview?.(file);
+      }}>
+      {thumbnail ? (
+        <img data-attachment-thumbnail src={thumbnail} alt={file.name}
+          className="h-9 w-9 shrink-0 rounded-lg border border-border/60 object-cover" />
+      ) : uploading ? (
+        <div className="w-4 h-4 rounded-full border-2 border-border border-t-primary animate-spin" />
+      ) : (
+        <FileText className={cn("w-4 h-4", failed ? "text-status-danger" : "text-primary")} />
+      )}
+      <span className="flex min-w-0 flex-col">
+        <span className={cn(
+          "text-[12px] font-bold max-w-[160px] truncate",
+          uploading ? "text-muted-foreground animate-pulse" : "text-foreground",
+        )} title={file.name}>{file.name}</span>
+        {failed && (
+          <span role="alert" className="max-w-[220px] text-[11px] font-medium text-status-danger">
+            {reason}
+            {file.errorMessage && file.errorReason !== 'too-many'
+              && file.errorReason !== 'file-too-large'
+              && file.errorReason !== 'message-too-large'
+              ? `: ${file.errorMessage}` : ''}
+          </span>
+        )}
+      </span>
+      {failed && onRetry && (
+        <button type="button" data-attachment-retry
+          onClick={(e) => { e.stopPropagation(); onRetry(file.id); }}
+          className="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold text-status-danger hover:bg-status-danger-tint/10">
+          {t('common.retry')}
+        </button>
+      )}
+      <button type="button"
+        aria-label={t('chat.attachment_remove', { name: file.name })}
+        onClick={(e) => { e.stopPropagation(); onRemove(file.id); }}
+        className="w-5 h-5 flex items-center justify-center rounded-full hover:bg-border text-muted-foreground hover:text-status-danger opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all ml-1 shrink-0">
+        <CloseIcon className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** Sends waiting behind the running turn: visible in order, each
+ *  cancellable; a failed entry stays at the head with retry. */
+export function QueuedMessagesList({ items, t, onCancel, onRetry }: {
+  items: NonNullable<ChatInputProps['queuedMessages']>;
+  t: any;
+  onCancel?: (id: string) => void;
+  onRetry?: (id: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div data-queued-messages className="mb-2 flex flex-col gap-1.5">
+      {items.map((item) => (
+        <div key={item.id} data-queued-message data-queued-status={item.status}
+          className={cn(
+            "flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[12px]",
+            item.status === 'failed'
+              ? "border-status-danger/40 bg-status-danger-tint/10"
+              : "border-border/60 bg-card/70",
+          )}>
+          <span className={cn(
+            "shrink-0 font-semibold",
+            item.status === 'failed' ? "text-status-danger" : "text-muted-foreground",
+          )}>
+            {t(item.status === 'failed'
+              ? 'chat.queue.failed' : 'chat.queue.waiting')}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-foreground" title={item.label}>
+            {item.label}
+          </span>
+          {item.status === 'failed' && onRetry && (
+            <button type="button" data-queued-retry
+              onClick={() => onRetry(item.id)}
+              className="shrink-0 rounded-md px-2 py-0.5 font-semibold text-status-danger hover:bg-status-danger-tint/10">
+              {t('common.retry')}
+            </button>
+          )}
+          {onCancel && (
+            <button type="button" data-queued-cancel
+              aria-label={t('chat.queue.cancel', { label: item.label })}
+              onClick={() => onCancel(item.id)}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-border hover:text-status-danger">
+              <CloseIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export const ChatInput = React.memo(({
   client = api,
   localInput,
@@ -293,6 +443,11 @@ export const ChatInput = React.memo(({
   attachments,
   addFiles,
   removeFile,
+  retryFile,
+  onSystemCommand,
+  queuedMessages,
+  onCancelQueued,
+  onRetryQueued,
   isModelDropdownOpen,
   setIsModelDropdownOpen,
   isSearchMode,
@@ -340,6 +495,8 @@ export const ChatInput = React.memo(({
   branchControl,
   localSandbox,
   localFileMentions,
+  fileMentions,
+  fileMentionsTruncated,
   localSkills,
   skillsError,
   onMentionFilesChange,
@@ -498,16 +655,11 @@ export const ChatInput = React.memo(({
     }
   };
 
-  const MENTION_OPTIONS = [
-    { id: 'search', label: 'Web Search', icon: Globe, desc: 'Search the live web', type: 'search' },
-    { id: 'lexis', label: 'LexisNexis', icon: Database, desc: 'Case law & statutes', type: 'knowledge' },
-    { id: 'internal', label: 'Internal Docs', icon: FileText, desc: 'Workspace files', type: 'knowledge' },
-  ];
 
   const SLASH_OPTIONS = React.useMemo(() => {
     const baseOptions = [
-      { id: 'clear', label: '/clear', desc: 'Clear conversation context', action: 'clear', icon: CloseIcon, type: 'system' },
-      { id: 'prompt', label: '/prompt', desc: 'Insert prompt template', action: 'prompt', icon: FileText, type: 'system' },
+      { id: 'clear', label: '/clear', desc: t('chat.slash.clear_desc'), action: 'clear', icon: CloseIcon, type: 'system' },
+      { id: 'prompt', label: '/prompt', desc: t('chat.slash.prompt_desc'), action: 'prompt', icon: FileText, type: 'system' },
     ];
     const skillOptions = installedSkills.map(skill => ({
       id: skill.id,
@@ -518,7 +670,7 @@ export const ChatInput = React.memo(({
       type: 'skill'
     }));
     return [...baseOptions, ...skillOptions];
-  }, [installedSkills]);
+  }, [installedSkills, t]);
 
   // Keep the ProseMirror document/selection alive across asynchronous Skill
   // catalog, locale and autocomplete updates. Extension callbacks need the
@@ -531,7 +683,8 @@ export const ChatInput = React.memo(({
   const liveOptions = {
     placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
     setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit, localEnvironment,
-    localFileMentions, onMentionFilesChange, menuSkills: installedSkills,
+    localFileMentions, fileMentions, fileMentionsTruncated, onMentionFilesChange, menuSkills: installedSkills,
+    addFiles, composerDisabled, onSystemCommand, t,
   };
   const mentionSkillRef = React.useRef<string | undefined>(undefined);
   const mentionSearchRef = React.useRef(false);
@@ -553,28 +706,32 @@ export const ChatInput = React.memo(({
           class: 'mention',
         },
         suggestion: getMentionSuggestion((query) => {
-          const q = query.toLowerCase();
-          if (live.current.localEnvironment) {
-            // Local @: workspace files (host reads them confined at
-            // send time) plus the same Web Search, knowledge and
-            // skill entries as cloud (18A: rag_search runs locally
-            // through the Gateway).
-            const files = (live.current.localFileMentions ?? [])
-              .filter(o => o.label.toLowerCase().includes(q))
-              .slice(0, 30)
-              .map(o => ({ ...o, icon: FileText, type: 'file' }));
-            const search = MENTION_OPTIONS
-              .filter(o => (o.type === 'search' || o.type === 'knowledge')
-                && o.label.toLowerCase().includes(q));
-            const skills = live.current.menuSkills
-              .filter(skill => skill.name.toLowerCase().includes(q))
-              .map(skill => ({
-                id: `skill:${skill.name}`, label: skill.name,
-                desc: skill.description, icon: Wrench, type: 'skill',
-              }));
-            return [...search, ...skills, ...files];
-          }
-          return MENTION_OPTIONS.filter(o => o.label.toLowerCase().includes(q));
+          // One @ shape in both environments and both surfaces:
+          // search, knowledge, skills, workspace files. Local
+          // files come from the bound folders, cloud files from
+          // the bound repository; skills from the host catalog or
+          // the installed list. Only the sources differ.
+          const current = live.current;
+          return buildMentionOptions({
+            query,
+            searchLabel: current.t('chat.mention.search'),
+            searchDesc: current.t('chat.mention.search_desc'),
+            knowledgeLabel: current.t('chat.mention.knowledge'),
+            knowledgeDesc: current.t('chat.mention.knowledge_desc'),
+            skills: current.menuSkills,
+            files: current.fileMentions
+              ?? current.localFileMentions ?? [],
+            filesTruncated: current.fileMentionsTruncated,
+            truncatedMatchesLabel: (shown, total) => current.t(
+              'chat.mention.truncated_matches', { shown, total }),
+            truncatedSourceLabel: current.t(
+              'chat.mention.truncated_source'),
+          }).map((option) => ({
+            ...option,
+            icon: option.type === 'search' ? Globe
+              : option.type === 'knowledge' ? Database
+              : option.type === 'skill' ? Wrench : FileText,
+          }));
         }),
       }),
       SlashCommand.configure({
@@ -582,12 +739,32 @@ export const ChatInput = React.memo(({
           const options = live.current.slashOptions;
           return options.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
         }, (props, ed, range) => {
-          ed.chain().focus().deleteRange(range).run();
           const item = props;
-          if (item) {
-            const skillName = item.action === 'tool' ? item.label.replace('/', '') : item.action;
-            live.current.setSelectedSkill?.({ name: skillName, provider: 'ocean', desc: item.desc, icon: item.icon });
+          if (!item) return;
+          // System commands execute in the host surface itself
+          // (main/side, local/cloud — one semantics), never ride
+          // the message as a skill pick. /prompt inserts the
+          // template into the draft; /clear clears this
+          // conversation and keeps the rest of the draft.
+          if (isSystemSlashCommand(item.action)) {
+            if (item.action === 'prompt') {
+              const template = live.current.t('chat.slash.prompt_template');
+              ed.chain().focus().deleteRange(range)
+                .insertContent(template.split('\n').flatMap(
+                  (line: string, index: number) => [
+                    ...(index > 0 ? [{ type: 'hardBreak' }] : []),
+                    ...(line ? [{ type: 'text', text: line }] : []),
+                  ]))
+                .run();
+            } else {
+              ed.chain().focus().deleteRange(range).run();
+              live.current.onSystemCommand?.('clear');
+            }
+            return;
           }
+          ed.chain().focus().deleteRange(range).run();
+          const skillName = item.label.replace('/', '');
+          live.current.setSelectedSkill?.({ name: skillName, provider: 'ocean', desc: item.desc, icon: item.icon });
         }),
       }),
       GhostTextExtension.configure({
@@ -606,13 +783,12 @@ export const ChatInput = React.memo(({
       editor.state.doc.descendants((node) => {
         if (node.type.name === 'mention') {
           if (node.attrs.id === 'search') hasSearch = true;
-          if (node.attrs.id === 'lexis' || node.attrs.id === 'internal') hasKnowledge = true;
+          if (node.attrs.id === 'internal') hasKnowledge = true;
           if (typeof node.attrs.id === 'string'
               && node.attrs.id.startsWith('skill:')) {
             mentionSkill = node.attrs.id.slice('skill:'.length);
           }
-          if (typeof node.attrs.id === 'string'
-              && /^\d+:/.test(node.attrs.id)) fileMentions.push(node.attrs.id);
+          if (isFileMentionId(node.attrs.id)) fileMentions.push(node.attrs.id);
         }
       });
       current.onMentionFilesChange?.(fileMentions);
@@ -665,6 +841,25 @@ export const ChatInput = React.memo(({
     editorProps: {
       attributes: {
         class: "w-full text-[15px] text-foreground outline-none min-h-[22px] max-h-[300px] overflow-y-auto leading-relaxed font-sans cursor-text whitespace-pre-wrap break-words border-none focus:outline-none focus:ring-0",
+      },
+      handlePaste: (_view, event) => {
+        const current = live.current;
+        if (current.composerDisabled) return false;
+        // Paste: images/files become attachment cards with
+        // thumbnails; a mixed paste inserts its text too, so
+        // neither half is lost. Text-only paste keeps the
+        // editor's default handling.
+        const plan = planPaste(event.clipboardData);
+        if (plan.files.length === 0) return false;
+        event.preventDefault();
+        current.addFiles(plan.files);
+        if (plan.insertText) {
+          const editor = voiceEditorRef.current;
+          editor?.chain().focus()
+            .insertContent({ type: 'text', text: plan.insertText })
+            .run();
+        }
+        return true;
       },
       handleKeyDown: (view, event) => {
         if (event.isComposing || view.composing || event.keyCode === 229) return false;
@@ -757,7 +952,20 @@ export const ChatInput = React.memo(({
               : 'chat.windows_no_sandbox')}
           </div>
         )}
-        <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} data-composer-voice={isStarting ? 'starting' : isRecording ? 'recording' : isTranscribing ? 'transcribing' : 'idle'} className={cn(
+        <QueuedMessagesList items={queuedMessages ?? []} t={t}
+          onCancel={onCancelQueued} onRetry={onRetryQueued} />
+        <div data-composer-layout={compactComposer ? 'compact' : 'expanded'}
+          onDragOver={(event) => {
+            if (!composerDisabled
+                && event.dataTransfer.types.includes('Files')) {
+              event.preventDefault();
+            }
+          }}
+          onDrop={(event) => {
+            if (composerDisabled || event.dataTransfer.files.length === 0) return;
+            event.preventDefault();
+            addFiles(Array.from(event.dataTransfer.files));
+          }} data-composer-voice={isStarting ? 'starting' : isRecording ? 'recording' : isTranscribing ? 'transcribing' : 'idle'} className={cn(
           "bg-card/70 backdrop-blur-md p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-[border-radius,box-shadow] duration-200",
           compactComposer ? "rounded-full" : "rounded-2xl",
           isFocused ? "ring-primary/30 shadow-ocean-focus" : "ring-foreground/5"
@@ -770,40 +978,45 @@ export const ChatInput = React.memo(({
                 exit={{ height: 0, opacity: 0 }}
                 className="flex flex-wrap gap-2 px-4 pt-3 pb-1"
               >
-                {/* Mention chips with hover X */}
-                {/* File attachments */}
                 {attachments.map((file) => (
-                  <div key={file.id} className={cn(
-                    "flex items-center gap-2 px-3.5 py-2 rounded-xl border group relative transition-all",
-                    file.isUploading ? "bg-card/50 border-border/40" : "bg-muted border-border/60 hover:border-primary/30 cursor-pointer hover:bg-card"
-                  )}
-                    onClick={() => {
-                      if (!file.isUploading && file.url && setPreviewAttachment) {
-                        setPreviewAttachment({ name: file.name, contentType: file.contentType, url: file.url });
+                  <AttachmentCard key={file.id} file={file} t={t}
+                    onRemove={(id) => {
+                      // Removing a reference card also removes its
+                      // @ mention node, so the next keystroke does
+                      // not resurrect the card.
+                      if (file.referencePath && editor
+                          && !editor.isDestroyed) {
+                        const ranges: Array<{ from: number; to: number }> = [];
+                        editor.state.doc.descendants((node, pos) => {
+                          if (node.type.name === 'mention'
+                              && node.attrs.id === file.referencePath) {
+                            ranges.push({
+                              from: pos, to: pos + node.nodeSize,
+                            });
+                          }
+                        });
+                        ranges.reverse().forEach(({ from, to }) => {
+                          editor.commands.deleteRange({ from, to });
+                        });
                       }
-                    }}>
-                    {file.isUploading ? (
-                      <div className="w-4 h-4 rounded-full border-2 border-border border-t-primary animate-spin" />
-                    ) : (
-                      <FileText className="w-4 h-4 text-primary" />
-                    )}
-                    <span className={cn(
-                      "text-[12px] font-bold max-w-[160px] truncate",
-                      file.isUploading ? "text-muted-foreground animate-pulse" : "text-foreground"
-                    )}>{file.name}</span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeFile(file.id);
-                        if (setPreviewAttachment) {
-                          setPreviewAttachment((prev: any) => prev?.name === file.name ? null : prev);
-                        }
-                      }}
-                      className="w-5 h-5 flex items-center justify-center rounded-full hover:bg-border text-muted-foreground hover:text-status-danger opacity-0 group-hover:opacity-100 transition-all ml-1"
-                    >
-                      <CloseIcon className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                      removeFile(id);
+                      if (setPreviewAttachment) {
+                        setPreviewAttachment((prev: any) => prev?.name === file.name ? null : prev);
+                      }
+                    }}
+                    onRetry={retryFile}
+                    onPreview={(entry) => setPreviewAttachment?.({
+                      name: entry.name,
+                      contentType: entry.contentType,
+                      referencePath: entry.referencePath,
+                      url: entry.url ?? entry.previewUrl
+                        ?? (entry.localDataBase64
+                          ? `data:${entry.contentType};base64,${entry.localDataBase64}`
+                          : entry.file
+                            && typeof URL.createObjectURL === 'function'
+                            ? URL.createObjectURL(entry.file)
+                            : undefined),
+                    })} />
                 ))}
               </motion.div>
             )}
@@ -1131,71 +1344,43 @@ export const ChatInput = React.memo(({
                 <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
 
-              {(!localInput.trim() && attachments.length === 0 && !isLoading) ? (
+              {/* Running turn: stop stays its own button and the
+                  send button queues the draft behind the turn
+                  instead of refusing it. Idle: send as before. */}
+              {isLoading && (
+                <button type="button" data-composer-stop
+                  onClick={handleStop}
+                  aria-label={t('chat.stop')}
+                  title={t('chat.stop')}
+                  className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition-all duration-300 relative bg-foreground text-background shadow-sm">
+                  <Square className="w-4 h-4 fill-current" />
+                </button>
+              )}
+              {(!localInput.trim() && attachments.length === 0 && !selectedSkill) ? (
+                !isLoading && (
                 <button
                   onClick={() => alert(t('chat.voice_chat_soon'))}
                   className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition-all duration-300 relative text-muted-foreground hover:bg-muted hover:text-foreground"
-                  title="开启实时语音对话"
+                  title={t('chat.voice_chat')}
                 >
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key="voice-chat"
-                      initial={{ opacity: 0, scale: 0.6 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.6 }}
-                      transition={{ duration: 0.15, ease: "easeOut" }}
-                      className="absolute inset-0 flex items-center justify-center"
-                    >
-                      <AudioLines className="w-4 h-4 sm:w-5 sm:h-5" />
-                    </motion.div>
-                  </AnimatePresence>
+                  <AudioLines className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
+                )
               ) : (
-                <button
+                <button type="button" data-composer-send
                   disabled={composerDisabled}
+                  aria-label={t(isLoading ? 'chat.queue.enqueue' : 'chat.send')}
+                  title={t(isLoading ? 'chat.queue.enqueue' : 'chat.send')}
                   onClick={() => {
                     if (composerDisabled) return;
-                    if (isLoading) {
-                      handleStop();
-                    } else {
-                      if (setGhostText) setGhostText('');
-                      onFormSubmit();
-                    }
+                    if (setGhostText) setGhostText('');
+                    onFormSubmit();
                   }}
-                  className={cn(
-                    "w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition-all duration-300 relative overflow-hidden",
-                    isLoading
-                      ? "bg-foreground text-background shadow-sm"
-                      : "bg-brand-action hover:bg-brand-action-hover text-primary-foreground shadow-sm"
-                  )}
+                  className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition-all duration-300 relative overflow-hidden bg-brand-action hover:bg-brand-action-hover text-primary-foreground shadow-sm"
                 >
-                <AnimatePresence mode="wait" initial={false}>
-                  {isLoading ? (
-                    <motion.div
-                      key="stop"
-                      initial={{ opacity: 0, scale: 0.6 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.6 }}
-                      transition={{ duration: 0.15, ease: "easeOut" }}
-                      className="absolute inset-0 flex items-center justify-center"
-                    >
-                      <Square className="w-4 h-4 fill-current" />
-                    </motion.div>
-                  ) : (
-                    <motion.div
-                      key="send"
-                      initial={{ opacity: 0, scale: 0.6 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.6 }}
-                      transition={{ duration: 0.15, ease: "easeOut" }}
-                      className="absolute inset-0 flex items-center justify-center"
-                    >
-                      <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </button>
-            )}
+                  <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
+                </button>
+              )}
             </div>
               </>
             )}

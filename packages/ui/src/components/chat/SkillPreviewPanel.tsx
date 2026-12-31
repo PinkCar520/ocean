@@ -64,7 +64,7 @@ export function SkillPreviewPanel({
     setLiveContent(null);
     setLoadError(null);
     setSaveState({ kind: 'idle' });
-    if (isImage || !/^https?:\/\//i.test(attachment.url)) return;
+    if (isImage || !/^(https?:|blob:)/i.test(attachment.url)) return;
     let cancelled = false;
     fetch(attachment.url)
       .then(async (res) => {
@@ -88,7 +88,7 @@ export function SkillPreviewPanel({
         const b64 = sourceData.split(',')[1] ?? '';
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
         rawContent = new TextDecoder('utf-8').decode(bytes);
-      } else if (/^https?:\/\//i.test(sourceData)) {
+      } else if (/^(https?:|blob:)/i.test(sourceData)) {
         rawContent = liveContent ?? '';
       } else {
         rawContent = sourceData;
