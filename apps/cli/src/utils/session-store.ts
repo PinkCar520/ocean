@@ -701,12 +701,8 @@ export class SessionStore {
     const file = this.pendingPath(id);
     let raw: string;
     try {
-      const stats = await fs.lstat(file);
-      if (!stats.isFile() || stats.isSymbolicLink()
-          || stats.size > MAX_SESSION_BYTES) {
-        throw new Error('Pending history file is unsafe or too large.');
-      }
-      raw = await fs.readFile(file, 'utf-8');
+      raw = await readBoundedTextFile(
+        file, 'Pending history file is unsafe or too large.');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
@@ -927,11 +923,8 @@ export class SessionStore {
   /** Best-effort child classification of an unreadable manifest. */
   private async isChildManifest(file: string): Promise<boolean> {
     try {
-      const stats = await fs.lstat(file);
-      if (!stats.isFile() || stats.isSymbolicLink()
-          || stats.size > MAX_SESSION_BYTES) return false;
-      const parsed = JSON.parse(
-        await fs.readFile(file, 'utf-8')) as Record<string, unknown>;
+      const parsed = JSON.parse(await readBoundedTextFile(
+        file, 'Session file is unsafe or too large.')) as Record<string, unknown>;
       return Boolean(parsed && typeof parsed === 'object'
         && (parsed.sideChat || parsed.subagent));
     } catch {
@@ -1572,6 +1565,35 @@ export class SessionStore {
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
     } finally { await release(); }
+  }
+}
+
+/** Read one bounded regular file through a single handle: the
+ *  no-follow open pins the inode, so the size/type check and the
+ *  read cannot be split by a swap. Symlinks surface as the unsafe
+ *  error; a missing file keeps its ENOENT for the caller. */
+async function readBoundedTextFile(
+  file: string, unsafeMessage: string,
+): Promise<string> {
+  let handle;
+  try {
+    handle = await fs.open(
+      file,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+      throw new Error(unsafeMessage);
+    }
+    throw error;
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) {
+      throw new Error(unsafeMessage);
+    }
+    return await handle.readFile('utf-8');
+  } finally {
+    await handle.close();
   }
 }
 
