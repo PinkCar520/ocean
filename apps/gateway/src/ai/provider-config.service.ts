@@ -603,8 +603,8 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
           );
         }
       } else {
-        endpoint = await assertOutboundUrlResolvesAllowed(
-          savedBaseUrl ?? baseUrl);
+        if (!savedBaseUrl) return fail('No Base URL configured for this provider.');
+        endpoint = await assertOutboundUrlResolvesAllowed(savedBaseUrl);
       }
       response = await fetch(new URL(
         `${endpoint.pathname.replace(/\/+$/, '')}/models`, endpoint,
