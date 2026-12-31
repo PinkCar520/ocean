@@ -2,7 +2,7 @@
  * useConversations — conversation list + history hook.
  *
  * Server rows and the local session scan merge into one list
- * (docs/architecture/session-reliability.md): a shared id shows the server row, a local-only
+ * (docs/specs/session-reliability.md): a shared id shows the server row, a local-only
  * session joins the same list, archived rows split into their own
  * list. One side failing never empties the other; failures surface
  * as banner state with retry. Archive/delete dual-write server +
@@ -46,7 +46,7 @@ export interface ConversationSummary {
   executionEnvironment?: 'local' | 'cloud' | null;
   /** Per-session memory switch (A5); null/absent = follow global. */
   memoryEnabled?: boolean | null;
-  /** docs/architecture/session-reliability.md merge source: 'local' rows exist only on this machine. */
+  /** docs/specs/session-reliability.md merge source: 'local' rows exist only on this machine. */
   source?: 'server' | 'local';
   /** Local archive stamp; server rows mark via status instead. */
   archivedAt?: string | null;
@@ -105,7 +105,7 @@ interface UseConversationsArgs {
     rename: (id: string, title: string) => Promise<any>;
     delete: (id: string) => Promise<any>;
   };
-  /** Desktop local session bridge (docs/architecture/session-reliability.md); absent on Web. */
+  /** Desktop local session bridge (docs/specs/session-reliability.md); absent on Web. */
   localSessions?: LocalSessionsBridge;
   homePath?: string;
 }
@@ -185,7 +185,7 @@ export function useConversations({
 
   // ── List refresh: server + local, either side may fail ──────────
   const refreshConversations = useCallback(async () => {
-    // Sequence guard (docs/architecture/session-reliability.md): overlapping refreshes apply in
+    // Sequence guard (docs/specs/session-reliability.md): overlapping refreshes apply in
     // start order, so a slow older read never overwrites a
     // newer list or resurrects a cleared failure banner.
     const seq = ++refreshSeqRef.current;
@@ -305,7 +305,7 @@ export function useConversations({
         }
       } catch (err) {
         if (!active) return;
-        // Failure is explicit (docs/architecture/session-reliability.md): keep what is shown, banner +
+        // Failure is explicit (docs/specs/session-reliability.md): keep what is shown, banner +
         // retry instead of an empty history.
         console.error('[useConversations] Error loading messages:', err);
         setMessagesError(true);
@@ -443,7 +443,7 @@ export function useConversations({
     const local = localSessionsRef.current;
     const kind = metadata.pinned !== undefined ? 'pin' as const
       : 'project' as const;
-    // Failure banners with the failed side and retry (docs/architecture/session-reliability.md);
+    // Failure banners with the failed side and retry (docs/specs/session-reliability.md);
     // state only moves after the write lands, so nothing to undo.
     try {
       if (row?.source === 'local') {
@@ -479,7 +479,7 @@ export function useConversations({
     }
   }, [applyMerge, client, findRow, reportActionError]);
 
-  /** Archive or restore with server + local dual write (docs/architecture/session-reliability.md).
+  /** Archive or restore with server + local dual write (docs/specs/session-reliability.md).
    * State moves only after both sides land; a partial failure
    * banners the failed side and retries idempotently. */
   const setConversationArchived = useCallback(async (
@@ -538,7 +538,7 @@ export function useConversations({
     [setConversationArchived],
   );
 
-  /** Optimistic delete with positional rollback (docs/architecture/session-reliability.md): only the
+  /** Optimistic delete with positional rollback (docs/specs/session-reliability.md): only the
    * failed items return, and the open session leaves only when its
    * own delete succeeded. */
   const handleDeleteConversations = useCallback(async (
@@ -618,7 +618,7 @@ export function useConversations({
     }
   }, [handleDeleteConversations]);
 
-  /** Title + body search, server and local merged (docs/architecture/session-reliability.md). One side
+  /** Title + body search, server and local merged (docs/specs/session-reliability.md). One side
    * failing still returns the other side, marked incomplete. */
   const searchConversations = useCallback(async (
     query: string,
@@ -666,7 +666,7 @@ export function useConversations({
     };
   }, [client]);
 
-  /** Single-session Markdown export (docs/architecture/session-reliability.md); failure banners the
+  /** Single-session Markdown export (docs/specs/session-reliability.md); failure banners the
    * side that actually failed and never downloads an empty file. */
   const exportConversation = useCallback(async (
     id: string,

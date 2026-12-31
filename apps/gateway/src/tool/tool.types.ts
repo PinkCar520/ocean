@@ -16,8 +16,7 @@ export interface ToolContext {
   userId: string;
   spaceId?: string;
   toolCallId?: string;
-  /** Trusted Worker-stamped memory domain for this run (DESIGN.md
-   * §4.6): chat sees both visibility domains, olo life only, work
+  /** Trusted Worker-stamped memory domain for this run (docs/specs/memory.md): chat sees both visibility domains, olo life only, work
    * work only. Never a tool input. */
   memoryDomain?: 'chat' | 'olo' | 'work';
   /** Trusted Worker-stamped memory synthesis for this run: global
@@ -49,7 +48,7 @@ export interface Tool {
    */
   requiresApproval?: boolean;
   /**
-   * Life-scene forced-confirmation category (DESIGN.md §4.7).
+   * Life-scene forced-confirmation category (docs/specs/olo-device.md).
    * Payment and message tools must declare it at registration; in a
    * device turn every call then requires a per-call human approval
    * that no rule, classifier verdict, session grant or hook replaces.

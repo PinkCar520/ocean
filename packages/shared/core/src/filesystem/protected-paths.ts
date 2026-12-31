@@ -1,13 +1,13 @@
 import * as path from 'node:path';
 
 /**
- * Protected write paths (DESIGN.md §4.3): any `.git` / `.ocean` segment
+ * Protected write paths (docs/specs/permissions-and-approval.md): any `.git` / `.ocean` segment
  * makes a target unwritable through file tools, shell write forms and
  * the UI file writer alike. The exemption list is explicit and closed:
  * only a working root's own `.ocean/launch.json` may be written (still
  * permission-gated and checkpointed). Settings, credential and MCP
  * configuration, checkpoint/session storage and skill/agent definitions
- * stay protected; adding an exemption means changing DESIGN.md first.
+ * stay protected; adding an exemption means changing docs/specs/permissions-and-approval.md first.
  */
 export const PROTECTED_PATH_SEGMENTS = ['.git', '.ocean'] as const;
 

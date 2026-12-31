@@ -19,7 +19,7 @@ function workspace(scripts: Record<string, string>): string {
 
 const ctx = (cwd: string) => ({ cwd, userId: 'u', sessionId: 's' }) as never;
 
-describe('preview tool (DESIGN.md §4.5)', () => {
+describe('preview tool (docs/specs/preview-tool-and-prompts.md)', () => {
   it('status detects servers without starting anything', async () => {
     const root = workspace({ dev: 'vite --port 5199' });
     const tool = createPreviewTool(new DevServerManager());

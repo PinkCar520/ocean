@@ -200,7 +200,7 @@ export class ToolExecutor {
       // mode is the effective mode (managed mode remains the ceiling).
       await this.permissions.ensureUserPolicy(userId);
       const sessionMode = runInteractionMode(runCheck.metadata);
-      // Life-scene device turn (DESIGN.md §4.7): bypass caps at auto
+      // Life-scene device turn (docs/specs/olo-device.md): bypass caps at auto
       // and payment/message actions force per-call confirmation.
       const lifeConservative = isLifeConservativeRun(runCheck.metadata);
       try { effectiveTools = planningToolScope(intersectGatewayToolNames(toolScope.data), interaction?.planOnly || interaction?.reviewBeforeExecution); }
@@ -670,7 +670,7 @@ export class ToolExecutor {
             const context = {
               runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id,
               // Unified memory domain is server-stamped from the run
-              // row, never from tool input (DESIGN.md §4.6).
+              // row, never from tool input (docs/specs/memory.md).
               memoryDomain: memoryDomainForRun({
                 spaceType: runCheck.spaceType,
                 productProfile: (runCheck.metadata as { productProfile?: unknown } | null)?.productProfile,

@@ -1,7 +1,7 @@
 import type { ClassifierNotice } from '@ocean/core';
 
 /** CLI approval-surface line for an Auto ask the classifier did not
- * decide (DESIGN.md §4.3): same states and wording as the approval
+ * decide (docs/specs/permissions-and-approval.md): same states and wording as the approval
  * card, localized by the terminal locale. */
 export function classifierNoticeLine(
   notice: ClassifierNotice,

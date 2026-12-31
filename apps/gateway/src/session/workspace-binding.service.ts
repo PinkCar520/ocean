@@ -147,7 +147,7 @@ export function normalizeWorkspaceBinding(
 }
 
 /**
- * Bound workspace primary root path for list rows (docs/architecture/session-reliability.md):
+ * Bound workspace primary root path for list rows (docs/specs/session-reliability.md):
  * only a live local binding has one; unbound, cloud-bound, stale or
  * malformed roots are null so the UI never guesses a folder.
  */

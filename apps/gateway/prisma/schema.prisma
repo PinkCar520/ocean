@@ -585,7 +585,7 @@ model OloProactiveNotification {
   @@map("olo_proactive_notifications")
 }
 
-// One device action (DESIGN.md 4.7). origin=server rows are created
+// One device action (docs/specs/olo-device.md). origin=server rows are created
 // only after the shared permission chain allowed the tool call in a
 // durable Run; the device then reports execution receipts against
 // the row. origin=local rows are receipts for actions the device
@@ -636,7 +636,7 @@ model Session {
   title         String  @default("New Chat") // 会话标题
   channel       String  @default("web") // 'web', 'cli', 'im'
   status        String  @default("active") // 'active' | 'archived'
-  // 侧边聊天（DESIGN.md §5.2）：kind='side-chat' 是挂在主会话下的
+  // 侧边聊天（docs/specs/workspace-panels.md）：kind='side-chat' 是挂在主会话下的
   // 独立落盘会话，parentSessionId 指向主会话（kind='main'），删主
   // 会话级联删侧聊；侧聊不进主会话列表、不可再挂侧聊。主会话
   // parentSessionId 恒空。service 层强制 kind/parent 配对。
@@ -1262,7 +1262,7 @@ model TerminalCommand {
 
 // ── Phase 6 6e：Life 投影数据模型 ───────────────────────────────
 
-// 统一长期记忆（DESIGN.md §4.6）：归属用户专属 Life Space
+// 统一长期记忆（docs/specs/memory.md）：归属用户专属 Life Space
 // （life-<userId>），主对话/设备感知/代码任务共用同一张表与同一
 // 读写路径；来源标记与可见域分离，跨域不可见由服务端按回合域
 // 过滤。status=pending 为待确认候选，不参与召回/检索/索引。

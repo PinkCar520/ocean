@@ -38,8 +38,7 @@ import {
 } from './olo-context';
 
 export const OLO_OBSERVATION_INGESTED_ACTION = 'olo.observation.ingested';
-/** Observation kind carrying a unified-memory candidate (DESIGN.md
- * §4.6): payload.content is the fact; payload.type/tags (comma
+/** Observation kind carrying a unified-memory candidate (docs/specs/memory.md): payload.content is the fact; payload.type/tags (comma
  * separated) and payload.sensitiveTopic ('true' when set) ride
  * along. Explicitness claims in the payload are ignored. The
  * device offline queue submits

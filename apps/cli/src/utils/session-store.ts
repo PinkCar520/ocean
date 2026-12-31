@@ -138,17 +138,17 @@ export interface StoredSession {
   tag?: string;
   /** False only for a Desktop session first saved with no bound
    *  folder: `workspace` then records the host default root for
-   *  identity, but must not be shown as a bound folder (docs/architecture/session-reliability.md).
+   *  identity, but must not be shown as a bound folder (docs/specs/session-reliability.md).
    *  Absent means bound (CLI sessions run in their workspace). */
   workspaceBound?: boolean;
-  /** Sidebar pin for a local-only session (docs/architecture/session-reliability.md); server rows pin
+  /** Sidebar pin for a local-only session (docs/specs/session-reliability.md); server rows pin
    *  on the server row instead. */
   pinned?: boolean;
-  /** Archive stamp (docs/architecture/session-reliability.md); absent/null = active. Archived
+  /** Archive stamp (docs/specs/session-reliability.md); absent/null = active. Archived
    *  sessions leave the main list and stay restorable. */
   archivedAt?: string | null;
   /**
-   * Side chat ownership (DESIGN.md §5.2): present only on a side
+   * Side chat ownership (docs/specs/workspace-panels.md): present only on a side
    * chat session, pointing at its main session. Side chats are
    * independent persisted sessions: they never enter the resume
    * catalog, cannot be forked/renamed/tagged/synced as root
@@ -161,7 +161,7 @@ export interface StoredSession {
   };
 }
 
-/** Local main-session summary for the Desktop sidebar merge (docs/architecture/session-reliability.md). */
+/** Local main-session summary for the Desktop sidebar merge (docs/specs/session-reliability.md). */
 export interface LocalSessionSummary {
   id: string;
   title: string;
@@ -195,7 +195,7 @@ export interface LocalSessionSearchResult {
 }
 
 /**
- * A local history save that failed (docs/architecture/session-reliability.md), persisted beside the
+ * A local history save that failed (docs/specs/session-reliability.md), persisted beside the
  * session files so the unsaved turns and the failure banner
  * survive an app restart instead of vanishing with the process.
  * The latest complete turn sequence wins; metadata applied while
@@ -245,7 +245,7 @@ export function searchSnippet(text: string, query: string): string {
   return `${start > 0 ? '…' : ''}${folded.slice(start, end)}${end < folded.length ? '…' : ''}`;
 }
 
-/** Single-session Markdown export (docs/architecture/session-reliability.md), same shape local and cloud. */
+/** Single-session Markdown export (docs/specs/session-reliability.md), same shape local and cloud. */
 export function sessionExportMarkdown(input: {
   id: string; title: string; createdAt: string; updatedAt: string;
   messages: ReadonlyArray<{ role: string; content: string }>;
@@ -461,7 +461,7 @@ export class SessionStore {
   }
 
   /**
-   * Read one session by identity alone (docs/architecture/session-reliability.md): the stored workspace
+   * Read one session by identity alone (docs/specs/session-reliability.md): the stored workspace
    * is the session's home workspace, never a filter the caller guesses. A
    * missing file rejects with ENOENT (empty history); a corrupt or
    * unsupported file rejects with its real cause.
@@ -473,7 +473,7 @@ export class SessionStore {
     return structuredClone(await this.readFile(this.filePath(id)));
   }
 
-  /** Every local main session for the sidebar merge (docs/architecture/session-reliability.md), active
+  /** Every local main session for the sidebar merge (docs/specs/session-reliability.md), active
    *  and archived. Side chats and subagent sessions never enter. */
   async listLocalMainSessions(): Promise<LocalSessionScan> {
     const { sessions, unreadableCount, sideUnreadableCount } =
@@ -486,7 +486,7 @@ export class SessionStore {
     };
   }
 
-  /** Title + body search over local main sessions (docs/architecture/session-reliability.md), archived
+  /** Title + body search over local main sessions (docs/specs/session-reliability.md), archived
    *  included. Runs entirely on this machine; only snippets leave. */
   async searchLocalMainSessions(
     query: string, limit = 50,
@@ -531,7 +531,7 @@ export class SessionStore {
     };
   }
 
-  /** Archive or restore one local main session (docs/architecture/session-reliability.md). A missing
+  /** Archive or restore one local main session (docs/specs/session-reliability.md). A missing
    *  file is already in the requested state for dual-write callers
    *  (returns false); side chats/subagents are refused. */
   async setLocalArchived(id: string, archived: boolean): Promise<boolean> {
@@ -563,7 +563,7 @@ export class SessionStore {
   }
 
   /** Delete one local main session, manifest and transcript body
-   *  together (docs/architecture/session-reliability.md), with its local side chats: a side chat never
+   *  together (docs/specs/session-reliability.md), with its local side chats: a side chat never
    *  outlives its main session on this machine. Missing main is
    *  already-deleted (false) unless orphaned side chats remain
    *  from a partial delete, which this call finishes. Side
@@ -680,7 +680,7 @@ export class SessionStore {
     return path.join(this.rootDir, `${id}.pending.json`);
   }
 
-  /** Persist a failed history save (docs/architecture/session-reliability.md) so it survives restart. */
+  /** Persist a failed history save (docs/specs/session-reliability.md) so it survives restart. */
   async writePendingHistory(record: PendingHistoryRecord): Promise<void> {
     await this.ensureDirectory();
     const serialized = JSON.stringify(record);
@@ -899,7 +899,7 @@ export class SessionStore {
     for (const entry of entries) {
       // Tool journals and pending-save records share the directory;
       // they are not sessions and must not count as unreadable
-      // session files (docs/architecture/session-reliability.md).
+      // session files (docs/specs/session-reliability.md).
       if (!entry.isFile() || !entry.name.endsWith('.json')
           || entry.name.startsWith('journal-')
           || entry.name.endsWith('.pending.json')) continue;
@@ -1266,12 +1266,12 @@ export class SessionStore {
      *  parent on an existing side chat is an identity error. */
     sideChat?: StoredSession['sideChat'];
     title?: string;
-    /** Whether this save ran with a bound folder (docs/architecture/session-reliability.md). True
+    /** Whether this save ran with a bound folder (docs/specs/session-reliability.md). True
      *  upgrades an unbound record; false only stamps a record that
      *  was never bound, so unbinding never rewrites the home workspace. */
     workspaceBound?: boolean;
   } = {}): Promise<StoredSession> {
-    // Attribution upgrade (docs/architecture/session-reliability.md): a record first saved unbound
+    // Attribution upgrade (docs/specs/session-reliability.md): a record first saved unbound
     // (workspace = host default root, workspaceBound false) adopts
     // the folder bound later as its home workspace. A bound record
     // never re-homes: mid-session folder switches only move the

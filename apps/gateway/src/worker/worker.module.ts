@@ -47,7 +47,7 @@ import { GatewayCoreLifecycle } from './core-lifecycle';
     AuditModule, // ToolExecutor 审计
     AiModule,
     ToolModule,
-    OloModule, // Device action dispatch for life-scene turns (DESIGN.md §4.7)
+    OloModule, // Device action dispatch for life-scene turns (docs/specs/olo-device.md)
     MCPModule,
     PermissionModule,
   ],

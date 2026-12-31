@@ -78,7 +78,7 @@ describe('NotebookEdit diff 字段（试点）', () => {
   });
 });
 
-describe('preview device tool (DESIGN.md §4.5)', () => {
+describe('preview device tool (docs/specs/preview-tool-and-prompts.md)', () => {
   it('routes status/start to the workspace host without blanket approval', async () => {
     const broker = { request: jest.fn().mockResolvedValue({ running: null }) };
     const tool = createDeviceTools(broker as never).find((item) => item.name === 'preview')!;

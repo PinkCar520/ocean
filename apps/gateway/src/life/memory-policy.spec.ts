@@ -21,7 +21,7 @@ function candidate(patch: Partial<MemoryCandidate> = {}): MemoryCandidate {
   };
 }
 
-describe('memory candidate adjudication (DESIGN.md 4.6)', () => {
+describe('memory candidate adjudication (docs/specs/memory.md)', () => {
   it('rejects restricted sensitivity even on explicit request', () => {
     expect(
       adjudicateMemoryCandidate(

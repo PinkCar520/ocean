@@ -1,5 +1,5 @@
 /**
- * Create PR form state (DESIGN.md §5.1): the draft belongs to one
+ * Create PR form state (docs/specs/workspace-panels.md): the draft belongs to one
  * conversation and one workspace. A scope change (session switch,
  * back to a draft, folder retarget) resets every field — open,
  * title, body, draft flag and the manual-tier confirm state — so

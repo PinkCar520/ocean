@@ -92,7 +92,7 @@ export class Checkpoints {
     // External rule access is an exact file grant, never a parent-root grant.
     const root = matchedRoot ?? (this.context.authorizeExternalEdit?.(lexical, file) && lexical === file ? path.dirname(file) : undefined);
     // Protected segments block every checkpoint write except the explicit
-    // exemption list (root `.ocean/launch.json`, DESIGN.md §4.3), which
+    // exemption list (root `.ocean/launch.json`, docs/specs/permissions-and-approval.md), which
     // journals and rolls back like an ordinary file.
     if (!root || file === root || isProtectedWriteTarget(file, roots))
       throw new Error('Checkpoint target is protected');

@@ -582,7 +582,7 @@ describe('OloContextService notification center', () => {
   });
 });
 
-describe('OloContextService unified memory (DESIGN.md 4.6)', () => {
+describe('OloContextService unified memory (docs/specs/memory.md)', () => {
   function candidateBody(overrides: Record<string, any> = {}) {
     return {
       sequence: overrides.sequence ?? 1,

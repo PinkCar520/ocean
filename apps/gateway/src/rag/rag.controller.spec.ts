@@ -2,7 +2,7 @@ jest.mock('ai', () => ({ embed: jest.fn(), embedMany: jest.fn(), generateText: j
 jest.mock('@ai-sdk/openai', () => ({ createOpenAI: jest.fn(() => ({ embedding: jest.fn(), chat: jest.fn() })) }));
 import { RAGController } from './rag.controller';
 
-describe('RAGController search memory stamp (DESIGN.md 4.6)', () => {
+describe('RAGController search memory stamp (docs/specs/memory.md)', () => {
   function fixture() {
     const searchSimilarity = jest.fn(async () => []);
     const controller = new RAGController(

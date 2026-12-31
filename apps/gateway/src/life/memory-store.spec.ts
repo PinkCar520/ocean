@@ -293,7 +293,7 @@ describe('memory-store (A5)', () => {
   });
 });
 
-describe('unified memory (DESIGN.md 4.6)', () => {
+describe('unified memory (docs/specs/memory.md)', () => {
   it('device-perception write is visible in main dialogue; chat write visible to device turns', async () => {
     const { prisma } = fakePrisma();
     const fromDevice = await adjudicateAndSaveMemory(prisma, 'u1', {

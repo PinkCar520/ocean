@@ -36,7 +36,7 @@ export class OloContextController {
   }
 
   /** Unified-memory read-only cache snapshot; device credential
-   * only, life-domain active rows only (DESIGN.md §4.6). */
+   * only, life-domain active rows only (docs/specs/memory.md). */
   @Get('memories')
   async memorySnapshot(@Req() request: any) {
     const device = this.device(request);

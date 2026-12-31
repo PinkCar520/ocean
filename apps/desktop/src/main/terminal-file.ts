@@ -27,7 +27,7 @@ export const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024
 export const MAX_DIR_ENTRIES = 500
 
 /**
- * System entries the Files surface never shows (DESIGN.md Files):
+ * System entries the Files surface never shows (docs/specs/workspace-panels.md):
  * OS-generated metadata and VCS internals, not user work. Dot files
  * (.gitignore/.env/.github) are project config and stay visible;
  * the renderer owns that toggle, this filter is the hard floor and
@@ -71,7 +71,7 @@ export class TerminalFileError extends Error {
 
 /**
  * Protected write paths, same rule as file tools and shell
- * (DESIGN.md §4.3): any `.git`/`.ocean` segment blocks the UI file
+ * (docs/specs/permissions-and-approval.md): any `.git`/`.ocean` segment blocks the UI file
  * writer too, except the workspace root's `.ocean/launch.json`.
  */
 export function isProtectedWorkspaceWritePath(relPath: string): boolean {

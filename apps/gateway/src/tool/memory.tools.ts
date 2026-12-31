@@ -53,7 +53,7 @@ const schema = z.discriminatedUnion('action', [
 ]);
 
 /**
- * memory —— 统一长期记忆工具（DESIGN.md §4.6）：主对话、设备感知
+ * memory —— 统一长期记忆工具（docs/specs/memory.md）：主对话、设备感知
  * 回合与代码/工作任务回合共用同一工具、同一存储与同一裁决，
  * 域过滤由 Worker 盖章的 memoryDomain 决定，不信任模型入参。
  * 写入先成候选经裁决：store 落生效行，ask 落待确认行并明示未
