@@ -34,8 +34,8 @@ test('the full PostgreSQL gate builds and requires the local CLI before Worker E
  const ci = read('.github/workflows/ci.yml');
  const script = read('apps/gateway/scripts/verify-postgres.sh');
  const postgres = ci.split('\n  postgres:')[1].split(/\n  [\w-]+:/)[0];
- assert.match(postgres, /name: Install OLO service for real cross-service acceptance\s+run: \|\s+python -m venv "\$RUNNER_TEMP\/olo-live-venv"\s+"\$RUNNER_TEMP\/olo-live-venv\/bin\/python" -m pip install '\.\/products\/olo'/);
- assert.match(postgres, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: \|\s+export OCEAN_E2E_OLO_PYTHON="\$RUNNER_TEMP\/olo-live-venv\/bin\/python"\s+test -x "\$OCEAN_E2E_OLO_PYTHON"\s+bash apps\/gateway\/scripts\/verify-postgres\.sh --ci\s*\n/);
+ assert.doesNotMatch(postgres, /olo-live-venv|OCEAN_E2E_OLO_PYTHON|products\/olo/);
+ assert.match(postgres, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: bash apps\/gateway\/scripts\/verify-postgres\.sh --ci\s*\n/);
  assert.match(script, /if .*--browser.*; then[\s\S]+?exit 0\nfi/);
  const full = script.slice(script.indexOf('exit 0\nfi') + 'exit 0\nfi'.length);
  assert.match(full, /pnpm --filter @ocean\/cli build[\s\S]+?export OCEAN_E2E_CLI_ENTRY="\$PWD\/apps\/cli\/dist\/index\.js"[\s\S]+?if \[\[ ! -s "\$OCEAN_E2E_CLI_ENTRY" \]\]; then[\s\S]+?exit 1\nfi[\s\S]+?pnpm --filter gateway exec jest --config \.\/test\/jest-e2e\.json --runInBand/);

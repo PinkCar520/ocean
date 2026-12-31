@@ -480,43 +480,43 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 15000);
 
- // CI provisions the exact Python runtime; standalone Gateway-only runs can
- // explicitly opt in by providing the same interpreter path.
- const oloIntegration = process.env.OCEAN_E2E_OLO_PYTHON ? it : it.skip;
- oloIntegration('executes real OLO HTTP -> Python Host -> Gateway -> PostgreSQL -> Worker and recovers reply after OLO restart', async () => {
-  const python = process.env.OCEAN_E2E_OLO_PYTHON!;
+ // Device turns go straight to the Gateway durable Run surface;
+ // reposting the identical turn after completion recovers the same
+ // Run and its committed reply (no intermediary service).
+ it('executes device HTTP -> Gateway -> PostgreSQL -> Worker and recovers reply by reposting the turn', async () => {
   const lifeId = `life-${userId}`;
   const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
    turnId: randomUUID(), transcript: 'OLO cross-service fixture' };
   const credential = await app.get(OloDeviceService).register(userId,
    { subjectId: turn.subjectId, bodyId: turn.sourceBodyId });
-  const script = resolve(__dirname, '../../../products/olo/services/api/tests/fixtures/remote_agent_live.py');
-  const env: NodeJS.ProcessEnv = {
-   PATH: process.env.PATH, LANG: 'C.UTF-8', PYTHONUTF8: '1',    OLO_REMOTE_AGENT_TOKEN: randomBytes(32).toString('hex'),
-   OLO_REMOTE_AGENT_GATEWAY_URL: await app.getUrl(), OLO_REMOTE_AGENT_API_KEY: credential.credential,
-   OLO_REMOTE_AGENT_SUBJECT_ID: turn.subjectId, OLO_REMOTE_AGENT_BODY_ID: turn.sourceBodyId,
-   OCEAN_OLO_FIXTURE_TURN: JSON.stringify(turn),
-  };
-  const invoke = async (phase: 'submit' | 'resume') => {
-   const { stdout } = await promisify(execFile)(python, [script, phase], {
-    env, timeout: 20000, maxBuffer: 65536, encoding: 'utf8',
-   });
-   return JSON.parse(stdout) as { runId: string; sessionId: string; turnId: string; status: string; message: string | null };
+  const endpoint = '/api/runs/olo';
+  const invoke = async () => {
+   const response = await request(app.getHttpServer()).post(endpoint)
+    .auth(credential.credential, { type: 'bearer' }).send(turn).expect(201);
+   const run = response.body.run as any;
+   const text = (response.body.events as any[])
+    .filter(event => event.type === 'run.step_completed' && event.step?.kind === 'model_call'
+     && event.step?.status === 'succeeded')
+    .map(event => event.step.output?.text).filter(Boolean).pop() ?? null;
+   return { runId: run.id as string, status: run.status as string, message: text as string | null };
   };
   try {
    worker.stop();
-   const pending = await invoke('submit');
+   await request(app.getHttpServer()).post(endpoint).send(turn).expect(401);
+   await request(app.getHttpServer()).post(endpoint)
+    .auth(credential.credential, { type: 'bearer' })
+    .send({ ...turn, sourceBodyId: 'unbound' }).expect(403);
+   const pending = await invoke();
    expect(pending).toMatchObject({ status: 'queued', message: null });
+   expect(await invoke()).toEqual(pending);
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
    worker.start();
    try { await waitFor(pending.runId, 'succeeded'); } finally { worker.stop(); }
-   // The first Python process has exited. Read through a new live OLO server,
-   // rather than reusing any in-memory result or mocking the Gateway transport.
-   const completed = await invoke('resume');
+   const completed = await invoke();
    expect(completed).toEqual({ ...pending, status: 'succeeded', message: '[SIM] ' + turn.transcript });
    const stored = await db.agentRun.findUniqueOrThrow({ where: { id: pending.runId } });
    expect(stored).toMatchObject({ userId, spaceId: lifeId, status: 'succeeded',
-    metadata: { productProfile: 'olo', nonInteractive: true, toolNames: [] } });
+    metadata: { productProfile: 'olo', nonInteractive: true } });
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
    const steps = await db.runStep.findMany({ where: { runId: pending.runId } });
    expect(steps).toHaveLength(1);

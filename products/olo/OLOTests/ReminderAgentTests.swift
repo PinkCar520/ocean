@@ -278,33 +278,53 @@ final class ControlledAgentRuntimeTests: XCTestCase {
 final class OLORemoteAgentReceiptTests: XCTestCase {
     func testCommittedReplyAndPendingIdentity() throws {
         let session = UUID(), turn = UUID()
-        func receipt(_ status: String, _ message: Any) throws -> Data {
-            try JSONSerialization.data(withJSONObject: [
-                "runId": "run_fixture", "sessionId": session.uuidString,
-                "turnId": turn.uuidString, "status": status, "message": message
+        func snapshot(_ status: String, _ text: String?) throws -> Data {
+            var events: [[String: Any]] = [[
+                "runId": "run_fixture", "type": "run.created", "status": "queued"
+            ]]
+            if status == "succeeded" {
+                events.append([
+                    "runId": "run_fixture", "type": "run.step_completed",
+                    "step": ["kind": "model_call", "status": "succeeded",
+                             "runId": "run_fixture", "output": ["text": text ?? ""]]
+                ])
+                events.append([
+                    "runId": "run_fixture", "type": "run.status_changed", "status": "succeeded"
+                ])
+            }
+            return try JSONSerialization.data(withJSONObject: [
+                "run": [
+                    "id": "run_fixture", "status": status, "input": "你好",
+                    "space": ["id": "life-1", "type": "life"],
+                    "metadata": [
+                        "productProfile": "olo", "nonInteractive": true,
+                        "oloTurn": [
+                            "subjectId": "person-1", "sourceBodyId": "iphone-1",
+                            "sessionId": session.uuidString.lowercased(),
+                            "turnId": turn.uuidString.lowercased()
+                        ]
+                    ]
+                ],
+                "events": events
             ])
         }
-        let pending = try OLORemoteAgentReceipt.validated(
-            receipt("queued", NSNull()), httpStatus: 202, sessionID: session, turnID: turn
-        )
+        func validated(_ data: Data, turnID: UUID) throws -> OLORemoteAgentReceipt {
+            try OLORemoteAgentReceipt.validated(
+                data, httpStatus: 201, subjectID: "person-1", bodyID: "iphone-1",
+                sessionID: session, turnID: turnID, transcript: "你好"
+            )
+        }
+        let pending = try validated(snapshot("queued", nil), turnID: turn)
         XCTAssertNil(pending.message)
-        let complete = try OLORemoteAgentReceipt.validated(
-            receipt("succeeded", "真实回复"), httpStatus: 200, sessionID: session, turnID: turn
-        )
+        let complete = try validated(snapshot("succeeded", "真实回复"), turnID: turn)
         XCTAssertEqual(complete.message, "真实回复")
-        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
-            receipt("succeeded", "真实回复"), httpStatus: 200, sessionID: session, turnID: UUID()
-        ))
-        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
-            receipt("queued", "伪造回复"), httpStatus: 202, sessionID: session, turnID: turn
-        ))
-        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
-            receipt("failed", NSNull()), httpStatus: 200, sessionID: session, turnID: turn
-        )) { error in
+        XCTAssertThrowsError(try validated(snapshot("succeeded", "真实回复"), turnID: UUID()))
+        XCTAssertThrowsError(try validated(snapshot("failed", nil), turnID: turn)) { error in
             guard case OLORemoteAgentError.terminal = error else { return XCTFail("Expected terminal failure") }
         }
-        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
-            receipt("succeeded", " "), httpStatus: 200, sessionID: session, turnID: turn
-        ))
+        XCTAssertThrowsError(try validated(snapshot("succeeded", " "), turnID: turn))
+        XCTAssertThrowsError(try validated(snapshot("waiting_for_approval", nil), turnID: turn)) { error in
+            guard case OLORemoteAgentError.blocked = error else { return XCTFail("Expected blocked") }
+        }
     }
 }

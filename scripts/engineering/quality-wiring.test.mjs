@@ -162,7 +162,7 @@ test('parallel jobs preserve all acceptance checks and locked dependency setup',
  const expected={
   'quality-core':['prisma generate','pnpm run ci:typecheck','pnpm run ci:unit','reliabilityCli.mjs smoke'],
   'quality-integration':['prisma generate','pnpm run ci:e2e','pnpm run ci:faults'],
-  'quality-python':['test_voice_*.py','harborOfflineSuite.py'],
+  'quality-python':['harborOfflineSuite.py'],
   postgres:['prisma generate','bash apps/gateway/scripts/verify-postgres.sh --ci'],
   'engineering-governance':['pnpm run audit:governance','pnpm run audit:test','pnpm run audit:source','pnpm run audit:ui'],
   infrastructure:['sudo apt-get install -y nginx','python3 deploy/ingress/verify_transport.py','sh -n deploy/ingress/certbot-deploy-hook.sh','python3 deploy/ingress/verify_tls.py','node --test scripts/ci-gate.test.mjs','python3 -m py_compile deploy/acceptance_disposable.py',"python3 -m unittest discover -s deploy -p 'test_*.py' -v","find apps scripts -type f -name '*.sh'","bash scripts/verify-compose-parity.sh","bash scripts/verify-inference-image.sh"]

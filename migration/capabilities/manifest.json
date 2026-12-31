@@ -23,7 +23,7 @@
     "unverified"
   ],
   "nextCapabilityId": "CAP-GATEWAY-E2E",
-  "updatedAt": "2026-12-17",
+  "updatedAt": "2026-12-31",
   "capabilities": [
     {
       "id": "CAP-PERMISSION-DECISION",
@@ -940,7 +940,6 @@
         "apps/cli/src/commands/voice.ts",
         "packages/ui/src/lib/useVoiceInput.ts",
         "products/olo/OLO/Core/Voice/VoiceService.swift",
-        "products/olo/services/api/src/olo_api/voice_pipeline.py",
         "apps/gateway/src/ai/elevenlabsSpeech.ts",
         "apps/gateway/src/ai/elevenlabsRealtimeSpeech.ts",
         "packages/ui/src/lib/liveVoiceInput.ts",

@@ -115,7 +115,7 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
 
     func remoteAgentReply(_ request: AgentRequest, sessionID: UUID) async throws -> String {
         guard let client,
-              let token = ProcessInfo.processInfo.environment["OLO_REMOTE_AGENT_TOKEN"],
+              let token = ProcessInfo.processInfo.environment["OLO_DEVICE_CREDENTIAL"],
               !token.isEmpty else { throw OLORemoteAgentError.unavailable }
         return try await client.remoteAgentReply(
             request.input, subjectID: subjectID, sessionID: sessionID,
