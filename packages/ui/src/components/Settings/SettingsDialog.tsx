@@ -19,10 +19,11 @@ import { PermissionsTab } from './tabs/PermissionsTab';
 import { MemoryTab } from './tabs/MemoryTab';
 import { AccountTab } from './tabs/AccountTab';
 import { BillingTab } from './tabs/BillingTab';
+import { Skeleton } from '../ui/skeleton';
 
 function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved' | 'localMemorySettings'>) {
   const { t } = useTranslation();
-  const { isLoading, saveStatus } = useSettings();
+  const { isLoading, loadError, fetchProfile, userProfile, saveStatus } = useSettings();
   const [activeTab, setActiveTab] = useState('general');
 
   const navigation = [
@@ -88,8 +89,23 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
         {/* Right Column: Dynamic Content */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden relative p-10 pb-24 scroll-smooth">
           {isLoading ? (
-            <div className="flex items-center justify-center h-full">
-              <div className="w-8 h-8 border-4 border-primary/30 border-t-primary rounded-full animate-spin" />
+            <div aria-busy="true" className="space-y-7">
+              <p className="sr-only" role="status">{t('app_status.loading')}</p>
+              <div className="grid gap-3">
+                <Skeleton className="h-7 w-48" />
+                <Skeleton className="h-4 w-72 max-w-full" />
+              </div>
+              {Array.from({ length: 4 }, (_, index) => (
+                <div key={index} className="grid gap-2">
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-10 w-full rounded-lg" />
+                </div>
+              ))}
+            </div>
+          ) : loadError && !userProfile ? (
+            <div role="alert" className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+              <p className="text-sm text-muted-foreground">{t('app_status.unavailable_description')}</p>
+              <Button variant="outline" onClick={() => void fetchProfile()}>{t('app_status.retry')}</Button>
             </div>
           ) : (
             <AnimatePresence mode="wait">
@@ -101,6 +117,12 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
                 transition={{ duration: 0.2 }}
                 className="h-full"
               >
+                {loadError && (
+                  <div role="alert" className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+                    <span>{t('app_status.unavailable_description')}</span>
+                    <button type="button" onClick={() => void fetchProfile()} className="shrink-0 underline">{t('app_status.retry')}</button>
+                  </div>
+                )}
                 {activeTab === 'general' && <GeneralTab />}
                 {activeTab === 'account' && <AccountTab onSignOut={onSignOut} />}
                 {activeTab === 'instructions' && <InstructionsTab />}

@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { api } from "../lib/api-client";
 import { cn } from "../lib/utils";
 import { CodeProjection } from "./CodeProjection";
+import { WorkspacePageSkeleton } from "./WorkspaceShellSkeleton";
+import { Loader2 } from "lucide-react";
 
 interface Task {
   id: string;
@@ -45,6 +47,7 @@ export function WorkProjection({ token }: { token: string | null }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(false);
   const [newProject, setNewProject] = useState("");
   const [busy, setBusy] = useState(false);
@@ -63,6 +66,7 @@ export function WorkProjection({ token }: { token: string | null }) {
       setError(true);
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   };
 
@@ -122,17 +126,19 @@ export function WorkProjection({ token }: { token: string | null }) {
     </div>
   );
 
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-muted-foreground">
-        {t('workflows.loading')}
-      </div>
-    );
+  if (loading && !hasLoaded) {
+    return <WorkspacePageSkeleton page="workflows" label={t('workflows.loading')} />;
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div aria-busy={loading} className="flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-5xl space-y-6">
+        {loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t('workflows.loading')}
+          </p>
+        )}
         <div className="flex items-center gap-2 border-b border-border">
           <button
             type="button"

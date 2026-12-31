@@ -11,20 +11,26 @@ export function SettingsProvider({ children, token, onProfileUpdate }: { childre
   const { i18n } = useTranslation();
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
 
   const fetchProfile = async () => {
+    if (!token) {
+      setIsLoading(false);
+      return;
+    }
     if (!userProfile) setIsLoading(true);
+    setLoadError(false);
     try {
       const data = await api.get<{ success: boolean; profile: UserProfile }>('/api/user/profile');
-      if (data.success) {
-        setUserProfile(data.profile);
-        if (onProfileUpdate) {
-          onProfileUpdate(data.profile);
-        }
+      if (!data.success) throw new Error('Profile response was unsuccessful');
+      setUserProfile(data.profile);
+      if (onProfileUpdate) {
+        onProfileUpdate(data.profile);
       }
-    } catch (err: any) {
-      console.error('Failed to fetch profile:', err.message);
+    } catch (err) {
+      setLoadError(true);
+      console.error('Failed to fetch profile:', err);
     } finally {
       setIsLoading(false);
     }
@@ -32,7 +38,9 @@ export function SettingsProvider({ children, token, onProfileUpdate }: { childre
 
   useEffect(() => {
     if (token) {
-      fetchProfile();
+      void fetchProfile();
+    } else {
+      setIsLoading(false);
     }
   }, [token]);
 
@@ -74,6 +82,7 @@ export function SettingsProvider({ children, token, onProfileUpdate }: { childre
     token,
     userProfile,
     isLoading,
+    loadError,
     saveStatus,
     fetchProfile,
     updatePreferences,

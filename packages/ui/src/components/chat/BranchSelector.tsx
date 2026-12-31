@@ -17,6 +17,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 /**
@@ -237,14 +238,22 @@ export function BranchSelector({ control, t }: {
 
   if (!editable) {
     return (
-      <button type="button" disabled data-branch-pill
-        aria-label={`${t('chat.local.branch')}: ${label}`}
-        title={t('chat.local.branch_locked')}
-        className="flex h-7 min-w-0 shrink cursor-default items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground">
-        <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="max-w-40 truncate">{label}</span>
-        <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />
-      </button>
+      <Tooltip delayDuration={250}>
+        <TooltipTrigger asChild>
+          <span data-context-item="branch" className="inline-flex">
+            <button type="button" disabled data-branch-pill
+              aria-label={`${t('chat.local.branch')}: ${label}`}
+              className="flex h-7 min-w-0 shrink cursor-default items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground">
+              <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span data-context-label="branch" className="max-w-60 truncate">{label}</span>
+              <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />
+            </button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" variant="inverse">
+          {label}
+        </TooltipContent>
+      </Tooltip>
     );
   }
 
@@ -253,15 +262,21 @@ export function BranchSelector({ control, t }: {
       setOpen(next);
       if (!next) handleSubOpenChange(false);
     }}>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-branch-pill
-          aria-label={`${t('chat.local.branch')}: ${label}`}
-          title={`${t('chat.local.branch')}: ${label}`}
-          className={cn(contextTriggerClass, 'min-w-0 text-foreground')}>
-          <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="max-w-40 truncate">{label}</span>
-        </button>
-      </DropdownMenuTrigger>
+      <Tooltip delayDuration={250}>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button type="button" data-branch-pill data-context-item="branch"
+              aria-label={`${t('chat.local.branch')}: ${label}`}
+              className={cn(contextTriggerClass, 'min-w-0 text-foreground')}>
+              <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span data-context-label="branch" className="max-w-60 truncate">{label}</span>
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top" variant="inverse">
+          {label}
+        </TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="start" side="top"
         data-where-to-work
         aria-label={t('chat.local.where_to_work')}

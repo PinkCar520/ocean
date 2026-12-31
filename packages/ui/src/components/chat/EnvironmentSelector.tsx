@@ -16,6 +16,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 
 export type ExecutionEnvironment = 'cloud' | 'local';
 
@@ -106,35 +107,49 @@ export function EnvironmentSelector({ environment, options, onChange, t }: {
 
   if (!onChange) {
     return (
-      <button type="button" disabled data-environment-selector
-        aria-label={ariaLabel}
-        title={t('chat.local.environment.locked')}
-        className="flex h-7 shrink-0 cursor-default items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground">
-        <CurrentIcon className="h-3.5 w-3.5" />
-        {currentLabel}
-        <Lock className="h-3 w-3 text-muted-foreground" />
-      </button>
+      <Tooltip delayDuration={250}>
+        <TooltipTrigger asChild>
+          <span className="inline-flex">
+            <button type="button" disabled data-environment-selector
+              aria-label={ariaLabel}
+              className="flex h-7 shrink-0 cursor-default items-center gap-1 rounded-full bg-muted px-2 font-medium text-foreground">
+              <CurrentIcon className="h-3.5 w-3.5" />
+              <span data-context-label="environment">{currentLabel}</span>
+              <Lock className="h-3 w-3 text-muted-foreground" />
+            </button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" variant="inverse">
+          {currentLabel}
+        </TooltipContent>
+      </Tooltip>
     );
   }
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-environment-selector
-          aria-label={ariaLabel}
-          title={t(`chat.local.environment.${environment}_desc`)}
-          className={cn(contextTriggerClass, "text-foreground")}>
-          <CurrentIcon className="h-3.5 w-3.5" />
-          {currentLabel}
-          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" className="mb-2 w-60 p-1.5">
-        <EnvironmentOptionItems environment={environment}
-          options={options ?? DEFAULT_OPTIONS}
-          onChange={onChange} t={t} />
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Tooltip delayDuration={250}>
+      <DropdownMenu>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button type="button" data-environment-selector
+              aria-label={ariaLabel}
+              className={cn(contextTriggerClass, "text-foreground")}>
+              <CurrentIcon className="h-3.5 w-3.5" />
+              <span data-context-label="environment">{currentLabel}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <DropdownMenuContent align="start" side="top" className="mb-2 w-60 p-1.5">
+          <EnvironmentOptionItems environment={environment}
+            options={options ?? DEFAULT_OPTIONS}
+            onChange={onChange} t={t} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <TooltipContent side="top" variant="inverse">
+        {currentLabel}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

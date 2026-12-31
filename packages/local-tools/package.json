@@ -23,31 +23,38 @@
   "exports": {
     ".": {
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./host.js": {
       "import": "./dist/host.js",
-      "types": "./dist/host.d.ts"
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
     },
     "./tools/*.js": {
       "types": "./dist/tools/*.d.ts",
-      "import": "./dist/tools/*.js"
+      "import": "./dist/tools/*.js",
+      "default": "./dist/tools/*.js"
     },
     "./utils/*.js": {
       "types": "./dist/utils/*.d.ts",
-      "import": "./dist/utils/*.js"
+      "import": "./dist/utils/*.js",
+      "default": "./dist/utils/*.js"
     },
     "./constants/*.js": {
       "types": "./dist/constants/*.d.ts",
-      "import": "./dist/constants/*.js"
+      "import": "./dist/constants/*.js",
+      "default": "./dist/constants/*.js"
     },
     "./memdir/*.js": {
       "types": "./dist/memdir/*.d.ts",
-      "import": "./dist/memdir/*.js"
+      "import": "./dist/memdir/*.js",
+      "default": "./dist/memdir/*.js"
     },
     "./types/*.js": {
       "types": "./dist/types/*.d.ts",
-      "import": "./dist/types/*.js"
+      "import": "./dist/types/*.js",
+      "default": "./dist/types/*.js"
     }
   },
   "files": [

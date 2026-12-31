@@ -39,6 +39,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
+import { Skeleton } from './ui/skeleton';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { McpAppHost } from './McpAppHost';
@@ -2552,13 +2553,14 @@ export function ChatSession({
 
             <AnimatePresence mode="popLayout" initial={false}>
               {isLoadingHistory ? (
-                <div key="history-loading" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
-                  <div className="flex justify-end w-full opacity-60">
-                    <div className="bg-muted w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
+                <div key="history-loading" aria-busy="true" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
+                  <p className="sr-only" role="status">{t('app_status.loading')}</p>
+                  <div className="flex justify-end w-full">
+                    <Skeleton className="h-14 w-2/3 rounded-[20px] rounded-tr-[4px]" />
                   </div>
-                  <div className="flex justify-start w-full gap-4 mt-2 opacity-60">
-                    <div className="w-8 h-8 rounded-xl bg-border animate-pulse shrink-0"></div>
-                    <div className="flex-1 max-w-[80%] h-32 rounded-[20px] bg-card animate-pulse rounded-tl-[4px] border border-border"></div>
+                  <div className="flex justify-start w-full gap-4 mt-2">
+                    <Skeleton className="size-8 shrink-0 rounded-xl" />
+                    <Skeleton className="h-32 max-w-[80%] flex-1 rounded-[20px] rounded-tl-[4px] border border-border bg-card" />
                   </div>
                 </div>
               ) : messages.length === 0 && historyBanners.length === 0 ? (
@@ -2871,7 +2873,9 @@ export function ChatSession({
             ? t('chat.local_readonly_placeholder') : undefined}
           localEnvironment={local.isLocal}
           localSandbox={local.isLocal ? local.sandboxStatus : undefined}
-          tokenUsage={local.isLocal ? undefined : tokenUsage}
+          tokenUsage={local.isLocal
+            ? (tokenUsage?.context ? tokenUsage : localContextEstimate ?? undefined)
+            : tokenUsage}
           isEmpty={isEmptyConversation}
           localInput={localInput}
           setLocalInput={setLocalInput}

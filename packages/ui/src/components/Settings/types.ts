@@ -36,6 +36,7 @@ export interface SettingsContextType {
   token: string | null;
   userProfile: UserProfile | null;
   isLoading: boolean;
+  loadError: boolean;
   saveStatus: SaveStatus;
   fetchProfile: () => Promise<void>;
   updatePreferences: (updates: Partial<UserPreferences>) => Promise<void>;

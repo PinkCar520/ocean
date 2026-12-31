@@ -2,8 +2,10 @@ import React from 'react';
 import { Check, Lock } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import { AttachmentCard, ChatInput, composerSkillCards, MemoryMenuItem, ModelSelectionMenuItems, QueuedMessagesList, ReasoningEffortMenuItems } from './ChatInput';
+import type { SessionTokenUsage } from './TokenUsageIndicators';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WorkspaceProvider } from '../../contexts/WorkspaceContext';
+import { TooltipProvider } from '../ui/tooltip';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -177,9 +179,14 @@ describe('ChatInput context bar after sending', () => {
       (node, part) => (node as Record<string, unknown>)?.[part], en);
     return typeof value === 'string' ? value : fallback ?? key;
   };
-  const render = (hideContextPickers: boolean, cloud = false, hideContextControls = false) =>
+  const render = (
+    hideContextPickers: boolean,
+    cloud = false,
+    hideContextControls = false,
+    tokenUsage?: SessionTokenUsage,
+  ) =>
     renderToStaticMarkup(
-      <WorkspaceProvider token={null}>
+      <TooltipProvider><WorkspaceProvider token={null}>
       <ChatInput
         localInput="" setLocalInput={() => undefined}
         attachments={[]} addFiles={() => undefined}
@@ -192,6 +199,7 @@ describe('ChatInput context bar after sending', () => {
         setSelectedModelId={() => undefined}
         textAreaRef={React.createRef<HTMLTextAreaElement>()}
         t={tEn}
+        tokenUsage={tokenUsage}
         environment={cloud ? 'cloud' : 'local'}
         localEnvironment={!cloud}
         environmentInContextBar
@@ -207,13 +215,16 @@ describe('ChatInput context bar after sending', () => {
           onWorktreeChange: () => undefined,
         }}
       />
-      </WorkspaceProvider>);
+      </WorkspaceProvider></TooltipProvider>);
 
   it('draft shows environment, folder and branch; permission and model stay', () => {
     const html = render(false);
     expect(html).toContain('data-environment-selector');
     expect(html).toContain('repo-b');
     expect(html).toContain('data-branch-pill');
+    expect(html).toContain('data-context-label="environment"');
+    expect(html).toContain('data-context-label="folder"');
+    expect(html).toContain('data-context-label="branch"');
     expect(html).toContain('feat/x');
   });
 
@@ -254,6 +265,34 @@ describe('ChatInput context bar after sending', () => {
     const html = render(false, false, true);
     expect(html).not.toContain(en.chat.approval_center.replaceAll('&', '&amp;'));
     expect(html.slice(html.indexOf('data-context-bar'))).toContain(en.chat.model_auto);
+  });
+
+  it('keeps one context usage entry immediately to the right of the model picker', () => {
+    const html = render(false, false, false, {
+      context: {
+        promptTokens: 100,
+        estimatedTokens: 125,
+        contextWindow: 1000,
+        breakdown: { systemTokens: 25, toolTokens: 30, messageTokens: 70 },
+      },
+      totals: {
+        inputTokens: 100,
+        outputTokens: 25,
+        cacheReadTokens: 0,
+        cacheTrackedInputTokens: 100,
+        unknownCalls: 0,
+        measuredCalls: 1,
+        estimatedCostUsd: 0.0001,
+      },
+    });
+    const contextBar = html.slice(html.indexOf('data-context-bar'));
+    const model = contextBar.indexOf(en.chat.model_auto);
+    const contextUsage = contextBar.indexOf(`aria-label="${en.chat.meta.context_usage}"`);
+
+    expect(model).toBeGreaterThanOrEqual(0);
+    expect(contextUsage).toBeGreaterThan(model);
+    expect(contextBar.split(`aria-label="${en.chat.meta.context_usage}"`)).toHaveLength(2);
+    expect(contextBar).not.toContain(en.chat.meta.show_session_usage);
   });
 
   it('cloud folder chip hides after sending too', () => {

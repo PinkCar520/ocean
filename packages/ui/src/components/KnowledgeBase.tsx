@@ -10,6 +10,7 @@ import { api } from '../lib/api-client';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
 import { Status } from './ui/status';
+import { WorkspacePageSkeleton } from './WorkspaceShellSkeleton';
 
 interface KnowledgeBaseProps {
   projectId: string;
@@ -26,6 +27,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
   // Logic State
   const [documents, setDocuments] = useState<any[]>(initialDocuments ?? []);
   const [project, setProject] = useState<any>(initialProject ?? null);
+  const [loadError, setLoadError] = useState(false);
   const [stats, setStats] = useState<any>(() => initialStats
     ? { ...initialStats, activeSources: initialDocuments?.length ?? 0 }
     : { activeSources: 0, orphanedCount: 0, categories: [], dataIndexedMb: '0.0' });
@@ -37,6 +39,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(false);
     try {
       // 获取项目详情和该项目的文档
       const [docsRes, statsRes, projectsRes] = await Promise.all([
@@ -45,19 +48,20 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
         api.get<any>('/api/knowledge-projects')
       ]);
       
-      if (docsRes.success) setDocuments(docsRes.data);
-      if (projectsRes.success) {
-        const currentProject = projectsRes.data.find((p: any) => p.id === projectId);
-        setProject(currentProject);
+      if (!docsRes.success || !projectsRes.success || !statsRes.success) {
+        throw new Error('Project data response was invalid');
       }
-      if (statsRes.success) {
-        setStats({
-          activeSources: docsRes.data.length, // 只显示当前项目的资产数
-          dataIndexedMb: statsRes.data.dataIndexedMb || '0.00'
-        });
-      }
+      const currentProject = projectsRes.data.find((p: any) => p.id === projectId);
+      if (!currentProject) throw new Error(`Project ${projectId} was not found`);
+      setDocuments(docsRes.data);
+      setProject(currentProject);
+      setStats({
+        activeSources: docsRes.data.length, // 只显示当前项目的资产数
+        dataIndexedMb: statsRes.data.dataIndexedMb || '0.00'
+      });
     } catch (err) {
       console.error('Failed to fetch project data:', err);
+      setLoadError(true);
     } finally {
       setIsLoading(false);
     }
@@ -123,16 +127,29 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
   };
 
   if (!project && isLoading) {
+    return <WorkspacePageSkeleton page="project_detail" label={t('app_status.loading')} />;
+  }
+
+  if (!project && loadError) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 text-primary animate-spin" />
+      <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 bg-background p-8 text-center">
+        <p className="text-sm text-muted-foreground">{t('app_status.unavailable_description')}</p>
+        <button type="button" onClick={() => void fetchData()} className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">
+          {t('app_status.retry')}
+        </button>
       </div>
     );
   }
 
   return (
-    <div className="flex-1 overflow-y-auto bg-background font-sans text-foreground p-10 relative pb-32">
+    <div aria-busy={isLoading} className="flex-1 overflow-y-auto bg-background font-sans text-foreground p-10 relative pb-32">
       <div className="max-w-7xl mx-auto space-y-12 w-full">
+        {loadError && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+            <span>{t('app_status.unavailable_description')}</span>
+            <button type="button" onClick={() => void fetchData()} className="shrink-0 underline">{t('app_status.retry')}</button>
+          </div>
+        )}
         
         {/* Breadcrumbs / Header Section */}
         <section className="flex flex-col md:flex-row justify-between items-end gap-6">
