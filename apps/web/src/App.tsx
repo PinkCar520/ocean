@@ -199,13 +199,23 @@ function AppInternal({
   const {
     isInitialized,
     conversations,
+    archivedConversations,
+    listError,
+    actionError,
+    retryAction,
     currentMessages,
     isLoadingMessages,
+    messagesError,
+    retryMessages,
     createSession,
     handleNewChat,
     loadConversation,
     handleRenameChat,
     updateConversationMetadata,
+    archiveConversation,
+    restoreConversation,
+    exportConversation,
+    searchConversations,
     deleteConversation,
     handleDeleteConversations,
     onStreamFinished,
@@ -289,6 +299,15 @@ function AppInternal({
         onRenameConversation={handleRenameChat}
         onDeleteConversation={handleDeleteChat}
         onPinConversation={(id: string, pinned: boolean) => { void updateConversationMetadata(id, { pinned }).catch(console.error); }}
+        archivedConversations={archivedConversations}
+        listError={listError}
+        actionError={actionError}
+        onRetryList={() => { void refreshConversations(); }}
+        onRetryAction={() => { void retryAction(); }}
+        onArchiveConversation={(id: string) => { void archiveConversation(id); }}
+        onRestoreConversation={(id: string) => { void restoreConversation(id); }}
+        onExportConversation={(id: string) => { void exportConversation(id); }}
+        onSearchConversations={searchConversations}
         initialProjects={initialProjects}
         user={user}
         onLogout={handleLogout}
@@ -329,11 +348,13 @@ function AppInternal({
                 createSession={createSession}
                 onStreamFinished={onStreamFinished}
                 onRenameConversation={(id, title) => handleRenameChat(id, title, true)}
-                conversation={conversations.find(chat => chat.id === activeSessionId)}
+                conversation={[...conversations, ...archivedConversations].find(chat => chat.id === activeSessionId)}
                 onUpdateConversation={updateConversationMetadata}
                 onDeleteConversation={deleteConversation}
                 getConversationLink={(id) => new URL(`/app/chat/${encodeURIComponent(id)}`, window.location.origin).href}
                 isLoadingHistory={isLoadingMessages}
+                historyError={messagesError}
+                onRetryHistory={retryMessages}
                 onMainTabChange={handleMainTabChange}
                 onOpenProject={openProject}
                 t={t}
@@ -342,9 +363,12 @@ function AppInternal({
             </div>
           ) : activeTab === 'all_chats' ? (
             <AllChatsManager
-              conversations={conversations}
+              conversations={[...conversations, ...archivedConversations]}
               onLoadConversation={loadConversationAndActivate}
               onDeleteConversations={handleDeleteConversations}
+              onSearchConversations={searchConversations}
+              actionError={actionError}
+              onRetryAction={() => { void retryAction(); }}
             />
           ) : activeTab === 'library' ? (
             <SkillLibrary

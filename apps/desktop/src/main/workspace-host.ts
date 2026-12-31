@@ -97,6 +97,8 @@ export type LocalChatEvent =
     }
   | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
   | { type: 'warning'; message: string }
+  | { type: 'history-save-error'; sessionId: string; message: string }
+  | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: PriceTier }
   | { type: 'error'; message: string }
 
@@ -132,10 +134,38 @@ export interface LocalChatRequest {
   memoryEnabled?: boolean
 }
 
+export interface LocalHistoryResult {
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>
+  workspacePath: string | null
+  exists: boolean
+  richTranscript?: boolean
+  unreadable?: boolean
+  error?: string
+  saveError?: string
+}
+
+export interface LocalSessionSummary {
+  id: string
+  title: string
+  workspacePath: string | null
+  createdAt: string
+  updatedAt: string
+  messageCount: number
+  pinned: boolean
+  archivedAt: string | null
+}
+
+export interface LocalSessionSearchHit extends LocalSessionSummary {
+  snippet: string
+  matchIn: 'title' | 'body'
+}
+
 export interface LocalSideChat {
   id: string
   title: string
   messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  richTranscript?: boolean
+  saveError?: string
   additionalDirectories: string[]
   createdAt: string
   updatedAt: string
@@ -226,7 +256,11 @@ export class WorkspaceHost {
     reject: (error: Error) => void
   }>()
   private pendingHistory = new Map<string, {
-    resolve: (turns: Array<{ role: 'user' | 'assistant'; content: string }>) => void
+    resolve: (result: LocalHistoryResult) => void
+    reject: (error: Error) => void
+  }>()
+  private pendingSessions = new Map<string, {
+    resolve: (result: never) => void
     reject: (error: Error) => void
   }>()
   private pendingWorktrees = new Map<string, {
@@ -483,16 +517,77 @@ export class WorkspaceHost {
     })
   }
 
-  /** Stored local turns for reopening a session; local-only. */
+  /** Stored local turns for reopening a session; local-only.
+   * A host that is not ready rejects (§4.9) instead of resolving
+   * an empty history the UI would mistake for a new session. */
   localHistory(
     sessionId: string, workspace?: string
-  ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> {
+  ): Promise<LocalHistoryResult> {
     const child = this.child
-    if (!child || !this.childReady) return Promise.resolve([])
+    if (!child) throw new Error('Workspace Host is not running; sign in before reading local history.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
     const requestId = randomUUID()
     return new Promise((resolve, reject) => {
       this.pendingHistory.set(requestId, { resolve, reject })
       child.postMessage({ type: 'local-history', requestId, sessionId, workspace })
+    })
+  }
+
+  listLocalSessions(): Promise<{
+    sessions: LocalSessionSummary[]; unreadableCount: number; sideUnreadableCount?: number
+  }> {
+    return this.sessionsRequest('list', {})
+  }
+
+  searchLocalSessions(query: string): Promise<{
+    hits: LocalSessionSearchHit[]; unreadableCount: number; sideUnreadableCount?: number; truncated?: boolean
+  }> {
+    return this.sessionsRequest('search', { query })
+  }
+
+  setLocalSessionArchived(id: string, archived: boolean): Promise<boolean> {
+    return this.sessionsRequest('archive', { id, archived })
+  }
+
+  deleteLocalSession(id: string): Promise<boolean> {
+    return this.sessionsRequest('delete', { id })
+  }
+
+  renameLocalSession(id: string, title: string): Promise<boolean> {
+    return this.sessionsRequest('rename', { id, title })
+  }
+
+  setLocalSessionPinned(id: string, pinned: boolean): Promise<boolean> {
+    return this.sessionsRequest('pin', { id, pinned })
+  }
+
+  exportLocalSession(
+    id: string
+  ): Promise<{ filename: string; markdown: string }> {
+    return this.sessionsRequest('export', { id })
+  }
+
+  retryLocalHistorySave(id: string): Promise<boolean> {
+    return this.sessionsRequest('retry-save', { id })
+  }
+
+  private sessionsRequest<T>(
+    action: 'list' | 'search' | 'archive' | 'delete' | 'rename'
+      | 'pin' | 'export' | 'retry-save',
+    fields: {
+      id?: string; query?: string; archived?: boolean
+      pinned?: boolean; title?: string
+    }
+  ): Promise<T> {
+    const child = this.child
+    if (!child) throw new Error('Workspace Host is not running; sign in before managing local sessions.')
+    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const requestId = randomUUID()
+    return new Promise<T>((resolve, reject) => {
+      this.pendingSessions.set(requestId, {
+        resolve: resolve as (result: never) => void, reject
+      })
+      child.postMessage({ type: 'local-sessions', requestId, action, ...fields })
     })
   }
 
@@ -566,7 +661,11 @@ export class WorkspaceHost {
     }
     for (const [requestId, pending] of [...this.pendingHistory]) {
       this.pendingHistory.delete(requestId)
-      pending.resolve([])
+      pending.reject(new Error(message))
+    }
+    for (const [requestId, pending] of [...this.pendingSessions]) {
+      this.pendingSessions.delete(requestId)
+      pending.reject(new Error(message))
     }
     for (const [requestId, pending] of [...this.pendingRewind]) {
       this.pendingRewind.delete(requestId)
@@ -788,7 +887,16 @@ export class WorkspaceHost {
           const pending = this.pendingHistory.get(local.requestId)
           if (pending) {
             this.pendingHistory.delete(local.requestId)
-            pending.resolve(Array.isArray(local.turns) ? local.turns : [])
+            const result = local.result as LocalHistoryResult | undefined
+            if (result && Array.isArray(result.turns)) pending.resolve(result)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local history could not be read.'))
+          }
+        } else if (local.type === 'local-sessions-result' && typeof local.requestId === 'string') {
+          const pending = this.pendingSessions.get(local.requestId)
+          if (pending) {
+            this.pendingSessions.delete(local.requestId)
+            if (local.result !== undefined) pending.resolve(local.result as never)
+            else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local session request failed.'))
           }
         } else if ((local.type === 'local-side-chats-result'
             || local.type === 'local-side-chat-delete-result'

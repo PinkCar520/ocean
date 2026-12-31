@@ -238,6 +238,15 @@ export function useChatInput({
   }, []);
 
   const clearAttachments = useCallback(() => setAttachments([]), []);
+  /** Put back attachments a failed send had consumed (§4.9). */
+  const restoreAttachments = useCallback(
+    (restored: PendingAttachment[]) => {
+      setAttachments((previous) => [
+        ...restored.filter(
+          (item) => !previous.some((entry) => entry.id === item.id)),
+        ...previous,
+      ]);
+    }, []);
 
   const removeFile = useCallback((id: string) => {
     setAttachments(prev => prev.filter(a => a.id !== id));
@@ -365,6 +374,7 @@ export function useChatInput({
     addReference,
     removeReference,
     clearAttachments,
+    restoreAttachments,
     removeFile,
     textAreaRef,
     onFormSubmit,
