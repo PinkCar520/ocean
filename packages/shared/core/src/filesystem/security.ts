@@ -936,7 +936,18 @@ export class SecurityEngine {
     if (/\b(?:clear-disk|format-volume|initialize-disk|stop-computer|restart-computer|set-executionpolicy)\b/i.test(normalized)) {
       return deny('PowerShell command targets system security or disk state and is blocked.');
     }
-    if (/\bstart-process\b[^;\r\n]*-verb\s*:?\s*["']?runas\b/i.test(normalized)) {
+    // Linear token scan for Start-Process -Verb RunAs (no backtracking
+    // pattern on uncontrolled command text).
+    const psTokens = normalized.split(/[\s;]+/).filter(Boolean);
+    const elevation = psTokens.some((token, index) => {
+      if (token !== 'start-process') return false;
+      const rest = psTokens.slice(index + 1);
+      return rest.some((arg, argIndex) => arg === '-verb'
+        && (rest[argIndex + 1] ?? '').replace(/^[:"']+/, '') === 'runas'
+        || arg.startsWith('-verb:runas') || arg === '-verb:'
+        && (rest[argIndex + 1] ?? '').replace(/^["']+/, '') === 'runas');
+    });
+    if (elevation) {
       return deny('PowerShell privilege elevation is blocked.');
     }
     const secretPath = /(?:^|[\\/\s"'=])\.env(?!\.(?:example|sample|template)(?:$|[\\/\s"']))(?:\.[\w-]+)?(?=$|[\\/\s"'])|\.ssh[\\/]|\.aws[\\/](?:credentials|config)|\.azure[\\/]|\.gnupg[\\/]|(?:id_rsa|id_ed25519|id_ecdsa)(?:$|[\\/\s"'])|\.(?:pem|p12|pfx|key)(?:$|[\\/\s"'])/i.test(normalized);

@@ -313,5 +313,11 @@ describe('protected write paths (DESIGN.md §4.3)', () => {
     expect(security.auditCommand(`curl${'\t'.repeat(100000)}`).riskLevel)
       .not.toBe('HIGH');
     expect(security.auditCommand('ls -la').riskLevel).toBe('LOW');
+    expect(security.auditPowerShellCommand(
+      'Start-Process pwsh -Verb RunAs').allowed).toBe(false);
+    expect(security.auditPowerShellCommand(
+      'Start-Process pwsh -Verb:RunAs').allowed).toBe(false);
+    expect(security.auditPowerShellCommand(
+      `Start-Process${'\t'.repeat(100000)}`).allowed).toBe(true);
   });
 });
