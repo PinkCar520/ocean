@@ -584,7 +584,9 @@ export class DevServerManager {
         const outputTail = current.output.slice(-4000)
         const portConflict = port
           && /EADDRINUSE|port\s+\d+\s+is\s+(?:already\s+)?in use/i.test(outputTail)
-        if (current.child.exitCode !== null || portConflict) {
+        // Failure is final only once the process exited; a port
+        // conflict line can arrive before the exit code settles.
+        if (current.child.exitCode !== null) {
           failure = {
             exitCode: current.child.exitCode,
             outputTail,

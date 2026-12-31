@@ -2215,7 +2215,6 @@ export function ChatSession({
                   status: t(warning.status === 'partial'
                     ? 'chat.rewind.capture_partial'
                     : 'chat.rewind.capture_failed'),
-                  message: warning.message,
                 })}
               </div>
             ))}
@@ -2274,11 +2273,11 @@ export function ChatSession({
                     ? ask.input as Record<string, unknown> : undefined}
                   status="pending"
                   workspacePath={ask.workspacePath}
+                  classifierNotice={ask.classifierNotice}
                   rulePattern={ask.rulePattern}
                   ruleUnavailableScopes={ask.rulePattern ? [] : ['session', 'persistent']}
                   expiresAt={ask.expiresAt}
                   expiredLabel={t('chat.local.approval_expired')}
-                  countdownLabel={(seconds) => t('chat.local.approval_countdown', { seconds })}
                   onApprove={(note) => local.answerApproval(
                     ask.approvalId, ask.toolName, true, { feedback: note })}
                   onApproveAuto={(note) => {
