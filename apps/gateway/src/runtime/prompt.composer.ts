@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { taskAnalysisInstructions, type SkillContext } from '@ocean/core';
+import {
+  communicationInstructions, taskAnalysisInstructions,
+  toolDivisionInstructions, type SkillContext,
+} from '@ocean/core';
 import { RpcGateway } from '../chat/rpc.gateway';
 import { SkillLoader } from '../skill/skill.loader';
 import { SkillResolver } from './skill.resolver';
@@ -55,7 +58,9 @@ export class PromptComposer {
       .replace('{{currentUserId}}', ctx.userId)
       .replace('{{onlineClis}}', onlineClis.join(', ') || '无');
 
-    prompt += '\n\n' + taskAnalysisInstructions;
+    prompt += '\n\n' + taskAnalysisInstructions
+      + '\n\n' + communicationInstructions
+      + '\n\n' + toolDivisionInstructions;
 
     // 注入用户自定义指令 (对标 Claude Custom Instructions)
     try {

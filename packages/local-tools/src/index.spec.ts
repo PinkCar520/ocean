@@ -13,6 +13,7 @@ import {
   createNotebookEditTool,
   createNotebookReadTool,
   createPowerShellTool,
+  createPreviewTool,
   createWorktreeTools,
   NotebookSnapshots,
 } from './index.js';
@@ -26,6 +27,7 @@ describe('local tool surface', () => {
   it('lists the shared local tools', () => {
     expect([...LOCAL_TOOL_NAMES]).toEqual([
       'checkpoint',
+      'preview',
       'bash',
       'powershell',
       'file_read',
@@ -46,6 +48,7 @@ describe('local tool surface', () => {
     const snapshots = new NotebookSnapshots();
     const tools: Record<string, any> = {
       checkpoint: createCheckpointTool(),
+      preview: createPreviewTool(),
       bash: createBashTool(),
       powershell: createPowerShellTool(),
       file_read: createFileReadTool(snapshots),

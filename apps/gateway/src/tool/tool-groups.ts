@@ -101,6 +101,7 @@ export const DEVICE_GROUP_TOOL_NAMES = [
   'local_file_edit',
   'local_file_patch',
   'local_lsp',
+  'preview',
 ] as const;
 
 /** cloud 代码工具（名字登记在 contracts CODE_TOOL_NAMES）。

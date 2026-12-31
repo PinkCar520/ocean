@@ -253,7 +253,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async sendWorkspaceTool(
     workId: string,
     sessionId: string | undefined,
-    method: 'file_read' | 'NotebookRead' | 'NotebookEdit',
+    method: 'file_read' | 'NotebookRead' | 'NotebookEdit' | 'preview',
     input: Record<string, unknown>,
   ): Promise<any> {
     if (sessionId) {

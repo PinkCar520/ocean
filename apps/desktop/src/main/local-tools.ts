@@ -10,6 +10,7 @@ import { LOCAL_TOOL_NAMES, type LocalToolName } from '@ocean/local-tools'
 export const desktopLocalToolNames: readonly LocalToolName[] = LOCAL_TOOL_NAMES
 
 export const desktopHostedToolNames = [
+  'preview',
   'bash',
   'powershell',
   'file_read',

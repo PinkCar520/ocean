@@ -11,6 +11,7 @@ import { executeManagedDirectorySearch, type ManagedDirectorySearch } from '@oce
 import { GitTool, buildGitArgs, type GitParams } from '@ocean/local-tools/tools/local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from '@ocean/local-tools/tools/checkpoint.js';
+import { createPreviewTool } from '@ocean/local-tools/tools/preview.js';
 import { jsonSchema } from 'ai';
 import { z } from 'zod';
 import { McpClientManager, type McpServerEntry } from '../mcp/client.js';
@@ -79,6 +80,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
   });
   const tools: Record<string, any> = {
     checkpoint: createCheckpointTool(),
+    preview: createPreviewTool(),
     bash: createBashTool(),
     powershell: createPowerShellTool(),
     file_read: createFileReadTool(notebookSnapshots, false, readFileState),

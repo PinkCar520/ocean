@@ -305,6 +305,28 @@ export class ToolRuntime {
         },
       } as any),
 
+      preview: tool({
+        description:
+          '查看并控制开发者本地工作站上这个工作区的开发服务器预览。action=status 只读探测已配置与已运行的服务器；start 启动（可带 launch 配置名 name）；stop/restart 控制同一进程。这是启动预览的唯一方式：不要用 shell 探测端口或自起后台进程，也不要让用户去菜单手动启动。返回预览地址（已知时）、检测到的服务器与失败输出。',
+        inputSchema: z.object({
+          action: z.enum(['status', 'start', 'stop', 'restart']).describe('操作'),
+          name: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional()
+            .describe('.ocean/launch.json 中的命名服务器；省略为默认检测到的服务器'),
+        }),
+        execute: async (input: any): Promise<any> => {
+          if (!sessionId) {
+            return { error: 'Preview requires a bound local workspace session; no local node is attached to this chat.' };
+          }
+          const result = await this.rpcGateway.sendWorkspaceTool(
+            currentUserId,
+            sessionId,
+            'preview',
+            { action: input.action, ...(input.name ? { name: input.name } : {}) },
+          );
+          return { status: 'Success', output: result };
+        },
+      } as any),
+
       local_plan: tool({
         description: '管理复杂任务的执行计划（编排工作流）。',
         inputSchema: z.object({

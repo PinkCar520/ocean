@@ -559,7 +559,7 @@ describe('desktop local runtime with a bound workspace', () => {
       );
       expect(seen.workspace).toBe(workspace);
       expect(seen.tools).toEqual([
-        'bash', 'powershell', 'file_read', 'NotebookRead', 'file_write',
+        'preview', 'bash', 'powershell', 'file_read', 'NotebookRead', 'file_write',
         'file_edit', 'file_patch', 'NotebookEdit', 'grep', 'glob', 'local_git',
         'project_memory', 'lsp', 'web_fetch', 'activate_skill',
         'EnterPlanMode', 'AskUserQuestion', 'ExitPlanMode',

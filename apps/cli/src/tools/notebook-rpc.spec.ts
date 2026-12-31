@@ -134,3 +134,14 @@ it('uses the local write, exact edit and atomic patch implementations for device
     expect(await readFile(path.join(workspace, 'a.txt'), 'utf8')).toBe('1\n2\n');
   } finally { await rm(workspace, { recursive: true, force: true }); }
 });
+
+it('serves preview status for the bound workspace without a file path', async () => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), 'ocean-preview-rpc-'));
+  try {
+    await writeFile(path.join(workspace, 'package.json'), JSON.stringify({ scripts: { dev: 'vite --port 5199' } }));
+    const rpc = createNotebookRpc(workspace);
+    const result: any = await rpc('preview', { action: 'status', sessionId: 's' }, 'alice');
+    expect(result.script).toBe('dev');
+    expect(result.running).toBeNull();
+  } finally { await rm(workspace, { recursive: true, force: true }); }
+});

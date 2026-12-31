@@ -80,6 +80,15 @@ export const OCEAN_CAPABILITIES: Record<string, RegisteredCapability> = {
     supportsCancel: false,
     defaultDecision: 'confirmed',
   },
+  preview: {
+    capability: 'local.preview',
+    execution: 'device',
+    sideEffect: 'reversible_write',
+    supportsIdempotency: false,
+    supportsQuery: true,
+    supportsCancel: false,
+    defaultDecision: 'confirmed',
+  },
   local_plan: {
     capability: 'local.plan',
     execution: 'device',

@@ -3,7 +3,7 @@ import { BUILTIN_TOOL_NAMES } from './tool-names.js';
 
 /** Cross-process method profile for the restricted Desktop / Remote Workspace Host. */
 export const workspaceHostMethodSchema = z.enum([
-  BUILTIN_TOOL_NAMES.NotebookRead, BUILTIN_TOOL_NAMES.NotebookEdit, 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp',
+  BUILTIN_TOOL_NAMES.NotebookRead, BUILTIN_TOOL_NAMES.NotebookEdit, 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp', 'preview',
 ]);
 export type WorkspaceHostMethod = z.infer<typeof workspaceHostMethodSchema>;
 

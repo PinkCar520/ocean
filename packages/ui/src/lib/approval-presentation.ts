@@ -5,7 +5,7 @@
  */
 export type ToolKind =
   | 'command' | 'edit' | 'write' | 'read' | 'search'
-  | 'git' | 'web' | 'skill' | 'other';
+  | 'git' | 'web' | 'skill' | 'preview' | 'other';
 
 export interface ToolPresentation {
   kind: ToolKind;
@@ -46,6 +46,7 @@ export function toolKind(toolName: string): ToolKind {
   if (GIT.has(name)) return 'git';
   if (WEB.has(name)) return 'web';
   if (name === 'activate_skill') return 'skill';
+  if (name === 'preview') return 'preview';
   return 'other';
 }
 

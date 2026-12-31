@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { createFileReadTool, createNotebookReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from '@ocean/local-tools/tools/core-tools.js';
 import { createLspTool } from './lsp.js';
 import { createNotebookEditTool } from '@ocean/local-tools/tools/notebook-edit.js';
+import { createPreviewTool } from '@ocean/local-tools/tools/preview.js';
 import { NotebookSnapshots } from '@ocean/local-tools/utils/notebook-snapshots.js';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { workspaceHostMethodSchema, workspaceSnapshotSchema, type WorkspaceHostMethod } from '@ocean/contracts';
@@ -22,13 +23,15 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
   const fileEdit = createFileEditTool();
   const patch = createFilePatchTool();
   const lsp = createLspTool();
+  const preview = createPreviewTool();
   return async (method: WorkspaceHostMethod, params: Record<string, unknown>, userId: string, toolCallId?: string) => {
     if (!workspaceHostMethodSchema.safeParse(method).success) throw new Error('Method is unavailable on Workspace Host.');
     if (typeof params.sessionId !== 'string' || !params.sessionId) throw new Error('Device RPC requires a session.');
-    if (typeof params.path !== 'string') throw new Error('File path is required.');
-    if ((method === 'NotebookRead' || method === 'NotebookEdit') && path.extname(params.path).toLowerCase() !== '.ipynb') throw new Error('Notebook path must end in .ipynb.');
+    if (method !== 'preview' && typeof params.path !== 'string') throw new Error('File path is required.');
+    if ((method === 'NotebookRead' || method === 'NotebookEdit') && path.extname(params.path as string).toLowerCase() !== '.ipynb') throw new Error('Notebook path must end in .ipynb.');
     const { sessionId, ...input } = params;
-    const isRead = method === 'file_read' || method === 'NotebookRead' || method === 'lsp';
+    const isRead = method === 'file_read' || method === 'NotebookRead' || method === 'lsp'
+      || (method === 'preview' && params.action === 'status');
     let activeWorkspace: string;
     if (hostId) {
       const parsed = workspaceSnapshotSchema.safeParse(params.workspaceSnapshot);
@@ -39,7 +42,12 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
       const cwdRoot = snapshot.roots.find(root => root.id === snapshot.cwd.rootId);
       if (!cwdRoot) throw new Error('Session Workspace CWD root is unavailable.');
       const cwd = path.resolve(cwdRoot.path, snapshot.cwd.relativePath);
-      const requestedPath = path.isAbsolute(params.path) ? path.resolve(params.path) : path.resolve(cwd, params.path);
+      if (method === 'preview') {
+        if (!isRead && cwdRoot.access !== 'read_write') throw new Error('Session Workspace root is read-only.');
+        activeWorkspace = cwd;
+        delete input.workspaceSnapshot;
+      } else {
+      const requestedPath = path.isAbsolute(params.path as string) ? path.resolve(params.path as string) : path.resolve(cwd, params.path as string);
       const root = snapshot.roots
         .filter(candidate => isWithinRoot(candidate.path, requestedPath))
         .sort((left, right) =>
@@ -51,6 +59,7 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
       activeWorkspace = root.path;
       input.path = path.relative(root.path, requestedPath) || '.';
       delete input.workspaceSnapshot;
+      }
     } else {
       if (!workspace) throw new Error('Device RPC requires an authenticated Workspace Host.');
       activeWorkspace = workspace;
@@ -60,7 +69,7 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
     if (source === 'invalid') throw new Error('Local permission settings are invalid or unsafe; check the workspace and user settings.');
     if (action === 'deny' || (isRead && action !== 'allow')) throw new Error('Local permission policy denied this device operation.');
     const context = { cwd: activeWorkspace, userId, sessionId, toolCallId };
-    const registry = { file_read: read, NotebookRead: notebookRead, file_write: write, file_edit: fileEdit, file_patch: patch, NotebookEdit: edit, lsp };
+    const registry = { file_read: read, NotebookRead: notebookRead, file_write: write, file_edit: fileEdit, file_patch: patch, NotebookEdit: edit, lsp, preview };
     const result = await executeTool(registry[method], input, context);
     if (result.errorCode === 'validation') throw new Error(`Invalid ${method.replace('_', ' ')}: ${result.error}`);
     if (result.error) throw new Error(result.error);

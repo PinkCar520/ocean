@@ -3,6 +3,7 @@ import { createGitRpc } from './tools/git-rpc.js';
 import { Checkpoints } from '@ocean/local-tools/utils/checkpoints.js';
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import { createBashTool } from '@ocean/local-tools/tools/core-tools.js';
+import { createPreviewTool } from '@ocean/local-tools/tools/preview.js';
 import { executeTool } from '@ocean/local-tools/tools/base.js';
 import { io } from 'socket.io-client';
 import * as fs from 'node:fs/promises';
@@ -214,6 +215,15 @@ export async function runDaemon(options: DaemonOptions) {
           if (execution.error) throw new Error(execution.error);
           result = execution.data;
           uiHint = 'code';
+          break;
+        }
+
+        case 'preview': {
+          const execution = await executeTool(createPreviewTool(), data.params || {}, {
+            cwd: process.cwd(), userId: effectiveUserId, sessionId: sessionId || 'daemon', toolCallId: data.id,
+          });
+          if (execution.error) throw new Error(execution.error);
+          result = execution.data;
           break;
         }
 

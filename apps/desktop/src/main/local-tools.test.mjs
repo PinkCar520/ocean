@@ -9,6 +9,7 @@ test('desktop can import the shared local tool list without executing tools', as
   const { LOCAL_TOOL_NAMES } = await import('@ocean/local-tools')
   assert.deepEqual([...LOCAL_TOOL_NAMES], [
     'checkpoint',
+    'preview',
     'bash',
     'powershell',
     'file_read',
