@@ -8,11 +8,10 @@ import { z } from 'zod';
  * drift test in domain.spec.ts fails when the two diverge.
  */
 
-const rfc3339Schema = z
-  .string()
-  .refine((value) => !Number.isNaN(Date.parse(value)), {
-    message: 'invalid RFC 3339 timestamp',
-  });
+// Strict ISO 8601 date-time with an explicit offset: naive
+// timestamps (no Z/offset) and non-ISO strings Date.parse would
+// otherwise accept are rejected as ambiguous evidence.
+const rfc3339Schema = z.string().datetime({ offset: true });
 
 export const sensitivitySchema = z.enum([
   'public',
@@ -35,7 +34,14 @@ export const observationSchema = z
     schemaVersion: z.literal(1),
     subjectId: z.string().min(1),
     kind: z.string().min(1),
-    payload: z.record(z.string(), z.string()),
+    payload: z
+      .record(z.string().max(128), z.string().max(2000))
+      .refine((payload) => Object.keys(payload).length <= 64, {
+        message: 'payload has too many entries',
+      })
+      .refine((payload) => (payload.title?.length ?? 0) <= 500, {
+        message: 'payload title is too long',
+      }),
     source: observationSourceSchema,
     observedAt: rfc3339Schema,
     receivedAt: rfc3339Schema,
@@ -185,3 +191,110 @@ export type DeviceRegistrationContract = z.infer<typeof deviceRegistrationSchema
 export type DeviceContract = z.infer<typeof deviceSchema>;
 export type DeviceCredentialContract = z.infer<typeof deviceCredentialSchema>;
 export type DeviceRevocationContract = z.infer<typeof deviceRevocationSchema>;
+
+/**
+ * Observation ingest envelope. `sequence` is the device outbox order:
+ * strictly increasing per device at the sender. The server accepts
+ * late (out-of-order) arrivals and reports gaps instead of blocking,
+ * because a lost sequence must not stall every later observation;
+ * the same sequence carrying a different observation is a conflict.
+ * Idempotency is carried by the Idempotency-Key header, not the body.
+ */
+export const observationIngestSchema = z
+  .object({
+    observation: observationSchema,
+    // Stored in a Postgres Int column; reject past int32 up front
+    // instead of failing the insert.
+    sequence: z.number().int().min(1).max(2147483647),
+  })
+  .strict();
+
+export const observationIngestResultSchema = z
+  .object({
+    observationId: z.string().regex(/^obs_/),
+    created: z.boolean(),
+    sequence: z.number().int().min(1).max(2147483647),
+    lastSequence: z.number().int().min(0).max(2147483647),
+    gapDetected: z.boolean(),
+    outOfOrder: z.boolean(),
+    suggestionCount: z.number().int().min(0),
+  })
+  .strict();
+
+export const proactiveNotificationStatusSchema = z.enum([
+  'pending',
+  'read',
+  'acted',
+  'dismissed',
+]);
+
+/** Localized status labels for the in-app notification center. */
+export const PROACTIVE_NOTIFICATION_STATUS_LABELS: Record<
+  z.infer<typeof proactiveNotificationStatusSchema>,
+  string
+> = {
+  pending: '待处理',
+  read: '已读',
+  acted: '已行动',
+  dismissed: '已忽略',
+};
+
+export const proactiveNotificationSchema = z
+  .object({
+    id: z.string().min(1),
+    subjectId: z.string().min(1),
+    eventKey: z.string().min(1),
+    kind: z.string().min(1),
+    message: z.string().min(1),
+    observationId: z.string().regex(/^obs_/),
+    status: proactiveNotificationStatusSchema,
+    statusLabel: z.string().min(1),
+    proposedAt: rfc3339Schema,
+    readAt: rfc3339Schema.nullable().optional(),
+    actedAt: rfc3339Schema.nullable().optional(),
+    dismissedAt: rfc3339Schema.nullable().optional(),
+    createdAt: rfc3339Schema,
+    updatedAt: rfc3339Schema,
+  })
+  .strict();
+
+export const proactiveNotificationActionSchema = z.enum([
+  'read',
+  'acted',
+  'dismissed',
+]);
+
+export const proactiveNotificationStatusUpdateSchema = z
+  .object({
+    status: proactiveNotificationActionSchema,
+  })
+  .strict();
+
+/** Notification-center list envelope (HTTP surface, not a domain row). */
+export const proactiveNotificationListSchema = z
+  .object({
+    items: z.array(proactiveNotificationSchema),
+    unreadCount: z.number().int().min(0),
+    emptyMessage: z.string().min(1).nullable(),
+  })
+  .strict();
+
+export type ObservationIngestContract = z.infer<typeof observationIngestSchema>;
+export type ObservationIngestResultContract = z.infer<
+  typeof observationIngestResultSchema
+>;
+export type ProactiveNotificationStatusContract = z.infer<
+  typeof proactiveNotificationStatusSchema
+>;
+export type ProactiveNotificationContract = z.infer<
+  typeof proactiveNotificationSchema
+>;
+export type ProactiveNotificationActionContract = z.infer<
+  typeof proactiveNotificationActionSchema
+>;
+export type ProactiveNotificationStatusUpdateContract = z.infer<
+  typeof proactiveNotificationStatusUpdateSchema
+>;
+export type ProactiveNotificationListContract = z.infer<
+  typeof proactiveNotificationListSchema
+>;

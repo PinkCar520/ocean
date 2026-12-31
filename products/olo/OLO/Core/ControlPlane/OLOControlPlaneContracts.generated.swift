@@ -121,3 +121,52 @@ struct OLODeviceCredentialContract: Codable, Sendable, Hashable {
 struct OLODeviceRevocationContract: Codable, Sendable, Hashable {
     let reason: String?
 }
+
+struct OLOObservationIngestContract: Codable, Sendable, Hashable {
+    let observation: OLOObservationContract
+    let sequence: Int
+}
+
+struct OLOObservationIngestResultContract: Codable, Sendable, Hashable {
+    let observationId: String
+    let created: Bool
+    let sequence: Int
+    let lastSequence: Int
+    let gapDetected: Bool
+    let outOfOrder: Bool
+    let suggestionCount: Int
+}
+
+enum OLOProactiveNotificationStatusContract: String, Codable, Sendable {
+    case pending
+    case read
+    case acted
+    case dismissed
+}
+
+struct OLOProactiveNotificationContract: Codable, Sendable, Hashable {
+    let id: String
+    let subjectId: String
+    let eventKey: String
+    let kind: String
+    let message: String
+    let observationId: String
+    let status: OLOProactiveNotificationStatusContract
+    let statusLabel: String
+    let proposedAt: Date
+    let readAt: Date?
+    let actedAt: Date?
+    let dismissedAt: Date?
+    let createdAt: Date
+    let updatedAt: Date
+}
+
+enum OLOProactiveNotificationActionContract: String, Codable, Sendable {
+    case read
+    case acted
+    case dismissed
+}
+
+struct OLOProactiveNotificationStatusUpdateContract: Codable, Sendable, Hashable {
+    let status: OLOProactiveNotificationActionContract
+}

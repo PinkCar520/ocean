@@ -17,7 +17,13 @@
     "DeviceRegistration",
     "Device",
     "DeviceCredential",
-    "DeviceRevocation"
+    "DeviceRevocation",
+    "ObservationIngest",
+    "ObservationIngestResult",
+    "ProactiveNotificationStatus",
+    "ProactiveNotification",
+    "ProactiveNotificationAction",
+    "ProactiveNotificationStatusUpdate"
   ],
   "$defs": {
     "Sensitivity": {
@@ -47,7 +53,7 @@
         "schemaVersion": {"const": 1},
         "subjectId": {"type": "string", "minLength": 1},
         "kind": {"type": "string", "minLength": 1},
-        "payload": {"type": "object", "additionalProperties": {"type": "string"}},
+        "payload": {"type": "object", "maxProperties": 64, "propertyNames": {"maxLength": 128}, "properties": {"title": {"type": "string", "maxLength": 500}}, "additionalProperties": {"type": "string", "maxLength": 2000}},
         "source": {"$ref": "#/$defs/Source"},
         "observedAt": {"type": "string", "format": "date-time"},
         "receivedAt": {"type": "string", "format": "date-time"},
@@ -195,7 +201,72 @@
       "properties": {
         "reason": {"type": "string", "minLength": 1, "maxLength": 500}
       }
+    },
+    "ObservationIngest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observation", "sequence"],
+      "x-swift-name": "OLOObservationIngestContract",
+      "properties": {
+        "observation": {"$ref": "#/$defs/Observation"},
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+      }
+    },
+    "ObservationIngestResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observationId", "created", "sequence", "lastSequence", "gapDetected", "outOfOrder", "suggestionCount"],
+      "x-swift-name": "OLOObservationIngestResultContract",
+      "properties": {
+        "observationId": {"type": "string", "pattern": "^obs_"},
+        "created": {"type": "boolean"},
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "lastSequence": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "gapDetected": {"type": "boolean"},
+        "outOfOrder": {"type": "boolean"},
+        "suggestionCount": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ProactiveNotificationStatus": {
+      "type": "string",
+      "enum": ["pending", "read", "acted", "dismissed"],
+      "x-swift-name": "OLOProactiveNotificationStatusContract"
+    },
+    "ProactiveNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "subjectId", "eventKey", "kind", "message", "observationId", "status", "statusLabel", "proposedAt", "createdAt", "updatedAt"],
+      "x-swift-name": "OLOProactiveNotificationContract",
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "subjectId": {"type": "string", "minLength": 1},
+        "eventKey": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "minLength": 1},
+        "message": {"type": "string", "minLength": 1},
+        "observationId": {"type": "string", "pattern": "^obs_"},
+        "status": {"$ref": "#/$defs/ProactiveNotificationStatus"},
+        "statusLabel": {"type": "string", "minLength": 1},
+        "proposedAt": {"type": "string", "format": "date-time"},
+        "readAt": {"type": ["string", "null"], "format": "date-time"},
+        "actedAt": {"type": ["string", "null"], "format": "date-time"},
+        "dismissedAt": {"type": ["string", "null"], "format": "date-time"},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "ProactiveNotificationAction": {
+      "type": "string",
+      "enum": ["read", "acted", "dismissed"],
+      "x-swift-name": "OLOProactiveNotificationActionContract"
+    },
+    "ProactiveNotificationStatusUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "x-swift-name": "OLOProactiveNotificationStatusUpdateContract",
+      "properties": {
+        "status": {"$ref": "#/$defs/ProactiveNotificationAction"}
+      }
     }
-
   }
 }
