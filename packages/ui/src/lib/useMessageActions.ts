@@ -29,17 +29,46 @@ export function resendParts(message: any, text: string) {
   ];
 }
 
-export function useMessageActions({ host, messages, fullTree, sendMessage, isLoading, localSend }: Pick<ReturnType<typeof useChatSession>, 'messages' | 'fullTree' | 'sendMessage' | 'isLoading'> & {
+/** Editable text of a user message: the text parts (the skill pick
+ *  is not text), falling back to the plain content field. Composer
+ *  messages always carry parts, so reading content alone would
+ *  edit a stale copy. */
+export function editableTextOf(message: any): string {
+  if (Array.isArray(message?.parts)) {
+    const text = message.parts
+      .filter((part: any) => part?.type === 'text'
+        && typeof part.text === 'string')
+      .map((part: any) => part.text)
+      .join('\n');
+    if (text) return text;
+  }
+  return typeof message?.content === 'string' ? message.content : '';
+}
+
+/** The user message a retry resends: the latest one, wherever it
+ *  sits — after a failed turn the last message is the assistant
+ *  error, and retry must still find the question. */
+export function retrySourceOf(messages: readonly any[]): any | undefined {
+  return [...messages].reverse().find(m => m?.role === 'user');
+}
+
+export function useMessageActions({ host, messages, fullTree, sendMessage, isLoading, localSend, enqueueResend }: Pick<ReturnType<typeof useChatSession>, 'messages' | 'fullTree' | 'sendMessage' | 'isLoading'> & {
   host: ChatHost;
   /** Desktop-local resend (issue 12): local turns have no Gateway
    * branch, so regenerate/retry/edit resend as a new local turn
    * carrying the original skillName. Absent on cloud sessions. */
   localSend?: (text: string, skillName?: string) => Promise<boolean>;
+  /** Queue a resend behind the running turn instead of refusing
+   *  it; returns false when the queue is full. */
+  enqueueResend?: (
+    label: string, run: () => Promise<boolean>,
+  ) => boolean;
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [messageFeedback, setMessageFeedback] = useState<Record<string, 'up' | 'down'>>({});
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
 
   const copyToClipboard = useCallback(async (m: any) => {
     const text = Array.isArray(m.parts)
@@ -60,10 +89,11 @@ export function useMessageActions({ host, messages, fullTree, sendMessage, isLoa
 
   // One resend shape for regenerate/retry/edit (issue 12): the
   // original skill pick always rides along, in either environment.
-  const resend = useCallback(async (source: any, text: string) => {
+  const resend = useCallback(async (
+    source: any, text: string,
+  ): Promise<boolean> => {
     if (localSend) {
-      await localSend(text, skillNameOf(source));
-      return;
+      return localSend(text, skillNameOf(source));
     }
     await sendMessage({
       content: text,
@@ -73,10 +103,23 @@ export function useMessageActions({ host, messages, fullTree, sendMessage, isLoa
     } as any, {
       body: { parentId: source.parentId }
     });
+    return true;
   }, [localSend, sendMessage]);
 
+  /** Run a resend now, or queue it behind the running turn. The
+   *  queue entry carries the same snapshot semantics as a queued
+   *  composer send: visible, cancellable, failed stays visible. */
+  const dispatchResend = useCallback(async (
+    source: any, text: string,
+  ): Promise<boolean> => {
+    if (isLoading && enqueueResend) {
+      return enqueueResend(text, () => resend(source, text));
+    }
+    if (isLoading) return false;
+    return resend(source, text);
+  }, [enqueueResend, isLoading, resend]);
+
   const handleRegenerate = useCallback(async (msgId: string) => {
-    if (isLoading) return;
     if (localSend) {
       const index = messages.findIndex(m => m.id === msgId);
       const userMsg = index > 0
@@ -84,7 +127,7 @@ export function useMessageActions({ host, messages, fullTree, sendMessage, isLoa
         : undefined;
       if (!userMsg) return;
       try {
-        await resend(userMsg, userMsg.content);
+        await dispatchResend(userMsg, editableTextOf(userMsg));
       } catch (err) {
         console.error('Regenerate failed:', err);
       }
@@ -100,38 +143,39 @@ export function useMessageActions({ host, messages, fullTree, sendMessage, isLoa
     if (!userMsg) return;
 
     try {
-      await resend(userMsg, userMsg.content);
+      await dispatchResend(userMsg, editableTextOf(userMsg));
     } catch (err) {
       console.error('Regenerate failed:', err);
     }
-  }, [isLoading, fullTree, messages, localSend, resend]);
+  }, [fullTree, messages, localSend, dispatchResend]);
 
   const handleRetry = useCallback(async () => {
-    if (messages.length === 0) return;
-    const lastMsg = messages[messages.length - 1];
-    if (lastMsg.role !== 'user') return;
-
+    const source = retrySourceOf(messages);
+    if (!source) return;
     try {
-      await resend(lastMsg, lastMsg.content);
+      await dispatchResend(source, editableTextOf(source));
     } catch (err) {
       console.error('Retry failed:', err);
     }
-  }, [messages, resend]);
+  }, [messages, dispatchResend]);
 
   const startEditing = useCallback((msgId: string, content: string) => {
     setEditingMessageId(msgId);
     setEditText(content);
+    setEditError(null);
   }, []);
 
   const cancelEdit = useCallback(() => {
     setEditingMessageId(null);
     setEditText('');
+    setEditError(null);
   }, []);
 
   const submitEdit = useCallback(async (msgId: string) => {
     const trimmed = editText.trim();
     if (!trimmed) {
-      cancelEdit();
+      // Empty edit is refused in place, never a silent cancel.
+      setEditError('empty');
       return;
     }
     const currentMsg = localSend
@@ -140,12 +184,20 @@ export function useMessageActions({ host, messages, fullTree, sendMessage, isLoa
     if (!currentMsg) return;
 
     try {
-      await resend(currentMsg, trimmed);
+      const sent = await dispatchResend(currentMsg, trimmed);
+      if (!sent) {
+        setEditError('failed');
+        return;
+      }
     } catch (err) {
       console.error('Edit submit failed:', err);
+      // The editor stays open with the edited text; closing it
+      // would eat the edit on a transient failure.
+      setEditError('failed');
+      return;
     }
     cancelEdit();
-  }, [editText, fullTree, messages, localSend, resend, cancelEdit]);
+  }, [editText, fullTree, messages, localSend, dispatchResend, cancelEdit]);
 
-  return { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry };
+  return { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, editError, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry };
 }

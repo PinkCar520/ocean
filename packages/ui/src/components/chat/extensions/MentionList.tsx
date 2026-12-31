@@ -9,6 +9,7 @@ export interface MentionItem {
   desc?: string;
   type: string;
   icon: any;
+  disabled?: boolean;
 }
 
 interface MentionListProps {
@@ -33,14 +34,24 @@ export const MentionList = forwardRef((props: MentionListProps, ref) => {
     }
   }, [selectedIndex]);
 
+  const step = (from: number, delta: number) => {
+    if (props.items.length === 0) return from;
+    let next = from;
+    for (let i = 0; i < props.items.length; i += 1) {
+      next = (next + delta + props.items.length) % props.items.length;
+      if (!props.items[next]?.disabled) return next;
+    }
+    return from;
+  };
+
   useImperativeHandle(ref, () => ({
     onKeyDown: ({ event }: { event: KeyboardEvent }) => {
       if (event.key === 'ArrowUp') {
-        setSelectedIndex((selectedIndex + props.items.length - 1) % props.items.length);
+        setSelectedIndex(step(selectedIndex, -1));
         return true;
       }
       if (event.key === 'ArrowDown') {
-        setSelectedIndex((selectedIndex + 1) % props.items.length);
+        setSelectedIndex(step(selectedIndex, 1));
         return true;
       }
       if (event.key === 'Enter') {
@@ -53,7 +64,7 @@ export const MentionList = forwardRef((props: MentionListProps, ref) => {
 
   const selectItem = (index: number) => {
     const item = props.items[index];
-    if (item) {
+    if (item && !item.disabled) {
       props.command(item);
     }
   };
@@ -74,11 +85,16 @@ export const MentionList = forwardRef((props: MentionListProps, ref) => {
             <button
               key={opt.id}
               data-mention-item
+              data-mention-truncated={opt.disabled || undefined}
+              disabled={opt.disabled}
               onClick={() => selectItem(idx)}
-              onMouseEnter={() => setSelectedIndex(idx)}
+              onMouseEnter={() => {
+                if (!opt.disabled) setSelectedIndex(idx);
+              }}
               className={cn(
                 CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "flex items-center w-full text-left",
-                isActive && CHAT_OVERLAY_HIGHLIGHT
+                isActive && !opt.disabled && CHAT_OVERLAY_HIGHLIGHT,
+                opt.disabled && "cursor-default opacity-70"
               )}
             >
               <div className="w-5 h-5 flex items-center justify-center shrink-0 transition-all">
@@ -88,7 +104,7 @@ export const MentionList = forwardRef((props: MentionListProps, ref) => {
                 <span className="text-sm font-medium text-foreground">{opt.label}</span>
                 <span className="ml-2 text-xs text-muted-foreground">{opt.desc}</span>
               </span>
-              {isActive && <span className="text-xs text-muted-foreground font-medium shrink-0">↵</span>}
+              {isActive && !opt.disabled && <span className="text-xs text-muted-foreground font-medium shrink-0">↵</span>}
             </button>
           );
         }) : (

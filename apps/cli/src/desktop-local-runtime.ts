@@ -72,6 +72,7 @@ import {
 } from './local-rewind.js';
 import {
   localAttachmentSummary,
+  ReferenceAttachmentError,
   resolveLocalAttachments,
   type DesktopLocalAttachment,
 } from './desktop-local-attachments.js';
@@ -228,11 +229,14 @@ export type DesktopLocalChatEvent =
   | { type: 'history-saved'; sessionId: string }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
   | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; referencePath?: string };
 
 export interface DesktopLocalChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Composer skill pick on this user turn; recorded with the
+   *  history so edit/retry after a reload resends with it. */
+  skillName?: string;
 }
 
 export interface DesktopLocalChatInput {
@@ -386,6 +390,8 @@ export interface DesktopLocalRuntime {
   searchLocalSessions(query: string): Promise<LocalSessionSearchResult>;
   setLocalSessionArchived(id: string, archived: boolean): Promise<boolean>;
   deleteLocalSession(id: string): Promise<boolean>;
+  /** Clear one main session's messages, keeping session + binding. */
+  clearLocalSession(id: string): Promise<boolean>;
   renameLocalSession(id: string, title: string): Promise<boolean>;
   setLocalSessionPinned(id: string, pinned: boolean): Promise<boolean>;
   exportLocalSession(
@@ -591,7 +597,14 @@ async function readLocalHistory(
   store: SessionStore, sessionId: string,
 ): Promise<{ session: StoredSession; turns: DesktopLocalChatMessage[] | undefined }> {
   const session = await store.loadById(sessionId);
-  return { session, turns: textTurns(session.messages) };
+  const turns = textTurns(session.messages);
+  if (turns && session.turnSkills) {
+    turns.forEach((turn, index) => {
+      const skillName = session.turnSkills?.[index];
+      if (skillName) turn.skillName = skillName;
+    });
+  }
+  return { session, turns };
 }
 
 async function saveLocalHistory(
@@ -633,6 +646,7 @@ async function saveLocalHistory(
   await store.save(sessionId, homeWorkspace,
     turns.map(turn => ({ role: turn.role, content: turn.content })),
     {
+      turnSkills: turns.map(turn => turn.skillName ?? null),
       workspaceBound,
       ...(sideChat ? {
         sideChat,
@@ -654,7 +668,8 @@ async function truncateLocalHistory(
     throw new Error('Local history is not plain text; rewind cannot truncate it.');
   }
   await store.save(sessionId, session.workspace,
-    turns.map(turn => ({ role: turn.role, content: turn.content })));
+    turns.map(turn => ({ role: turn.role, content: turn.content })),
+    { turnSkills: turns.map(turn => turn.skillName ?? null) });
 }
 
 export async function createDesktopLocalRuntime(
@@ -1182,6 +1197,13 @@ export async function createDesktopLocalRuntime(
       }
       return deleted || hadPending;
     },
+    async clearLocalSession(id) {
+      if (!sessionStore) throw new Error('Local session storage unavailable.');
+      const hadPending = pendingHistorySaves.has(id);
+      const cleared = await sessionStore.clearLocalMain(id);
+      await clearPending(id);
+      return cleared || hadPending;
+    },
     async renameLocalSession(id, title) {
       if (!sessionStore) throw new Error('Local session storage unavailable.');
       const pending = pendingHistorySaves.get(id);
@@ -1294,6 +1316,12 @@ export async function createDesktopLocalRuntime(
       const byId = new Map<string, DesktopLocalSideChat>();
       for (const row of rows) {
         const messages = textTurns(row.messages);
+        if (messages && row.turnSkills) {
+          messages.forEach((turn, index) => {
+            const skillName = row.turnSkills?.[index];
+            if (skillName) turn.skillName = skillName;
+          });
+        }
         const pending = pendingHistorySaves.get(row.id);
         byId.set(row.id, {
           id: row.id,
@@ -2144,7 +2172,8 @@ export async function createDesktopLocalRuntime(
           await Promise.all(checkpointRecords);
           await attemptHistorySave(sessionId, {
             workspace: sessionWorkspace,
-            turns: [...priorTurns, { role: 'user', content: historyPrompt }],
+            turns: [...priorTurns, { role: 'user', content: historyPrompt,
+              ...(input.skillName ? { skillName: input.skillName } : {}) }],
             sideChat,
             workspaceBound: input.workspace !== undefined,
           }, emit);
@@ -2154,7 +2183,8 @@ export async function createDesktopLocalRuntime(
         await attemptHistorySave(sessionId, {
           workspace: sessionWorkspace,
           turns: [...priorTurns,
-            { role: 'user', content: historyPrompt },
+            { role: 'user', content: historyPrompt,
+              ...(input.skillName ? { skillName: input.skillName } : {}) },
             { role: 'assistant', content: result.text }],
           sideChat,
           workspaceBound: input.workspace !== undefined,
@@ -2167,6 +2197,8 @@ export async function createDesktopLocalRuntime(
         emit({
           type: 'error',
           message: error instanceof Error ? error.message : 'Local chat failed.',
+          ...(error instanceof ReferenceAttachmentError
+            ? { referencePath: error.referencePath } : {}),
         });
         throw error;
       }
@@ -2287,10 +2319,15 @@ function parseHistory(value: unknown): DesktopLocalChatMessage[] | undefined {
   const history: DesktopLocalChatMessage[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== 'object') return undefined;
-    const { role, content } = entry as { role?: unknown; content?: unknown };
+    const { role, content, skillName } = entry as {
+      role?: unknown; content?: unknown; skillName?: unknown;
+    };
     if ((role !== 'user' && role !== 'assistant') ||
-        typeof content !== 'string' || content.length > MAX_PROMPT_CHARS) return undefined;
-    history.push({ role, content });
+        typeof content !== 'string' || content.length > MAX_PROMPT_CHARS
+        || (skillName !== undefined && (typeof skillName !== 'string'
+          || !skillName || skillName.length > 128))) return undefined;
+    history.push({ role, content,
+      ...(skillName ? { skillName } : {}) });
   }
   return history;
 }
@@ -2542,7 +2579,7 @@ export function createDesktopLocalHostHandler(deps: {
       };
       const actions = [
         'list', 'search', 'archive', 'delete', 'rename', 'pin',
-        'export', 'retry-save',
+        'export', 'retry-save', 'clear',
       ];
       const needsId = action !== 'list' && action !== 'search';
       if (typeof action !== 'string' || !actions.includes(action)
@@ -2570,6 +2607,8 @@ export function createDesktopLocalHostHandler(deps: {
                   id as string, archived as boolean)
               : action === 'delete'
                 ? await local.deleteLocalSession(id as string)
+                : action === 'clear'
+                  ? await local.clearLocalSession(id as string)
                 : action === 'rename'
                   ? await local.renameLocalSession(id as string, title as string)
                   : action === 'pin'

@@ -59,6 +59,19 @@ const TEXT_EXTENSIONS = new Set([
 
 type UserPart = Exclude<Extract<ModelMessage, { role: 'user' }>['content'], string>[number];
 
+/** An @ reference that cannot ride the message in full (missing,
+ *  binary, truncated, over a cap): the send aborts before the
+ *  model runs and the composer marks this reference's card
+ *  failed, instead of the turn proceeding on partial content. */
+export class ReferenceAttachmentError extends Error {
+  readonly referencePath: string;
+  constructor(referencePath: string, message: string) {
+    super(message);
+    this.name = 'ReferenceAttachmentError';
+    this.referencePath = referencePath;
+  }
+}
+
 function sanitizeName(name: string): string {
   const cleaned = name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
   return cleaned || 'attachment';
@@ -103,11 +116,19 @@ function resolveBytes(
   declared: string,
   bytes: Buffer,
   budget: { remaining: number },
+  referencePath?: string,
 ): UserPart[] {
   const mediaType = normalizeMediaType(declared);
+  const refuse = (text: string): UserPart[] => {
+    if (referencePath !== undefined) {
+      throw new ReferenceAttachmentError(referencePath,
+        `Referenced file "${name}" ${text}. Nothing was sent.`);
+    }
+    return [notePart(name, mediaType, `not inlined, ${text}.`)];
+  };
   if (bytes.length > budget.remaining) {
-    return [notePart(name, mediaType,
-      `not inlined, ${bytes.length} bytes exceeds the per-message attachment budget.`)];
+    return refuse(
+      `${bytes.length} bytes exceeds the per-message attachment budget`);
   }
   budget.remaining -= bytes.length;
   const sniffed = sniffLocalMediaType(bytes);
@@ -117,15 +138,14 @@ function resolveBytes(
     ? sniffed : mediaType;
   if (MODEL_FILE_MEDIA_TYPES.has(effective)) {
     if (sniffed !== effective) {
-      return [notePart(name, mediaType,
-        'not inlined, its contents do not match the declared type.')];
+      return refuse('contents do not match the declared type');
     }
     if (bytes.length === 0) {
-      return [notePart(name, mediaType, 'not inlined, the file is empty.')];
+      return refuse('is empty');
     }
     if (bytes.length > MAX_INLINE_FILE_BYTES) {
-      return [notePart(name, mediaType,
-        `not inlined, ${bytes.length} bytes exceeds the ${MAX_INLINE_FILE_BYTES}-byte inline limit.`)];
+      return refuse(
+        `${bytes.length} bytes exceeds the ${MAX_INLINE_FILE_BYTES}-byte inline limit`);
     }
     const dataBase64 = bytes.toString('base64');
     if (effective.startsWith('image/')) {
@@ -149,6 +169,11 @@ function resolveBytes(
     let text = bytes.subarray(0, MAX_TEXT_READ_BYTES).toString('utf8');
     const truncated = bytes.length > MAX_TEXT_READ_BYTES
       || text.length > MAX_TEXT_CHARS;
+    if (truncated && referencePath !== undefined) {
+      throw new ReferenceAttachmentError(referencePath,
+        `Referenced file "${name}" is too large to send in full `
+        + `(${bytes.length} bytes). Nothing was sent.`);
+    }
     if (text.length > MAX_TEXT_CHARS) text = text.slice(0, MAX_TEXT_CHARS);
     if (truncated) {
       text += `\n[Attachment truncated: showing the first ${text.length} characters of "${name}" (${bytes.length} bytes total).]`;
@@ -157,6 +182,11 @@ function resolveBytes(
       type: 'text',
       text: `Attached file ${JSON.stringify(name)} (${mediaType}):\n${text}`,
     }];
+  }
+  if (referencePath !== undefined) {
+    throw new ReferenceAttachmentError(referencePath,
+      `Referenced file "${name}" is not a supported inline format `
+      + `(${bytes.length} bytes). Nothing was sent.`);
   }
   return [notePart(name, mediaType,
     `not inlined, ${bytes.length} bytes is not a supported inline format. Ask the user to convert it to text, image, or PDF if its contents are needed.`)];
@@ -217,6 +247,16 @@ export async function resolveLocalAttachments(
   if (!attachments?.length) return [];
   const budget = { remaining: MAX_LOCAL_MESSAGE_ATTACHMENT_BYTES };
   const parts: UserPart[] = [];
+  if (attachments.length > MAX_LOCAL_ATTACHMENTS) {
+    const over = attachments.slice(MAX_LOCAL_ATTACHMENTS)
+      .find((attachment) => attachment.referencePath !== undefined);
+    if (over?.referencePath !== undefined) {
+      throw new ReferenceAttachmentError(over.referencePath,
+        `Referenced file "${sanitizeName(over.name ?? 'attachment')}" `
+        + `exceeds the ${MAX_LOCAL_ATTACHMENTS}-attachment limit. `
+        + 'Nothing was sent.');
+    }
+  }
   for (const attachment of attachments.slice(0, MAX_LOCAL_ATTACHMENTS)) {
     const name = sanitizeName(attachment.name ?? 'attachment');
     const mediaType = normalizeMediaType(attachment.mediaType);
@@ -236,8 +276,17 @@ export async function resolveLocalAttachments(
         parts.push(notePart(name, mediaType, 'not inlined, no readable content was supplied.'));
         continue;
       }
-      parts.push(...resolveBytes(name, mediaType, bytes, budget));
+      parts.push(...resolveBytes(
+        name, mediaType, bytes, budget, attachment.referencePath));
     } catch (error) {
+      if (attachment.referencePath !== undefined) {
+        throw error instanceof ReferenceAttachmentError ? error
+          : new ReferenceAttachmentError(
+            attachment.referencePath,
+            `Referenced file "${name}" could not be read: `
+            + `${error instanceof Error ? error.message : 'could not be read'}. `
+            + 'Nothing was sent.');
+      }
       parts.push(notePart(name, mediaType,
         `unavailable, ${error instanceof Error ? error.message : 'could not be read'}.`));
     }

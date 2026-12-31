@@ -108,12 +108,14 @@ describe('activity panel data', () => {
   it('restores stored messages with attachment names', () => {
     expect(sideChatMessagesFromStored([
       { role: 'user', content: 'q',
+        parts: [{ type: 'skill', name: 'review' },
+          { type: 'text', text: 'q' }],
         experimental_attachments: [{ name: 'a.png' }, { name: 3 }] },
       { role: 'system', content: 'skip' },
       { role: 'assistant', content: '',
         parts: [{ type: 'text', text: 'a' }, { type: 'tool', text: 'x' }] },
     ])).toEqual([
-      { role: 'user', content: 'q', attachmentNames: ['a.png'] },
+      { role: 'user', content: 'q', attachmentNames: ['a.png'], skillName: 'review' },
       { role: 'assistant', content: 'a' },
     ]);
     expect(sideChatMessagesFromStored(null)).toEqual([]);

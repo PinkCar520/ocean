@@ -137,6 +137,17 @@ export function useLocalSession({
   // reads this to report failure and the composer can keep the
   // skill chip selection.
   const runErrorRef = useRef<string | null>(null);
+  /** @ reference abort (composer spec): the host refused the
+   *  reference before the model ran, so the optimistic user
+   *  message is removed and the composer marks the card failed
+   *  with this reason instead of leaving a phantom turn. */
+  const [referenceFailure, setReferenceFailure] = useState<{
+    requestId: string; referencePath: string; message: string;
+  } | null>(null);
+  const referenceFailureRef = useRef<{
+    requestId: string; referencePath: string; message: string;
+  } | null>(null);
+  const settledRef = useRef<string | null>(null);
   // Tools the user allowed for this session (approval card scope).
   const runMessageIdRef = useRef<string | null>(null);
   const turnsRef = useRef<LocalTurn[]>([]);
@@ -359,7 +370,11 @@ export function useLocalSession({
       if (historyLoadSeqRef.current !== seq) return true;
       const clean = (result.turns ?? []).filter((turn) =>
         (turn?.role === 'user' || turn?.role === 'assistant')
-        && typeof turn.content === 'string');
+        && typeof turn.content === 'string')
+        .map((turn) => ({
+          role: turn.role, content: turn.content,
+          ...(turn.skillName ? { skillName: turn.skillName } : {}),
+        }));
       setHistoryTurns(clean);
       turnsRef.current = clean;
       setHistoryWorkspacePath(result.workspacePath ?? null);
@@ -553,6 +568,23 @@ export function useLocalSession({
         return;
       }
       if (requestRef.current !== requestId) return;
+      if (event.type === 'error' && event.referencePath) {
+        runErrorRef.current = requestId;
+        const failure = {
+          requestId, referencePath: event.referencePath,
+          message: event.message,
+        };
+        referenceFailureRef.current = failure;
+        setReferenceFailure(failure);
+        setTurnMessages((previous) => previous.filter(
+          (message) => message.id !== `local-user-${requestId}`));
+        if (runMessageIdRef.current) {
+          settledRef.current = runMessageIdRef.current;
+        }
+        setRunState(initialLocalRunState);
+        reportAuditEvent(requestId, event);
+        return;
+      }
       if (event.type === 'error') runErrorRef.current = requestId;
       setRunState((previous) => applyLocalEvent(previous, event));
       if (event.type === 'started' && event.worktree && sessionId) {
@@ -638,8 +670,13 @@ export function useLocalSession({
     if (!priorTurns.some((turn) => turn.role === 'user')) {
       recordLocalTitle(sessionId, deriveLocalTitle(prompt));
     }
-    turnsRef.current = [...priorTurns, { role: 'user', content: prompt }];
+    turnsRef.current = [...priorTurns, {
+      role: 'user', content: prompt,
+      ...(options?.skillName ? { skillName: options.skillName } : {}),
+    }];
     runErrorRef.current = null;
+    referenceFailureRef.current = null;
+    setReferenceFailure(null);
     try {
       await bridge.localChat({
         requestId,
@@ -675,6 +712,13 @@ export function useLocalSession({
       // The bridge resolves on the terminal error event too; only a
       // completed turn counts as sent (issue 12).
       const sent = runErrorRef.current !== requestId;
+      const failure = referenceFailureRef.current as {
+        requestId: string; referencePath: string; message: string;
+      } | null;
+      if (!sent && failure?.requestId === requestId) {
+        // Aborted before the model ran: the turn never happened.
+        turnsRef.current = priorTurns;
+      }
       if (sent) {
         branchAppliedRef.current = true;
         if (pendingBranch) pendingBranchRef.current = null;
@@ -693,7 +737,6 @@ export function useLocalSession({
 
   // When a run settles, freeze its assistant message into the flow so
   // the next turn starts from a clean run state.
-  const settledRef = useRef<string | null>(null);
   useEffect(() => {
     if (runState.status !== 'completed' && runState.status !== 'error') return;
     const messageId = runMessageIdRef.current;
@@ -706,6 +749,29 @@ export function useLocalSession({
     // report; title overlay merges on render).
     if (sessionId) onRunSettled?.(sessionId);
   }, [runState, sessionId, onRunSettled]);
+
+  /** /clear on a local main session: the host clears the stored
+   *  messages (session, workspace attribution and metadata stay);
+   *  the flow resets only after the host confirms, so a failure
+   *  never fakes an empty conversation. */
+  const clearConversation = useCallback(async (): Promise<boolean> => {
+    if (!sessionId || running) return false;
+    if (!bridge?.clearLocalSession) return false;
+    const cleared = await bridge.clearLocalSession(sessionId);
+    if (!cleared) return false;
+    turnsRef.current = [];
+    setHistoryTurns([]);
+    setTurnMessages([]);
+    setRunState(initialLocalRunState);
+    setHistoryError(null);
+    setHistoryRichTranscript(false);
+    setHistorySaveError(null);
+    runMessageIdRef.current = null;
+    settledRef.current = null;
+    referenceFailureRef.current = null;
+    setReferenceFailure(null);
+    return true;
+  }, [bridge, running, sessionId]);
 
   const cancel = useCallback(() => {
     if (bridge && requestRef.current) {
@@ -842,8 +908,11 @@ export function useLocalSession({
     runState,
     sandboxStatus: runState.sandbox ?? hostSandbox,
     running,
+    referenceFailure,
+    referenceFailureRef,
     send,
     cancel,
+    clearConversation,
     answerApproval: answer,
     worktree,
     setWorktree,

@@ -83,7 +83,7 @@ export type LocalChatEvent =
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; referencePath?: string }
 
 export interface LocalAttachment {
   name: string
@@ -280,6 +280,8 @@ const api = {
     ipcRenderer.invoke('workspace-host-local-sessions', { action: 'archive', id, archived }),
   deleteLocalSession: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-sessions', { action: 'delete', id }),
+  clearLocalSession: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('workspace-host-local-sessions', { action: 'clear', id }),
   renameLocalSession: (id: string, title: string): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-sessions', { action: 'rename', id, title }),
   setLocalSessionPinned: (id: string, pinned: boolean): Promise<boolean> =>

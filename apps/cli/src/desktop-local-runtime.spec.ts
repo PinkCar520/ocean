@@ -303,6 +303,7 @@ describe('desktop local host message dispatch', () => {
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
+      clearLocalSession: vi.fn(async () => true),
       renameLocalSession: vi.fn(async () => true),
       setLocalSessionPinned: vi.fn(async () => true),
       exportLocalSession: vi.fn(async () => ({
@@ -1491,6 +1492,7 @@ describe('desktop local host approval and branch protocol', () => {
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
+      clearLocalSession: vi.fn(async () => true),
       renameLocalSession: vi.fn(async () => true),
       setLocalSessionPinned: vi.fn(async () => true),
       exportLocalSession: vi.fn(async () => ({
@@ -1573,6 +1575,7 @@ describe('desktop local host approval and branch protocol', () => {
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
+      clearLocalSession: vi.fn(async () => true),
       renameLocalSession: vi.fn(async () => true),
       setLocalSessionPinned: vi.fn(async () => true),
       exportLocalSession: vi.fn(async () => ({
@@ -2030,6 +2033,7 @@ describe('desktop local rewind (#5)', () => {
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
+      clearLocalSession: vi.fn(async () => true),
       renameLocalSession: vi.fn(async () => true),
       setLocalSessionPinned: vi.fn(async () => true),
       exportLocalSession: vi.fn(async () => ({
@@ -2271,6 +2275,12 @@ describe('desktop session reliability (docs/architecture/session-reliability.md)
       expect(await runtime.setLocalSessionArchived('s-list', true)).toBe(true);
       expect((await runtime.listLocalSessions()).sessions[0].archivedAt)
         .toBeTruthy();
+      // /clear empties the conversation, keeps the session row.
+      expect(await runtime.clearLocalSession('s-list')).toBe(true);
+      expect((await runtime.loadHistory('s-list', workspace)).turns)
+        .toEqual([]);
+      expect((await runtime.listLocalSessions()).sessions
+        .map((row) => row.id)).toContain('s-list');
       expect(await runtime.deleteLocalSession('s-list')).toBe(true);
       expect((await runtime.listLocalSessions()).sessions).toEqual([]);
     } finally {
