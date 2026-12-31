@@ -1,5 +1,8 @@
 # OLO evaluation baseline
 
+归档保留：数据集与校验脚本作为历史评测基线留存，不再随服务端
+实现演进；服务端已收回 Gateway 单栈。
+
 `datasets/v0.1.jsonl` is the first committed, versioned evaluation manifest.
 Cases describe expected invariants; they do not claim model scores. Validate the
 dataset without third-party dependencies:

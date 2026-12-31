@@ -1,6 +1,8 @@
 # OLO target architecture v0.1
 
-Status: implementation candidate; not an approved product-baseline change
+Status: superseded — 服务端已收回 Gateway 单栈（感知摄入、主动判定、
+统一记忆、执行与权限、通知中心均在 Gateway），本文的独立服务端
+形态不再实施；保留作历史记录。
 Date: 2026-09-11
 Applies to: the next 90 days of OLO engineering and portfolio development
 

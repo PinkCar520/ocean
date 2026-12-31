@@ -17,21 +17,13 @@ OLO 是持续的个人智能层，理解 Context、预判需求，并在授权�
 自动档，付款与发消息类动作逐次人工确认。提醒与起床闹钟是
 注册设备动作工具，服务端派发、设备执行并读回验证、回执回写
 回合审计。设备本地发起的动作只上报回执，本地确认只是审计
-事实，不作服务端判定依据。`services/api` 只保留显式远程回合
-转发，不持有任务、工具或权限状态。
+事实，不作服务端判定依据。设备远程回合以注册设备凭证直连
+Gateway 持久回合，不经任何中间服务转发。
 
 验证不依赖第三方包的数据集结构：
 
 ```sh
 python3 evals/run.py evals/datasets/v0.1.jsonl --minimum 50
-```
-
-安装开发依赖后运行后端测试：
-
-```sh
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest
 ```
 
 iOS 合同由共享 JSON Schema 生成并在测试中检查是否过期。共享契约（`openapi.yaml`、
