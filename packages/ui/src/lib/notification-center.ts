@@ -1,6 +1,6 @@
 import { api } from './api-client';
 
-/** In-app notification center data layer (DESIGN.md §4.8).
+/** In-app notification center data layer (docs/specs/olo-device.md).
  *
  * The server is the single source of truth: list, unread count and
  * status transitions all come from the Gateway notification surface.

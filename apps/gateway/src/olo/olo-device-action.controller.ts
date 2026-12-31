@@ -12,7 +12,7 @@ import { OloDeviceActionService } from './olo-device-action.service';
 import type { AuthenticatedOloDevice } from './olo-device.service';
 
 /**
- * Device actions (DESIGN.md §4.7): claiming dispatched actions and
+ * Device actions (docs/specs/olo-device.md): claiming dispatched actions and
  * reporting receipts are device-credential only; reading an action
  * and its Run association is signed-in-user only. A receipt is an
  * execution fact, never a permission decision.

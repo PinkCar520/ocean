@@ -48,7 +48,7 @@ describe('skill resend parts', () => {
   });
 });
 
-// Edit/retry (docs/architecture/composer-message-flow.md): composer
+// Edit/retry (docs/specs/composer-message-flow.md): composer
 // messages carry parts, and a failed turn leaves an assistant
 // error last — both must still resolve to the user question.
 describe('edit and retry source resolution', () => {

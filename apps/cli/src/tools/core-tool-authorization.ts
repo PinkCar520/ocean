@@ -22,7 +22,7 @@ export interface CliToolGate {
   additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
   /** The ask is a plain default ask (exempt launch configuration):
    * Auto classifies it, bypass passes it, Manual still cards it —
-   * the same tiers as an ordinary file write (DESIGN.md §4.3). */
+   * the same tiers as an ordinary file write (docs/specs/permissions-and-approval.md). */
   classifierEligibleAsk?: (input: unknown) => Promise<boolean>;
   /** Host-certified scoped internal resource; only default asks are exempt. */
   internalResourcePermission?: (input: unknown) => Promise<boolean>;

@@ -140,7 +140,7 @@ export function buildClassifierPrompt(
 
 /**
  * Stage-1 filter parsing, tolerant of a reasoning prefix but strict
- * about where the verdict sits (DESIGN.md §4.3): only the final
+ * about where the verdict sits (docs/specs/permissions-and-approval.md): only the final
  * non-empty line, when it is exactly ALLOW or BLOCK on its own, or a
  * JSON verdict object that ends the reply, counts. Ordinary
  * allow/block words inside reasoning, example JSON quoted while
@@ -456,7 +456,7 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     } catch { /* audit must never change the decision */ }
   };
 
-  // No-verdict fallback is settled (DESIGN.md §4.3): ask the human with
+  // No-verdict fallback is settled (docs/specs/permissions-and-approval.md): ask the human with
   // the reason on the card, keeping the manual channel; never silently
   // block, never allow.
   const fallbackAsk = (notice: ClassifierNotice, reason: string): PermissionDecision => ({

@@ -518,7 +518,7 @@ export class WorkspaceHost {
   }
 
   /** Stored local turns for reopening a session; local-only.
-   * A host that is not ready rejects (docs/architecture/session-reliability.md) instead of resolving
+   * A host that is not ready rejects (docs/specs/session-reliability.md) instead of resolving
    * an empty history the UI would mistake for a new session. */
   localHistory(
     sessionId: string, workspace?: string

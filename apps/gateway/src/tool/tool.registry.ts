@@ -41,7 +41,7 @@ export class ToolRegistry {
     if (prisma) this.register(createMemoryTool(prisma));
     // rag_search 知识库检索工具（18A）：知识开关门控进工具面。
     if (prisma && rag) this.register(createRagSearchTool(rag, prisma));
-    // Life-scene device tools (DESIGN.md §4.7): Reminder/Wake dispatch
+    // Life-scene device tools (docs/specs/olo-device.md): Reminder/Wake dispatch
     // persistent device actions; receipts come back against the Run.
     if (oloDeviceActions) {
       for (const tool of createOloDeviceTools(oloDeviceActions)) this.register(tool);

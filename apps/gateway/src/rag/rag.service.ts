@@ -299,7 +299,7 @@ export class RAGService {
         `, vectorStr, text, count, userId,
       );
     }
-    // Unified memory (DESIGN.md §4.6): retrieval also searches the
+    // Unified memory (docs/specs/memory.md): retrieval also searches the
     // memory table, filtered to the turn's visibility domain.
     // Pending and cross-domain memories never appear; hits carry a
     // citation handle so answers can cite the memory they used.

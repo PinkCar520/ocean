@@ -3,7 +3,7 @@ import type {
 } from './local-session';
 
 /**
- * Files 页签纯逻辑（DESIGN.md §5.2 Files 条目）：文件树口径、
+ * Files 页签纯逻辑（docs/specs/workspace-panels.md）：文件树口径、
  * 图标分类、预览分面与空态原因。本地与云端共用同一套口径，
  * 后端列举（Desktop 主进程 / Gateway 绑定仓库）只负责给原始条目，
  * 展示口径在这里一处定版，不在两面各写一份。
@@ -388,7 +388,7 @@ export function classifyFilesError(error: unknown): FilesEmptyReason {
 }
 
 /**
- * 文件类型彩色图标的色值口径（DESIGN.md §5.2 Files）：常见扩展名与
+ * 文件类型彩色图标的色值口径（docs/specs/workspace-panels.md）：常见扩展名与
  * 特殊文件名可辨，本地与云端同一套。色值只作图标前景，文字仍走
  * 主题色；未知类型回落中性灰，不借颜色冒充类型。
  */

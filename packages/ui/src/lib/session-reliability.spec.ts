@@ -40,7 +40,7 @@ const localRow = (
   ...patch,
 });
 
-describe('session reliability merge (docs/architecture/session-reliability.md)', () => {
+describe('session reliability merge (docs/specs/session-reliability.md)', () => {
   it('server row wins a shared id; local-only rows join; archived split out', () => {
     const merged = mergeConversationLists(
       [
@@ -106,7 +106,7 @@ describe('session reliability merge (docs/architecture/session-reliability.md)',
   });
 });
 
-describe('session reliability repair rules (docs/architecture/session-reliability.md)', () => {
+describe('session reliability repair rules (docs/specs/session-reliability.md)', () => {
   it('search truncation from either side or the merge cap is marked', () => {
     expect(mergeSearchHits([], [], true).truncated).toBe(true);
     const many = Array.from({ length: 51 }, (_, index) => ({

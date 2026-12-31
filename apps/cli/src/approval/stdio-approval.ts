@@ -71,7 +71,7 @@ export class StdioApproval {
           // Auto fallback state for the host's approval surface:
           // the machine-readable notice plus the localized status
           // line, so the host shows why this needs confirmation
-          // instead of a bare ask (DESIGN.md §4.3).
+          // instead of a bare ask (docs/specs/permissions-and-approval.md).
           ...(classifierNotice ? {
             classifier_notice: classifierNotice,
             classifier_notice_line: classifierNoticeLine(classifierNotice),

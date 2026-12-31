@@ -26,7 +26,7 @@ const inside = (root: string, target: string): boolean => {
 
 /**
  * Scratchpad and system-temp targets are checkpoint-exempt
- * (DESIGN.md §4.3): the write executes with the same permission and
+ * (docs/specs/permissions-and-approval.md): the write executes with the same permission and
  * conflict checks, but no snapshot is journaled and no checkpoint id
  * is produced. Position decides, never the file name: a workspace
  * file under a temp-hosted workspace still checkpoints.
@@ -39,7 +39,7 @@ export async function isCheckpointExempt(
   // The host-certified scratchpad exemption wins first: scratchpad
   // writes also carry an internal-resource authorization, and they
   // must not journal. Below that, an exact external-file grant takes
-  // precedence over the temp-position exemption (DESIGN.md §4.3): a
+  // precedence over the temp-position exemption (docs/specs/permissions-and-approval.md): a
   // granted file under the system temp directory journals like a
   // workspace write; only ungranted temp targets are exempt.
   if (context.isCheckpointExemptPath?.(absolute)) return true;

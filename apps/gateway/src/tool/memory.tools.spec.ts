@@ -136,7 +136,7 @@ describe('memory tool global switch (pause semantics)', () => {
   });
 });
 
-describe('memory tool unified domains (DESIGN.md 4.6)', () => {
+describe('memory tool unified domains (docs/specs/memory.md)', () => {
   it('device turn writes life-domain source=olo and cannot see work memories', async () => {
     const { prisma, memories } = fakePrisma(true);
     memories.push({

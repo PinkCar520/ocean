@@ -37,7 +37,7 @@ export interface ToolContext {
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
   /** Host-certified checkpoint-exempt target (session scratchpad):
-   * writes execute without a snapshot (DESIGN.md §4.3). */
+   * writes execute without a snapshot (docs/specs/permissions-and-approval.md). */
   isCheckpointExemptPath?: (resolvedPath: string) => boolean;
   getSandboxPolicy?: (cwd: string) => import('./utils/sandbox/sandboxConfig.js').SandboxPolicy;
   evaluateCheckpointPath?: (tool: 'file_read' | 'file_write', target: string) => import('@ocean/core/permission-policy').PermissionAction;

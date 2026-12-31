@@ -404,7 +404,7 @@ export async function toAgentToolSet(
             // parent step, and writing the exempt launch file is a
             // plain default ask: neither is a path restriction, so
             // Auto classifies and bypass passes like an ordinary
-            // shell write (DESIGN.md §4.3).
+            // shell write (docs/specs/permissions-and-approval.md).
             if (segment.words[0] === 'mkdir'
               && !isProtectedDirectoryCreation(resolved,
                 [workDir, ...roots])) continue;
@@ -484,7 +484,7 @@ export async function toAgentToolSet(
             // Creating a working root's `.ocean` directory (the
             // launch.json parent step) or naming it as a copy
             // destination directory is not a protected write
-            // (DESIGN.md §4.3): the command audit above has already
+            // (docs/specs/permissions-and-approval.md): the command audit above has already
             // refused every form that lands anything but the exempt
             // launch file there, so path validation must not deny
             // the directory itself and break the three-tier

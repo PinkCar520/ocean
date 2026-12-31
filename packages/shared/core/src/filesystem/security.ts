@@ -138,8 +138,7 @@ export class SecurityEngine {
   }
 
   /**
-   * Literal shell write targets that hit a protected path (DESIGN.md
-   * §4.3): the same `.git`/`.ocean` segment rule and the same
+   * Literal shell write targets that hit a protected path (docs/specs/permissions-and-approval.md): the same `.git`/`.ocean` segment rule and the same
    * root-only `.ocean/launch.json` exemption as the file tools, so
    * shell cannot bypass what the checkpoint layer refuses. Nested
    * literal shells (`bash -c '…'`, `eval …`), assignment and wrapper
@@ -952,7 +951,7 @@ export class SecurityEngine {
     }
     const secretPath = /(?:^|[\\/\s"'=])\.env(?!\.(?:example|sample|template)(?:$|[\\/\s"']))(?:\.[\w-]+)?(?=$|[\\/\s"'])|\.ssh[\\/]|\.aws[\\/](?:credentials|config)|\.azure[\\/]|\.gnupg[\\/]|(?:id_rsa|id_ed25519|id_ecdsa)(?:$|[\\/\s"'])|\.(?:pem|p12|pfx|key)(?:$|[\\/\s"'])/i.test(normalized);
     if (secretPath) return deny('PowerShell command references a credential or private-key path.');
-    // Same protected-path write rule as POSIX shell (DESIGN.md §4.3),
+    // Same protected-path write rule as POSIX shell (docs/specs/permissions-and-approval.md),
     // judged per statement against the real working roots: only a
     // root's own `.ocean/launch.json` is exempt, a nested or foreign
     // same-named tail is not. Nested literal PowerShell

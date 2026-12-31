@@ -2,7 +2,7 @@
 
 /**
  * Composer and message-flow shared rules
- * (docs/architecture/composer-message-flow.md): one attachment cap
+ * (docs/specs/composer-message-flow.md): one attachment cap
  * set, one paste plan, one slash system-command set and one @
  * mention shape for the main composer and the side chat, in the
  * local and cloud environments alike. Hosts differ only in where

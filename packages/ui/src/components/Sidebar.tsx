@@ -682,7 +682,7 @@ export function Sidebar({
     />
   );
 
-  // docs/architecture/session-reliability.md banners: partial list failure and dual-write action
+  // docs/specs/session-reliability.md banners: partial list failure and dual-write action
   // failure name the failed side and offer retry; shown rows stay.
   const listBannerText = (error: SessionListError): string => {
     const parts: string[] = [];

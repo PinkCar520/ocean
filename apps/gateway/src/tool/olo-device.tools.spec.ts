@@ -12,7 +12,7 @@ function harness() {
   return { dispatch, tools };
 }
 
-describe('registered device tools (DESIGN.md §4.7)', () => {
+describe('registered device tools (docs/specs/olo-device.md)', () => {
   it('registers reminder and wake as non-idempotent writes', () => {
     const { tools } = harness();
     expect(tools.map(tool => tool.name)).toEqual([

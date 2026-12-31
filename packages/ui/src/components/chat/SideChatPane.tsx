@@ -34,7 +34,7 @@ import type {
 type Translate = (key: string, options?: any) => string;
 
 export interface SideChatPaneProps {
-  /** The one side chat this pane instance shows (DESIGN.md §5.2):
+  /** The one side chat this pane instance shows (docs/specs/workspace-panels.md):
    *  no switcher row, no new-chat button — tabs are the instances. */
   chat: SideChat;
   onChatChange: (patch: (chat: SideChat) => SideChat) => void;
@@ -123,7 +123,7 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 /**
- * Side chat pane (DESIGN.md §5.2): one independent persisted session
+ * Side chat pane (docs/specs/workspace-panels.md): one independent persisted session
  * owned by the main session, local and cloud under the same rules.
  * The first question creates the session (empty drafts never become
  * rows); turns run in the side chat's own history with the main
@@ -131,7 +131,7 @@ async function fileToBase64(file: File): Promise<string> {
  * and questions render as the system approval/inquiry cards on both
  * surfaces — stream chunks are never dropped.
  *
- * The composer is the main chat's ChatInput itself (DESIGN.md §5.2):
+ * The composer is the main chat's ChatInput itself (docs/specs/workspace-panels.md):
  * same box, "+" menu, slash/@ completion, voice, send/stop and
  * context bar. Only the send target differs — turns go to this side
  * chat's session, never the main one. Environment/folder/branch
