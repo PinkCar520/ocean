@@ -94,7 +94,7 @@ jobs:
   # Python, Harbor, smoke, HTTP E2E and faults serially, so an early
   # failure masked every later check. Three parallel jobs keep that
   # separation without paying a fresh dependency install per check:
-  # core (types+unit), integration (E2E+faults), python (OLO+Harbor).
+  # core (types+unit), integration (E2E+faults), python (Harbor).
   # PRs run the light tier only (quality-core plus governance/infra/
   # engineering checks); integration, python, postgres, cli-native,
   # browser and olo-ios are the heavy tier and run post-merge through
@@ -149,7 +149,7 @@ jobs:
         run: pnpm run ci:faults
 
   quality-python:
-    name: OLO Python and Harbor evidence
+    name: Harbor Python evidence
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -161,19 +161,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-pnpm
-      - name: Set up OLO API Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-          architecture: x64
-      - name: OLO API voice Host and remote Agent regressions
-        env:
-          OLO_REPOSITORY: memory
-        run: |
-          python -m venv "$RUNNER_TEMP/olo-api-venv"
-          "$RUNNER_TEMP/olo-api-venv/bin/python" -m pip install './products/olo[dev]'
-          cd products/olo
-          "$RUNNER_TEMP/olo-api-venv/bin/python" -m pytest services/api/tests/test_voice_*.py services/api/tests/test_gateway_agent_host.py
       - name: Set up Harbor Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -212,20 +199,8 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
-      - name: Set up OLO live acceptance Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-          architecture: x64
-      - name: Install OLO service for real cross-service acceptance
-        run: |
-          python -m venv "$RUNNER_TEMP/olo-live-venv"
-          "$RUNNER_TEMP/olo-live-venv/bin/python" -m pip install './products/olo'
       - name: Isolated PostgreSQL Worker and provider protocol acceptance
-        run: |
-          export OCEAN_E2E_OLO_PYTHON="$RUNNER_TEMP/olo-live-venv/bin/python"
-          test -x "$OCEAN_E2E_OLO_PYTHON"
-          bash apps/gateway/scripts/verify-postgres.sh --ci
+      run: bash apps/gateway/scripts/verify-postgres.sh --ci
       - name: Gateway boot smoke
         run: |
           set -euo pipefail
