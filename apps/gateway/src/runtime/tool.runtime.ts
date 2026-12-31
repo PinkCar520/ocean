@@ -317,10 +317,11 @@ export class ToolRuntime {
           if (!sessionId) {
             return { error: 'Preview requires a bound local workspace session; no local node is attached to this chat.' };
           }
-          const result = await this.rpcGateway.sendToCli(
+          const result = await this.rpcGateway.sendWorkspaceTool(
             currentUserId,
+            sessionId,
             'preview',
-            { action: input.action, name: input.name, sessionId },
+            { action: input.action, ...(input.name ? { name: input.name } : {}) },
           );
           return { status: 'Success', output: result };
         },

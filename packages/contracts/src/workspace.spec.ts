@@ -153,7 +153,7 @@ describe('workspace snapshot contract', () => {
 
 describe('restricted Workspace Host method profile', () => {
   it('keeps the existing file, notebook and language tooling methods', () => {
-    for (const method of ['NotebookRead', 'NotebookEdit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp']) {
+    for (const method of ['NotebookRead', 'NotebookEdit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp', 'preview']) {
       expect(workspaceHostMethodSchema.parse(method)).toBe(method);
     }
   });

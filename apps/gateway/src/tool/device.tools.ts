@@ -61,6 +61,10 @@ const text = z.string().max(2 * 1024 * 1024);
 const fileWriteSchema = z.object({ path: filePath, content: text }).strict();
 const fileEditSchema = z.object({ path: filePath, old_string: text.min(1), new_string: text, replace_all: z.boolean().optional() }).strict();
 const filePatchSchema = z.object({ path: filePath, edits: z.array(z.object({ old_string: text.min(1), new_string: text }).strict()).min(1).max(100) }).strict();
+const previewSchema = z.object({
+  action: z.enum(['status', 'start', 'stop', 'restart']),
+  name: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
+}).strict();
 const editSchema = z.object({
   path: notebookPath,
   mode: z.enum(['replace', 'insert', 'delete']).default('replace'),
@@ -121,6 +125,17 @@ export function createDeviceTools(broker: DeviceRpcBroker): Tool[] {
         return broker.request(method, parsed.data, ctx);
       },
     })),
+    {
+      name: 'preview',
+      description: 'Inspect, start, stop or restart the dev server preview for the connected local workspace. status is read-only; start/stop/restart follow the permission policy. This is the only way to start a preview: do not probe ports or launch background servers through the shell.',
+      inputSchema: previewSchema,
+      effect: 'non-idempotent-write',
+      async execute(input, ctx) {
+        const parsed = previewSchema.safeParse(input);
+        if (!parsed.success) throw new TerminalToolError(`Invalid preview request: ${parsed.error.message}`);
+        return broker.request('preview', parsed.data, ctx);
+      },
+    },
     {
       name: 'local_lsp',
       description: 'Use a configured local language server for code navigation in the connected workspace.',

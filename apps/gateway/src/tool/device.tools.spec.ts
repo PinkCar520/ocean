@@ -77,3 +77,15 @@ describe('NotebookEdit diff 字段（试点）', () => {
     expect(result.diff).toBe(hostDiff);
   });
 });
+
+describe('preview device tool (DESIGN.md §4.5)', () => {
+  it('routes status/start to the workspace host without blanket approval', async () => {
+    const broker = { request: jest.fn().mockResolvedValue({ running: null }) };
+    const tool = createDeviceTools(broker as never).find((item) => item.name === 'preview')!;
+    expect(tool.requiresApproval).toBeUndefined();
+    await tool.execute({ action: 'status' }, { runId: 'r', userId: 'u', toolCallId: 'c' } as never);
+    expect(broker.request).toHaveBeenCalledWith('preview', { action: 'status' }, expect.anything());
+    await expect(tool.execute({ action: 'bogus' }, { runId: 'r', userId: 'u', toolCallId: 'c' } as never))
+      .rejects.toThrow('Invalid preview request');
+  });
+});
