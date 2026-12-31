@@ -366,6 +366,9 @@ export interface LocalSessionBridge {
     webSearch?: boolean;
     /** Composer knowledge toggle; registers rag_search locally. */
     knowledge?: boolean;
+    /** Per-session memory switch synthesis: explicit false keeps
+     * local rag_search documents-only (session off / incognito). */
+    memoryEnabled?: boolean;
   }) => Promise<void>;
   /** Locally discovered skills for the composer menu (host discovery,
    * same catalog activate_skill binds to); absent on older hosts. */

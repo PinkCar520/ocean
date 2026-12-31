@@ -604,7 +604,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     const approved = createExecutor({ approval: { status: 'approved', toolName: 'NotebookEdit', args: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } } });
     for (const tool of createDeviceTools(broker as never)) approved.registry.register(tool);
     await approved.executor.execute(job);
-    expect(broker.request).toHaveBeenCalledWith('NotebookEdit', { path: 'n.ipynb', mode: 'replace', cell_id: 'c1', new_source: 'x' }, { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1' });
+    expect(broker.request).toHaveBeenCalledWith('NotebookEdit', { path: 'n.ipynb', mode: 'replace', cell_id: 'c1', new_source: 'x' }, expect.objectContaining({ runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', memoryDomain: 'work', memoryEnabled: true }));
   });
 
   it.each([
@@ -622,7 +622,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     const approved = createExecutor({ approval: { status: 'approved', toolName: name, args: input } });
     for (const tool of createDeviceTools(broker as never)) approved.registry.register(tool);
     await approved.executor.execute(job);
-    expect(broker.request).toHaveBeenCalledWith(method, input, { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1' });
+    expect(broker.request).toHaveBeenCalledWith(method, input, expect.objectContaining({ runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1', memoryDomain: 'work', memoryEnabled: true }));
   });
 
   it('does not reuse an approval for different tool arguments', async () => {

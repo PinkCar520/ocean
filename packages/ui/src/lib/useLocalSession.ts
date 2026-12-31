@@ -462,7 +462,7 @@ export function useLocalSession({
   const send = useCallback(async (
     text: string,
     attachments?: Array<LocalAttachmentInput & { previewUrl?: string }>,
-    options?: { skillName?: string; webSearch?: boolean; knowledge?: boolean },
+    options?: { skillName?: string; webSearch?: boolean; knowledge?: boolean; memoryEnabled?: boolean },
   ): Promise<boolean> => {
     const prompt = text.trim();
     if (!bridge || !sessionId || !prompt || running) return false;
@@ -532,6 +532,7 @@ export function useLocalSession({
         skillName: options?.skillName,
         webSearch: options?.webSearch,
         knowledge: options?.knowledge,
+        memoryEnabled: options?.memoryEnabled,
       });
       // The bridge resolves on the terminal error event too; only a
       // completed turn counts as sent (issue 12).

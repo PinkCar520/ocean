@@ -375,6 +375,8 @@ export function SideChatPane({
         skillName: pendingSkillName,
         webSearch: isSearchMode,
         knowledge: isKnowledgeMode,
+        // Side chats never read memory, documents only.
+        memoryEnabled: false,
       });
     } finally {
       unsubscribe();

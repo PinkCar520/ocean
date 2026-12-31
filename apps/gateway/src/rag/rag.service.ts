@@ -7,6 +7,20 @@ import { PIIService } from './pii.service';
 import { PERSISTED_EMBEDDING_DIMENSIONS, bindPersistedEmbeddingBatch, type BatchEmbeddingProviderPort } from '@ocean/core';
 import * as fs from 'fs';
 import { randomUUID } from 'crypto';
+import {
+  memoryCitation,
+  memoryContentHash,
+  memoryGloballyEnabled,
+  searchMemories,
+  type MemoryDomain,
+} from '../life/memory-store';
+import { visibleVisibilities } from '../life/memory-policy';
+import { SpaceService } from '../space/space.service';
+
+/** Cosine-distance ceiling for a memory vector hit (similarity
+ * >= 0.35). Without a threshold the nearest memory always returns,
+ * however unrelated, and pollutes retrieval with false recall. */
+export const MEMORY_VECTOR_MAX_DISTANCE = 0.65;
 
 @Injectable()
 export class RAGService {
@@ -218,7 +232,12 @@ export class RAGService {
     return doc.id;
   }
 
-  async searchSimilarity(query: string, limit: number = 5, userId?: string) {
+  async searchSimilarity(
+    query: string,
+    limit: number = 5,
+    userId?: string,
+    options: { memoryDomain?: MemoryDomain; memoryEnabled?: boolean } = {},
+  ) {
     const text = query.trim();
     // Retrieval must not discover another user's documents simply because an
     // embedding credential is missing. Match the upload/list owner identifier.
@@ -234,10 +253,11 @@ export class RAGService {
         this.logger.warn('RAG embedding unavailable; using text retrieval.');
       }
     }
+    let documentResults: any[];
     if (!vectorStr) {
       // Older chunks can have NULL tsv. Compute a simple tsvector without
       // rewriting existing rows; literal matching also supports CJK substrings.
-      return this.prisma.$queryRawUnsafe<any[]>(
+      documentResults = await this.prisma.$queryRawUnsafe<any[]>(
         `
         SELECT dc.id, dc."documentId", dc.content, d.title,
           ts_rank_cd(COALESCE(dc.tsv, to_tsvector('simple', dc.content)), websearch_to_tsquery('simple', $1))
@@ -249,9 +269,8 @@ export class RAGService {
         ORDER BY rrf_score DESC, dc.id LIMIT $2
         `, text, count, userId,
       );
-    }
-
-    return this.prisma.$queryRawUnsafe<any[]>(
+    } else {
+      documentResults = await this.prisma.$queryRawUnsafe<any[]>(
       `
       WITH eligible AS (
         SELECT dc.id, dc."documentId", dc.content, dc.embedding, dc.tsv, d.title
@@ -277,8 +296,144 @@ export class RAGService {
       LEFT JOIN text_search ts ON dc.id = ts.id
       WHERE vs.id IS NOT NULL OR ts.id IS NOT NULL
       ORDER BY rrf_score DESC, dc.id LIMIT $3
-      `, vectorStr, text, count, userId,
+        `, vectorStr, text, count, userId,
+      );
+    }
+    // Unified memory (DESIGN.md §4.6): retrieval also searches the
+    // memory table, filtered to the turn's visibility domain.
+    // Pending and cross-domain memories never appear; hits carry a
+    // citation handle so answers can cite the memory they used.
+    // The domain must be stamped by the calling turn surface —
+    // there is no default domain, and a turn with memory off
+    // (global pause re-checked in the branch, session off,
+    // incognito, side chat via memoryEnabled) never reads memory
+    // through retrieval either.
+    const memoryResults =
+      options.memoryDomain && options.memoryEnabled !== false
+        ? await this.searchMemoriesForRetrieval(
+            text, count, userId, options.memoryDomain, vectorStr,
+          ).catch(() => [])
+        : [];
+    if (memoryResults.length === 0) return documentResults;
+    return [...documentResults, ...memoryResults]
+      .sort((a, b) => (b.rrf_score ?? 0) - (a.rrf_score ?? 0))
+      .slice(0, count);
+  }
+
+  /**
+   * Index active memories into the retrieval vector space. The
+   * embedding and content hash live on the memory row itself, so a
+   * content edit invalidates the vector by hash mismatch and a
+   * delete removes the hit with the row — no stale chunk can
+   * outlive its memory. Bounded by the per-user memory cap; a
+   * provider failure leaves text retrieval intact.
+   */
+  async syncMemoryIndex(dbUserId: string): Promise<number> {
+    const port = this.optionalEmbeddingPort();
+    if (!port || !this.prisma.lifeMemory?.findMany) return 0;
+    const spaceId = SpaceService.lifeSpaceIdFor(dbUserId);
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT id, content, "contentHash", (embedding IS NOT NULL) AS has_embedding
+       FROM life_memories WHERE "spaceId" = $1 AND status = 'active' LIMIT 200`,
+      spaceId,
     );
+    const stale = rows.filter(
+      (row) => !row.has_embedding || row.contentHash !== memoryContentHash(row.content),
+    );
+    if (stale.length === 0) return 0;
+    let vectors: number[][];
+    try {
+      vectors = await port.embedMany(
+        stale.map((row) => row.content),
+        AbortSignal.timeout(30_000),
+      );
+    } catch {
+      this.logger.warn('RAG memory embedding unavailable; memories stay text-searchable.');
+      return 0;
+    }
+    for (let i = 0; i < stale.length; i++) {
+      await this.prisma.$executeRawUnsafe(
+        `UPDATE life_memories SET embedding = $1::vector, "contentHash" = $2 WHERE id = $3 AND "spaceId" = $4`,
+        `[${vectors[i].join(',')}]`,
+        memoryContentHash(stale[i].content),
+        stale[i].id,
+        spaceId,
+      );
+    }
+    return stale.length;
+  }
+
+  private async searchMemoriesForRetrieval(
+    text: string,
+    count: number,
+    workId: string,
+    domain: MemoryDomain,
+    vectorStr: string | undefined,
+  ): Promise<any[]> {
+    if (!this.prisma.user?.findUnique || !this.prisma.lifeMemory?.findMany) {
+      return [];
+    }
+    const owner = await this.prisma.user.findUnique({
+      where: { workId },
+      select: { id: true },
+    });
+    if (!owner) return [];
+    // Global pause is re-checked at retrieval time: turning memory
+    // off mid-run closes the retrieval branch too, not only recall
+    // injection and the memory tool.
+    if (!(await memoryGloballyEnabled(this.prisma, owner.id).catch(() => false))) {
+      return [];
+    }
+    await this.syncMemoryIndex(owner.id).catch(() => 0);
+    const hits = new Map<string, any>();
+    for (const hit of await searchMemories(this.prisma, owner.id, text, domain, count)) {
+      hits.set(hit.id, {
+        id: hit.id,
+        documentId: null,
+        content: hit.content,
+        title: '长期记忆',
+        source: 'memory',
+        memoryId: hit.id,
+        citation: hit.citation,
+        rrf_score: Math.min(1, hit.score / 10),
+      });
+    }
+    if (vectorStr) {
+      const spaceId = SpaceService.lifeSpaceIdFor(owner.id);
+      const visibilities = visibleVisibilities(domain);
+      const rows = await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT id, content, source, visibility, "contentHash",
+           1.0 - (embedding <=> $1::vector) AS rrf_score
+         FROM life_memories
+         WHERE "spaceId" = $2 AND status = 'active'
+           AND visibility IN ($3, $4) AND embedding IS NOT NULL
+           AND (embedding <=> $1::vector) <= $6
+         ORDER BY embedding <=> $1::vector, id LIMIT $5`,
+        vectorStr, spaceId, visibilities[0], visibilities[1] ?? visibilities[0], count,
+        MEMORY_VECTOR_MAX_DISTANCE,
+      );
+      for (const row of rows) {
+        // A vector whose content hash no longer matches describes
+        // superseded content (edit raced the index sync): never
+        // serve it as a hit for the current text.
+        if (row.contentHash !== memoryContentHash(row.content)) continue;
+        const existing = hits.get(row.id);
+        const score = Math.max(existing?.rrf_score ?? 0, Number(row.rrf_score) || 0);
+        hits.set(row.id, {
+          id: row.id,
+          documentId: null,
+          content: row.content,
+          title: '长期记忆',
+          source: 'memory',
+          memoryId: row.id,
+          citation: memoryCitation(row),
+          rrf_score: score,
+        });
+      }
+    }
+    return [...hits.values()]
+      .sort((a, b) => b.rrf_score - a.rrf_score)
+      .slice(0, count);
   }
 
   async getDocuments(projectId?: string, userId?: string) {

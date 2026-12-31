@@ -14,6 +14,7 @@ import {
   proactiveNotificationStatusSchema,
   proactiveNotificationStatusUpdateSchema,
   PROACTIVE_NOTIFICATION_STATUS_LABELS,
+  type MemorySnapshotContract,
   type ObservationIngestResultContract,
   type ProactiveNotificationActionContract,
   type ProactiveNotificationContract,
@@ -22,6 +23,11 @@ import {
 } from '@ocean/contracts';
 import { priceTierAt } from '@ocean/core';
 import { AuditService } from '../audit/audit.service';
+import {
+  adjudicateAndSaveMemory,
+  listMemories,
+  memoryGloballyEnabled,
+} from '../life/memory-store';
 import { SpaceService } from '../space/space.service';
 import type { AuthenticatedOloDevice } from './olo-device.service';
 import {
@@ -32,6 +38,14 @@ import {
 } from './olo-context';
 
 export const OLO_OBSERVATION_INGESTED_ACTION = 'olo.observation.ingested';
+/** Observation kind carrying a unified-memory candidate (DESIGN.md
+ * §4.6): payload.content is the fact; payload.type/tags (comma
+ * separated) and payload.sensitiveTopic ('true' when set) ride
+ * along. Explicitness claims in the payload are ignored. The
+ * device offline queue submits
+ * candidates through this same ingest path, so ordering and
+ * idempotency are the observation outbox semantics. */
+export const MEMORY_CANDIDATE_KIND = 'memory.candidate';
 export const OLO_OBSERVATION_REJECTED_ACTION = 'olo.observation.rejected';
 export const OLO_PROACTIVE_SUGGESTED_ACTION = 'olo.proactive.suggested';
 export const OLO_NOTIFICATION_READ_ACTION = 'olo.notification.read';
@@ -166,7 +180,10 @@ export class OloContextService {
         // as attachment quota; released at transaction end.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`olo-observation-ingest:${device.deviceId}`}))`;
         const replay = async (
-          row: { id: string; sequence: number; payloadHash: string; userId: string },
+          row: {
+            id: string; sequence: number; payloadHash: string;
+            userId: string; payload: unknown;
+          },
         ): Promise<ObservationIngestResultContract> => {
           if (row.userId !== device.userId || row.payloadHash !== payloadHash) {
             throw new ConflictException(
@@ -177,6 +194,25 @@ export class OloContextService {
             where: { id: device.deviceId },
             select: { lastObservationSequence: true },
           });
+          // The first ingest archived its adjudication on the
+          // observation row (memoryDecision/memoryId, never the
+          // candidate body). Replay reports that archived verdict
+          // verbatim: the memory row may since have been approved,
+          // edited or deleted, and none of that rewrites what the
+          // original submission was told. Rows archived before the
+          // decision was recorded fall back to reject with no id
+          // rather than guessing from current memory state.
+          const archived = (row.payload ?? {}) as Record<string, unknown>;
+          const archivedDecision =
+            archived.memoryDecision === 'store' ||
+            archived.memoryDecision === 'ask' ||
+            archived.memoryDecision === 'reject'
+              ? archived.memoryDecision
+              : undefined;
+          const archivedMemoryId =
+            typeof archived.memoryId === 'string' && archived.memoryId
+              ? archived.memoryId
+              : undefined;
           return {
             observationId: row.id,
             created: false,
@@ -185,6 +221,12 @@ export class OloContextService {
             gapDetected: false,
             outOfOrder: false,
             suggestionCount: 0,
+            ...(observation.kind === MEMORY_CANDIDATE_KIND
+              ? {
+                  memoryDecision: archivedDecision ?? ('reject' as const),
+                  ...(archivedMemoryId ? { memoryId: archivedMemoryId } : {}),
+                }
+              : {}),
           };
         };
         const byKey = await tx.oloObservation.findUnique({
@@ -213,6 +255,28 @@ export class OloContextService {
         const lastSequence = Math.max(deviceRow.lastObservationSequence, sequence);
         const gapDetected = sequence > deviceRow.lastObservationSequence + 1;
         const outOfOrder = sequence <= deviceRow.lastObservationSequence;
+        // Memory candidates are adjudicated BEFORE the observation
+        // row is written, and the stored payload never carries the
+        // candidate body: a rejected (restricted / hard-blocked /
+        // paused / full) fact must not persist in the observation
+        // table or leak into the context view, and a stored/pending
+        // fact already lives in the memory table — duplicating its
+        // body here would create a second, ungoverned copy. The
+        // payload hash still covers the original submission, so
+        // idempotent replay detection is unchanged.
+        const memoryOutcome = observation.kind === MEMORY_CANDIDATE_KIND
+          ? await this.adjudicateMemoryCandidate(tx, device, observation)
+          : undefined;
+        const storedPayload = memoryOutcome
+          ? {
+              type: observation.payload.type ?? 'note',
+              memoryDecision: memoryOutcome.adjudication.decision,
+              memoryReason: memoryOutcome.adjudication.reason,
+              ...(memoryOutcome.memory
+                ? { memoryId: memoryOutcome.memory.id }
+                : {}),
+            }
+          : observation.payload;
         await tx.oloObservation.create({
           data: {
             id: observation.id,
@@ -221,7 +285,7 @@ export class OloContextService {
             subjectId: observation.subjectId,
             bodyId: observation.source.bodyId,
             kind: observation.kind,
-            payload: observation.payload,
+            payload: storedPayload,
             sourceProvider: observation.source.provider,
             sourceRef: observation.source.sourceRef,
             observedAt: new Date(observation.observedAt),
@@ -275,6 +339,14 @@ export class OloContextService {
           gapDetected,
           outOfOrder,
           suggestionCount,
+          ...(memoryOutcome
+            ? {
+                memoryDecision: memoryOutcome.adjudication.decision,
+                ...(memoryOutcome.memory
+                  ? { memoryId: memoryOutcome.memory.id }
+                  : {}),
+              }
+            : {}),
         };
       });
     } catch (error) {
@@ -292,6 +364,93 @@ export class OloContextService {
     }
   }
 
+  /**
+   * Adjudicate one device memory candidate inside the ingest
+   * transaction: observation, memory row and adjudication audit
+   * commit or roll back together. Device candidates are life-domain
+   * by construction; sensitivity and confidence come from the
+   * observation contract, never from payload claims.
+   */
+  private async adjudicateMemoryCandidate(
+    tx: Prisma.TransactionClient,
+    device: AuthenticatedOloDevice,
+    observation: {
+      id: string;
+      payload: Record<string, string>;
+      confidence: number;
+      sensitivity: string;
+    },
+  ) {
+    const payload = observation.payload;
+    return adjudicateAndSaveMemory(
+      tx as unknown as PrismaClient,
+      device.userId,
+      {
+        content: payload.content ?? '',
+        type: payload.type,
+        tags: payload.tags
+          ? payload.tags.split(',').map((tag) => tag.trim()).filter(Boolean)
+          : undefined,
+        sensitiveTopic: payload.sensitiveTopic === 'true',
+        source: 'olo',
+        domain: 'olo',
+        visibility: 'life',
+        sensitivity: observation.sensitivity as never,
+        confidence: observation.confidence,
+        // A device payload claim of explicitness is unverified and
+        // never trusted: explicitness is a server-side verdict.
+        // The candidate adjudicates as automatic write-back and
+        // pends when confirmation is required.
+        explicitUserRequest: false,
+        sourceRef: observation.id,
+      },
+    );
+  }
+
+  /**
+   * Read-only unified-memory snapshot for a registered device: the
+   * cache source. Active life-domain rows only; pending candidates
+   * are counted so the device can prompt the owner, never shipped
+   * as recallable facts.
+   */
+  async memorySnapshot(
+    device: AuthenticatedOloDevice,
+    now: Date = new Date(),
+  ): Promise<MemorySnapshotContract> {
+    // Paused memory ships nothing: an empty snapshot makes the
+    // device clear its cache instead of recalling stale facts
+    // offline while the owner has memory off.
+    if (!(await memoryGloballyEnabled(this.prisma, device.userId))) {
+      return { items: [], pendingCount: 0, generatedAt: now.toISOString() };
+    }
+    const [memories, pendingCount] = await Promise.all([
+      listMemories(this.prisma, device.userId, 'olo'),
+      this.prisma.lifeMemory.count({
+        where: {
+          spaceId: SpaceService.lifeSpaceIdFor(device.userId),
+          visibility: 'life',
+          status: 'pending',
+        },
+      }),
+    ]);
+    return {
+      items: memories.map((memory) => ({
+        id: memory.id,
+        content: memory.content,
+        type: memory.type as MemorySnapshotContract['items'][number]['type'],
+        tags: memory.tags,
+        source: (memory.source ?? 'chat') as MemorySnapshotContract['items'][number]['source'],
+        visibility: 'life' as const,
+        sensitivity: (memory.sensitivity ?? 'personal') as MemorySnapshotContract['items'][number]['sensitivity'],
+        confidence: memory.confidence ?? 1,
+        createdAt: memory.createdAt.toISOString(),
+        updatedAt: memory.updatedAt.toISOString(),
+      })),
+      pendingCount,
+      generatedAt: now.toISOString(),
+    };
+  }
+
   /** Evaluate the subject's current view and persist suggestions. */
   private async evaluate(
     tx: Prisma.TransactionClient,
@@ -303,6 +462,9 @@ export class OloContextService {
       where: {
         userId: device.userId,
         subjectId: device.subjectId,
+        // Memory candidates are adjudication traffic, not perception
+        // evidence: they never enter the context view.
+        kind: { not: MEMORY_CANDIDATE_KIND },
         OR: [{ validUntil: null }, { validUntil: { gt: now } }],
       },
       orderBy: [{ observedAt: 'desc' }, { id: 'desc' }],

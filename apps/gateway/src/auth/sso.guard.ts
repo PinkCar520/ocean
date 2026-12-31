@@ -43,7 +43,8 @@ export class SsoAuthGuard implements CanActivate {
 
     // ── 0. Registered device credential ──
     // Least privilege: a device credential submits device turns and
-    // observations only; management and notification reads are refused.
+    // observations and reads its unified-memory snapshot only;
+    // management and notification reads are refused.
     // Unknown, revoked and deregistered devices are all forbidden;
     // known-device rejections are audited by the device service.
     if (bearerToken.startsWith('ocean_olo_')) {
@@ -52,10 +53,13 @@ export class SsoAuthGuard implements CanActivate {
         throw new ForbiddenException('Device is not registered or its credential is no longer valid.');
       }
       const path = String(request.url ?? '').split('?')[0];
-      const devicePaths = ['/api/runs/olo', '/api/olo/observations'];
-      if (request.method !== 'POST' || !devicePaths.includes(path)) {
+      const devicePostPaths = ['/api/runs/olo', '/api/olo/observations'];
+      const allowed =
+        (request.method === 'POST' && devicePostPaths.includes(path)) ||
+        (request.method === 'GET' && path === '/api/olo/memories');
+      if (!allowed) {
         throw new ForbiddenException(
-          'Device credentials may only submit device turns and observations.',
+          'Device credentials may only submit device turns and observations and read the memory snapshot.',
         );
       }
       request.user = {

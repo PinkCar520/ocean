@@ -48,6 +48,16 @@ describe('SsoAuthGuard device credentials', () => {
     expect(request.user).toMatchObject({ authType: 'olo-device', oloDevice: device });
   });
 
+  it('authenticates a registered device for the memory snapshot', async () => {
+    const request: any = {
+      headers: { authorization: `Bearer ${credential}` },
+      method: 'GET', url: '/api/olo/memories',
+    };
+    await expect(guard(jest.fn().mockResolvedValue(device)).canActivate(context(request)))
+      .resolves.toBe(true);
+    expect(request.user).toMatchObject({ authType: 'olo-device', oloDevice: device });
+  });
+
   it('forbids unknown, revoked or deregistered devices with 403', async () => {
     const request = {
       headers: { authorization: `Bearer ${credential}` },
@@ -65,6 +75,8 @@ describe('SsoAuthGuard device credentials', () => {
       ['GET', '/api/olo/notifications'],
       ['POST', '/api/olo/notifications/note-1/status'],
       ['GET', '/api/olo/observations'],
+      ['POST', '/api/olo/memories'],
+      ['GET', '/api/life/memories'],
     ]) {
       const request = { headers: { authorization: `Bearer ${credential}` }, method, url };
       await expect(guard(jest.fn().mockResolvedValue(device)).canActivate(context(request)))

@@ -290,6 +290,11 @@ export function ChatSession({
     repositoryId: string; label?: string; branch?: string;
   } | null>(null);
   const sessionMemoryEnabled = conversation?.memoryEnabled !== false;
+  // Local turns carry the same switch synthesis cloud derives
+  // server-side: session stamp, draft pick, or incognito off means
+  // rag_search reads documents only, never memory.
+  const localMemoryEnabled = sessionMemoryEnabled && !draftMemoryOff
+    && !(incognito && !sessionId);
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   // Auto may route to a DeepSeek model off-peak, so the effort menu
@@ -1074,7 +1079,7 @@ export function ChatSession({
       const sent = await local.send(
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
-        { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode });
+        { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled });
       // Issue 12: a failed local send keeps the skill chip selection
       // (same as cloud) so resending needs no re-pick; a newer pick
       // made during the run wins.
@@ -1084,7 +1089,7 @@ export function ChatSession({
       return;
     }
     await onFormSubmit(e);
-  }, [attachments, clearAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, sessionId,
+  }, [attachments, clearAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
     setLocalInput, setSelectedSkill, t, consumePendingUiContext]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
@@ -1762,7 +1767,7 @@ export function ChatSession({
     // Issue 12: local regenerate/retry/edit resend on the Desktop
     // runtime carrying the original skillName (same form as cloud).
     localSend: local.isLocal
-      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode })
+      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled })
       : undefined,
   });
 
@@ -2745,7 +2750,7 @@ export function ChatSession({
                           )}
                         onMessage={(content) => {
                           const text = typeof content === 'string' ? content : JSON.stringify(content);
-                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode });
+                          if (local.isLocal) void local.send(text, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled });
                           else sendMessage({ content: text, role: 'user' });
                         }}
                         onContextUpdate={(content) => {
@@ -2770,7 +2775,7 @@ export function ChatSession({
                             `[界面上下文更新]\n${typeof e.content === 'string' ? e.content : JSON.stringify(e.content)}`;
                         },
                         onMessage: (e) => {
-                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode });
+                          if (local.isLocal) void local.send(e.content, undefined, { webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled });
                           else sendMessage({ content: e.content, role: 'user' });
                         },
                       });

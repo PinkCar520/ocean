@@ -1,7 +1,10 @@
 import SwiftUI
 
 struct MemoryView: View {
+    @Environment(OLOCenter.self) private var center
     @State private var memory: FirstEncounterMemory?
+    @State private var candidateDraft = ""
+    @State private var candidateNotice: String?
     @State private var confirmDeletion = false
     @State private var editing = false
     @State private var selfAnswer = ""
@@ -43,6 +46,31 @@ struct MemoryView: View {
                                            systemImage: "brain.head.profile",
                                            description: Text("完成首次初始化后，回答将显示在这里。"))
                 }
+                // Device memory candidate producer: the owner's own
+                // manual entry queues locally (offline-safe) and
+                // flushes through the observation outbox for server
+                // adjudication. First-encounter answers above stay
+                // on-device only and are never queued.
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("添加记忆").font(.headline)
+                    Text("你主动添加的事实会先在本机排队，联网且设备已注册后提交服务端裁决，批准生效后出现在统一记忆中。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    TextField("例如：我偏好中文回答", text: $candidateDraft, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                    Button("加入记忆队列") {
+                        enqueueCandidate()
+                    }
+                    .disabled(candidateDraft.trimmingCharacters(
+                        in: .whitespacesAndNewlines
+                    ).isEmpty)
+                    if let candidateNotice {
+                        Text(candidateNotice).font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
                 if let errorMessage {
                     Text(errorMessage).font(.footnote).foregroundStyle(.red)
                 }
@@ -96,6 +124,32 @@ struct MemoryView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("这不会重置身份或已选择的声音。")
+        }
+    }
+
+    private func enqueueCandidate() {
+        let content = candidateDraft.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !content.isEmpty else { return }
+        guard let store = center.memoryStore else {
+            candidateNotice = "记忆队列尚未就绪，请稍后再试。"
+            return
+        }
+        let sync = center.controlPlaneSync
+        Task {
+            do {
+                try await store.enqueueCandidate(MemoryCandidate(
+                    content: content,
+                    type: "note",
+                    explicitUserRequest: true
+                ))
+                candidateDraft = ""
+                candidateNotice = "已加入本机队列，等待提交服务端裁决。"
+                await sync?.syncMemory(store: store)
+            } catch {
+                candidateNotice = "加入队列失败，请重试。"
+            }
         }
     }
 

@@ -21,7 +21,7 @@ export function createRagSearchTool(
   return {
     name: 'rag_search',
     description:
-      '在 Ocean 知识库中搜索相关文档。适用于回答业务规则、系统使用说明、内部规范等问题；结果带标题与原文片段，引用时注明来源。',
+      '在 Ocean 知识库中搜索相关文档与长期记忆。适用于回答业务规则、系统使用说明、内部规范等问题；结果带标题与原文片段，记忆结果带引用标识，引用时注明来源。',
     effect: 'read',
     inputSchema: ragSearchSchema,
     async execute(input, ctx) {
@@ -32,13 +32,22 @@ export function createRagSearchTool(
         select: { workId: true },
       });
       if (!user?.workId) throw new TerminalToolError('rag_search: unknown run owner');
-      const results = await rag.searchSimilarity(args.query, args.limit, user.workId);
+      // No stamped domain / memory off => documents only. The
+      // memory branch never defaults a domain and never bypasses
+      // the turn's memory switches.
+      const results = await rag.searchSimilarity(args.query, args.limit, user.workId, {
+        memoryDomain: ctx.memoryDomain,
+        memoryEnabled: ctx.memoryEnabled,
+      });
       return {
         status: 'Success',
         results: results.map((r: any) => ({
           title: r.title,
           content: r.content,
           score: r.rrf_score ?? r.distance,
+          ...(r.source === 'memory'
+            ? { source: 'memory', memoryId: r.memoryId, citation: r.citation }
+            : {}),
         })),
       };
     },

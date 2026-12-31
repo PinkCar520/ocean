@@ -8,8 +8,10 @@ import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
 import {
   MemoryRejectedError,
+  approveMemory,
   forgetMemory,
   listMemories,
+  memoryGloballyEnabled,
   memorySettings,
   resetMemories,
   saveMemory,
@@ -21,6 +23,7 @@ export interface CreateMemoryDto {
   content: string;
   tags?: string[];
   type?: 'note' | 'reminder' | 'preference' | 'diary';
+  visibility?: 'life' | 'work';
 }
 
 /**
@@ -60,20 +63,48 @@ export class LifeService {
     return listMemories(this.prisma, userId);
   }
 
-  /** 新建个人记忆（敏感类拒绝，与工具写回同口径）。 */
+  /** 新建记忆（本人手动录入即明确授权；暂停时裁决拒绝，与工具写回同口径）。 */
   async createMemory(userId: string, dto: CreateMemoryDto) {
     await this.guard(userId);
     try {
-      const { memory } = await saveMemory(this.prisma, userId, dto);
+      const { memory } = await saveMemory(this.prisma, userId, {
+        ...dto,
+        source: 'chat',
+        domain: 'chat',
+        explicitUserRequest: true,
+      });
       return memory;
     } catch (error) {
       this.rethrow(error);
     }
   }
 
+  /**
+   * 暂停口径（DESIGN.md §4.6）：管理面列表/删除/重置始终可用
+   * （本人查看与清理存量），新建/编辑/批准在暂停时拒绝——暂停
+   * 即不读不写（模型与设备面），本人要写入先恢复开关。
+   */
+  private async requireMemoryEnabled(userId: string) {
+    if (!(await memoryGloballyEnabled(this.prisma, userId))) {
+      throw new BadRequestException(
+        'Memory is paused in settings; turn it back on before adding, editing or approving memories.',
+      );
+    }
+  }
+
+  /** 批准待确认候选（裁决 ask 的落点，批准后才参与召回/检索）。 */
+  async approveMemory(userId: string, memoryId: string) {
+    await this.guard(userId);
+    await this.requireMemoryEnabled(userId);
+    const approved = await approveMemory(this.prisma, userId, memoryId);
+    if (!approved) throw new NotFoundException(`Memory ${memoryId} not found`);
+    return approved;
+  }
+
   /** 编辑记忆（管理 UI）。 */
   async updateMemory(userId: string, memoryId: string, dto: Partial<CreateMemoryDto>) {
     await this.guard(userId);
+    await this.requireMemoryEnabled(userId);
     try {
       const updated = await updateMemory(this.prisma, userId, memoryId, dto);
       if (!updated) throw new NotFoundException(`Memory ${memoryId} not found`);

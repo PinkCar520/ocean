@@ -42,6 +42,7 @@ import { MetricsService } from '../obs/metrics.service';
 import { traceWorkerDelivery, traceWorkerModel } from '../tracing/worker-trace';
 import { traceContextCompaction, traceContextSummary, type ContextCompactionObservation } from '@ocean/core';
 import { MEMORY_TOOL_NAME, memoryInjectionBlock } from '../life/memory-store';
+import { memoryDomainForRun } from '../life/memory-policy';
 import type { ToolCall } from '@ocean/contracts';
 
 /**
@@ -265,7 +266,7 @@ export class RunRunner {
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
         return {
-          ok: true as const, input: run.input, priority: run.priority, spaceId: run.spaceId,
+          ok: true as const, input: run.input, priority: run.priority, spaceId: run.spaceId, spaceType: run.spaceType,
           policy, modelId, reasoningEffort, settings, registrySkills,
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
@@ -414,7 +415,14 @@ export class RunRunner {
       const memoryBlock = !takeover.policy
         && takeover.settings?.memoryEnabled !== false
         && takeover.settings?.incognito !== true
-        ? await memoryInjectionBlock(this.prisma, userId, memoryAccess).catch(() => undefined)
+        ? await memoryInjectionBlock(this.prisma, userId, memoryAccess, {
+            domain: memoryDomainForRun({
+              spaceType: takeover.spaceType,
+              productProfile: takeover.settings?.productProfile,
+              chatUserMessageId: takeover.settings?.chatUserMessageId,
+            }),
+            query: takeover.input,
+          }).catch(() => undefined)
         : undefined;
       if (!memoryBlock || (!memoryAccess.read && !memoryAccess.write)) {
         const memoryIndex = tools.findIndex(tool => tool.name === MEMORY_TOOL_NAME);

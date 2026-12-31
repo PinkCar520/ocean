@@ -1379,6 +1379,7 @@
       "add_placeholder": "添加一条记忆…",
       "add": "添加",
       "edit": "编辑记忆",
+      "edit_paused_hint": "记忆已暂停，恢复开关后才能编辑。",
       "delete": "删除记忆",
       "empty": "还没有保存的记忆。对话中说「记住…」，或在这里手动添加。",
       "reset": "重置记忆",
@@ -1388,7 +1389,18 @@
       "save_failed": "保存失败",
       "local_sync_failed": "未能把这个开关同步到本机本地设置，本地对话可能还不跟随它。请确认本机 Host 正在运行、且没有管理员策略锁定该设置，然后重新打开记忆设置。",
       "sensitive_topics": "敏感主题",
-      "sensitive_topics_desc": "关闭时（默认），健康、宗教、政治、种族/民族、性取向等敏感个人主题不保存到记忆。开启后 Ocean 可以保存这类记忆，每次保存都会有可见提示，可在下方查看或删除。证件号、密钥和支付信息无论开关都永不保存。"
+      "sensitive_topics_desc": "关闭时（默认），健康、宗教、政治、种族/民族、性取向等敏感个人主题不直接保存到记忆，而是进入待确认，批准后才生效。开启后 Ocean 可以保存这类记忆，每次保存都会有可见提示，可在下方查看或删除。证件号、密钥和支付信息无论开关都永不保存。",
+      "source_chat": "主对话",
+      "source_olo": "设备感知",
+      "source_code": "代码任务",
+      "visibility_life": "生活域",
+      "visibility_work": "工作域",
+      "visibility_label": "可见域",
+      "pending": "待确认",
+      "pending_desc": "尚未生效，不参与召回与检索。批准后生效，或删除。",
+      "approve": "批准生效",
+      "move_to_life": "移到生活域",
+      "move_to_work": "移到工作域"
     }
   },
   "all_chats": {

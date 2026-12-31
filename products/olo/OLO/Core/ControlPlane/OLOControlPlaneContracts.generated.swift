@@ -135,6 +135,33 @@ struct OLOObservationIngestResultContract: Codable, Sendable, Hashable {
     let gapDetected: Bool
     let outOfOrder: Bool
     let suggestionCount: Int
+    let memoryDecision: OLOMemoryDecisionContract?
+    let memoryId: String?
+}
+
+enum OLOMemoryDecisionContract: String, Codable, Sendable {
+    case store
+    case ask
+    case reject
+}
+
+struct OLOMemorySnapshotItemContract: Codable, Sendable, Hashable {
+    let id: String
+    let content: String
+    let type: String
+    let tags: [String]
+    let source: String
+    let visibility: String
+    let sensitivity: String
+    let confidence: Double
+    let createdAt: Date
+    let updatedAt: Date
+}
+
+struct OLOMemorySnapshotContract: Codable, Sendable, Hashable {
+    let items: [OLOMemorySnapshotItemContract]
+    let pendingCount: Int
+    let generatedAt: Date
 }
 
 enum OLOProactiveNotificationStatusContract: String, Codable, Sendable {

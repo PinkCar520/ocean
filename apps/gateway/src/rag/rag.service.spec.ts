@@ -93,3 +93,86 @@ it('fails closed for missing owner, system owner, and empty search before provid
   expect(embed).not.toHaveBeenCalled();
   expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
 });
+
+it('merges active in-domain memories into retrieval with citations, pending/cross-domain excluded', async () => {
+  const { service, prisma } = fixture('');
+  const memories = [
+    {
+      id: 'mem-life', content: '用户住在南京', type: 'note', tags: [],
+      source: 'olo', visibility: 'life', status: 'active',
+      spaceId: 'life-db-1', updatedAt: new Date(),
+    },
+    {
+      id: 'mem-work', content: '南京项目使用 pnpm', type: 'note', tags: [],
+      source: 'code', visibility: 'work', status: 'active',
+      spaceId: 'life-db-1', updatedAt: new Date(),
+    },
+    {
+      id: 'mem-pending', content: '南京待确认事实', type: 'note', tags: [],
+      source: 'olo', visibility: 'life', status: 'pending',
+      spaceId: 'life-db-1', updatedAt: new Date(),
+    },
+  ];
+  (prisma as any).user = {
+    findUnique: jest.fn().mockResolvedValue({ id: 'db-1' }),
+  };
+  (prisma as any).userPreference = {
+    findUnique: jest.fn().mockResolvedValue({
+      memoryEnabled: true,
+      memorySensitiveTopicsEnabled: false,
+    }),
+  };
+  (prisma as any).lifeMemory = {
+    findMany: jest.fn(async ({ where }: any) => memories.filter((row) =>
+      row.spaceId === where.spaceId
+      && row.status === where.status
+      && where.visibility.in.includes(row.visibility))),
+  };
+  // No stamped domain: documents only, memory never defaults in.
+  const unstamped = await service.searchSimilarity('南京', 5, 'owner');
+  expect(unstamped).toEqual([]);
+  // Memory off for the turn (session/incognito/side chat): no branch.
+  const offHits = await service.searchSimilarity('南京', 5, 'owner', {
+    memoryDomain: 'chat',
+    memoryEnabled: false,
+  });
+  expect(offHits).toEqual([]);
+  // Work-domain retrieval: only the work memory merges.
+  const workHits = await service.searchSimilarity('南京', 5, 'owner', { memoryDomain: 'work' });
+  expect(workHits.map((hit: any) => hit.memoryId)).toEqual(['mem-work']);
+  expect(workHits[0]).toMatchObject({ source: 'memory' });
+  expect(workHits[0].citation).toContain('[memory:mem-work');
+  // Main-dialogue retrieval sees both domains, never pending.
+  const chatHits = await service.searchSimilarity('南京', 5, 'owner', { memoryDomain: 'chat' });
+  expect(chatHits.map((hit: any) => hit.memoryId).sort()).toEqual(['mem-life', 'mem-work']);
+  // Global pause closes the branch even with a stamped domain.
+  (prisma as any).userPreference.findUnique.mockResolvedValue({
+    memoryEnabled: false,
+    memorySensitiveTopicsEnabled: false,
+  });
+  const pausedHits = await service.searchSimilarity('南京', 5, 'owner', { memoryDomain: 'chat' });
+  expect(pausedHits).toEqual([]);
+});
+
+it('syncs memory embeddings by content hash and skips fresh rows', async () => {
+  const { service, prisma } = fixture();
+  const { createHash } = await import('node:crypto');
+  const freshHash = createHash('sha256').update('新鲜记忆').digest('hex');
+  (prisma as any).lifeMemory = { findMany: jest.fn() };
+  prisma.$queryRawUnsafe.mockResolvedValue([
+    { id: 'stale', content: '过期记忆', contentHash: 'old', has_embedding: true },
+    { id: 'fresh', content: '新鲜记忆', contentHash: freshHash, has_embedding: true },
+    { id: 'missing', content: '未索引记忆', contentHash: null, has_embedding: false },
+  ]);
+  (embedMany as jest.Mock).mockResolvedValueOnce({
+    embeddings: [vector(), vector()],
+  });
+  await expect(service.syncMemoryIndex('db-1')).resolves.toBe(2);
+  expect(embedMany).toHaveBeenCalledWith(
+    expect.objectContaining({ values: ['过期记忆', '未索引记忆'] }),
+  );
+  const updates = prisma.$executeRawUnsafe.mock.calls
+    .filter((call: any[]) => String(call[0]).includes('UPDATE life_memories'));
+  expect(updates).toHaveLength(2);
+  expect(updates.map((call: any[]) => call[3]).sort()).toEqual(['missing', 'stale']);
+});

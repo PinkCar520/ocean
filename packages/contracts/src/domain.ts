@@ -209,6 +209,8 @@ export const observationIngestSchema = z
   })
   .strict();
 
+export const memoryDecisionSchema = z.enum(['store', 'ask', 'reject']);
+
 export const observationIngestResultSchema = z
   .object({
     observationId: z.string().regex(/^obs_/),
@@ -218,6 +220,39 @@ export const observationIngestResultSchema = z
     gapDetected: z.boolean(),
     outOfOrder: z.boolean(),
     suggestionCount: z.number().int().min(0),
+    // Present when the observation carried a memory candidate
+    // (kind "memory.candidate"): the adjudication outcome and, on
+    // store/ask, the unified-memory row it landed in.
+    memoryDecision: memoryDecisionSchema.optional(),
+    memoryId: z.string().min(1).optional(),
+  })
+  .strict();
+
+/**
+ * Unified-memory snapshot for a registered device: the read-only
+ * cache source. Only active life-domain memories are ever included;
+ * pending candidates are counted, never shipped as recallable facts.
+ */
+export const memorySnapshotItemSchema = z
+  .object({
+    id: z.string().min(1),
+    content: z.string().min(1),
+    type: z.enum(['note', 'reminder', 'preference', 'diary']),
+    tags: z.array(z.string()),
+    source: z.enum(['chat', 'olo', 'code']),
+    visibility: z.literal('life'),
+    sensitivity: z.enum(['public', 'personal', 'sensitive']),
+    confidence: z.number().min(0).max(1),
+    createdAt: rfc3339Schema,
+    updatedAt: rfc3339Schema,
+  })
+  .strict();
+
+export const memorySnapshotSchema = z
+  .object({
+    items: z.array(memorySnapshotItemSchema),
+    pendingCount: z.number().int().min(0),
+    generatedAt: rfc3339Schema,
   })
   .strict();
 
@@ -279,6 +314,9 @@ export const proactiveNotificationListSchema = z
   })
   .strict();
 
+export type MemoryDecisionContract = z.infer<typeof memoryDecisionSchema>;
+export type MemorySnapshotItemContract = z.infer<typeof memorySnapshotItemSchema>;
+export type MemorySnapshotContract = z.infer<typeof memorySnapshotSchema>;
 export type ObservationIngestContract = z.infer<typeof observationIngestSchema>;
 export type ObservationIngestResultContract = z.infer<
   typeof observationIngestResultSchema

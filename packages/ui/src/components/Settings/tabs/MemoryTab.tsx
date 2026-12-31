@@ -16,6 +16,9 @@ interface LifeMemory {
   content: string;
   type: string;
   tags: string[];
+  source?: string;
+  visibility?: string;
+  status?: string;
   updatedAt: string;
 }
 
@@ -45,6 +48,7 @@ export function MemoryTab({
   const [sensitiveTopics, setSensitiveTopics] = useState<boolean | null>(null);
   const [memories, setMemories] = useState<LifeMemory[]>([]);
   const [draft, setDraft] = useState('');
+  const [draftVisibility, setDraftVisibility] = useState<'life' | 'work'>('life');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -86,13 +90,17 @@ export function MemoryTab({
 
   useEffect(() => { void load(); }, [load]);
 
-  const run = async (action: () => Promise<unknown>) => {
+  // Returns success so callers keep the user's draft/edit text on
+  // failure instead of clearing it before the write lands.
+  const run = async (action: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
     try {
       await action();
       await load();
+      return true;
     } catch (err: any) {
       setError(err?.message || t('user_center.memory.save_failed'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -127,7 +135,7 @@ export function MemoryTab({
   };
 
   return (
-    <section className="space-y-8 max-w-3xl">
+    <section className="space-y-8 max-w-3xl pb-2">
       <div className="flex items-center gap-3">
         <div className="bg-primary/10 p-2 rounded-lg text-primary">
           <Brain className="w-5 h-5" />
@@ -194,8 +202,8 @@ export function MemoryTab({
           event.preventDefault();
           const content = draft.trim();
           if (!content) return;
-          setDraft('');
-          void run(() => api.post('/api/life/memories', { content }));
+          void run(() => api.post('/api/life/memories', { content, visibility: draftVisibility }))
+            .then((ok) => { if (ok) setDraft(''); });
         }}
       >
         <Input
@@ -205,7 +213,17 @@ export function MemoryTab({
           aria-label={t('user_center.memory.add_placeholder')}
           maxLength={2000}
         />
-        <Button type="submit" disabled={busy || !draft.trim()}>
+        <select
+          aria-label={t('user_center.memory.visibility_label')}
+          value={draftVisibility}
+          disabled={busy}
+          onChange={(event) => setDraftVisibility(event.target.value as 'life' | 'work')}
+          className="rounded-md border border-border bg-background px-2 text-sm text-foreground"
+        >
+          <option value="life">{t('user_center.memory.visibility_life')}</option>
+          <option value="work">{t('user_center.memory.visibility_work')}</option>
+        </select>
+        <Button type="submit" disabled={busy || enabled !== true || !draft.trim()}>
           <Plus className="w-4 h-4" /> {t('user_center.memory.add')}
         </Button>
       </form>
@@ -217,7 +235,7 @@ export function MemoryTab({
           </p>
         )}
         {memories.map((memory) => (
-          <div key={memory.id} className="flex items-start gap-3 py-4">
+          <div key={memory.id} className="flex flex-wrap items-start gap-x-3 gap-y-2 py-4">
             <div className="min-w-0 flex-1">
               {editingId === memory.id ? (
                 <form
@@ -226,8 +244,8 @@ export function MemoryTab({
                     event.preventDefault();
                     const content = editingText.trim();
                     if (!content) return;
-                    setEditingId(null);
-                    void run(() => api.patch(`/api/life/memories/${encodeURIComponent(memory.id)}`, { content }));
+                    void run(() => api.patch(`/api/life/memories/${encodeURIComponent(memory.id)}`, { content }))
+                      .then((ok) => { if (ok) setEditingId(null); });
                   }}
                 >
                   <Input
@@ -251,21 +269,59 @@ export function MemoryTab({
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {memory.type}
+                    {' · '}
+                    {t(`user_center.memory.source_${memory.source ?? 'chat'}`, memory.source ?? 'chat')}
+                    {' · '}
+                    {t(`user_center.memory.visibility_${memory.visibility ?? 'life'}`, memory.visibility ?? 'life')}
                     {memory.tags?.length ? ` · ${memory.tags.join(', ')}` : ''}
                   </p>
+                  {memory.status === 'pending' && (
+                    <p className="mt-1 text-xs text-status-warning">
+                      {t('user_center.memory.pending')} — {t('user_center.memory.pending_desc')}
+                    </p>
+                  )}
                 </>
               )}
             </div>
             {editingId !== memory.id && (
               <>
+                {memory.status === 'pending' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || enabled !== true}
+                    onClick={() => void run(() => api.post(`/api/life/memories/${encodeURIComponent(memory.id)}/approve`, {}))}
+                  >
+                    {t('user_center.memory.approve')}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon"
+                  size="sm"
+                  disabled={busy || enabled !== true}
+                  onClick={() => void run(() => api.patch(`/api/life/memories/${encodeURIComponent(memory.id)}`, {
+                    visibility: memory.visibility === 'work' ? 'life' : 'work',
+                  }))}
+                >
+                  {memory.visibility === 'work'
+                    ? t('user_center.memory.move_to_life')
+                    : t('user_center.memory.move_to_work')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
                   aria-label={t('user_center.memory.edit')}
+                  title={enabled !== true
+                    ? t('user_center.memory.edit_paused_hint')
+                    : t('user_center.memory.edit')}
+                  disabled={busy || enabled !== true}
                   onClick={() => { setEditingId(memory.id); setEditingText(memory.content); }}
                 >
-                  <Pencil className="w-4 h-4" />
+                  <Pencil className="w-4 h-4" /> {t('user_center.memory.edit')}
                 </Button>
                 <Button
                   type="button"
@@ -284,7 +340,7 @@ export function MemoryTab({
       </div>
 
       {memories.length > 0 && (
-        <div className="flex items-center justify-between gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t('user_center.memory.reset_desc')}
           </p>

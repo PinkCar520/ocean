@@ -122,6 +122,28 @@ describe('LifeService (Phase 6 6e Life 投影)', () => {
     });
   });
 
+  it('paused：管理面列表/删除/重置可用，新建/编辑/批准拒绝', async () => {
+    const svc = create({
+      prisma: {
+        userPreference: {
+          findUnique: jest.fn().mockResolvedValue({
+            memoryEnabled: false,
+            memorySensitiveTopicsEnabled: false,
+          }),
+          upsert: jest.fn(),
+        },
+      },
+    });
+    await expect(svc.listMemories('u1')).resolves.toHaveLength(1);
+    await expect(svc.deleteMemory('u1', 'm1')).resolves.toEqual({ deleted: true });
+    await expect(svc.resetMemories('u1')).resolves.toEqual({ deleted: 3 });
+    await expect(svc.createMemory('u1', { content: '新事实' }))
+      .rejects.toThrow(/paused|turned off/);
+    await expect(svc.updateMemory('u1', 'm1', { content: 'edited' }))
+      .rejects.toThrow(/paused/);
+    await expect(svc.approveMemory('u1', 'm1')).rejects.toThrow(/paused/);
+  });
+
   it('privacyOverview：返回本空间授权与策略', async () => {
     const svc = create();
     const ov = await svc.privacyOverview('u1');

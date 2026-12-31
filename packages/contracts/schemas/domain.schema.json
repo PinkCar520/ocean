@@ -20,6 +20,9 @@
     "DeviceRevocation",
     "ObservationIngest",
     "ObservationIngestResult",
+    "MemoryDecision",
+    "MemorySnapshotItem",
+    "MemorySnapshot",
     "ProactiveNotificationStatus",
     "ProactiveNotification",
     "ProactiveNotificationAction",
@@ -224,7 +227,43 @@
         "lastSequence": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         "gapDetected": {"type": "boolean"},
         "outOfOrder": {"type": "boolean"},
-        "suggestionCount": {"type": "integer", "minimum": 0}
+        "suggestionCount": {"type": "integer", "minimum": 0},
+        "memoryDecision": {"$ref": "#/$defs/MemoryDecision"},
+        "memoryId": {"type": "string", "minLength": 1}
+      }
+    },
+    "MemoryDecision": {
+      "type": "string",
+      "enum": ["store", "ask", "reject"],
+      "x-swift-name": "OLOMemoryDecisionContract"
+    },
+    "MemorySnapshotItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "content", "type", "tags", "source", "visibility", "sensitivity", "confidence", "createdAt", "updatedAt"],
+      "x-swift-name": "OLOMemorySnapshotItemContract",
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "content": {"type": "string", "minLength": 1},
+        "type": {"type": "string", "enum": ["note", "reminder", "preference", "diary"]},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "source": {"type": "string", "enum": ["chat", "olo", "code"]},
+        "visibility": {"type": "string", "enum": ["life"]},
+        "sensitivity": {"type": "string", "enum": ["public", "personal", "sensitive"]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "MemorySnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "pendingCount", "generatedAt"],
+      "x-swift-name": "OLOMemorySnapshotContract",
+      "properties": {
+        "items": {"type": "array", "items": {"$ref": "#/$defs/MemorySnapshotItem"}},
+        "pendingCount": {"type": "integer", "minimum": 0},
+        "generatedAt": {"type": "string", "format": "date-time"}
       }
     },
     "ProactiveNotificationStatus": {

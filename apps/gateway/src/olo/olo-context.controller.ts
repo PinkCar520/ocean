@@ -35,6 +35,17 @@ export class OloContextController {
     };
   }
 
+  /** Unified-memory read-only cache snapshot; device credential
+   * only, life-domain active rows only (DESIGN.md §4.6). */
+  @Get('memories')
+  async memorySnapshot(@Req() request: any) {
+    const device = this.device(request);
+    return {
+      success: true,
+      data: await this.context.memorySnapshot(device),
+    };
+  }
+
   @Get('notifications')
   async listNotifications(
     @Query('status') status: string | undefined,

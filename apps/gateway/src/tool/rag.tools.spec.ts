@@ -11,12 +11,28 @@ describe('rag_search tool (18A)', () => {
     );
     const out = await tool.execute(
       { query: 'limit', limit: 3 },
-      { runId: 'r1', userId: 'db-1' },
+      { runId: 'r1', userId: 'db-1', memoryDomain: 'work', memoryEnabled: true },
     );
-    expect(searchSimilarity).toHaveBeenCalledWith('limit', 3, 'W1');
+    expect(searchSimilarity).toHaveBeenCalledWith('limit', 3, 'W1', {
+      memoryDomain: 'work',
+      memoryEnabled: true,
+    });
     expect(out).toEqual({
       status: 'Success',
       results: [{ title: 'Doc', content: 'body', score: 0.5 }],
+    });
+  });
+
+  it('passes no domain stamp through instead of defaulting one', async () => {
+    const searchSimilarity = jest.fn().mockResolvedValue([]);
+    const tool = createRagSearchTool(
+      { searchSimilarity } as never,
+      { user: { findUnique: jest.fn().mockResolvedValue({ workId: 'W1' }) } } as never,
+    );
+    await tool.execute({ query: 'x' }, { runId: 'r', userId: 'db-1', memoryEnabled: false });
+    expect(searchSimilarity).toHaveBeenCalledWith('x', 5, 'W1', {
+      memoryDomain: undefined,
+      memoryEnabled: false,
     });
   });
 
