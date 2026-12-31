@@ -244,7 +244,7 @@ export function ChatSession({
   // scope, and a fresh draft gets a fresh scope.
   const [workspaceScopeKey, setWorkspaceScopeKey] = useState(() => (
     sessionId ? `session:${sessionId}`
-      : `draft:${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`));
+      : `draft:${crypto.randomUUID()}`));
   const workspaceScopeBySessionRef = useRef(new Map<string, string>(
     sessionId ? [[sessionId, `session:${sessionId}`]] : []));
   const workspaceScopeRef = useRef(workspaceScopeKey);
@@ -1848,7 +1848,7 @@ export function ChatSession({
       setWorkspaceScopeKey(scope);
     } else {
       setWorkspaceScopeKey(
-        `draft:${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`);
+        `draft:${crypto.randomUUID()}`);
     }
     setSideChats([]);
     setSideChatsLoading(false);

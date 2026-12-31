@@ -481,22 +481,29 @@ export function manageWorkspaceEntry(
   }
   const parent = manageParent(workspace, segments)
   const target = join(parent, segments[segments.length - 1])
-  let existing: Stats | null = null
-  try { existing = lstatSync(target) } catch { /* absent */ }
 
   if (request.action === 'create-file' || request.action === 'create-folder') {
-    if (existing) {
-      throw new TerminalFileError('FILE_EXISTS', `Already exists: ${relPath}`)
-    }
-    if (request.action === 'create-folder') {
-      mkdirSync(target)
-    } else {
-      const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT
-        | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o644)
-      closeSync(fd)
+    // Exclusive creation is the existence check: no stat-then-create
+    // window for another process to swap the target in between.
+    try {
+      if (request.action === 'create-folder') {
+        mkdirSync(target)
+      } else {
+        const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT
+          | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o644)
+        closeSync(fd)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new TerminalFileError('FILE_EXISTS', `Already exists: ${relPath}`)
+      }
+      throw error
     }
     return { action: request.action, path: relPath }
   }
+
+  let existing: Stats | null = null
+  try { existing = lstatSync(target) } catch { /* absent */ }
 
   if (!existing) {
     throw new TerminalFileError('PATH_NOT_FOUND', `Path not found: ${relPath}`)
