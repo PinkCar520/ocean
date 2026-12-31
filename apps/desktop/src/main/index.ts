@@ -347,6 +347,20 @@ function createWindow(): void {
     }
     return workspaceHost.localWorktrees(workspacePath)
   })
+  ipcMain.handle('workspace-host-local-worktree-create', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted worktree request.')
+    const creation = request as {
+      workspacePath?: unknown; name?: unknown
+    } | null
+    if (!creation || typeof creation.workspacePath !== 'string' || !creation.workspacePath ||
+        creation.workspacePath.length > 4096 || !isAbsolute(creation.workspacePath) ||
+        typeof creation.name !== 'string' || !creation.name ||
+        creation.name.length > 64) {
+      throw new Error('Invalid worktree request.')
+    }
+    return workspaceHost.createLocalWorktree(
+      creation.workspacePath, creation.name)
+  })
   ipcMain.handle('workspace-host-local-worktree-remove', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted worktree request.')
     const removal = request as {

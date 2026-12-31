@@ -842,6 +842,14 @@ model KnowledgeProject {
   userId   String? @map("userId")
   isPublic Boolean @default(true) @map("isPublic")
 
+  // Project organisation (settings-configuration spec): pin sorts
+  // first, archive moves the project out of the main list, and a
+  // permanent worktree records where it was created on the desktop.
+  pinned         Boolean   @default(false)
+  archivedAt     DateTime? @map("archivedAt")
+  worktreePath   String?   @map("worktreePath")
+  worktreeBranch String?   @map("worktreeBranch")
+
   spaceId String
   space   Space  @relation(fields: [spaceId], references: [id], onDelete: Restrict)
 
@@ -850,6 +858,24 @@ model KnowledgeProject {
 
   @@index([spaceId])
   @@map("knowledge_projects")
+}
+
+// 界面配置的模型供应商（settings-configuration spec）：一条对应
+// 一个供应商，覆盖同名环境变量；API Key 只存 AES-256-GCM 密文
+// 与末四位提示，明文不落库、不回显。
+model ProviderConfig {
+  id               String  @id @default(uuid())
+  providerId       String  @unique @map("providerId")
+  baseUrl          String? @map("baseUrl")
+  model            String?
+  apiKeyCiphertext String? @map("apiKeyCiphertext") @db.Text
+  apiKeyHint       String? @map("apiKeyHint")
+  enabled          Boolean @default(true)
+
+  createdAt DateTime @default(now()) @map("createdAt")
+  updatedAt DateTime @updatedAt @map("updatedAt")
+
+  @@map("provider_configs")
 }
 
 // RAG 文档切片

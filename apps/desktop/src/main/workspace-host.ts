@@ -359,6 +359,15 @@ export class WorkspaceHost {
     return this.worktreeRequest('local-worktrees', { workspacePath })
   }
 
+  /** Permanent project worktree; never auto-cleaned. */
+  createLocalWorktree(
+    workspacePath: string, name: string
+  ): Promise<LocalWorktreeInfo> {
+    return this.worktreeRequest('local-worktree-create', {
+      workspacePath, name
+    })
+  }
+
   removeLocalWorktree(
     workspacePath: string, name: string, commitFirst?: boolean
   ): Promise<{
@@ -395,6 +404,7 @@ export class WorkspaceHost {
 
   private worktreeRequest<T>(
     type: 'local-worktrees' | 'local-worktree-remove'
+      | 'local-worktree-create'
       | 'local-branches' | 'local-session-worktree'
       | 'local-branch-switch',
     fields: {
@@ -876,6 +886,7 @@ export class WorkspaceHost {
             else pending.reject(new Error(typeof local.error === 'string' ? local.error : 'Local branch query failed.'))
           }
         } else if ((local.type === 'local-worktrees-result'
+            || local.type === 'local-worktree-create-result'
             || local.type === 'local-worktree-remove-result'
             || local.type === 'local-branches-result'
             || local.type === 'local-branch-switch-result'

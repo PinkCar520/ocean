@@ -3,6 +3,17 @@ import { ModelRegistry } from './model.registry';
 jest.mock('../ai/model.factory', () => ({
   createChatModel: jest.fn(() => ({ provider: 'mock' })),
   createChatProviderOptions: jest.fn(() => undefined),
+  // Real semantics: model lists come from the *_MODEL env values
+  // (settings overrides merge inside the factory itself).
+  effectiveChatModelConfigs: (config: { get: (key: string) => unknown }) =>
+    Object.fromEntries(
+      ['deepseek', 'anthropic', 'gemini', 'dashscope', 'openai', 'local'].map(
+        (provider) => [
+          provider,
+          { model: config.get(`${provider.toUpperCase()}_MODEL`) },
+        ],
+      ),
+    ),
 }));
 
 describe('ModelRegistry (Agent Runtime 拆分)', () => {

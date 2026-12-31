@@ -2,6 +2,11 @@ jest.mock('ai', () => ({ embed: jest.fn(), embedMany: jest.fn(), generateText: j
 jest.mock('@ai-sdk/openai', () => ({ createOpenAI: jest.fn(() => ({ embedding: jest.fn(), chat: jest.fn() })) }));
 import { embed, embedMany, generateText } from 'ai';
 import { RAGService } from './rag.service';
+import { createOpenAI } from '@ai-sdk/openai';
+import {
+  clearProviderConfigOverrides,
+  setProviderConfigOverrides,
+} from '../ai/provider-config.cache';
 
 function fixture(model = 'text-embedding-v4', overrides: Record<string, string> = {}) {
   const prisma = {
@@ -175,4 +180,28 @@ it('syncs memory embeddings by content hash and skips fresh rows', async () => {
     .filter((call: any[]) => String(call[0]).includes('UPDATE life_memories'));
   expect(updates).toHaveLength(2);
   expect(updates.map((call: any[]) => call[3]).sort()).toEqual(['missing', 'stale']);
+});
+
+it('consumes interface-managed DashScope configuration for embeddings', async () => {
+  setProviderConfigOverrides({
+    dashscope: {
+      apiKey: 'settings-key',
+      baseURL: 'https://proxy.example.com/v1',
+    },
+  });
+  try {
+    const { service } = fixture('fixture-model', {
+      RAG_EMBEDDING_API_KEY: '',
+    });
+    (embed as jest.Mock).mockResolvedValueOnce({ embedding: vector() });
+    await expect(service.searchSimilarity('test', 5, 'owner')).resolves.toEqual([]);
+    expect(createOpenAI).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseURL: 'https://proxy.example.com/v1',
+        apiKey: 'settings-key',
+      }),
+    );
+  } finally {
+    clearProviderConfigOverrides();
+  }
 });

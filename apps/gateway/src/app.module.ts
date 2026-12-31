@@ -26,6 +26,7 @@ import { SkillModule } from './skill/skill.module';
 import { RunModule } from './run/run.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 import { OloModule } from './olo/olo.module';
+import { ProviderConfigModule } from './ai/provider-config.module';
 
 /**
  * AppModule
@@ -53,6 +54,7 @@ import { OloModule } from './olo/olo.module';
     SkillRegistryModule, // 技能注册中心
     SkillModule, // ← Agent Skills 编排核心
     MCPServerModule, // MCP Server 管理
+    ProviderConfigModule, // 设置页供应商配置（覆盖环境变量）
     RunModule, // Ocean v2 持久化执行 API
     CodeModule, // Phase 6 6c：Code 投影（仓库/Diff/Review）
     WorkModule, // Phase 6 6d：Work 投影（项目/任务）

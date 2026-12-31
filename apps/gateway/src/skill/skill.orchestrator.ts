@@ -22,6 +22,7 @@ import { ContextAssembler } from '../runtime/context.assembler';
 import { ToolRuntime } from '../runtime/tool.runtime';
 import { PolicyEvaluator } from '../runtime/policy.evaluator';
 import { SkillResolver } from '../runtime/skill.resolver';
+import { effectiveChatModelConfigs } from '../ai/provider-config.effective';
 
 /**
  * SkillOrchestrator
@@ -108,19 +109,22 @@ export class SkillOrchestrator {
       });
     }
 
+    // Consume the effective provider configuration (interface
+    // settings over environment) as one whole: never mix one
+    // provider's key with another's endpoint or model.
+    const configs = effectiveChatModelConfigs(this.configService);
     const provider = (
       this.configService.get<string>('DEFAULT_AI_PROVIDER') || 'openai'
-    ).toUpperCase();
-    const apiKey =
-      this.configService.get<string>(`${provider}_API_KEY`) ||
-      this.configService.get<string>('OPENAI_API_KEY');
+    ).toLowerCase();
+    const chosen =
+      configs[provider]?.apiKey || provider === 'openai'
+        ? configs[provider]
+        : configs.openai;
+    const apiKey = chosen?.apiKey;
     const baseUrl =
-      this.configService.get<string>(`${provider}_BASE_URL`) ||
-      this.configService.get<string>('OPENAI_BASE_URL');
-    const model =
-      this.configService.get<string>(`${provider}_MODEL`) ||
-      this.configService.get<string>('OPENAI_MODEL') ||
-      'gpt-4o';
+      chosen?.baseURL ||
+      (chosen === configs.openai ? 'https://api.openai.com/v1' : undefined);
+    const model = chosen?.model?.split(',')[0]?.trim() || 'gpt-4o';
 
     if (!apiKey) {
       throw new Error('LLM API key not configured for skill generation');

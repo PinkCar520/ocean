@@ -19,6 +19,6 @@ import { RpcModule } from '../chat/rpc.module';
   imports: [forwardRef(() => RpcModule)],
   controllers: [MCPCredentialsController, MCPOAuthController],
   providers: [MCPOAuthService, MCPCredentialsService, MCPClientManager, MCPConfigLoader, MCPClientPool],
-  exports: [MCPClientManager, MCPConfigLoader, MCPClientPool],
+  exports: [MCPClientManager, MCPConfigLoader, MCPClientPool, MCPOAuthService],
 })
 export class MCPModule {}

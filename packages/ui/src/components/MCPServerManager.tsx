@@ -31,9 +31,18 @@ interface MCPServer {
   command: string | null;
   args: any;
   env: any;
+  url: string | null;
+  headers: any;
   status: string;
   lastCheck: string | null;
   enabled: boolean;
+}
+
+interface OAuthStatus {
+  registered: boolean;
+  connected: boolean;
+  expired: boolean;
+  error?: string | null;
 }
 
 interface MCPServerFormData {
@@ -44,6 +53,8 @@ interface MCPServerFormData {
   command: string;
   args: string;
   env: string;
+  url: string;
+  headers: string;
   enabled: boolean;
 }
 
@@ -55,6 +66,8 @@ const emptyForm: MCPServerFormData = {
   command: '',
   args: '[]',
   env: '{}',
+  url: '',
+  headers: '{}',
   enabled: true,
 };
 
@@ -96,6 +109,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 export function MCPServerManager({ token, hideHeader = false }: { token?: string | null; hideHeader?: boolean }) {
   const { t } = useTranslation();
   const [servers, setServers] = useState<MCPServer[]>([]);
+  const [canWrite, setCanWrite] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MCPServer | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -106,6 +120,9 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [spinKey, setSpinKey] = useState(0);
   const [syncSpinKey, setSyncSpinKey] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [oauthStatus, setOauthStatus] = useState<Record<string, OAuthStatus>>({});
+  const [oauthBusyId, setOauthBusyId] = useState<string | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importSource, setImportSource] = useState('openclaw-hub');
   const [importUrl, setImportUrl] = useState('');
@@ -122,11 +139,76 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
   const fetchServers = async () => {
     try {
       const data = await api.get<any>('/api/mcp-servers');
-      setServers(data.data || []);
+      setCanWrite(data.canWrite ?? false);
+      const list: MCPServer[] = data.data || [];
+      setServers(list);
+      // OAuth state per remote connector; failures read as unknown,
+      // never as connected (settings-configuration spec §2).
+      const remote = list.filter(
+        (server) => server.transport === 'sse' || server.transport === 'http',
+      );
+      const entries = await Promise.all(
+        remote.map(async (server) => {
+          try {
+            const status = await api.get<OAuthStatus>(
+              `/api/mcp-oauth/${server.id}/status`,
+            );
+            return [server.id, status] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      setOauthStatus(
+        Object.fromEntries(entries.filter((entry) => entry !== null)),
+      );
     } catch (err: any) {
       console.error('Failed to fetch MCP servers:', err.message);
+      showToast(err.message || 'Failed to load MCP servers', 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleOAuthConnect = async (server: MCPServer) => {
+    if (oauthBusyId) return;
+    setOauthBusyId(server.id);
+    try {
+      const data = await api.post<any>(`/api/mcp-oauth/${server.id}/authorize`);
+      const authorizationUrl = data?.authorizationUrl ?? data?.data?.authorizationUrl;
+      if (!authorizationUrl) throw new Error('OAuth authorization URL missing');
+      window.open(authorizationUrl, '_blank', 'noopener,noreferrer');
+      showToast('OAuth authorization opened; refresh after completing it', 'success');
+    } catch (err: any) {
+      showToast(
+        err.message?.includes('Unknown OAuth server')
+          ? 'OAuth client is not registered for this connector in the gateway environment'
+          : err.message || 'OAuth connection failed',
+        'error',
+      );
+    } finally {
+      setOauthBusyId(null);
+    }
+  };
+
+  const handleOAuthDisconnect = async (server: MCPServer) => {
+    if (oauthBusyId) return;
+    setOauthBusyId(server.id);
+    try {
+      await api.delete(`/api/mcp-oauth/${server.id}`);
+      setOauthStatus((prev) => ({
+        ...prev,
+        [server.id]: {
+          registered: prev[server.id]?.registered ?? true,
+          connected: false,
+          expired: false,
+        },
+      }));
+      showToast('OAuth disconnected', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'OAuth disconnect failed', 'error');
+    } finally {
+      setOauthBusyId(null);
     }
   };
 
@@ -205,15 +287,19 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
   const handleToggleEnabled = async (id: string, enabled: boolean) => {
     try {
-      await api.put(`/api/mcp-servers/${id}`, { enabled });
-      setServers((prev) => prev.map((s) => (s.id === id ? { ...s, enabled } : s)));
+      const data = await api.put<any>(`/api/mcp-servers/${id}`, { enabled });
+      setServers((prev) =>
+        prev.map((s) => (s.id === id ? (data.data ?? { ...s, enabled }) : s)),
+      );
     } catch (err: any) {
-      console.error('Toggle failed:', err.message);
+      showToast(err.message || 'Failed to change connector state', 'error');
+      await fetchServers();
     }
   };
 
   const handleEdit = (server: MCPServer) => {
     setEditingId(server.id);
+    setFormError(null);
     setFormData({
       name: server.name,
       description: server.description || '',
@@ -222,6 +308,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
       command: server.command || '',
       args: JSON.stringify(server.args || [], null, 2),
       env: JSON.stringify(server.env || {}, null, 2),
+      url: server.url || '',
+      headers: JSON.stringify(server.headers || {}, null, 2),
       enabled: server.enabled,
     });
     setShowForm(true);
@@ -229,16 +317,78 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
   const handleNew = () => {
     setEditingId(null);
+    setFormError(null);
     setFormData(emptyForm);
     setShowForm(true);
   };
 
   const handleSave = async () => {
-    const payload = {
-      ...formData,
-      args: (() => { try { return JSON.parse(formData.args); } catch { return []; } })(),
-      env: (() => { try { return JSON.parse(formData.env); } catch { return {}; } })(),
+    // Validation is explicit and blocks saving; nothing is silently
+    // coerced to an empty value (settings-configuration spec §2).
+    const remote = formData.transport === 'sse' || formData.transport === 'http';
+    const parseJson = (value: string, field: string) => {
+      try {
+        return JSON.parse(value || (field === 'Args' ? '[]' : '{}'));
+      } catch {
+        throw new Error(`${field} is not valid JSON`);
+      }
     };
+    let payload: Record<string, unknown>;
+    try {
+      if (!formData.name.trim()) throw new Error('Name is required');
+      if (remote) {
+        const url = formData.url.trim();
+        if (!url) throw new Error(`A ${formData.transport} connector requires a URL`);
+        let parsed: URL;
+        try {
+          parsed = new URL(url);
+        } catch {
+          throw new Error('Connector URL is not a valid URL');
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('Connector URL must use http or https');
+        }
+        if (parsed.username || parsed.password) {
+          throw new Error('Connector URL must not embed credentials; use headers instead');
+        }
+        const headers = parseJson(formData.headers, 'Headers');
+        if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+          throw new Error('Headers must be a JSON object');
+        }
+        payload = {
+          name: formData.name.trim(),
+          description: formData.description,
+          category: formData.category,
+          transport: formData.transport,
+          url,
+          headers,
+          enabled: formData.enabled,
+        };
+      } else {
+        if (!formData.command.trim()) {
+          throw new Error('A stdio connector requires a command');
+        }
+        const args = parseJson(formData.args, 'Args');
+        if (!Array.isArray(args)) throw new Error('Args must be a JSON array');
+        const env = parseJson(formData.env, 'Env');
+        if (!env || typeof env !== 'object' || Array.isArray(env)) {
+          throw new Error('Env must be a JSON object');
+        }
+        payload = {
+          name: formData.name.trim(),
+          description: formData.description,
+          category: formData.category,
+          transport: formData.transport,
+          command: formData.command.trim(),
+          args,
+          env,
+          enabled: formData.enabled,
+        };
+      }
+    } catch (err: any) {
+      setFormError(err.message);
+      return;
+    }
 
     try {
       if (editingId) {
@@ -249,8 +399,10 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
         setServers((prev) => [...prev, data.data]);
       }
       setShowForm(false);
+      setFormError(null);
+      void fetchServers();
     } catch (err: any) {
-      console.error('Save failed:', err.message);
+      setFormError(err.message || 'Save failed');
     }
   };
 
@@ -290,6 +442,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
+                disabled={!canWrite}
+                title={canWrite ? undefined : 'Only administrators can run health checks'}
                 onClick={handleCheckAllHealth}
                 className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-card border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
               >
@@ -304,6 +458,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                 Check All
               </button>
               <button
+                disabled={!canWrite}
+                title={canWrite ? undefined : 'Only administrators can sync connectors'}
                 onClick={handleSyncFromConfig}
                 className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-card border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
               >
@@ -318,6 +474,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                 Sync from Config
               </button>
               <button
+                disabled={!canWrite}
+                title={canWrite ? undefined : 'Only administrators can add connectors'}
                 onClick={handleNew}
                 className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
               >
@@ -352,6 +510,14 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
               Add Server
             </button>
           </div>
+        )}
+
+        {!canWrite && (
+          <p role="status" className="text-sm text-muted-foreground mb-4">
+            Read-only: connectors are global configuration and only
+            administrators can change them. Your own OAuth connection
+            can still be managed per connector.
+          </p>
         )}
 
         {/* Server List */}
@@ -395,6 +561,14 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                               {server.command}
                             </span>
                           )}
+                          {server.url && (
+                            <span className="text-xs text-muted-foreground/80 font-mono truncate max-w-[260px]">
+                              {server.url}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-muted-foreground/60 font-mono">
+                            {server.id}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -403,8 +577,45 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       {/* Status badge */}
                       <Status tone={server.status === "online" ? "success" : server.status === "offline" ? "danger" : server.status === "degraded" ? "warning" : "neutral"}>{statusCfg.label}</Status>
 
+                      {(server.transport === 'sse' || server.transport === 'http') && (
+                        oauthStatus[server.id]?.connected ? (
+                          <>
+                            <span className="text-xs text-status-success">OAuth connected</span>
+                            <button
+                              type="button"
+                              disabled={oauthBusyId === server.id}
+                              onClick={() => void handleOAuthDisconnect(server)}
+                              className="text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
+                            >
+                              Disconnect OAuth
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {oauthStatus[server.id]?.expired && (
+                              <span className="text-xs text-status-warning">OAuth expired</span>
+                            )}
+                            {oauthStatus[server.id]?.error && (
+                              <span role="alert" className="text-xs text-destructive">{oauthStatus[server.id].error}</span>
+                            )}
+                            {oauthStatus[server.id] && !oauthStatus[server.id].registered && (
+                              <span className="text-xs text-muted-foreground">OAuth not registered</span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={oauthBusyId === server.id}
+                              onClick={() => void handleOAuthConnect(server)}
+                              className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
+                            >
+                              Connect OAuth
+                            </button>
+                          </>
+                        )
+                      )}
+
                       <Switch
                         aria-label={`${server.name}: Enabled`}
+                        disabled={!canWrite}
                         checked={server.enabled}
                         onCheckedChange={enabled => void handleToggleEnabled(server.id, enabled)}
                       />
@@ -412,6 +623,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       {/* Actions */}
                       <button
                         aria-label={`Edit ${server.name}`}
+                        disabled={!canWrite}
+                        title={canWrite ? undefined : 'Only administrators can edit connectors'}
                         onClick={() => handleEdit(server)}
                         className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                       >
@@ -419,6 +632,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       </button>
                       <button
                         aria-label={`Delete ${server.name}`}
+                        disabled={!canWrite}
+                        title={canWrite ? undefined : 'Only administrators can delete connectors'}
                         onClick={() => setDeleteTarget(server)}
                         className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
                       >
@@ -508,6 +723,33 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       </div>
                     </div>
 
+                    {(formData.transport === 'sse' || formData.transport === 'http') ? (
+                      <>
+                        <div>
+                          <label className="block text-sm font-medium text-foreground mb-1">URL *</label>
+                          <Input
+                            value={formData.url}
+                            onChange={(e) => setFormData({ ...formData, url: e.target.value })}
+                            className="h-10 rounded-xl font-mono text-sm"
+                            placeholder={formData.transport === 'sse' ? 'https://mcp.example.com/sse' : 'https://mcp.example.com/mcp'}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-foreground mb-1">Headers (JSON)</label>
+                          <Textarea
+                            value={formData.headers}
+                            onChange={(e) => setFormData({ ...formData, headers: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
+                            rows={3}
+                            placeholder='{"Authorization": "Bearer ${OCEAN_CONNECTOR_SERVICE_TOKEN}"}'
+                          />
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Stored values are masked; leave the mask unchanged to keep a value. Placeholders may only reference {'${OCEAN_CONNECTOR_*}'} gateway variables.
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <>
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Command</label>
                       <Input
@@ -536,9 +778,17 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                         onChange={(e) => setFormData({ ...formData, env: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                         rows={3}
-                        placeholder='{"SERVICE_BASE_URL": "${SERVICE_BASE_URL}"}'
+                        placeholder='{"SERVICE_BASE_URL": "${OCEAN_CONNECTOR_SERVICE_BASE_URL}"}'
                       />
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Stored values are masked; leave the mask unchanged to keep a value. Placeholders may only reference {'${OCEAN_CONNECTOR_*}'} gateway variables.
+                      </p>
                     </div>
+                      </>
+                    )}
+                    {formError && (
+                      <p role="alert" className="text-sm text-destructive">{formError}</p>
+                    )}
                   </div>
 
                   <DialogFooter className={cn(CONFIRM_DIALOG_FOOTER, "border-t border-border pt-3")}>

@@ -9,6 +9,10 @@
 
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { MCPServerConfig, MCPTransportType } from './mcp.types';
+import {
+  connectorChildEnv,
+  expandConnectorEnvMap,
+} from './connector-env';
 
 export interface MCPTransport {
   type: MCPTransportType;
@@ -26,17 +30,13 @@ export async function createStdioTransport(
     throw new Error(`[stdio] Missing command for server ${config.id}`);
   }
 
-  const resolvedEnv: Record<string, string> = {};
-  for (const [key, val] of Object.entries(config.env || {})) {
-    resolvedEnv[key] = val.replace(/\$\{(\w+)\}/g, (_, name) => {
-      return process.env[name] || '';
-    });
-  }
+  const resolvedEnv = expandConnectorEnvMap(config.env);
 
   return new StdioClientTransport({
     command: config.command,
     args: config.args || [],
-    env: { ...process.env, ...resolvedEnv } as Record<string, string>,
+    // Minimal child environment: gateway secrets are not inherited.
+    env: connectorChildEnv(resolvedEnv),
   });
 }
 
@@ -65,12 +65,7 @@ export async function createSSETransport(
   const { SSEClientTransport } =
     await import('@modelcontextprotocol/sdk/client/sse.js');
 
-  const resolvedHeaders: Record<string, string> = {};
-  for (const [key, val] of Object.entries(config.headers || {})) {
-    resolvedHeaders[key] = val.replace(/\$\{(\w+)\}/g, (_, name) => {
-      return process.env[name] || '';
-    });
-  }
+  const resolvedHeaders = expandConnectorEnvMap(config.headers);
 
   return new SSEClientTransport(new URL(config.url), {
     ...(typeof config.oauthFetch === 'function' ? { fetch: config.oauthFetch } : {}),
@@ -105,12 +100,7 @@ export async function createHTTPTransport(
   const { StreamableHTTPClientTransport } =
     await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
-  const resolvedHeaders: Record<string, string> = {};
-  for (const [key, val] of Object.entries(config.headers || {})) {
-    resolvedHeaders[key] = val.replace(/\$\{(\w+)\}/g, (_, name) => {
-      return process.env[name] || '';
-    });
-  }
+  const resolvedHeaders = expandConnectorEnvMap(config.headers);
 
   return new StreamableHTTPClientTransport(new URL(config.url), {
     ...(typeof config.oauthFetch === 'function' ? { fetch: config.oauthFetch } : {}),

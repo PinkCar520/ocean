@@ -1,11 +1,14 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
+  Patch,
   Delete,
   Body,
   Param,
   Inject,
+  NotFoundException,
 } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
@@ -32,7 +35,8 @@ export class KnowledgeProjectController {
           select: { documents: true },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      // Pinned projects first (settings-configuration spec §3).
+      orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }],
     });
     return { success: true, data: projects };
   }
@@ -47,9 +51,7 @@ export class KnowledgeProjectController {
         },
       },
     });
-    if (!project) {
-      return { success: false, error: 'Project not found' };
-    }
+    if (!project) throw new NotFoundException('Project not found');
     return { success: true, data: project };
   }
 
@@ -64,20 +66,111 @@ export class KnowledgeProjectController {
       color?: string;
     },
   ) {
+    const name = typeof data?.name === 'string' ? data.name.trim() : '';
+    if (!name || name.length > 200) {
+      throw new BadRequestException('Project name must not be empty.');
+    }
+    // Whitelist: organisation fields (pinned/archived/worktree) are
+    // set through PATCH only, never mass-assigned at creation.
     const project = await this.prisma.knowledgeProject.create({
       data: {
-        ...data,
+        name,
+        category:
+          typeof data.category === 'string' && data.category
+            ? data.category
+            : 'general',
+        description:
+          typeof data.description === 'string' ? data.description : null,
+        iconUrl: typeof data.iconUrl === 'string' ? data.iconUrl : null,
+        color: typeof data.color === 'string' ? data.color : null,
         spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
       },
     });
     return { success: true, data: project };
   }
 
+  /**
+   * Project organisation (settings-configuration spec §3): rename,
+   * pin/unpin, archive/restore, and recording a permanent worktree
+   * created on the desktop. Only named fields change; unknown
+   * fields are ignored rather than stored.
+   */
+  @Patch(':id')
+  async update(
+    @Param('id') id: string,
+    @Body()
+    data: {
+      name?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      worktreePath?: string | null;
+      worktreeBranch?: string | null;
+    },
+  ) {
+    const existing = await this.prisma.knowledgeProject.findFirst({
+      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundException('Project not found');
+
+    const patch: Record<string, unknown> = {};
+    if (data.name !== undefined) {
+      const name = data.name.trim();
+      if (!name || name.length > 200) {
+        throw new BadRequestException('Project name must not be empty.');
+      }
+      patch.name = name;
+    }
+    if (data.pinned !== undefined) {
+      if (typeof data.pinned !== 'boolean') {
+        throw new BadRequestException('pinned must be a boolean.');
+      }
+      patch.pinned = data.pinned;
+    }
+    if (data.archived !== undefined) {
+      if (typeof data.archived !== 'boolean') {
+        throw new BadRequestException('archived must be a boolean.');
+      }
+      patch.archivedAt = data.archived ? new Date() : null;
+    }
+    for (const field of ['worktreePath', 'worktreeBranch'] as const) {
+      if (data[field] !== undefined) {
+        const value = data[field];
+        if (
+          value !== null &&
+          (typeof value !== 'string' || !value || value.length > 4096)
+        ) {
+          throw new BadRequestException(`${field} is invalid.`);
+        }
+        patch[field] = value;
+      }
+    }
+    if (
+      (patch.worktreePath === null) !== (patch.worktreeBranch === null) &&
+      patch.worktreePath !== undefined &&
+      patch.worktreeBranch !== undefined
+    ) {
+      throw new BadRequestException(
+        'worktreePath and worktreeBranch must be set or cleared together.',
+      );
+    }
+    if (Object.keys(patch).length === 0) {
+      throw new BadRequestException('No project fields to update.');
+    }
+    const project = await this.prisma.knowledgeProject.update({
+      where: { id },
+      data: patch,
+      include: { _count: { select: { documents: true } } },
+    });
+    return { success: true, data: project };
+  }
+
   @Delete(':id')
   async remove(@Param('id') id: string) {
-    await this.prisma.knowledgeProject.deleteMany({
+    const result = await this.prisma.knowledgeProject.deleteMany({
       where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
     });
+    if (result.count === 0) throw new NotFoundException('Project not found');
     return { success: true };
   }
 }

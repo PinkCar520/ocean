@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isConnectorEnvName } from './connector-env';
 
 /**
  * MCP Server configuration entry
@@ -123,7 +124,17 @@ export class MCPConfigLoader {
         const [varName, defaultValue] = expr.split(':-');
         const scoped = scopedEnv[varName];
         if (scoped !== undefined) return scoped;
-        return (fallback ? process.env[varName] : undefined) || defaultValue || '';
+        // Gateway-process fallback is whitelist-only: connector
+        // placeholders may reference OCEAN_CONNECTOR_* variables,
+        // never arbitrary gateway secrets. The scoped per-user env
+        // file above is the user's own and stays explicit.
+        return (
+          (fallback && isConnectorEnvName(varName)
+            ? process.env[varName]
+            : undefined) ||
+          defaultValue ||
+          ''
+        );
       });
     };
 

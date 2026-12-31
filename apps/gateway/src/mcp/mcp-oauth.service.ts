@@ -9,6 +9,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes,
 } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -88,7 +89,12 @@ export class MCPOAuthService {
     return config;
   }
   private binding(config: MCPOAuthServer) {
-    return createHash('sha256').update(JSON.stringify(config)).digest('hex');
+    // Keyed binding: the config carries the client secret, so an
+    // unkeyed fast hash of it must never be stored. The HMAC key
+    // is the credential encryption key, already required above.
+    return createHmac('sha256', Buffer.from(this.options.key, 'base64'))
+      .update(JSON.stringify(config))
+      .digest('hex');
   }
   private tokenId(userId: string, serverId: string) {
     if (typeof userId !== 'string' || !userId || userId.length > 200)
@@ -323,6 +329,10 @@ export class MCPOAuthService {
       return { connected: true, serverId: pending.serverId };
     });
   }
+  isRegistered(serverId: string): boolean {
+    return Object.hasOwn(this.options.servers, serverId);
+  }
+
   async accessToken(userId: string, serverId: string): Promise<string> {
     const config = this.server(serverId);
     const id = this.tokenId(userId, serverId);
@@ -330,24 +340,84 @@ export class MCPOAuthService {
       let tokens: Tokens;
       try {
         tokens = await this.read<Tokens>(id);
-      } catch {
-        throw new UnauthorizedException('MCP OAuth authorization required');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new UnauthorizedException('MCP OAuth authorization required');
+        }
+        // A stored token that cannot be decrypted is not "not
+        // connected": surface it so the operator fixes the key
+        // instead of users re-authorizing into the same failure.
+        throw new Error(
+          'Stored MCP OAuth token cannot be decrypted; check OCEAN_MCP_OAUTH_KEY.',
+        );
       }
       if (tokens.binding !== this.binding(config))
         throw new UnauthorizedException('MCP OAuth configuration changed');
       if (tokens.expiresAt <= Date.now()) {
         if (!tokens.refreshToken)
           throw new UnauthorizedException('MCP OAuth authorization expired');
-        tokens = await this.exchange(
-          config,
-          { grant_type: 'refresh_token', refresh_token: tokens.refreshToken },
-          tokens,
-        );
+        try {
+          tokens = await this.exchange(
+            config,
+            { grant_type: 'refresh_token', refresh_token: tokens.refreshToken },
+            tokens,
+          );
+        } catch {
+          throw new UnauthorizedException(
+            'MCP OAuth token refresh failed; reconnect the connector.',
+          );
+        }
         await this.write(id, tokens);
       }
       return tokens.accessToken;
     });
   }
+  /**
+   * Connection state for the settings UI: whether this server has
+   * an OAuth client registered in the deployment environment and
+   * whether the user holds a live token. Never returns token
+   * material.
+   */
+  async status(
+    userId: string,
+    serverId: string,
+  ): Promise<{
+    registered: boolean;
+    connected: boolean;
+    expired: boolean;
+    error: string | null;
+  }> {
+    if (!Object.hasOwn(this.options.servers, serverId)) {
+      return { registered: false, connected: false, expired: false, error: null };
+    }
+    const config = this.server(serverId);
+    const id = this.tokenId(userId, serverId);
+    try {
+      const tokens = await this.read<Tokens>(id);
+      if (tokens.binding !== this.binding(config)) {
+        return {
+          registered: true,
+          connected: false,
+          expired: true,
+          error: 'OAuth configuration changed; reconnect the connector.',
+        };
+      }
+      const expired = tokens.expiresAt <= Date.now() && !tokens.refreshToken;
+      return { registered: true, connected: !expired, expired, error: null };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return { registered: true, connected: false, expired: false, error: null };
+      }
+      return {
+        registered: true,
+        connected: false,
+        expired: false,
+        error:
+          'Stored OAuth token cannot be decrypted; check OCEAN_MCP_OAUTH_KEY.',
+      };
+    }
+  }
+
   async disconnect(userId: string, serverId: string) {
     const id = this.tokenId(userId, serverId);
     await this.locked(id, async () => {

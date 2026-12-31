@@ -16,6 +16,7 @@ import {
 } from '../life/memory-store';
 import { visibleVisibilities } from '../life/memory-policy';
 import { SpaceService } from '../space/space.service';
+import { effectiveChatModelConfigs } from '../ai/provider-config.effective';
 
 /** Cosine-distance ceiling for a memory vector hit (similarity
  * >= 0.35). Without a threshold the nearest memory always returns,
@@ -33,11 +34,21 @@ export class RAGService {
 
   private getEmbeddingPort(): BatchEmbeddingProviderPort {
     const defaultBase = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
-    const baseURL = (this.configService.get<string>('RAG_EMBEDDING_API_BASE')?.trim() || defaultBase).replace(/\/+$/, '');
-    // Only the canonical DashScope endpoint may reuse its own provider key.
-    // A different endpoint must have a separately configured embedding key.
+    // Interface-managed DashScope configuration counts here too,
+    // not just the environment (settings-configuration spec §1).
+    const dashscope = effectiveChatModelConfigs(this.configService).dashscope;
+    const baseURL = (
+      this.configService.get<string>('RAG_EMBEDDING_API_BASE')?.trim() ||
+      dashscope.baseURL ||
+      defaultBase
+    ).replace(/\/+$/, '');
+    // Only the canonical DashScope endpoint, or the endpoint the
+    // DashScope configuration itself names, may reuse its key. A
+    // different endpoint must have a separately configured key.
     const apiKey = this.configService.get<string>('RAG_EMBEDDING_API_KEY')?.trim() ||
-      (baseURL === defaultBase ? this.configService.get<string>('DASHSCOPE_API_KEY')?.trim() : undefined);
+      (baseURL === defaultBase || baseURL === dashscope.baseURL?.replace(/\/+$/, '')
+        ? dashscope.apiKey?.trim()
+        : undefined);
     // Do not silently change vector spaces for existing indexed data.
     const model = this.configService.get<string>('RAG_EMBEDDING_MODEL')?.trim();
     if (!model) throw new Error('RAG_EMBEDDING_MODEL must explicitly identify the index embedding model.');
@@ -69,13 +80,16 @@ export class RAGService {
     }
   }
 
+  private dashscopeConfig() {
+    return effectiveChatModelConfigs(this.configService).dashscope;
+  }
+
   private getChatModel() {
-    const baseURL = this.configService.get<string>('DASHSCOPE_BASE_URL');
-    const apiKey = this.configService.get<string>('DASHSCOPE_API_KEY');
+    const dashscope = this.dashscopeConfig();
     return createOpenAI({
-      baseURL,
-      apiKey,
-    }).chat('qwen-plus');
+      baseURL: dashscope.baseURL,
+      apiKey: dashscope.apiKey,
+    }).chat(dashscope.model?.split(',')[0]?.trim() || 'qwen-plus');
   }
 
   /**
@@ -155,7 +169,7 @@ export class RAGService {
     const llmBatchSize = 5;
     // Plain indexing never invokes any cloud model. Contextual descriptions
     // remain an enhancement only when both providers are configured.
-    if (!embeddingPort || !this.configService.get<string>('DASHSCOPE_API_KEY')?.trim()) {
+    if (!embeddingPort || !this.dashscopeConfig().apiKey?.trim()) {
       contextualChunks.push(...chunks);
     } else for (let i = 0; i < chunks.length; i += llmBatchSize) {
       const batch = chunks.slice(i, i + llmBatchSize);

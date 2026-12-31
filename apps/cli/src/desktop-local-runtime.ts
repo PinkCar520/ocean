@@ -81,6 +81,7 @@ import {
   isPathTrusted,
 } from './utils/permissions/workspaceTrust.js';
 import {
+  createPermanentDesktopWorktree,
   ensureDesktopWorktree,
   getDesktopSessionWorktree,
   listDesktopBranches,
@@ -2252,6 +2253,10 @@ export type DesktopLocalHostMessage =
   | { type: 'local-chat-cancel'; requestId: string }
   | { type: 'local-worktrees'; requestId: string; workspacePath: string }
   | {
+      type: 'local-worktree-create'; requestId: string;
+      workspacePath: string; name: string;
+    }
+  | {
       type: 'local-worktree-remove'; requestId: string;
       workspacePath: string; name: string; commitFirst?: boolean;
     }
@@ -2387,6 +2392,7 @@ export function isDesktopLocalHostMessage(data: unknown): data is DesktopLocalHo
     || type === 'local-approval-response' || type === 'local-branch'
     || type === 'local-skills'
     || type === 'local-worktrees' || type === 'local-worktree-remove'
+    || type === 'local-worktree-create'
     || type === 'local-branches' || type === 'local-branch-switch'
     || type === 'local-session-worktree'
     || type === 'local-history' || type === 'local-sessions'
@@ -2406,6 +2412,9 @@ export function createDesktopLocalHostHandler(deps: {
   approvalTimeoutMs?: number;
   queryBranch?: (workspacePath: string) => Promise<DesktopLocalBranchResult>;
   listWorktrees?: (workspacePath: string) => Promise<DesktopWorktreeEntry[]>;
+  createWorktree?: (input: {
+    workspace: string; name: string;
+  }) => Promise<DesktopWorktreeInfo>;
   removeWorktree?: (input: {
     workspace: string; name: string; commitFirst?: boolean;
   }) => Promise<{
@@ -2496,6 +2505,7 @@ export function createDesktopLocalHostHandler(deps: {
       return true;
     }
     if (message.type === 'local-worktrees'
+        || message.type === 'local-worktree-create'
         || message.type === 'local-worktree-remove'
         || message.type === 'local-branches'
         || message.type === 'local-branch-switch'
@@ -2508,7 +2518,8 @@ export function createDesktopLocalHostHandler(deps: {
       if (typeof workspacePath !== 'string' || !workspacePath
           || workspacePath.length > MAX_WORKSPACE_CHARS
           || !path.isAbsolute(workspacePath)
-          || (message.type === 'local-worktree-remove'
+          || ((message.type === 'local-worktree-remove'
+              || message.type === 'local-worktree-create')
             && ((typeof name !== 'string' || !name || name.length > 64)
               || (commitFirst !== undefined && typeof commitFirst !== 'boolean')))
           || (message.type === 'local-branch-switch'
@@ -2521,6 +2532,10 @@ export function createDesktopLocalHostHandler(deps: {
       try {
         const result = message.type === 'local-worktrees'
           ? await (deps.listWorktrees ?? listDesktopWorktrees)(workspacePath)
+          : message.type === 'local-worktree-create'
+            ? await (deps.createWorktree ?? createPermanentDesktopWorktree)({
+                workspace: workspacePath, name: name as string,
+              })
           : message.type === 'local-worktree-remove'
             ? await (deps.removeWorktree ?? removeDesktopWorktree)({
                 workspace: workspacePath, name: name as string,

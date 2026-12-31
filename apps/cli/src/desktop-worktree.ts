@@ -420,9 +420,48 @@ export async function ensureDesktopWorktree(input: {
    * already has its branch. */
   baseBranch?: string;
 }): Promise<DesktopWorktreeInfo> {
-  const root = await repoRoot(input.workspace);
   const name = worktreeNameForSession(input.sessionId);
-  const branch = resolveBranchPrefix(input.env) + name;
+  return ensureNamedWorktree({
+    workspace: input.workspace,
+    name,
+    branch: resolveBranchPrefix(input.env) + name,
+    baseBranch: input.baseBranch,
+  });
+}
+
+/**
+ * Permanent project worktree (settings-configuration spec §3):
+ * created from the project menu under a user-confirmed name, on
+ * its own branch, bound to no session and never cleaned up
+ * automatically. Creating the same name again reports the
+ * existing worktree instead of duplicating it.
+ */
+export async function createPermanentDesktopWorktree(input: {
+  workspace: string;
+  name: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<DesktopWorktreeInfo> {
+  const name = input.name.trim();
+  if (!NAME_PATTERN.test(name) || name.startsWith('session-')) {
+    throw new Error(
+      'Worktree name must start with a letter or digit and contain only letters, digits, dots, dashes and underscores (max 64 characters).',
+    );
+  }
+  return ensureNamedWorktree({
+    workspace: input.workspace,
+    name,
+    branch: resolveBranchPrefix(input.env) + name,
+  });
+}
+
+async function ensureNamedWorktree(input: {
+  workspace: string;
+  name: string;
+  branch: string;
+  baseBranch?: string;
+}): Promise<DesktopWorktreeInfo> {
+  const root = await repoRoot(input.workspace);
+  const { name, branch } = input;
   const dir = await managedDir(root);
   const target = path.join(dir, name);
 
@@ -463,7 +502,8 @@ export async function ensureDesktopWorktree(input: {
       'worktree', 'add', '-b', branch, target, `refs/heads/${input.baseBranch}`,
     ], `Creating worktree from branch ${input.baseBranch}`);
   } else {
-    await git(root, ['worktree', 'add', '-b', branch, target, 'HEAD']);
+    await gitOrThrow(root, ['worktree', 'add', '-b', branch, target, 'HEAD'],
+      'Creating worktree');
   }
   // Fresh directory either way: include files that went with a
   // deleted directory are copied back; existing files are skipped.
