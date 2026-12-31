@@ -7,8 +7,6 @@ import {
   retitleSideChatTab, saveWorkspaceWidth, sideChatTabId,
   workspaceEntryKinds, workspacePlusKinds, workspaceShortcutAllowed,
   workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
-  parseWorkspaceTabsState, serializeWorkspaceTabsState,
-  workspaceTabsStorageKey,
   WORKSPACE_PLUS_ORDER, WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT,
   WORKSPACE_WIDTH_MAX, WORKSPACE_WIDTH_MIN, workspaceWidthMax,
 } from './workspace-tabs';
@@ -263,26 +261,5 @@ describe('iosDetectionApplies', () => {
     expect(iosDetectionApplies(null, '/tmp/x')).toBe(false);
     expect(iosDetectionApplies({ workspace: '/tmp/x', detected: true }, undefined)).toBe(false);
     expect(iosDetectionApplies({ workspace: '/tmp/x', detected: true }, '/tmp/x')).toBe(true);
-  });
-});
-
-describe('workspace tab snapshot and protected prune', () => {
-  it('round-trips a per-session snapshot and rejects corrupt data', () => {
-    let state = openWorkspaceTab(initialWorkspaceTabsState, 'files');
-    state = openSideChatTab(state, 'chat-1', '问题');
-    expect(parseWorkspaceTabsState(serializeWorkspaceTabsState(state)))
-      .toEqual(state);
-    expect(workspaceTabsStorageKey('s1')).toBe('ocean.workspace-tabs:s1');
-    expect(parseWorkspaceTabsState('{bad')).toBeNull();
-    expect(parseWorkspaceTabsState('{"tabs":[{"id":"x","kind":"files"}]}'))
-      .toEqual({ tabs: [], active: null });
-  });
-
-  it('prune keeps protected live tabs when the entry set shrinks', () => {
-    let state = openWorkspaceTab(initialWorkspaceTabsState, 'terminal');
-    state = openWorkspaceTab(state, 'changes');
-    const pruned = pruneWorkspaceTabs(state, ['browser'], [], ['terminal']);
-    expect(pruned.tabs.map((tab) => tab.id)).toEqual(['terminal']);
-    expect(pruneWorkspaceTabs(state, ['browser']).tabs).toEqual([]);
   });
 });

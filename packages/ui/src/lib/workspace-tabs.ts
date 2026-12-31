@@ -221,15 +221,9 @@ export function pruneWorkspaceTabs(
   state: WorkspaceTabsState,
   available: readonly WorkspaceTabKind[],
   keep: readonly WorkspaceTabKind[] = [],
-  protectedKinds: readonly WorkspaceTabKind[] = [],
 ): WorkspaceTabsState {
-  // Protected kinds host live state (a running terminal or side
-  // chat, unsaved file drafts): an entry-set shrink must not end or
-  // discard them silently, so their tabs survive pruning until the
-  // host clears the protection.
   const tabs = state.tabs.filter(
-    (tab) => available.includes(tab.kind) || keep.includes(tab.kind)
-      || protectedKinds.includes(tab.kind));
+    (tab) => available.includes(tab.kind) || keep.includes(tab.kind));
   if (tabs.length === state.tabs.length) return state;
   return {
     tabs,
@@ -359,60 +353,5 @@ export function saveWorkspaceWidth(
       String(clampWorkspaceWidth(width, viewportWidth)));
   } catch {
     // Storage unavailable (private mode): width still holds in state.
-  }
-}
-
-/** Per-conversation tab snapshot: switching sessions and back
- *  restores that conversation's tab set and active tab. */
-export function workspaceTabsStorageKey(scope: string): string {
-  return `ocean.workspace-tabs:${scope}`;
-}
-
-export function serializeWorkspaceTabsState(
-  state: WorkspaceTabsState,
-): string {
-  return JSON.stringify(state);
-}
-
-const WORKSPACE_TAB_KINDS: readonly WorkspaceTabKind[] = WORKSPACE_ENTRY_ORDER;
-
-/** Tolerant parse: corrupt or foreign storage yields no snapshot. */
-export function parseWorkspaceTabsState(
-  raw: string | null | undefined,
-): WorkspaceTabsState | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<WorkspaceTabsState>;
-    if (!Array.isArray(parsed.tabs)) return null;
-    const tabs: WorkspaceTab[] = [];
-    const seen = new Set<string>();
-    for (const rawTab of parsed.tabs) {
-      const tab = rawTab as Partial<WorkspaceTab>;
-      if (!tab || typeof tab.id !== 'string'
-          || !WORKSPACE_TAB_KINDS.includes(tab.kind as WorkspaceTabKind)
-          || seen.has(tab.id)) continue;
-      if (tab.kind === 'side-chat'
-          && (typeof tab.sideChatId !== 'string'
-            || tab.id !== sideChatTabId(tab.sideChatId))) continue;
-      if (tab.kind !== 'side-chat' && tab.id !== tab.kind) continue;
-      seen.add(tab.id);
-      tabs.push({
-        id: tab.id,
-        kind: tab.kind as WorkspaceTabKind,
-        ...(tab.kind === 'side-chat'
-          ? {
-              sideChatId: tab.sideChatId,
-              title: typeof tab.title === 'string' ? tab.title : '',
-            }
-          : {}),
-      });
-    }
-    const active = typeof parsed.active === 'string'
-      && tabs.some((tab) => tab.id === parsed.active)
-      ? parsed.active
-      : tabs.at(-1)?.id ?? null;
-    return { tabs, active };
-  } catch {
-    return null;
   }
 }

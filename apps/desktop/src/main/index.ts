@@ -3,16 +3,13 @@ import { isAbsolute, join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
 import {
-  TerminalManager, listWorkspaceDir, manageWorkspaceEntry,
-  readWorkspaceFile, writeWorkspaceFile,
-  resolveWorkspacePath, type PermissionMode,
-  type WorkspaceManageAction
+  TerminalManager, listWorkspaceDir, readWorkspaceFile, writeWorkspaceFile,
+  resolveWorkspacePath, type PermissionMode
 } from './terminal-file'
 import { loadNodePtyFactory } from './terminal-pty'
 import { listExternalEditors, openInExternalEditor } from './external-editors'
 import {
-  DevServerManager, SimulatorManager, createPr, gitFileAction, prStatus, saveDetectedDevServer, saveDetectedDevServers, detectDevServerScripts,
-  type GitFileAction
+  DevServerManager, SimulatorManager, createPr, prStatus, saveDetectedDevServer, saveDetectedDevServers, detectDevServerScripts
 } from './workspace-surfaces'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -659,33 +656,6 @@ function createWindow(): void {
     }
     return resolveWorkspacePath(req.workspace, req.path)
   }
-  ipcMain.handle('local-file-manage', (event, request: unknown) => {
-    if (!trusted(event)) throw new Error('Untrusted file request.')
-    const req = request as {
-      workspace?: unknown; action?: unknown; path?: unknown
-      nextPath?: unknown; permissionMode?: unknown; confirmed?: unknown
-    } | null
-    const actions: WorkspaceManageAction[] = [
-      'create-file', 'create-folder', 'rename', 'delete'
-    ]
-    if (!req || !validWorkspace(req.workspace)
-        || !actions.includes(req.action as WorkspaceManageAction)
-        || !validRelPath(req.path) || !req.path
-        || (req.nextPath !== undefined
-          && (!validRelPath(req.nextPath) || !req.nextPath))
-        || !validMode(req.permissionMode)
-        || (req.confirmed !== undefined
-          && typeof req.confirmed !== 'boolean')) {
-      throw new Error('Invalid file request.')
-    }
-    return manageWorkspaceEntry(req.workspace, {
-      action: req.action as WorkspaceManageAction,
-      path: req.path,
-      nextPath: req.nextPath as string | undefined,
-      permissionMode: req.permissionMode,
-      confirmed: req.confirmed
-    })
-  })
   ipcMain.handle('local-file-open-external', async (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted file request.')
     const target = fileActionRequest(request)
@@ -840,29 +810,6 @@ function createWindow(): void {
         error ? reject(error) : resolve())
     })
   })
-  ipcMain.handle('local-git-file-action', (event, request: unknown) => {
-    if (!trusted(event)) throw new Error('Untrusted git request.')
-    const req = request as {
-      workspace?: unknown; action?: unknown; path?: unknown
-      permissionMode?: unknown; confirmed?: unknown
-    } | null
-    const actions: GitFileAction[] = ['stage', 'unstage', 'discard']
-    if (!req || !validWorkspace(req.workspace)
-        || !actions.includes(req.action as GitFileAction)
-        || !validRelPath(req.path) || !req.path
-        || !validMode(req.permissionMode)
-        || (req.confirmed !== undefined
-          && typeof req.confirmed !== 'boolean')) {
-      throw new Error('Invalid git request.')
-    }
-    return gitFileAction({
-      workspace: req.workspace,
-      action: req.action as GitFileAction,
-      path: req.path,
-      permissionMode: req.permissionMode,
-      confirmed: req.confirmed
-    })
-  })
   ipcMain.handle('local-pr-status', (event, workspace: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted PR request.')
     if (!validWorkspace(workspace)) throw new Error('Invalid PR request.')
@@ -936,7 +883,6 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-list')
     ipcMain.removeHandler('local-file-read')
     ipcMain.removeHandler('local-file-write')
-    ipcMain.removeHandler('local-file-manage')
     ipcMain.removeHandler('local-file-open-external')
     ipcMain.removeHandler('local-file-reveal')
     ipcMain.removeHandler('local-file-list-editors')
@@ -958,7 +904,6 @@ function createWindow(): void {
     ipcMain.removeHandler('local-simulator-pbcopy')
     ipcMain.removeHandler('local-browser-clear-data')
     ipcMain.removeHandler('local-open-xcode')
-    ipcMain.removeHandler('local-git-file-action')
     ipcMain.removeHandler('local-pr-status')
     ipcMain.removeHandler('local-pr-create')
   })

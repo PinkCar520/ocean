@@ -9,7 +9,7 @@ import {
   FileLock2, FileSpreadsheet, FileSymlink, FileTerminal, FileText,
   FileVideo, Folder, FolderGit2, FolderOpen, FolderTree, GitCompareArrows,
   Code, Eye, KeyRound, LoaderCircle,
-  Package, Palette, Plus, Presentation, RotateCw, Search, X,
+  Package, Palette, Presentation, RotateCw, Search, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import {
@@ -46,13 +46,6 @@ export interface FilePaneLoader {
   write?: (request: {
     path: string; content: string; confirmed?: boolean; expectedMtimeMs?: number;
   }) => Promise<{ path: string; sizeBytes: number; mtimeMs: number }>;
-  /** Create/rename/delete inside the bound workspace. Absent = the
-   *  surface is read-only or the host has no management channel;
-   *  the menu stays visible, disabled with that reason. */
-  manage?: (request: {
-    action: 'create-file' | 'create-folder' | 'rename' | 'delete';
-    path: string; nextPath?: string; confirmed?: boolean;
-  }) => Promise<{ action: string; path: string; nextPath?: string }>;
 }
 
 export interface FilePaneProps {
@@ -60,10 +53,6 @@ export interface FilePaneProps {
   /** Workspace identity; changing it resets tree/tabs so files from
    *  the previous workspace never leak into the new one. */
   loaderKey?: string;
-  /** Conversation scope for open-file/draft persistence on this
-   *  device: switching sessions or reloading restores this
-   *  conversation's file tabs and unsaved drafts. */
-  draftScope?: string;
   /** Local and cloud render the identical pane; only the loader and
    *  the read-only/unbound wording differ by surface. */
   surface?: 'local' | 'cloud';
@@ -131,21 +120,6 @@ interface OpenFileTab {
   saved: boolean;
   mode: 'preview' | 'source';
   showChanges: boolean;
-}
-
-interface FilePaneSnapshot {
-  version: 1;
-  tabs: Array<{
-    path: string;
-    /** Present only for unsaved drafts; clean tabs re-read disk. */
-    draft?: string;
-    mode: 'preview' | 'source';
-    showChanges: boolean;
-  }>;
-  activeId: string | null;
-  expanded: string[];
-  selectedDir: string | null;
-  lineSelections: Record<string, LineSelection>;
 }
 
 const ATTACHMENT_TAB_ID = '__attachment__';
@@ -450,7 +424,7 @@ function FileChangesView({
  * the same strip, never a whole-pane replacement.
  */
 export function FilePane({
-  loader, loaderKey, draftScope, surface = 'local', emptyReason, permissionMode = 'auto',
+  loader, loaderKey, surface = 'local', emptyReason, permissionMode = 'auto',
   onAskModify, openRequest, attachment, onCloseAttachment, onSaveSkill,
   embeddedTabs = false, onTabsChange, tabCommand, fileChanges,
   workspacePath, onOpenExternal, externalEditors = [], onOpenEditor, onRevealInFolder, onReferenceLines, t,
@@ -486,16 +460,6 @@ export function FilePane({
   // Directory picked from the breadcrumb: highlighted in the tree
   // until another row is chosen. Not a filter; the tree stays whole.
   const [selectedDir, setSelectedDir] = useState<string | null>(null);
-  const [manageRequest, setManageRequest] = useState<{
-    action: 'create-file' | 'create-folder' | 'rename' | 'delete';
-    /** Create: parent directory. Rename/delete: the target path. */
-    path: string;
-  } | null>(null);
-  const [manageName, setManageName] = useState('');
-  const [manageBusy, setManageBusy] = useState(false);
-  /** Open files whose disk copy moved under an unsaved draft. */
-  const [externalConflicts, setExternalConflicts] = useState<
-    ReadonlySet<string>>(new Set());
   // Per-file line selection for referencing into the composer.
   const [lineSelections, setLineSelections] = useState<
     Record<string, LineSelection>>({});
@@ -519,13 +483,6 @@ export function FilePane({
   const filterLoadTokenRef = useRef(0);
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-  const externalCheckRef = useRef(false);
-  const draftStorageKey = draftScope
-    ? `ocean.file-drafts:${draftScope}:${surface}:${loaderKey ?? workspacePath ?? ''}`
-    : null;
-  const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const panelRefs = useRef(new Map<string, HTMLDivElement>());
   const gutterRefs = useRef(new Map<string, HTMLDivElement>());
   const scrollMemoryRef = useRef(new Map<string, number>());
@@ -613,8 +570,6 @@ export function FilePane({
     setFilterIncomplete(false);
     setFilterCollapsed(new Set());
     setSelectedDir(null);
-    setManageRequest(null);
-    setExternalConflicts(new Set());
     setLineSelections({});
     previousFileIdRef.current = null;
     scrollMemoryRef.current.clear();
@@ -622,138 +577,6 @@ export function FilePane({
     setActiveId((current) => (current === ATTACHMENT_TAB_ID
       ? current : null));
   }, [loaderKey]);
-
-  // Restore this conversation's file tabs/drafts (stored only on
-  // this device). Current tabs win over the snapshot so an external
-  // open request racing the restore is never overwritten.
-  useEffect(() => {
-    if (!loader || !draftStorageKey
-        || loadedDraftKey === draftStorageKey) return;
-    let live = true;
-    void (async () => {
-      let snapshot: FilePaneSnapshot | null = null;
-      try {
-        const raw = window.localStorage.getItem(draftStorageKey);
-        const parsed = raw ? JSON.parse(raw) as FilePaneSnapshot : null;
-        if (parsed?.version === 1 && Array.isArray(parsed.tabs)) {
-          snapshot = parsed;
-        }
-      } catch { /* corrupt storage restores nothing */ }
-      if (!snapshot) {
-        if (live) setLoadedDraftKey(draftStorageKey);
-        return;
-      }
-      const restored: OpenFileTab[] = [];
-      const conflicts = new Set<string>();
-      for (const entry of snapshot.tabs) {
-        if (!entry || typeof entry.path !== 'string' || !entry.path) continue;
-        try {
-          const file = await loader.read(entry.path);
-          restored.push({
-            file,
-            draft: typeof entry.draft === 'string'
-              ? entry.draft : file.content,
-            saved: false,
-            mode: entry.mode === 'preview' ? 'preview' : 'source',
-            showChanges: Boolean(entry.showChanges),
-          });
-        } catch {
-          if (typeof entry.draft === 'string') {
-            // Disk copy is gone but the draft is not: keep it as a
-            // conflicted tab instead of silently dropping it.
-            restored.push({
-              file: {
-                path: entry.path, content: '', binary: false,
-                sizeBytes: 0, mtimeMs: 0, truncated: false,
-              },
-              draft: entry.draft, saved: false,
-              mode: 'source', showChanges: false,
-            });
-            conflicts.add(entry.path);
-          }
-        }
-      }
-      if (!live) return;
-      setTabs((prev) => {
-        const current = new Set(prev.map((tab) => tab.file.path));
-        return [...prev, ...restored.filter(
-          (tab) => !current.has(tab.file.path))];
-      });
-      setActiveId((current) => {
-        if (current && current !== ATTACHMENT_TAB_ID) return current;
-        if (snapshot.activeId
-            && restored.some((tab) => tab.file.path === snapshot.activeId)) {
-          return snapshot.activeId;
-        }
-        return current ?? restored[0]?.file.path ?? null;
-      });
-      if (Array.isArray(snapshot.expanded)) {
-        setExpanded(new Set(['', ...snapshot.expanded.filter(
-          (dir): dir is string => typeof dir === 'string')]));
-        for (const dir of snapshot.expanded) {
-          if (typeof dir === 'string' && dir && !dirsRef.current[dir]) {
-            void loadDir(dir);
-          }
-        }
-      }
-      setSelectedDir(typeof snapshot.selectedDir === 'string'
-        ? snapshot.selectedDir : null);
-      if (snapshot.lineSelections
-          && typeof snapshot.lineSelections === 'object') {
-        setLineSelections(snapshot.lineSelections);
-      }
-      if (conflicts.size) {
-        setExternalConflicts((prev) => new Set([...prev, ...conflicts]));
-      }
-      setLoadedDraftKey(draftStorageKey);
-    })();
-    return () => { live = false; };
-    // loader identity changes with permission mode; the storage key
-    // is the restore identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStorageKey, loadedDraftKey, Boolean(loader)]);
-  useEffect(() => {
-    if (!draftStorageKey || loadedDraftKey !== draftStorageKey) return;
-    try {
-      const snapshot: FilePaneSnapshot = {
-        version: 1,
-        tabs: tabs.map((tab) => ({
-          path: tab.file.path,
-          ...(isDirty(tab) ? { draft: tab.draft } : {}),
-          mode: tab.mode,
-          showChanges: tab.showChanges,
-        })),
-        activeId: activeId && activeId !== ATTACHMENT_TAB_ID
-          ? activeId : null,
-        expanded: [...expanded],
-        selectedDir,
-        lineSelections,
-      };
-      const empty = snapshot.tabs.length === 0
-        && !snapshot.activeId && !snapshot.selectedDir
-        && Object.keys(snapshot.lineSelections).length === 0
-        && snapshot.expanded.every((dir) => dir === '');
-      if (empty) {
-        window.localStorage.removeItem(draftStorageKey);
-        return;
-      }
-      const serialized = JSON.stringify(snapshot);
-      try {
-        window.localStorage.setItem(draftStorageKey, serialized);
-      } catch {
-        // Quota: keep only the unsaved drafts, drop clean tabs.
-        const dirtyOnly: FilePaneSnapshot = {
-          ...snapshot,
-          tabs: snapshot.tabs.filter((tab) => tab.draft !== undefined),
-        };
-        window.localStorage.setItem(
-          draftStorageKey, JSON.stringify(dirtyOnly));
-      }
-    } catch { /* storage unavailable: drafts stay in memory */ }
-    // isDirty is a stable predicate over tab fields.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStorageKey, loadedDraftKey, tabs, activeId, expanded,
-    selectedDir, lineSelections]);
 
   // Restore the active panel's scroll position after a tab switch
   // (hidden panels keep their DOM, this covers display:none resets).
@@ -1080,260 +903,21 @@ export function FilePane({
       await Promise.all(loaded.map((dir) => loadDir(dir)));
       if (!loaded.includes('')) await loadDir('');
       for (const tab of tabs) {
+        if (isDirty(tab)) {
+          continue;
+        }
         try {
           const file = await loader.read(tab.file.path);
-          const changed = file.mtimeMs !== tab.file.mtimeMs
-            || file.content !== tab.file.content
-            || file.sizeBytes !== tab.file.sizeBytes;
-          if (!changed) continue;
-          if (isDirty(tab)) {
-            // Draft kept; the conflict is stated in the panel and
-            // saving still refuses on the mtime check.
-            setExternalConflicts((prev) => new Set(prev).add(tab.file.path));
-            continue;
-          }
           setTabs((prev) => prev.map((item) => (
             item.file.path === tab.file.path && !isDirty(item)
               ? { ...item, file, draft: file.content, saved: false }
               : item)));
-          setNotice(t('chat.files.external_changed', {
-            path: tab.file.path,
-          }));
-        } catch {
-          if (isDirty(tab)) {
-            setExternalConflicts((prev) => new Set(prev).add(tab.file.path));
-          }
-          /* Keep the existing file when a reread fails. */
-        }
+        } catch { /* Keep the existing file when a reread fails. */ }
       }
     } finally {
       setRefreshing(false);
     }
-  }, [loader, refreshing, loadDir, tabs, isDirty, t]);
-
-  // External changes: window focus and a periodic check reload the
-  // loaded directories and re-read open files. A clean tab follows
-  // the disk and says so; a dirty draft is kept and the conflict is
-  // stated — never silently overwritten either way.
-  const checkExternalChanges = useCallback(async () => {
-    if (!loader || externalCheckRef.current) return;
-    externalCheckRef.current = true;
-    try {
-      const loaded = Object.keys(dirsRef.current);
-      await Promise.all(loaded.map(async (dir) => {
-        try {
-          const listing = await loader.list(dir);
-          setDirs((prev) => ({ ...prev, [dir]: listing.entries }));
-          setTruncatedDirs((prev) => ({
-            ...prev, [dir]: listing.truncated,
-          }));
-        } catch { /* A failed check keeps the current tree. */ }
-      }));
-      for (const tab of tabsRef.current) {
-        let file: LocalWorkspaceFileContent;
-        try {
-          file = await loader.read(tab.file.path);
-        } catch {
-          const current = tabsRef.current.find(
-            (item) => item.file.path === tab.file.path);
-          if (current && isDirty(current)) {
-            setExternalConflicts((prev) =>
-              new Set(prev).add(tab.file.path));
-          }
-          continue;
-        }
-        const current = tabsRef.current.find(
-          (item) => item.file.path === tab.file.path);
-        if (!current) continue;
-        const changed = file.mtimeMs !== current.file.mtimeMs
-          || file.content !== current.file.content
-          || file.sizeBytes !== current.file.sizeBytes;
-        if (!changed) {
-          setExternalConflicts((prev) => {
-            if (!prev.has(tab.file.path)) return prev;
-            const next = new Set(prev);
-            next.delete(tab.file.path);
-            return next;
-          });
-          continue;
-        }
-        if (isDirty(current)) {
-          setExternalConflicts((prev) => new Set(prev).add(tab.file.path));
-          continue;
-        }
-        setTabs((prev) => prev.map((item) => (
-          item.file.path === tab.file.path && !isDirty(item)
-            ? { ...item, file, draft: file.content, saved: false }
-            : item)));
-        setNotice(t('chat.files.external_changed', {
-          path: tab.file.path,
-        }));
-      }
-    } finally {
-      externalCheckRef.current = false;
-    }
-  }, [loader, isDirty, t]);
-  useEffect(() => {
-    if (!loader) return;
-    const onFocus = () => { void checkExternalChanges(); };
-    const timer = setInterval(() => {
-      if (!document.hidden) void checkExternalChanges();
-    }, 5000);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [loader, checkExternalChanges]);
-
-  const parentDirOf = (path: string) => (
-    path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
-  const manageTarget = selectedDir
-    ? selectedDir
-    : activeId && activeId !== ATTACHMENT_TAB_ID ? activeId : null;
-  const manageCreateDir = selectedDir !== null
-    ? selectedDir
-    : activeTab ? parentDirOf(activeTab.file.path) : '';
-  const manageReason = !loader
-    ? t('chat.files.manage_unavailable')
-    : !loader.manage
-      ? t(surface === 'cloud'
-        ? 'chat.files.manage_readonly'
-        : 'chat.files.manage_unavailable')
-      : undefined;
-  const startManage = (
-    action: 'create-file' | 'create-folder' | 'rename' | 'delete',
-  ) => {
-    if (action === 'create-file' || action === 'create-folder') {
-      setManageRequest({ action, path: manageCreateDir });
-      setManageName('');
-    } else if (manageTarget) {
-      setManageRequest({ action, path: manageTarget });
-      setManageName(baseName(manageTarget));
-    }
-    setError(null);
-  };
-  const manageMenuItems: PaneMenuItem[] = [
-    {
-      id: 'new-file', label: t('chat.files.new_file'),
-      disabled: Boolean(manageReason), reason: manageReason,
-      onSelect: () => startManage('create-file'),
-    },
-    {
-      id: 'new-folder', label: t('chat.files.new_folder'),
-      disabled: Boolean(manageReason), reason: manageReason,
-      onSelect: () => startManage('create-folder'),
-    },
-    {
-      id: 'rename', label: t('chat.files.rename'), separatorBefore: true,
-      disabled: Boolean(manageReason) || !manageTarget,
-      reason: manageReason,
-      onSelect: () => startManage('rename'),
-    },
-    {
-      id: 'delete', label: t('chat.files.delete'), danger: true,
-      disabled: Boolean(manageReason) || !manageTarget,
-      reason: manageReason,
-      onSelect: () => startManage('delete'),
-    },
-  ];
-  const remapPath = (path: string, from: string, to: string) => (
-    path === from ? to
-      : path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}`
-        : path);
-  const confirmManage = async () => {
-    if (!manageRequest || !loader?.manage || manageBusy) return;
-    const { action, path } = manageRequest;
-    const name = manageName.trim();
-    const needsName = action !== 'delete';
-    if (needsName && (!name || name === '.' || name === '..'
-        || name.includes('/') || name.includes('\\')
-        || name.includes('\0'))) {
-      setError(t('chat.files.manage_failed', {
-        message: name || t('chat.files.manage_name_placeholder'),
-      }));
-      return;
-    }
-    const targetPath = action === 'create-file' || action === 'create-folder'
-      ? (path ? `${path}/${name}` : name)
-      : path;
-    const nextPath = action === 'rename'
-      ? (parentDirOf(path) ? `${parentDirOf(path)}/${name}` : name)
-      : undefined;
-    if (action === 'delete') {
-      const dirtyAffected = tabs.some((tab) => isDirty(tab)
-        && (tab.file.path === path
-          || tab.file.path.startsWith(`${path}/`)));
-      if (dirtyAffected) {
-        setError(t('chat.files.manage_dirty_blocked', { path }));
-        return;
-      }
-    }
-    setManageBusy(true);
-    setError(null);
-    try {
-      // The inline confirmation the user just gave is the manual
-      // tier confirmation; the host re-checks protected paths.
-      await loader.manage({
-        action, path: targetPath, nextPath, confirmed: true,
-      });
-      setManageRequest(null);
-      setNotice(t('chat.files.manage_done', {
-        path: nextPath ?? targetPath,
-      }));
-      if (action === 'create-file') {
-        await loadDir(path);
-        setSelectedDir(null);
-        await openFile(targetPath, true);
-      } else if (action === 'create-folder') {
-        await loadDir(path);
-        setExpanded((prev) => new Set([...prev, '', path, targetPath]
-          .filter((dir, index, all) => all.indexOf(dir) === index)));
-        await loadDir(targetPath);
-        setSelectedDir(targetPath);
-      } else if (action === 'rename' && nextPath) {
-        setTabs((prev) => prev.map((tab) => ({
-          ...tab,
-          file: { ...tab.file, path: remapPath(tab.file.path, path, nextPath) },
-        })));
-        setActiveId((current) => (current && current !== ATTACHMENT_TAB_ID
-          ? remapPath(current, path, nextPath) : current));
-        setSelectedDir((current) => (current
-          ? remapPath(current, path, nextPath) : current));
-        setExpanded((prev) => new Set([...prev].map(
-          (dir) => remapPath(dir, path, nextPath))));
-        setDirs((prev) => Object.fromEntries(Object.entries(prev)
-          .map(([dir, entries]) => [remapPath(dir, path, nextPath), entries])));
-        setLineSelections((prev) => Object.fromEntries(
-          Object.entries(prev).map(([key, value]) => [
-            remapPath(key, path, nextPath), value,
-          ])));
-        setExternalConflicts((prev) => new Set([...prev].map(
-          (entry) => remapPath(entry, path, nextPath))));
-        await loadDir(parentDirOf(path));
-        if (parentDirOf(nextPath) !== parentDirOf(path)) {
-          await loadDir(parentDirOf(nextPath));
-        }
-      } else if (action === 'delete') {
-        const affected = tabs.filter((tab) => tab.file.path === path
-          || tab.file.path.startsWith(`${path}/`));
-        for (const tab of affected) closeTabNow(tab.file.path);
-        setDirs((prev) => Object.fromEntries(Object.entries(prev)
-          .filter(([dir]) => dir !== path
-            && !dir.startsWith(`${path}/`))));
-        setExpanded((prev) => new Set([...prev].filter(
-          (dir) => dir !== path && !dir.startsWith(`${path}/`))));
-        setSelectedDir(parentDirOf(path));
-        await loadDir(parentDirOf(path));
-      }
-    } catch (err) {
-      setError(t('chat.files.manage_failed', {
-        message: err instanceof Error ? err.message : String(err),
-      }));
-    } finally {
-      setManageBusy(false);
-    }
-  };
+  }, [loader, refreshing, loadDir, tabs, isDirty]);
 
   // Breadcrumb level click: reveal that directory in the tree
   // (expand its chain, highlight the row, scroll it into view).
@@ -1713,10 +1297,6 @@ export function FilePane({
             </button>
           )}
         </div>
-        <PaneMenu label={t('chat.files.manage')} items={manageMenuItems}
-          dataAttr="data-files-manage-menu" compact
-          trigger={<Plus className="size-3.5" aria-hidden />}
-          triggerClassName="shrink-0 rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" />
         <button type="button" data-file-tree-refresh
           aria-label={t('chat.files.refresh')}
           disabled={refreshing}
@@ -1724,53 +1304,6 @@ export function FilePane({
           className="shrink-0 rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
           <RotateCw key={refreshAnimation} className={cn('size-3.5', refreshAnimation > 0 && 'animate-[spin_450ms_ease-in-out_1]')} />
         </button>
-        </div>
-      )}
-      {manageRequest && (
-        <div role="alert" data-files-manage-confirm
-          className="mb-1.5 shrink-0 rounded-lg border border-border bg-muted/50 p-2 text-xs">
-          <p>
-            {manageRequest.action === 'delete'
-              ? t('chat.files.manage_delete_confirm', {
-                  path: manageRequest.path,
-                })
-              : manageRequest.action === 'rename'
-                ? t('chat.files.manage_rename_confirm', {
-                    path: manageRequest.path,
-                    next: manageName.trim() || '…',
-                  })
-                : t('chat.files.manage_create_confirm', {
-                    path: manageRequest.path
-                      ? `${manageRequest.path}/${manageName.trim() || '…'}`
-                      : manageName.trim() || '…',
-                  })}
-            {permissionMode === 'manual'
-              ? ` ${t('chat.files.manage_manual_confirm')}` : ''}
-          </p>
-          {manageRequest.action !== 'delete' && (
-            <input autoFocus value={manageName}
-              data-files-manage-name
-              onChange={(event) => setManageName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void confirmManage();
-                if (event.key === 'Escape') setManageRequest(null);
-              }}
-              placeholder={t('chat.files.manage_name_placeholder')}
-              aria-label={t('chat.files.manage_name_placeholder')}
-              className="mt-1.5 w-full rounded-md border border-border bg-background px-2 py-1 text-xs outline-none" />
-          )}
-          <div className="mt-1.5 flex gap-1">
-            <button type="button" disabled={manageBusy}
-              data-files-manage-submit
-              onClick={() => void confirmManage()}
-              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5 disabled:opacity-50">
-              {t('chat.files.manage_confirm')}
-            </button>
-            <button type="button" onClick={() => setManageRequest(null)}
-              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5">
-              {t('chat.files.manage_cancel')}
-            </button>
-          </div>
         </div>
       )}
       <div ref={treeRef} data-file-tree
@@ -2054,37 +1587,6 @@ export function FilePane({
             </button>
           </div>
         )}
-        {externalConflicts.has(file.path) && (
-          <div role="alert" data-file-external-conflict
-            className="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-status-warning/50 bg-status-warning/10 px-2 py-1.5 text-xs">
-            <span>{t('chat.files.external_conflict', { path: file.path })}</span>
-            <button type="button"
-              onClick={() => {
-                void (async () => {
-                  if (!loader) return;
-                  try {
-                    const fresh = await loader.read(file.path);
-                    setTabs((prev) => prev.map((item) => (
-                      item.file.path === file.path
-                        ? { ...item, file: fresh, draft: fresh.content,
-                            saved: false }
-                        : item)));
-                    setExternalConflicts((prev) => {
-                      const next = new Set(prev);
-                      next.delete(file.path);
-                      return next;
-                    });
-                  } catch (err) {
-                    setError(err instanceof Error
-                      ? err.message : String(err));
-                  }
-                })();
-              }}
-              className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5">
-              {t('chat.files.external_reload')}
-            </button>
-          </div>
-        )}
         {confirmClosePath === file.path && (
           <div role="alert"
             className="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2 py-1.5 text-xs">
@@ -2233,7 +1735,7 @@ export function FilePane({
                   );
                 })}
               </div>
-            <textarea value={tab.draft} data-file-editor-textarea
+            <textarea value={tab.draft}
               onScroll={(event) => {
                 const gutter = gutterRefs.current.get(file.path);
                 if (gutter) gutter.scrollTop = event.currentTarget.scrollTop;

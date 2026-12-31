@@ -59,29 +59,3 @@ describe('ChangesPane', () => {
     expect(html).not.toContain('data-changes-scope');
   });
 });
-
-describe('ChangesPane git actions (integrate batch 4)', () => {
-  it('offers stage/unstage/discard on a bound local workspace', () => {
-    const html = renderToStaticMarkup(
-      <ChangesPane entries={entries} workspacePath="/repo"
-        onGitAction={async () => ({ status: 'M  src/new.ts' })}
-        t={t} />,
-    );
-    expect(html).toContain('data-changes-git-action="stage"');
-    expect(html).toContain('data-changes-git-action="unstage"');
-    expect(html).toContain('data-changes-git-action="discard"');
-    expect(html).toContain('暂存');
-    expect(html).toContain('丢弃工作区改动');
-  });
-
-  it('states why git actions are unavailable on cloud', () => {
-    const html = renderToStaticMarkup(
-      <ChangesPane entries={entries}
-        gitUnavailableReason="Git 操作需要绑定的本地 git 工作区；云端会话不能在此暂存或丢弃。"
-        t={t} />,
-    );
-    expect(html).toContain('data-changes-git-action="stage"');
-    expect(html).toContain('云端会话不能在此暂存或丢弃');
-    expect(html).toMatch(/data-changes-git-action="stage"[^>]*disabled/);
-  });
-});
