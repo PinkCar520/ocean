@@ -2006,7 +2006,7 @@ describe('desktop local rewind (#5)', () => {
   });
 });
 
-describe('desktop local side chats (DESIGN.md §5.2)', () => {
+describe('desktop local side chats (docs/specs/workspace-panels.md)', () => {
   test('a side chat turn persists under its main session and restores', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-side-chat-runtime-'));
     try {

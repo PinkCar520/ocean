@@ -142,7 +142,7 @@ export interface LocalRewindOptions {
 }
 
 /** Host authorization re-checked when verifying or rolling back a
- * checkpoint whose files live outside the workspace (DESIGN.md §4.3):
+ * checkpoint whose files live outside the workspace (docs/specs/permissions-and-approval.md):
  * the same exact-file grant and additional roots the write ran under,
  * re-evaluated live so a revoked grant fails explicitly. */
 export interface RewindWorkspaceAuthorization {

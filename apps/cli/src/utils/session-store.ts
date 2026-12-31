@@ -137,7 +137,7 @@ export interface StoredSession {
   gitBranch?: string;
   tag?: string;
   /**
-   * Side chat ownership (DESIGN.md §5.2): present only on a side
+   * Side chat ownership (docs/specs/workspace-panels.md): present only on a side
    * chat session, pointing at its main session. Side chats are
    * independent persisted sessions: they never enter the resume
    * catalog, cannot be forked/renamed/tagged/synced as root

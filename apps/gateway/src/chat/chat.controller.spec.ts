@@ -688,7 +688,7 @@ describe('auto model normalization (A2)', () => {
   });
 });
 
-describe('ChatController side chat turns (DESIGN.md §5.2)', () => {
+describe('ChatController side chat turns (docs/specs/workspace-panels.md)', () => {
   it('runs in the side chat history with the main session mode and memory off', async () => {
     const side = {
       id: 'side-1', spaceId: 'work', kind: 'side-chat',

@@ -240,7 +240,7 @@ const api = {
     sessionId: string, workspace?: string
   ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> =>
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
-  // Side chats (DESIGN.md §5.2): persisted local sessions owned by
+  // Side chats (docs/specs/workspace-panels.md): persisted local sessions owned by
   // the main session; list/delete/clear go through the host process.
   listLocalSideChats: (parentSessionId: string): Promise<LocalSideChat[]> =>
     ipcRenderer.invoke('workspace-host-local-side-chats', { parentSessionId }),

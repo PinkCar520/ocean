@@ -205,7 +205,7 @@ export class RunService {
         const request: CreateRunRequest = {
           space: { id: space.id, type: 'life' }, input: turn.text, idempotencyKey,
           metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true,
-            // Life-scene execution (DESIGN.md §4.6/§4.7): unified
+            // Life-scene execution (docs/specs/memory.md + docs/specs/olo-device.md): unified
             // memory plus registered device tools, conservative
             // permission profile, all server-stamped.
             lifePermissionProfile: LIFE_PERMISSION_PROFILE,
@@ -1471,7 +1471,7 @@ export class RunService {
     if (scope === 'session' && !approval.sessionId) {
       throw new BadRequestException('Session approval requires a session-scoped request');
     }
-    // Life-scene forced confirmation (DESIGN.md §4.7) authorizes the
+    // Life-scene forced confirmation (docs/specs/olo-device.md) authorizes the
     // current call only: no auto switch, session grant or rule.
     if (isLifeForcedConfirmationRuleId(approval.policyRuleId) && scope !== 'once') {
       throw new BadRequestException(

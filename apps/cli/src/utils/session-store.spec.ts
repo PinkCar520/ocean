@@ -489,7 +489,7 @@ it('does not attach a terminal journal to a different call input', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-describe('side chat sessions (DESIGN.md §5.2)', () => {
+describe('side chat sessions (docs/specs/workspace-panels.md)', () => {
   it('persists ownership, lists by parent, clears and deletes only side chats', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-side-chat-'));
     try {

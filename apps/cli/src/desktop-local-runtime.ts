@@ -228,7 +228,7 @@ export interface DesktopLocalChatInput {
   prompt: string;
   history?: readonly DesktopLocalChatMessage[];
   sessionId?: string;
-  /** Side chat ownership (DESIGN.md §5.2): present only on a side
+  /** Side chat ownership (docs/specs/workspace-panels.md): present only on a side
    *  chat turn, with sessionId naming the side chat's own persisted
    *  session and this naming its main session. The turn saves under
    *  that ownership and never reads or writes memory. */
@@ -1353,7 +1353,7 @@ export async function createDesktopLocalRuntime(
               userRequest: () => input.prompt,
             },
           );
-          // Side chats never read or write memory (DESIGN.md §5.2),
+          // Side chats never read or write memory (docs/specs/workspace-panels.md),
           // same rule as the cloud surface.
           if (sideChat) delete tools.project_memory;
           // Recall project memory only when policy allows listing it
@@ -1433,7 +1433,7 @@ export async function createDesktopLocalRuntime(
         const turnIndex = priorTurns.filter(turn => turn.role === 'user').length;
         const checkpointRecords: Promise<unknown>[] = [];
         const warnCapture = (outcome: { status: string; error?: string }) => {
-          // One banner per turn (DESIGN.md §4.3): every failure
+          // One banner per turn (docs/specs/permissions-and-approval.md): every failure
           // outcome is emitted and the surface folds by turnIndex,
           // so a later partial/failed status updates the same
           // banner instead of stacking or going stale.

@@ -496,7 +496,7 @@ export class WorkspaceHost {
     })
   }
 
-  /** Persisted side chats owned by one main session (DESIGN.md §5.2). */
+  /** Persisted side chats owned by one main session (docs/specs/workspace-panels.md). */
   localSideChats(parentSessionId: string): Promise<LocalSideChat[]> {
     return this.sideChatRequest('local-side-chats', { parentSessionId })
   }

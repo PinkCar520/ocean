@@ -76,7 +76,7 @@ export class SessionService {
         userId,
         status: 'active',
         // Side chats are owned by their main session and listed only
-        // under it (DESIGN.md §5.2), never in the main list.
+        // under it (docs/specs/workspace-panels.md), never in the main list.
         kind: 'main',
         spaceId: spaceScope,
         ...(options.includeUnsyncedCli
@@ -507,7 +507,7 @@ export class SessionService {
     return { success: true };
   }
 
-  // ── Side chats (DESIGN.md §5.2) ───────────────────────────────
+  // ── Side chats (docs/specs/workspace-panels.md) ───────────────────────────────
   // A side chat is an independent persisted session owned by one
   // main session: same space, cloud execution, no memory, title
   // from the first question. It never appears in the main list and

@@ -85,7 +85,7 @@ export const deviceActionStatusSchema = z.enum([
 export const deviceActionOriginSchema = z.enum(['server', 'local']);
 
 /**
- * A device-reported local confirmation fact (DESIGN.md §4.7). It is
+ * A device-reported local confirmation fact (docs/specs/olo-device.md). It is
  * recorded for audit display only: it never authorizes a server
  * action and is never an input to server permission decisions.
  */

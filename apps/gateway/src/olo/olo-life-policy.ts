@@ -1,7 +1,7 @@
 import type { PermissionMode } from '../skill/permission.types';
 
 /**
- * Life-scene permission profile for device turns (DESIGN.md §4.7).
+ * Life-scene permission profile for device turns (docs/specs/olo-device.md).
  *
  * Device turns run the same durable Run, tool registry, permission
  * chain and audit as the main dialogue. This profile only narrows:

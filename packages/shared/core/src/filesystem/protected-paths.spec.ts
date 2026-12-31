@@ -15,7 +15,7 @@ afterEach(async () => {
     rm(dir, { recursive: true, force: true })));
 });
 
-describe('protected write paths (DESIGN.md §4.3)', () => {
+describe('protected write paths (docs/specs/permissions-and-approval.md)', () => {
   it('exempts only the root launch configuration', () => {
     expect(isProtectedRelativePath('.ocean/launch.json')).toBe(false);
     expect(isProtectedRelativePath('.ocean/settings.json')).toBe(true);

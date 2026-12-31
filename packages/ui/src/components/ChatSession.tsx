@@ -1246,7 +1246,7 @@ export function ChatSession({
     } catch { /* no window in some hosts */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // Side chats (DESIGN.md §5.2): independent persisted sessions
+  // Side chats (docs/specs/workspace-panels.md): independent persisted sessions
   // owned by this main session, local and cloud under the same
   // rules. State lives here so the activity panel list and the tab
   // instances show the same chats; messages never enter the main
@@ -1565,7 +1565,7 @@ export function ChatSession({
         },
       }
     : null;
-  // Workspace entry set (DESIGN.md §5.2): a started conversation
+  // Workspace entry set (docs/specs/workspace-panels.md): a started conversation
   // shows the full list; a draft shows workspace tools only —
   // Changes / Side chat join after the first message, cloud drafts
   // never list Terminal / iOS Simulator, and an unbound draft lists
@@ -1645,7 +1645,7 @@ export function ChatSession({
     iosDetected: iosDetectionApplies(iosDetected, localWorkspacePath),
   }), [started, local.isLocal, workspaceBound, iosDetected,
     localWorkspacePath]);
-  // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind
+  // Workspace/activity shortcuts (docs/specs/workspace-panels.md) bind
   // identically on Desktop and Web, so the labels in the entry list
   // and "+" menu are true on both surfaces. Gates: the activity
   // panel only once started (and never in incognito), a tab only
@@ -2639,7 +2639,7 @@ export function ChatSession({
         onConfirm={() => void confirmRewind()}
       />
 
-      {/* Workspace tab bar (DESIGN.md §5.2); the legacy side panes /
+      {/* Workspace tab bar (docs/specs/workspace-panels.md); the legacy side panes /
           aside column are deleted. Attachment preview is hosted by
           the Files tab; only the capsule panel below remains a
           separate surface (its home is still undecided, §5.3). */}

@@ -548,7 +548,7 @@ describe('Permission Logic (Claude Code Style)', () => {
 
 });
 
-describe('life-scene conservative cap (DESIGN.md §4.7)', () => {
+describe('life-scene conservative cap (docs/specs/olo-device.md)', () => {
   it('downgrades bypass from user and session layers to auto, keeps manual', async () => {
     const service = serviceWith({
       alice: { settings: { mode: 'bypass' }, version: 1 },

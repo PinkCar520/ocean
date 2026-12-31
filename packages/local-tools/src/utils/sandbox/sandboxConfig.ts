@@ -273,7 +273,7 @@ export function convertToSandboxConfigWithWarnings(
   }
   const projection = projectSandboxSettings(layers, workspace, home, writable, managedRulesOnly);
   // A working root's own `.ocean/launch.json` is exempt from the
-  // generated protected-directory denies (DESIGN.md §4.3), so a
+  // generated protected-directory denies (docs/specs/permissions-and-approval.md), so a
   // sandboxed shell write to it behaves like an ordinary file write.
   // An explicit user/rule deny naming the file or its directory
   // still wins: the exemption only carves the generated denies.

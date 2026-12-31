@@ -341,7 +341,7 @@ export interface LocalSessionBridge {
     prompt: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     sessionId?: string;
-    /** Side chat ownership (DESIGN.md §5.2): main session id; the
+    /** Side chat ownership (docs/specs/workspace-panels.md): main session id; the
      *  turn persists as the side chat's own local session. */
     parentSessionId?: string;
     workspace?: string;

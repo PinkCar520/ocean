@@ -740,7 +740,7 @@ describe('SessionService fork of synced CLI session (#1) + stamps (#2/#3)', () =
   });
 });
 
-describe('SessionService side chats (DESIGN.md §5.2)', () => {
+describe('SessionService side chats (docs/specs/workspace-panels.md)', () => {
   const parent = {
     id: 'main-1', spaceId: 'work', kind: 'main',
     executionEnvironment: 'cloud', cliSessionId: null,

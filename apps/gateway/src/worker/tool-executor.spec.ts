@@ -1058,7 +1058,7 @@ it('forged interactionMode without a trusted source is ignored (A3)', async () =
   expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
 });
 
-describe('life-scene forced confirmation (DESIGN.md §4.7)', () => {
+describe('life-scene forced confirmation (docs/specs/olo-device.md)', () => {
   const lifeMetadata = {
     productProfile: 'olo',
     lifePermissionProfile: 'conservative',
