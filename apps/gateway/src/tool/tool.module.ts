@@ -6,6 +6,7 @@ import { ArtifactStore } from '../artifact/artifact.store';
 import { EgressPolicy } from '../sandbox/egress-policy';
 import { ToolRegistry, TOOL_REGISTRY } from './tool.registry';
 import { DeviceRpcBroker } from './device-rpc.broker';
+import { OloModule } from '../olo/olo.module';
 
 /**
  * ToolModule —— 工具注册表（幂等工具调用基础设施，Phase 4 第 4 项）。
@@ -15,6 +16,7 @@ import { DeviceRpcBroker } from './device-rpc.broker';
  * - ArtifactStore 注入工具工厂，供 artifact.save/load（Phase 4 第 8 项）。
  */
 @Module({
+  imports: [OloModule],
   providers: [
     GatewayCheckpointService,
     { provide: EgressPolicy, useFactory: () => EgressPolicy.fromEnv() },

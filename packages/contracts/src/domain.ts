@@ -71,41 +71,7 @@ export const capabilitySchema = z
   })
   .strict();
 
-export const permissionDecisionSchema = z
-  .object({
-    subjectId: z.string().min(1),
-    capability: z.string().min(1),
-    purpose: z.string().min(1),
-    planRevision: z.number().int().min(1),
-    decision: z.enum(['allow', 'confirmed', 'authenticated', 'deny']),
-    reason: z.string(),
-  })
-  .strict();
-
-export const actionCreateSchema = z
-  .object({
-    id: z.string().regex(/^act_/),
-    requestId: z.string().min(1),
-    subjectId: z.string().min(1),
-    taskId: z.string().regex(/^task_/),
-    planId: z.string().regex(/^plan_/),
-    planRevision: z.number().int().min(1),
-    capability: z.string().min(1),
-    arguments: z.record(z.string(), z.string()),
-    permissionDecision: z.string().min(1),
-  })
-  .strict();
-
-export const actionResultSchema = z
-  .object({
-    status: z.string().min(1),
-    providerRef: z.string().nullable().optional(),
-    evidence: z.record(z.string(), z.string()),
-    summary: z.string(),
-  })
-  .strict();
-
-export const actionStatusSchema = z.enum([
+export const deviceActionStatusSchema = z.enum([
   'prepared',
   'submitted',
   'accepted',
@@ -113,18 +79,93 @@ export const actionStatusSchema = z.enum([
   'outcome_unknown',
   'completed',
   'verified',
+  'expired',
 ]);
 
-export const actionReceiptSchema = z
+export const deviceActionOriginSchema = z.enum(['server', 'local']);
+
+/**
+ * A device-reported local confirmation fact (DESIGN.md §4.7). It is
+ * recorded for audit display only: it never authorizes a server
+ * action and is never an input to server permission decisions.
+ */
+export const localConfirmationReportSchema = z.enum([
+  'confirmed',
+  'denied',
+  'not_required',
+]);
+
+const deviceActionArgumentsSchema = z
+  .record(z.string().min(1).max(128), z.string().max(2000))
+  .refine((value) => Object.keys(value).length <= 32, {
+    message: 'arguments has too many entries',
+  });
+
+export const deviceActionSchema = z
   .object({
-    actionId: z.string().regex(/^act_/),
-    requestId: z.string().min(1),
-    capability: z.string().min(1),
-    status: actionStatusSchema,
-    summary: z.string(),
-    evidence: z.record(z.string(), z.string()),
-    providerRef: z.string().nullable().optional(),
+    id: z.string().regex(/^act_[A-Za-z0-9_-]{1,160}$/),
+    capability: z.string().min(1).max(200),
+    toolName: z.string().min(1).max(200),
+    origin: deviceActionOriginSchema,
+    status: deviceActionStatusSchema,
+    arguments: deviceActionArgumentsSchema,
+    runId: z.string().min(1).nullable().optional(),
+    toolCallId: z.string().min(1).nullable().optional(),
+    providerRef: z.string().min(1).max(500).nullable().optional(),
+    summary: z.string().max(2000),
+    evidence: deviceActionArgumentsSchema,
+    localConfirmation: localConfirmationReportSchema.optional(),
+    expiresAt: rfc3339Schema.nullable().optional(),
+    createdAt: rfc3339Schema,
+    updatedAt: rfc3339Schema,
   })
+  .strict();
+
+/** Receipt for a server-dispatched device action. The device reports
+ * execution facts; the server alone decided whether it may run. */
+export const deviceActionReceiptReportSchema = z
+  .object({
+    status: z.enum([
+      'submitted',
+      'accepted',
+      'rejected',
+      'outcome_unknown',
+      'completed',
+      'verified',
+    ]),
+    providerRef: z.string().min(1).max(500).nullable().optional(),
+    evidence: deviceActionArgumentsSchema,
+    summary: z.string().max(2000),
+    localConfirmation: localConfirmationReportSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.status !== 'verified' || Object.keys(value.evidence).length > 0,
+    { message: 'verified receipt requires read-back evidence' },
+  );
+
+/** Receipt for a device-local action that never went through a server
+ * Run. Reporting it creates an audit record only. */
+export const localDeviceActionReceiptSchema = z
+  .object({
+    id: z.string().regex(/^act_[A-Za-z0-9_-]{1,160}$/),
+    capability: z.string().min(1).max(200),
+    toolName: z.string().min(1).max(200),
+    arguments: deviceActionArgumentsSchema,
+    status: z.enum(['rejected', 'outcome_unknown', 'completed', 'verified']),
+    providerRef: z.string().min(1).max(500).nullable().optional(),
+    evidence: deviceActionArgumentsSchema,
+    summary: z.string().max(2000),
+    localConfirmation: localConfirmationReportSchema,
+  })
+  .strict()
+  .refine(
+    (value) => value.status !== 'verified' || Object.keys(value.evidence).length > 0,
+    { message: 'verified receipt requires read-back evidence' },
+  );
+
+export const deviceActionListSchema = z
+  .object({ items: z.array(deviceActionSchema) })
   .strict();
 
 export type SensitivityContract = z.infer<typeof sensitivitySchema>;
@@ -132,13 +173,23 @@ export type ObservationSourceContract = z.infer<typeof observationSourceSchema>;
 export type ObservationContract = z.infer<typeof observationSchema>;
 export type IntentContract = z.infer<typeof intentSchema>;
 export type CapabilityContract = z.infer<typeof capabilitySchema>;
-export type PermissionDecisionContract = z.infer<
-  typeof permissionDecisionSchema
+export type DeviceActionStatusContract = z.infer<
+  typeof deviceActionStatusSchema
 >;
-export type ActionCreateContract = z.infer<typeof actionCreateSchema>;
-export type ActionResultContract = z.infer<typeof actionResultSchema>;
-export type ActionStatusContract = z.infer<typeof actionStatusSchema>;
-export type ActionReceiptContract = z.infer<typeof actionReceiptSchema>;
+export type DeviceActionOriginContract = z.infer<
+  typeof deviceActionOriginSchema
+>;
+export type LocalConfirmationReportContract = z.infer<
+  typeof localConfirmationReportSchema
+>;
+export type DeviceActionContract = z.infer<typeof deviceActionSchema>;
+export type DeviceActionReceiptReportContract = z.infer<
+  typeof deviceActionReceiptReportSchema
+>;
+export type LocalDeviceActionReceiptContract = z.infer<
+  typeof localDeviceActionReceiptSchema
+>;
+export type DeviceActionListContract = z.infer<typeof deviceActionListSchema>;
 
 const deviceIdSchema = z.string().min(1).max(200)
   .refine((value) => value.trim().length > 0 && !value.includes('\u0000'));

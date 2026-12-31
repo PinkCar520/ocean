@@ -1590,6 +1590,7 @@
       "empty": "No classifier reviews yet. They appear here when Auto mode reviews an action.",
       "paused": "Auto is paused after repeated blocks; actions will ask you first.",
       "shadow": "shadow (observe only)",
+      "life_scene": "Life scene",
       "outcome": {
         "allow": "Allowed",
         "block": "Blocked",

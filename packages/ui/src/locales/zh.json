@@ -1605,6 +1605,7 @@
       "empty": "暂无分类器审查记录。Auto 模式审查动作时会出现在这里。",
       "paused": "多次拦截后 Auto 已暂停，动作会先征求你的确认。",
       "shadow": "shadow（仅观察）",
+      "life_scene": "生活场景",
       "outcome": {
         "allow": "已放行",
         "block": "已拦截",

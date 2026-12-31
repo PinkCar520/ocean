@@ -492,10 +492,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { subjectId: turn.subjectId, bodyId: turn.sourceBodyId });
   const script = resolve(__dirname, '../../../products/olo/services/api/tests/fixtures/remote_agent_live.py');
   const env: NodeJS.ProcessEnv = {
-   PATH: process.env.PATH, LANG: 'C.UTF-8', PYTHONUTF8: '1', OLO_REPOSITORY: 'memory',
-   OLO_REMOTE_AGENT_TOKEN: randomBytes(32).toString('hex'),
+   PATH: process.env.PATH, LANG: 'C.UTF-8', PYTHONUTF8: '1',    OLO_REMOTE_AGENT_TOKEN: randomBytes(32).toString('hex'),
    OLO_REMOTE_AGENT_GATEWAY_URL: await app.getUrl(), OLO_REMOTE_AGENT_API_KEY: credential.credential,
-   OLO_VOICE_CAPTURE_SUBJECT_ID: turn.subjectId, OLO_VOICE_CAPTURE_BODY_ID: turn.sourceBodyId,
+   OLO_REMOTE_AGENT_SUBJECT_ID: turn.subjectId, OLO_REMOTE_AGENT_BODY_ID: turn.sourceBodyId,
    OCEAN_OLO_FIXTURE_TURN: JSON.stringify(turn),
   };
   const invoke = async (phase: 'submit' | 'resume') => {

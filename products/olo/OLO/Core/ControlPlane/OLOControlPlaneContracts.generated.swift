@@ -47,42 +47,68 @@ struct OLOCapabilityContract: Codable, Sendable, Hashable {
     let supportsCancel: Bool
 }
 
-struct OLOPermissionDecisionContract: Codable, Sendable, Hashable {
-    let subjectId: String
-    let capability: String
-    let purpose: String
-    let planRevision: Int
-    let decision: String
-    let reason: String
+enum OLODeviceActionStatusContract: String, Codable, Sendable {
+    case prepared
+    case submitted
+    case accepted
+    case rejected
+    case outcomeUnknown = "outcome_unknown"
+    case completed
+    case verified
+    case expired
 }
 
-struct OLOActionCreateContract: Codable, Sendable, Hashable {
+enum OLODeviceActionOriginContract: String, Codable, Sendable {
+    case server
+    case local
+}
+
+enum OLOLocalConfirmationReportContract: String, Codable, Sendable {
+    case confirmed
+    case denied
+    case notRequired = "not_required"
+}
+
+struct OLODeviceActionContract: Codable, Sendable, Hashable {
     let id: String
-    let requestId: String
-    let subjectId: String
-    let taskId: String
-    let planId: String
-    let planRevision: Int
     let capability: String
+    let toolName: String
+    let origin: OLODeviceActionOriginContract
+    let status: OLODeviceActionStatusContract
     let arguments: [String: String]
-    let permissionDecision: String
+    let runId: String?
+    let toolCallId: String?
+    let providerRef: String?
+    let summary: String
+    let evidence: [String: String]
+    let localConfirmation: OLOLocalConfirmationReportContract?
+    let expiresAt: Date?
+    let createdAt: Date
+    let updatedAt: Date
 }
 
-struct OLOActionResultContract: Codable, Sendable, Hashable {
+struct OLODeviceActionReceiptReportContract: Codable, Sendable, Hashable {
     let status: String
     let providerRef: String?
     let evidence: [String: String]
     let summary: String
+    let localConfirmation: OLOLocalConfirmationReportContract?
 }
 
-struct OLOActionReceiptContract: Codable, Sendable, Hashable {
-    let actionId: String
-    let requestId: String
+struct OLOLocalDeviceActionReceiptContract: Codable, Sendable, Hashable {
+    let id: String
     let capability: String
+    let toolName: String
+    let arguments: [String: String]
     let status: String
-    let summary: String
-    let evidence: [String: String]
     let providerRef: String?
+    let evidence: [String: String]
+    let summary: String
+    let localConfirmation: OLOLocalConfirmationReportContract
+}
+
+struct OLODeviceActionListContract: Codable, Sendable, Hashable {
+    let items: [OLODeviceActionContract]
 }
 
 enum OLODeviceStatusContract: String, Codable, Sendable {

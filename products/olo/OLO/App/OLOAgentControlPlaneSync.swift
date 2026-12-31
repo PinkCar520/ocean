@@ -3,7 +3,6 @@ import Foundation
 
 protocol AgentControlPlaneSyncing: Sendable {
     func remoteAgentReply(_ request: AgentRequest, sessionID: UUID) async throws -> String
-    func captureVoiceTranscript(_ text: String, sessionID: UUID) async
     func capture(request: AgentRequest) async
     func startAction(
         taskID: UUID,
@@ -33,7 +32,6 @@ extension AgentControlPlaneSyncing {
     }
     func retryPending() async {}
     func syncMemory(store: any MemoryStore) async {}
-    func captureVoiceTranscript(_ text: String, sessionID: UUID) async {}
 }
 
 actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
@@ -53,6 +51,8 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
 
     private let client: OLOControlPlaneClient?
     private let ledger: OLOActionReceiptLedger
+    private let reminderExecutor: ReminderExecutor
+    private let wakeAlarms: WakeAlarmService
     private let subjectID: String
     private let bodyID: String
     private var readyTaskIDs: Set<UUID> = []
@@ -60,18 +60,29 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
     private var readyActionIDs: Set<String> = []
     private var pendingUpdates: [String: [PendingUpdate]] = [:]
     private var intentByTaskID: [UUID: String] = [:]
+    /// Locally initiated actions awaiting a terminal outcome; the
+    /// terminal update becomes the local receipt reported to the
+    /// server as an audit fact (never a permission decision).
+    private var localActions: [String: PendingStart] = [:]
+    private var reportedLocalReceipts: Set<String> = []
+    private var claimingDeviceActions = false
     private var memoryStore: (any MemoryStore)?
 
+    @MainActor
     init(
         client: OLOControlPlaneClient?,
         ledger: OLOActionReceiptLedger,
         subjectID: String,
-        bodyID: String
+        bodyID: String,
+        reminderExecutor: ReminderExecutor = ReminderExecutor(),
+        wakeAlarms: WakeAlarmService = WakeAlarmService()
     ) {
         self.client = client
         self.ledger = ledger
         self.subjectID = subjectID
         self.bodyID = bodyID
+        self.reminderExecutor = reminderExecutor
+        self.wakeAlarms = wakeAlarms
     }
 
     @MainActor
@@ -100,24 +111,6 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
             subjectID: subjectID,
             bodyID: bodyID
         )
-    }
-
-    func captureVoiceTranscript(_ text: String, sessionID: UUID) async {
-        guard let client,
-              let token = ProcessInfo.processInfo.environment["OLO_VOICE_CAPTURE_TOKEN"],
-              !token.isEmpty else { return }
-        do {
-            try await client.captureVoiceTranscript(
-                text,
-                subjectID: subjectID,
-                sessionID: sessionID.uuidString.lowercased(),
-                bodyID: bodyID,
-                token: token
-            )
-        } catch {
-            // Local, user-confirmed Agent execution must not depend on
-            // experimental remote capture availability.
-        }
     }
 
     func remoteAgentReply(_ request: AgentRequest, sessionID: UUID) async throws -> String {
@@ -156,15 +149,16 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
             permissionScope: "agent.request"
         )
         if let client {
+            // Perception only: the request itself is executed by the
+            // local confirmed flow or the durable remote Run, never
+            // by a second server-side intent system.
             await client.enqueue(
-                path: "/v1/observations",
+                path: "/api/olo/observations",
                 idempotencyKey: observation.id,
-                body: observation
-            )
-            await client.enqueue(
-                path: "/v1/intents",
-                idempotencyKey: taskID,
-                body: OLOIntentContract(id: taskID, subjectId: subjectID, rawIntent: request.input)
+                body: OLOObservationIngestContract(
+                    observation: observation,
+                    sequence: nextObservationSequence()
+                )
             )
         }
         readyTaskIDs.insert(request.id)
@@ -195,69 +189,22 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
     }
 
     private func bootstrapAction(taskID: UUID, start: PendingStart) async {
-        let actionID = start.actionID
-        let capability = capabilityIdentifier(for: start.toolID)
-        let taskContractID = "task_\(taskID.uuidString.lowercased())"
-        let planID = "plan_\(taskID.uuidString.lowercased())"
+        // Locally initiated action: the local confirmation already
+        // happened on device. Nothing is posted for a server
+        // decision; only the terminal receipt is reported, as an
+        // audit fact carrying localConfirmation.
+        localActions[start.actionID] = start
         await ledger.begin(
-            actionID: actionID,
+            actionID: start.actionID,
             requestID: start.requestID,
             taskID: taskID,
-            capability: capability,
+            capability: capabilityIdentifier(for: start.toolID),
             intent: intentByTaskID[taskID] ?? "OLO action"
         )
-        if let client {
-            await client.enqueue(
-                path: "/v1/bodies/\(bodyID)/capabilities",
-                body: OLOCapabilityContract(
-                    capability: capability,
-                    execution: "device",
-                    sideEffect: "reversible_write",
-                    supportsIdempotency: true,
-                    supportsQuery: true,
-                    supportsCancel: true
-                )
-            )
-            await client.enqueue(
-                path: "/v1/plans/\(planID)/decisions",
-                body: OLOPermissionDecisionContract(
-                    subjectId: subjectID,
-                    capability: capability,
-                    purpose: "user_requested_action",
-                    planRevision: 1,
-                    decision: "confirmed",
-                    reason: "User confirmed the displayed local proposal"
-                )
-            )
-            await client.enqueue(
-                path: "/v1/actions",
-                idempotencyKey: start.requestID,
-                body: OLOActionCreateContract(
-                    id: actionID,
-                    requestId: start.requestID,
-                    subjectId: subjectID,
-                    taskId: taskContractID,
-                    planId: planID,
-                    planRevision: 1,
-                    capability: capability,
-                    arguments: start.arguments,
-                    permissionDecision: "confirmed"
-                )
-            )
-            await sendRemoteUpdate(
-                actionID: actionID,
-                update: PendingUpdate(
-                    status: "submitted",
-                    providerRef: nil,
-                    evidence: [:],
-                    summary: "Dispatched to the iPhone body"
-                )
-            )
-        }
-        readyActionIDs.insert(actionID)
-        let deferred = pendingUpdates.removeValue(forKey: actionID) ?? []
+        readyActionIDs.insert(start.actionID)
+        let deferred = pendingUpdates.removeValue(forKey: start.actionID) ?? []
         for update in deferred {
-            await sendUpdate(actionID: actionID, update: update)
+            await sendUpdate(actionID: start.actionID, update: update)
         }
     }
 
@@ -283,6 +230,7 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
 
     func retryPending() async {
         await client?.retryPending()
+        await claimServerDeviceActions()
         if let memoryStore {
             await syncMemory(store: memoryStore)
         }
@@ -401,20 +349,214 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
             evidence: update.evidence,
             summary: update.summary
         )
-        await sendRemoteUpdate(actionID: actionID, update: update)
-    }
-
-    private func sendRemoteUpdate(actionID: String, update: PendingUpdate) async {
-        guard let client else { return }
+        // Only terminal outcomes become a local receipt; accepted /
+        // completed are intermediate ledger states. Each action
+        // reports exactly once from here; the outbox owns delivery
+        // retries.
+        guard ["verified", "rejected", "outcome_unknown"].contains(update.status),
+              !reportedLocalReceipts.contains(actionID),
+              let start = localActions[actionID],
+              let client else { return }
+        reportedLocalReceipts.insert(actionID)
         await client.enqueue(
-            path: "/v1/actions/\(actionID)/results",
-            body: OLOActionResultContract(
+            path: "/api/olo/device-actions/local-receipts",
+            idempotencyKey: actionID,
+            body: OLOLocalDeviceActionReceiptContract(
+                id: actionID,
+                capability: capabilityIdentifier(for: start.toolID),
+                toolName: toolName(for: start.toolID),
+                arguments: start.arguments,
                 status: update.status,
                 providerRef: update.providerRef,
                 evidence: update.evidence,
-                summary: update.summary
+                summary: update.summary,
+                localConfirmation: .confirmed
             )
         )
+    }
+
+    private func toolName(for toolID: String) -> String {
+        switch toolID {
+        case ReminderTool.identifier: "device_reminder_create"
+        case "wake.alarm.schedule": "device_wake_schedule"
+        default: toolID
+        }
+    }
+
+    /// Claim server-dispatched device actions, execute them with
+    /// the same local executors, read-back verify, and report
+    /// receipts against the Run. The server already ran the
+    /// permission chain; the device never re-decides, it only
+    /// executes and reports facts. Actions whose terminal outcome
+    /// is already in the ledger are not executed again — their
+    /// recorded receipt is re-reported instead.
+    private func claimServerDeviceActions() async {
+        guard let client,
+              let credential = ProcessInfo.processInfo.environment["OLO_DEVICE_CREDENTIAL"],
+              !credential.isEmpty,
+              !claimingDeviceActions else { return }
+        claimingDeviceActions = true
+        defer { claimingDeviceActions = false }
+        guard let actions = try? await client.fetchDeviceActions(credential: credential) else { return }
+        for action in actions where action.origin == .server && action.status == .prepared {
+            await executeServerDeviceAction(action, client: client)
+        }
+        await client.retryPending()
+    }
+
+    private func executeServerDeviceAction(
+        _ action: OLODeviceActionContract,
+        client: OLOControlPlaneClient
+    ) async {
+        if let recorded = await ledger.all().first(where: { $0.actionID == action.id }),
+           ["verified", "rejected", "outcome_unknown"].contains(recorded.status) {
+            await reportReceipt(
+                client: client, actionID: action.id, status: recorded.status,
+                providerRef: recorded.providerRef, evidence: recorded.evidence,
+                summary: recorded.summary
+            )
+            return
+        }
+        await ledger.begin(
+            actionID: action.id,
+            requestID: action.toolCallId ?? action.id,
+            taskID: UUID(),
+            capability: action.capability,
+            intent: action.arguments["title"] ?? action.toolName,
+            summary: "已领取服务端派发的设备动作"
+        )
+        await reportReceipt(
+            client: client, actionID: action.id, status: "submitted",
+            providerRef: nil, evidence: [:], summary: "Claimed by the registered device"
+        )
+        do {
+            let outcome = try await performServerDeviceAction(action)
+            await ledger.update(
+                actionID: action.id, status: "verified",
+                providerRef: outcome.providerRef, evidence: outcome.evidence,
+                summary: outcome.summary
+            )
+            await reportReceipt(
+                client: client, actionID: action.id, status: "accepted",
+                providerRef: outcome.providerRef, evidence: [:], summary: outcome.summary
+            )
+            await reportReceipt(
+                client: client, actionID: action.id, status: "completed",
+                providerRef: outcome.providerRef, evidence: [:], summary: outcome.summary
+            )
+            await reportReceipt(
+                client: client, actionID: action.id, status: "verified",
+                providerRef: outcome.providerRef, evidence: outcome.evidence,
+                summary: outcome.summary
+            )
+        } catch {
+            let summary = error.localizedDescription
+            await ledger.update(
+                actionID: action.id, status: "rejected",
+                providerRef: nil, evidence: [:], summary: summary
+            )
+            await reportReceipt(
+                client: client, actionID: action.id, status: "rejected",
+                providerRef: nil, evidence: [:], summary: summary
+            )
+        }
+    }
+
+    private func reportReceipt(
+        client: OLOControlPlaneClient,
+        actionID: String,
+        status: String,
+        providerRef: String?,
+        evidence: [String: String],
+        summary: String
+    ) async {
+        await client.enqueue(
+            path: "/api/olo/device-actions/\(actionID)/receipts",
+            body: OLODeviceActionReceiptReportContract(
+                status: status,
+                providerRef: providerRef,
+                evidence: evidence,
+                summary: summary,
+                localConfirmation: .notRequired
+            )
+        )
+    }
+
+    private struct DeviceActionOutcome {
+        let providerRef: String
+        let evidence: [String: String]
+        let summary: String
+    }
+
+    private func performServerDeviceAction(
+        _ action: OLODeviceActionContract
+    ) async throws -> DeviceActionOutcome {
+        switch action.toolName {
+        case "device_reminder_create":
+            guard let title = action.arguments["title"], !title.isEmpty,
+                  let rawDue = action.arguments["dueDate"],
+                  let dueDate = Self.parseDate(rawDue), dueDate > .now else {
+                throw OLOControlPlaneError.invalidResponse
+            }
+            let intent = ReminderIntent(title: title, dueDate: dueDate)
+            try await reminderExecutor.authorize()
+            let identifier = try await reminderExecutor.create(intent)
+            try await reminderExecutor.verify(identifier: identifier, intent: intent)
+            return DeviceActionOutcome(
+                providerRef: identifier,
+                evidence: [
+                    "identifier": identifier,
+                    "providerReadback": identifier,
+                    "title": title,
+                    "dueDate": dueDate.ISO8601Format(),
+                ],
+                summary: "Verified by the iPhone reminder read-back"
+            )
+        case "device_wake_schedule":
+            guard let title = action.arguments["title"], !title.isEmpty,
+                  let rawWake = action.arguments["wakeDate"],
+                  let wakeDate = Self.parseDate(rawWake), wakeDate > .now else {
+                throw OLOControlPlaneError.invalidResponse
+            }
+            let departureDate = action.arguments["departureDate"].flatMap(Self.parseDate) ?? wakeDate
+            let plan = WakePlan(
+                commitment: WakeCommitment(
+                    id: action.id, title: title,
+                    startDate: departureDate, location: nil
+                ),
+                wakeDate: wakeDate,
+                departureDate: departureDate,
+                preparationMinutes: 0,
+                travelMinutes: 0,
+                arrivalBufferMinutes: 0
+            )
+            // Deterministic alarm identity from the action id, so a
+            // re-claim after a crash targets the same system alarm
+            // instead of creating a second one.
+            let alarmID = Self.stableMemoryID(serverId: action.id)
+            let scheduled = try await wakeAlarms.schedule(plan: plan, id: alarmID, now: .now)
+            let state = try await wakeAlarms.state(id: scheduled)
+            guard state != .unavailable else { throw WakeAlarmError.verificationFailed }
+            let providerRef = scheduled.uuidString.lowercased()
+            return DeviceActionOutcome(
+                providerRef: providerRef,
+                evidence: [
+                    "alarmID": providerRef,
+                    "providerReadback": providerRef,
+                    "systemState": state == .alerting ? "alerting" : "scheduled",
+                    "wakeDate": wakeDate.ISO8601Format(),
+                ],
+                summary: "Verified by AlarmKit UUID read-back"
+            )
+        default:
+            throw OLOControlPlaneError.invalidResponse
+        }
+    }
+
+    private static func parseDate(_ raw: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
     }
 
     private func capabilityIdentifier(for toolID: String) -> String {

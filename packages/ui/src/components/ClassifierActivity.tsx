@@ -49,6 +49,11 @@ export function ClassifierActivityView({ events, loadFailed, t }: {
                   <Icon className={cn('size-4 shrink-0',
                     blocked ? 'text-destructive' : fallback ? 'text-status-warning' : 'text-status-success')} />
                   <span className="font-medium">{t(`permissions.classifier_activity.outcome.${e.outcome}`)}</span>
+                  {e.lifeScene && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                      {t('permissions.classifier_activity.life_scene')}
+                    </span>
+                  )}
                   {e.shadow && (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                       {t('permissions.classifier_activity.shadow')}

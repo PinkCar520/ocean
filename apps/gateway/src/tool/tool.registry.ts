@@ -12,6 +12,8 @@ import { createDeviceTools } from './device.tools';
 import { createCodeReadTools } from './code-read.tools';
 import { createMemoryTool } from './memory.tools';
 import { createRagSearchTool } from './rag.tools';
+import { createOloDeviceTools } from './olo-device.tools';
+import { OloDeviceActionService } from '../olo/olo-device-action.service';
 import type { RAGService } from '../rag/rag.service';
 
 @Injectable()
@@ -25,6 +27,7 @@ export class ToolRegistry {
     @Optional() checkpoints?: GatewayCheckpointService,
     @Optional() @Inject('PRISMA_CLIENT') prisma?: PrismaClient,
     @Optional() @Inject('RAG_SERVICE') rag?: Pick<RAGService, 'searchSimilarity'>,
+    @Optional() oloDeviceActions?: OloDeviceActionService,
   ) {
     for (const tool of createBuiltinTools(egress, artifactStore)) {
       this.register(tool);
@@ -38,6 +41,11 @@ export class ToolRegistry {
     if (prisma) this.register(createMemoryTool(prisma));
     // rag_search 知识库检索工具（18A）：知识开关门控进工具面。
     if (prisma && rag) this.register(createRagSearchTool(rag, prisma));
+    // Life-scene device tools (DESIGN.md §4.7): Reminder/Wake dispatch
+    // persistent device actions; receipts come back against the Run.
+    if (oloDeviceActions) {
+      for (const tool of createOloDeviceTools(oloDeviceActions)) this.register(tool);
+    }
   }
 
   register(tool: Tool): void {

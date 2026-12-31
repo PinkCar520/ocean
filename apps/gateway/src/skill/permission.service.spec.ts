@@ -547,3 +547,37 @@ describe('Permission Logic (Claude Code Style)', () => {
   });
 
 });
+
+describe('life-scene conservative cap (DESIGN.md §4.7)', () => {
+  it('downgrades bypass from user and session layers to auto, keeps manual', async () => {
+    const service = serviceWith({
+      alice: { settings: { mode: 'bypass' }, version: 1 },
+      bob: { settings: { mode: 'manual' }, version: 1 },
+    });
+    await service.ensureUserPolicy('alice');
+    await service.ensureUserPolicy('bob');
+    expect(service.getMode('alice')).toBe('bypass');
+    expect(service.getMode('alice', undefined, true)).toBe('auto');
+    expect(service.getMode('alice', 'bypass', true)).toBe('auto');
+    expect(service.getMode('bob', undefined, true)).toBe('manual');
+    // A bypass-allowed unknown tool becomes ask (classifier/approval
+    // territory) in the life scene instead of silently allowed.
+    expect(service.evaluateTool('alice', 'unknown_tool', {})).toBe('allow');
+    expect(service.evaluateTool('alice', 'unknown_tool', {}, undefined, undefined, true))
+      .toBe('ask');
+    // Policy fingerprint reflects the capped mode.
+    expect(service.getPolicyVersion('alice', undefined, true))
+      .not.toBe(service.getPolicyVersion('alice'));
+    expect(service.getPolicyVersion('bob', undefined, true))
+      .toBe(service.getPolicyVersion('bob'));
+  });
+
+  it('managed bypass ceiling is also capped in the life scene', async () => {
+    await withManaged({ mode: 'bypass' }, async () => {
+      const service = serviceWith({ alice: { settings: { mode: 'auto' }, version: 1 } });
+      await service.ensureUserPolicy('alice');
+      expect(service.getMode('alice')).toBe('bypass');
+      expect(service.getMode('alice', undefined, true)).toBe('auto');
+    });
+  });
+});

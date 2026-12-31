@@ -49,6 +49,11 @@ import { OutboxService } from './outbox.service';
 import { ArtifactStore } from '../artifact/artifact.store';
 import { MetricsService } from '../obs/metrics.service';
 import { SpaceService } from '../space/space.service';
+import {
+  LIFE_PERMISSION_PROFILE,
+  OLO_LIFE_TOOL_NAMES,
+  isLifeForcedConfirmationRuleId,
+} from '../olo/olo-life-policy';
 
 const CANCELLABLE_STATUSES = new Set([
   'queued',
@@ -200,12 +205,14 @@ export class RunService {
         const request: CreateRunRequest = {
           space: { id: space.id, type: 'life' }, input: turn.text, idempotencyKey,
           metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true,
-            // Unified memory (DESIGN.md §4.6): device turns share the
-            // main dialogue's memory read/write path, life-domain only.
-            toolNames: ['memory'],
+            // Life-scene execution (DESIGN.md §4.6/§4.7): unified
+            // memory plus registered device tools, conservative
+            // permission profile, all server-stamped.
+            lifePermissionProfile: LIFE_PERMISSION_PROFILE,
+            toolNames: [...OLO_LIFE_TOOL_NAMES],
             sessionId, chatUserMessageId: message.id, chatHistory: history },
         };
-        return { snapshot: await this.createInTransaction(tx, userId, request, space) };
+        return { snapshot: await this.createInTransaction(tx, userId, request, space, true) };
       });
       if ('existingId' in result && result.existingId) snapshot = await this.get(result.existingId, userId);
       else if ('snapshot' in result && result.snapshot) { snapshot = result.snapshot; created = true; }
@@ -219,9 +226,14 @@ export class RunService {
     if (created) this.recordCommittedRun(snapshot);
     const metadata = snapshot.run.metadata;
     const stored = metadata?.oloTurn as Record<string, unknown> | undefined;
+    const expectedTools = intersectGatewayToolNames([...OLO_LIFE_TOOL_NAMES])
+      ?? [...OLO_LIFE_TOOL_NAMES];
     if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||
         snapshot.run.input !== turn.text || metadata?.productProfile !== 'olo' ||
-        metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 1 || metadata.toolNames[0] !== 'memory' ||
+        metadata?.lifePermissionProfile !== LIFE_PERMISSION_PROFILE ||
+        metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) ||
+        metadata.toolNames.length !== expectedTools.length ||
+        metadata.toolNames.some((name, index) => name !== expectedTools[index]) ||
         !stored || Object.keys(stored).length !== Object.keys(identity).length ||
         Object.entries(identity).some(([key, value]) => stored[key] !== value))
       throw new ConflictException('OLO turn identity already used with a different request.');
@@ -239,6 +251,9 @@ export class RunService {
     userId: string,
     request: CreateRunRequest,
     spaceRef: { id: string; type: string },
+    // Only createOloTurn may stamp the life-scene markers; every other
+    // caller has them stripped below as forged client metadata.
+    oloTurnStamp = false,
   ): Promise<RunSnapshot> {
     if (request.metadata && ['approvedPlanDigest', 'hostedPlan'].some(key => Object.hasOwn(request.metadata!, key)))
       throw new BadRequestException('Plan approval is assigned by the host.');
@@ -250,8 +265,14 @@ export class RunService {
     // point); the mode is stamped only from the caller's own non-local,
     // non-CLI-sync Session row.
     const { interactionMode: _forgedMode, interactionModeSource: _forgedSource,
-      [TODO_METADATA_KEY]: _forgedTodo, ...clientMetadata } =
+      [TODO_METADATA_KEY]: _forgedTodo, ...restMetadata } =
       (request.metadata ?? {}) as Record<string, unknown>;
+    const clientMetadata = oloTurnStamp ? restMetadata : (() => {
+      const { productProfile: _forgedProfile,
+        lifePermissionProfile: _forgedLifeProfile,
+        oloTurn: _forgedOloTurn, ...stripped } = restMetadata;
+      return stripped;
+    })();
     let sessionMode: 'manual' | 'auto' | 'bypass' | undefined;
     if (typeof clientMetadata.sessionId === 'string' && clientMetadata.sessionId) {
       const session = await transaction.session.findFirst({
@@ -410,13 +431,17 @@ export class RunService {
     }
     const approval = await this.prisma.runApproval.findFirst({
       where: { runId: run.id, userId, status: 'pending', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
-      orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true, expiresAt: true },
+      orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true, expiresAt: true, policyRuleId: true },
     });
     // expiresAt as epoch ms, the ApprovalCard countdown input (A8).
-    const rulePattern = approval
+    const forcedConfirmation = approval && isLifeForcedConfirmationRuleId(approval.policyRuleId)
+      ? approval.policyRuleId!.endsWith(':payment') ? 'payment' as const : 'message' as const
+      : undefined;
+    const rulePattern = approval && !forcedConfirmation
       ? preciseAllowRulePattern(approval.toolName, approval.args) : undefined;
     return approval ? { kind: 'approval', data: { runId: run.id, id: approval.id,
       toolName: approval.toolName, args: approval.args,
+      ...(forcedConfirmation ? { forcedConfirmation } : {}),
       ...(rulePattern ? { rulePattern } : {}),
       ...(approval.expiresAt ? { expiresAt: approval.expiresAt.getTime() } : {}) } } : null;
   }
@@ -1445,6 +1470,12 @@ export class RunService {
     }
     if (scope === 'session' && !approval.sessionId) {
       throw new BadRequestException('Session approval requires a session-scoped request');
+    }
+    // Life-scene forced confirmation (DESIGN.md §4.7) authorizes the
+    // current call only: no auto switch, session grant or rule.
+    if (isLifeForcedConfirmationRuleId(approval.policyRuleId) && scope !== 'once') {
+      throw new BadRequestException(
+        'Payment and message actions in the life scene require one-time confirmation.');
     }
     const policySnapshot = await this.permissions.ensureUserPolicy(userId);
     if (scope === 'persistent' && policySnapshot.allowManagedPermissionRulesOnly) {

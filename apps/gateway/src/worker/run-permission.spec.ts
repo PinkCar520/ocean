@@ -22,3 +22,18 @@ it('intersects read-only planning with explicit scopes, including an empty scope
   expect(planningToolScope(undefined, true)).not.toContain('mcp_call_tool');
   expect(planningToolScope(undefined, false)).toBeUndefined();
 });
+
+import { isLifeConservativeRun } from './run-permission';
+
+it('requires both server-stamped life markers', () => {
+  expect(isLifeConservativeRun({
+    productProfile: 'olo', lifePermissionProfile: 'conservative',
+  })).toBe(true);
+  expect(isLifeConservativeRun({ productProfile: 'olo' })).toBe(false);
+  expect(isLifeConservativeRun({ lifePermissionProfile: 'conservative' })).toBe(false);
+  expect(isLifeConservativeRun({
+    productProfile: 'work', lifePermissionProfile: 'conservative',
+  })).toBe(false);
+  expect(isLifeConservativeRun(null)).toBe(false);
+  expect(isLifeConservativeRun('olo')).toBe(false);
+});
