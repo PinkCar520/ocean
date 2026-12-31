@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  FileDiff, FolderOpen, Globe, MessagesSquare,
-  Plus, Smartphone, Terminal, X,
+  ChevronDown, ChevronUp, FileDiff, FolderOpen, Globe, MessagesSquare,
+  Plus, Smartphone, Square, Terminal, X,
 } from 'lucide-react';
 import { FileKindIcon, type FileTabSummary } from './FilePane';
 import { fileIconKind } from '../../lib/files-pane';
@@ -14,7 +14,9 @@ import {
   clampWorkspaceWidth, closeOtherWorkspaceTabs, closeWorkspaceTab,
   closeWorkspaceTabsToRight, initialWorkspaceTabsState,
   loadWorkspaceWidth, moveWorkspaceTab, openSideChatTab, openWorkspaceTab,
-  pruneWorkspaceTabs, retitleSideChatTab, saveWorkspaceWidth,
+  parseWorkspaceTabsState, pruneWorkspaceTabs, retitleSideChatTab,
+  saveWorkspaceWidth, serializeWorkspaceTabsState,
+  workspaceTabsStorageKey,
   workspacePlusKinds, workspaceWidthFromDrag, WORKSPACE_ENTRY_ORDER,
   WORKSPACE_TAB_SHORTCUTS, WORKSPACE_WIDTH_DEFAULT, WORKSPACE_WIDTH_MIN,
   workspaceWidthMax,
@@ -66,6 +68,13 @@ export interface WorkspaceTabsProps {
   /** Kinds exempt from that closing because they host non-entry
    *  content (the attachment preview in Files). */
   keepKinds?: readonly WorkspaceTabKind[];
+  /** Kinds hosting live state (running terminal/side chat, unsaved
+   *  drafts): entry-set pruning keeps their tabs instead of ending
+   *  or discarding that state silently. */
+  protectedKinds?: readonly WorkspaceTabKind[];
+  /** Conversation identity for the per-session tab snapshot:
+   *  switching away and back restores this tab set and active tab. */
+  sessionScopeKey?: string;
   /** Guidance shown instead of the entry list when the entry set
    *  is empty (unbound draft: pick a folder / repository first). */
   emptyGuide?: string | null;
@@ -77,13 +86,20 @@ export interface WorkspaceTabsProps {
   onNewSideChat?: () => void;
   /** Live side chat titles by chat id; first questions retitle tabs. */
   sideChatTitles?: Record<string, string>;
+  /** Running side chats by chat id: pill shows a running mark and a
+   *  stop control while the turn streams. */
+  sideChatRunning?: Record<string, boolean>;
+  onStopSideChat?: (chatId: string) => void;
   /** Real content per tab instance, supplied by the session host. */
   renderContent: (tab: WorkspaceTab) => React.ReactNode;
   /** Tabs the user explicitly closed (close / close others / close
    *  to the right). Hiding or switching never reports here, so the
    *  host can end per-tab resources — e.g. the terminal shell —
    *  exactly on close. */
-  onCloseTabs?: (kinds: WorkspaceTabKind[]) => void;
+  onCloseTabs?: (tabs: WorkspaceTab[]) => void;
+  /** Close guard: return false to keep the tabs (e.g. unsaved file
+   *  drafts); the host surfaces the confirmation instead. */
+  canCloseTabs?: (tabs: WorkspaceTab[]) => boolean;
   /**
    * One tab layer (DESIGN.md §5.2): open files are workspace tabs.
    * When the Files tab is open and files are open inside it, the
@@ -111,6 +127,56 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
   );
 }
 
+const FIND_UNAVAILABLE_KINDS: readonly WorkspaceTabKind[] = [
+  'terminal', 'ios-simulator', 'browser',
+];
+
+/** Text ranges matching `query` inside a tab panel, grouped by
+ *  block so a match spanning inline elements still highlights. */
+function findPanelMatches(panel: Element, query: string): Range[] {
+  if (!query) return [];
+  const pattern = new RegExp(
+    query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+  const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  const blocks = new Map<Element, Text[]>();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(
+      'button, input, textarea, select, script, style, [hidden], [aria-hidden="true"]')) {
+      continue;
+    }
+    const block = parent.closest(
+      'pre, p, li, td, th, h1, h2, h3, h4, h5, h6, div') ?? panel;
+    const nodes = blocks.get(block) ?? [];
+    nodes.push(node as Text);
+    blocks.set(block, nodes);
+  }
+  const ranges: Range[] = [];
+  for (const nodes of blocks.values()) {
+    const text = nodes.map((node) => node.data).join('');
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const range = document.createRange();
+      let offset = 0;
+      for (const node of nodes) {
+        const next = offset + node.length;
+        if (start >= offset && start < next) {
+          range.setStart(node, start - offset);
+        }
+        if (end > offset && end <= next) {
+          range.setEnd(node, end - offset);
+          break;
+        }
+        offset = next;
+      }
+      ranges.push(range);
+    }
+  }
+  return ranges.sort((left, right) =>
+    left.compareBoundaryPoints(Range.START_TO_START, right));
+}
+
 /**
  * Right-sidebar workspace (DESIGN.md §5.2): with no tab open it shows
  * the default entry list, vertically centered as one group; opening an
@@ -123,23 +189,73 @@ export function WorkspaceTabs({
   open = true, fullscreen = false, titlebarInset, onFullscreenChange, changesCount = 0, changesAdditions = 0,
   changesDeletions = 0, openRequest, findRequest, closeRequest,
   availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
-  emptyGuide, onNewSideChat, sideChatTitles, renderContent,
-  onCloseTabs, fileTabs = [], activeFileTabId, onSelectFileTab,
+  protectedKinds = [], sessionScopeKey,
+  emptyGuide, onNewSideChat, sideChatTitles, sideChatRunning,
+  onStopSideChat, renderContent,
+  onCloseTabs, canCloseTabs, fileTabs = [], activeFileTabId, onSelectFileTab,
   onCloseFileTab, onReorderFileTab, t,
 }: WorkspaceTabsProps) {
-  const [state, setState] = useState<WorkspaceTabsState>(
-    initialWorkspaceTabsState);
+  const [state, setState] = useState<WorkspaceTabsState>(() => {
+    if (sessionScopeKey && typeof window !== 'undefined') {
+      try {
+        return parseWorkspaceTabsState(window.localStorage.getItem(
+          workspaceTabsStorageKey(sessionScopeKey)))
+          ?? initialWorkspaceTabsState;
+      } catch { /* storage unavailable */ }
+    }
+    return initialWorkspaceTabsState;
+  });
+  const loadedScopeRef = useRef(sessionScopeKey);
+  useEffect(() => {
+    if (loadedScopeRef.current === sessionScopeKey) return;
+    loadedScopeRef.current = sessionScopeKey;
+    let snapshot: WorkspaceTabsState | null = null;
+    if (sessionScopeKey) {
+      try {
+        snapshot = parseWorkspaceTabsState(window.localStorage.getItem(
+          workspaceTabsStorageKey(sessionScopeKey)));
+      } catch { /* storage unavailable */ }
+    }
+    setState(snapshot ?? initialWorkspaceTabsState);
+  }, [sessionScopeKey]);
+  useEffect(() => {
+    if (!sessionScopeKey
+        || loadedScopeRef.current !== sessionScopeKey) return;
+    try {
+      window.localStorage.setItem(
+        workspaceTabsStorageKey(sessionScopeKey),
+        serializeWorkspaceTabsState(state));
+    } catch { /* storage unavailable */ }
+  }, [sessionScopeKey, state]);
+  const notifiedClosedRef = useRef(new Set<string>());
   const closeTabs = (
     next: (prev: WorkspaceTabsState) => WorkspaceTabsState,
-  ) => {
+  ): boolean => {
     const before = state.tabs;
     const after = next(state);
-    const closed = before
-      .filter((tab) => !after.tabs.some((entry) => entry.id === tab.id))
-      .map((tab) => tab.kind);
+    const closed = before.filter(
+      (tab) => !after.tabs.some((entry) => entry.id === tab.id));
+    if (closed.length && canCloseTabs && !canCloseTabs(closed)) {
+      return false;
+    }
+    for (const tab of closed) notifiedClosedRef.current.add(tab.id);
     setState(after);
     if (closed.length) onCloseTabs?.(closed);
+    return true;
   };
+  // Pruning (entry set shrank) also closes tabs: report those the
+  // explicit close path did not already report, so host resources
+  // (terminal shell, file summaries) end exactly once.
+  const previousTabsRef = useRef(state.tabs);
+  useEffect(() => {
+    const previous = previousTabsRef.current;
+    previousTabsRef.current = state.tabs;
+    const closed = previous.filter(
+      (tab) => !state.tabs.some((entry) => entry.id === tab.id)
+        && !notifiedClosedRef.current.has(tab.id));
+    for (const tab of state.tabs) notifiedClosedRef.current.delete(tab.id);
+    if (closed.length) onCloseTabs?.(closed);
+  }, [state.tabs, onCloseTabs]);
   const [plusOpen, setPlusOpen] = useState(false);
   const plusRef = useRef<HTMLDivElement>(null);
   const contextRef = useRef<HTMLDivElement>(null);
@@ -154,7 +270,12 @@ export function WorkspaceTabs({
     'right');
   const [findFor, setFindFor] = useState<string | null>(null);
   const [findQuery, setFindQuery] = useState('');
-  const [findCount, setFindCount] = useState<number | null>(null);
+  const [findPosition, setFindPosition] = useState(
+    { index: 0, count: 0 });
+  const findRangesRef = useRef<Range[]>([]);
+  const findTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const findTextareaMatchesRef = useRef<Array<{ start: number; end: number }>>([]);
+  const findIndexRef = useRef(0);
   const [reloadNonces, setReloadNonces] = useState<
     Record<string, number>>({});
   const [moveSubOpen, setMoveSubOpen] = useState(false);
@@ -247,10 +368,12 @@ export function WorkspaceTabs({
   // stale tab.
   const availableKey = availableKinds.join(',');
   const keepKey = keepKinds.join(',');
+  const protectedKey = protectedKinds.join(',');
   const [prunedFor, setPrunedFor] = useState('');
-  if (prunedFor !== `${availableKey}|${keepKey}`) {
-    setPrunedFor(`${availableKey}|${keepKey}`);
-    setState((prev) => pruneWorkspaceTabs(prev, availableKinds, keepKinds));
+  if (prunedFor !== `${availableKey}|${keepKey}|${protectedKey}`) {
+    setPrunedFor(`${availableKey}|${keepKey}|${protectedKey}`);
+    setState((prev) => pruneWorkspaceTabs(
+      prev, availableKinds, keepKinds, protectedKinds));
   }
 
   useEffect(() => {
@@ -278,7 +401,6 @@ export function WorkspaceTabs({
     if (state.active) {
       setFindFor(state.active);
       setFindQuery('');
-      setFindCount(null);
     }
     // state.active is read at request time, not a subscription.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,7 +411,9 @@ export function WorkspaceTabs({
     if (!closeRequest
         || handledCloseNonceRef.current === closeRequest.nonce) return;
     handledCloseNonceRef.current = closeRequest.nonce;
-    setState((prev) => closeWorkspaceTab(prev, closeRequest.tabId));
+    closeTabs((prev) => closeWorkspaceTab(prev, closeRequest.tabId));
+    // closeTabs reads current state at request time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeRequest]);
 
   // A side chat's first question retitles its tab in place.
@@ -322,6 +446,123 @@ export function WorkspaceTabs({
       document.removeEventListener('keydown', escape);
     };
   }, [plusOpen, contextMenu]);
+
+  const findTab = state.tabs.find((tab) => tab.id === findFor);
+  const findUnavailable = findTab !== undefined
+    && FIND_UNAVAILABLE_KINDS.includes(findTab.kind);
+  const showFindMatch = (index: number, scroll: boolean) => {
+    const textareaMatches = findTextareaMatchesRef.current;
+    if (textareaMatches.length) {
+      findIndexRef.current = index;
+      setFindPosition({ index, count: textareaMatches.length });
+      const match = textareaMatches[index];
+      const textarea = findTextareaRef.current;
+      if (scroll && match && textarea) {
+        textarea.setSelectionRange(match.start, match.end);
+        const line = textarea.value.slice(0, match.start)
+          .split('\n').length - 1;
+        textarea.scrollTop = Math.max(
+          0, line * 20 - textarea.clientHeight / 2);
+      }
+      return;
+    }
+    const ranges = findRangesRef.current;
+    findIndexRef.current = index;
+    setFindPosition({ index, count: ranges.length });
+    const match = ranges[index];
+    if (typeof Highlight !== 'undefined' && CSS.highlights) {
+      CSS.highlights.set('ocean-workspace-match',
+        new Highlight(...(match ? [match] : [])));
+    }
+    if (scroll && match) {
+      match.startContainer.parentElement?.scrollIntoView(
+        { block: 'center', behavior: 'instant' as ScrollBehavior });
+    }
+  };
+  const moveFind = (delta: number) => {
+    const count = findTextareaMatchesRef.current.length
+      || findRangesRef.current.length;
+    if (count) {
+      showFindMatch((findIndexRef.current + delta + count) % count, true);
+    }
+  };
+  const closeFind = () => {
+    setFindFor(null);
+    setFindQuery('');
+    findRangesRef.current = [];
+    findTextareaMatchesRef.current = [];
+    findTextareaRef.current = null;
+    setFindPosition({ index: 0, count: 0 });
+    CSS.highlights?.delete('ocean-workspace-matches');
+    CSS.highlights?.delete('ocean-workspace-match');
+  };
+  useEffect(() => {
+    if (!findFor || findFor !== state.active || findUnavailable) {
+      findRangesRef.current = [];
+      findTextareaMatchesRef.current = [];
+      findTextareaRef.current = null;
+      setFindPosition({ index: 0, count: 0 });
+      CSS.highlights?.delete('ocean-workspace-matches');
+      CSS.highlights?.delete('ocean-workspace-match');
+      return;
+    }
+    const panel = rootRef.current?.querySelector(
+      `[data-workspace-tab-panel="${CSS.escape(findFor)}"]`);
+    if (!panel) return;
+    let frame = 0;
+    const refresh = (initial: boolean) => {
+      const query = findQuery.trim();
+      // Source editor: the text lives in a textarea, where CSS
+      // highlights cannot reach; matches select in place instead.
+      const textarea = panel.querySelector<HTMLTextAreaElement>(
+        'textarea[data-file-editor-textarea]');
+      if (textarea && query) {
+        const haystack = textarea.value.toLowerCase();
+        const needle = query.toLowerCase();
+        const matches: Array<{ start: number; end: number }> = [];
+        for (let at = haystack.indexOf(needle); at !== -1;
+          at = haystack.indexOf(needle, at + needle.length)) {
+          matches.push({ start: at, end: at + needle.length });
+        }
+        findTextareaRef.current = textarea;
+        findTextareaMatchesRef.current = matches;
+        findRangesRef.current = [];
+        CSS.highlights?.delete('ocean-workspace-matches');
+        CSS.highlights?.delete('ocean-workspace-match');
+        showFindMatch(initial ? 0
+          : Math.max(0, Math.min(findIndexRef.current, matches.length - 1)),
+          initial && matches.length > 0);
+        return;
+      }
+      findTextareaRef.current = null;
+      findTextareaMatchesRef.current = [];
+      const ranges = findPanelMatches(panel, query);
+      findRangesRef.current = ranges;
+      if (typeof Highlight !== 'undefined' && CSS.highlights) {
+        CSS.highlights.set('ocean-workspace-matches',
+          new Highlight(...ranges));
+      }
+      showFindMatch(initial ? 0
+        : Math.max(0, Math.min(findIndexRef.current, ranges.length - 1)),
+        initial && ranges.length > 0);
+    };
+    refresh(true);
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => refresh(false));
+    });
+    observer.observe(panel, {
+      childList: true, subtree: true, characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      CSS.highlights?.delete('ocean-workspace-matches');
+      CSS.highlights?.delete('ocean-workspace-match');
+    };
+    // showFindMatch is stable enough for this effect's inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findFor, findQuery, findUnavailable, state.active]);
 
   const label = (kind: WorkspaceTabKind) =>
     t(`chat.workspace_tabs.${kind.replace('-', '_')}`);
@@ -389,22 +630,29 @@ export function WorkspaceTabs({
     </button>
   );
 
+  // Narrow windows: the column overlays the conversation instead of
+  // squeezing it out of reach; its width never exceeds the window.
+  const narrow = viewport !== undefined && viewport < 1024;
+  const displayWidth = narrow
+    ? Math.min(preferredWidth, viewport ?? preferredWidth)
+    : width;
   return (
     <aside ref={rootRef} data-workspace-tabs aria-hidden={!open}
-      data-workspace-width={width}
+      data-workspace-width={displayWidth}
+      data-workspace-narrow={narrow || undefined}
       data-workspace-fullscreen={fullscreen || undefined}
       style={open && !fullscreen && (dock === 'left' || dock === 'right')
-        ? { width } : undefined}
+        ? { width: displayWidth } : undefined}
       data-workspace-dock={dock}
       className={cn('flex-col bg-background',
-        open ? 'hidden lg:flex' : 'hidden',
+        open ? 'flex' : 'hidden',
         fullscreen
           ? 'relative z-[210] min-h-0 min-w-0 flex-1'
           : cn(
             dock === 'right'
-              && 'relative h-full shrink-0 border-l border-border/60',
+              && 'absolute inset-y-0 right-0 z-[190] h-full shrink-0 border-l border-border/60 shadow-xl lg:relative lg:shadow-none',
             dock === 'left'
-              && 'relative order-first h-full shrink-0 border-r border-border/60',
+              && 'absolute inset-y-0 left-0 z-[190] order-first h-full shrink-0 border-r border-border/60 shadow-xl lg:relative lg:shadow-none',
             dock === 'top'
               && 'absolute inset-x-0 top-14 z-40 h-[360px] border-b border-border shadow-xl',
             dock === 'bottom'
@@ -582,6 +830,14 @@ export function WorkspaceTabs({
                     onClick={() => setState((prev) => ({ ...prev, active: tab.id }))}
                     className="flex min-w-0 items-center gap-1.5">
                     <Icon className="size-4 shrink-0" />
+                    {kind === 'side-chat' && tab.sideChatId
+                      && sideChatRunning?.[tab.sideChatId] && (
+                      <span role="img"
+                        aria-label={t('chat.workspace_tabs.running')}
+                        title={t('chat.workspace_tabs.running')}
+                        data-workspace-side-chat-running={tab.sideChatId}
+                        className="size-2 shrink-0 animate-pulse rounded-full bg-status-success" />
+                    )}
                     <span className="max-w-24 truncate">{tabLabel(tab)}</span>
                     {kind === 'changes' && changesCount > 0 && (
                       <span data-changes-count
@@ -595,6 +851,20 @@ export function WorkspaceTabs({
                       </span>
                     )}
                   </button>
+                  {kind === 'side-chat' && tab.sideChatId
+                    && sideChatRunning?.[tab.sideChatId]
+                    && onStopSideChat && (
+                    <button type="button"
+                      aria-label={t('chat.workspace_tabs.stop_side_chat',
+                        { name: tabLabel(tab) })}
+                      title={t('chat.workspace_tabs.stop_side_chat',
+                        { name: tabLabel(tab) })}
+                      data-workspace-side-chat-stop={tab.sideChatId}
+                      onClick={() => onStopSideChat(tab.sideChatId!)}
+                      className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+                      <Square className="size-3.5" />
+                    </button>
+                  )}
                   <button type="button"
                     aria-label={t('chat.workspace_tabs.close_tab', { name: tabLabel(tab) })}
                     onClick={() => closeTabs((prev) => closeWorkspaceTab(prev, tab.id))}
@@ -630,30 +900,53 @@ export function WorkspaceTabs({
           {findFor && findFor === state.active && (
             <div data-workspace-find
               className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-3 py-2 text-xs">
-              <input autoFocus value={findQuery}
-                onChange={(event) => {
-                  const query = event.target.value;
-                  setFindQuery(query);
-                  const panel = rootRef.current?.querySelector(
-                    `[data-workspace-tab-panel="${findFor}"]`);
-                  const text = panel?.textContent ?? '';
-                  setFindCount(query
-                    ? text.split(query).length - 1 : null);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') setFindFor(null);
-                }}
-                placeholder={t('chat.workspace_tabs.find_placeholder')}
-                aria-label={t('chat.workspace_tabs.find_placeholder')}
-                className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none" />
-              {findCount !== null && (
-                <span className="shrink-0 text-muted-foreground">
-                  {t('chat.workspace_tabs.find_count', {
-                    count: findCount,
-                  })}
+              {findUnavailable ? (
+                <span data-workspace-find-unavailable
+                  className="min-w-0 flex-1 text-muted-foreground">
+                  {t('chat.workspace_tabs.find_unavailable')}
                 </span>
+              ) : (
+                <>
+                  <input autoFocus value={findQuery}
+                    onChange={(event) => setFindQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') closeFind();
+                      else if (event.key === 'Enter') {
+                        event.preventDefault();
+                        moveFind(event.shiftKey ? -1 : 1);
+                      }
+                    }}
+                    placeholder={t('chat.workspace_tabs.find_placeholder')}
+                    aria-label={t('chat.workspace_tabs.find_placeholder')}
+                    className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none" />
+                  <span aria-live="polite"
+                    className="shrink-0 tabular-nums text-muted-foreground">
+                    {!findQuery.trim()
+                      ? t('chat.workspace_tabs.find_count', { count: 0 })
+                      : findPosition.count === 0
+                        ? t('chat.workspace_tabs.find_none')
+                        : t('chat.workspace_tabs.find_position', {
+                            index: findPosition.index + 1,
+                            count: findPosition.count,
+                          })}
+                  </span>
+                  <button type="button" disabled={findPosition.count === 0}
+                    onClick={() => moveFind(-1)}
+                    aria-label={t('chat.workspace_tabs.find_previous')}
+                    title={t('chat.workspace_tabs.find_previous')}
+                    className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40">
+                    <ChevronUp className="size-3.5" />
+                  </button>
+                  <button type="button" disabled={findPosition.count === 0}
+                    onClick={() => moveFind(1)}
+                    aria-label={t('chat.workspace_tabs.find_next')}
+                    title={t('chat.workspace_tabs.find_next')}
+                    className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40">
+                    <ChevronDown className="size-3.5" />
+                  </button>
+                </>
               )}
-              <button type="button" onClick={() => setFindFor(null)}
+              <button type="button" onClick={closeFind}
                 aria-label={t('chat.workspace_tabs.menu_close')}
                 className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5">
                 <X className="size-3.5" />
@@ -693,15 +986,18 @@ export function WorkspaceTabs({
               setState((prev) => ({ ...prev, active: contextMenu.tab.id }));
               setFindFor(contextMenu.tab.id);
               setFindQuery('');
-              setFindCount(null);
             })}
-          {contextItem('reload', t('chat.workspace_tabs.menu_reload'),
+          {contextItem('reload',
+            ['terminal', 'side-chat', 'files', 'changes', 'ios-simulator']
+              .includes(contextMenu.tab.kind)
+              ? `${t('chat.workspace_tabs.menu_reload')} — ${t('chat.workspace_tabs.reload_unavailable')}`
+              : t('chat.workspace_tabs.menu_reload'),
             () => setReloadNonces((prev) => ({
               ...prev,
               [contextMenu.tab.id]: (prev[contextMenu.tab.id] ?? 0) + 1,
             })),
-            contextMenu.tab.kind === 'terminal'
-              || contextMenu.tab.kind === 'side-chat')}
+            ['terminal', 'side-chat', 'files', 'changes', 'ios-simulator']
+              .includes(contextMenu.tab.kind))}
           <div role="separator" className="my-1 border-t border-border" />
           <button type="button" role="menuitem"
             data-workspace-tab-menu="move-to"

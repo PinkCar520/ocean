@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { FilePane, FILE_ICON_KINDS } from './FilePane';
@@ -175,5 +176,31 @@ describe('Files absorb batch', () => {
     expect(zh.chat.files.show_changes).toBe('显示更改');
     expect(zh.chat.files.open_external).toContain('外部编辑器');
     expect(zh.chat.files.changes_none).toContain('不含工作区实时对比');
+  });
+});
+
+
+describe('Files management and external changes (integrate batch 4)', () => {
+  it('shows the manage menu trigger beside tree search', () => {
+    const loader = {
+      list: async (path: string) => ({ path, entries: [], truncated: false }),
+      read: async () => { throw new Error('not read in static render'); },
+      manage: async () => ({ action: 'create-file', path: 'x' }),
+    };
+    const html = renderToStaticMarkup(<FilePane loader={loader} t={t} />);
+    expect(html).toContain('管理文件');
+    expect(html).toContain('data-file-tree-search');
+  });
+
+  it('wires manage confirmation, external watcher and conflict bar', () => {
+    const source = readFileSync(
+      new URL('./FilePane.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('data-files-manage-confirm');
+    expect(source).toContain('manage_dirty_blocked');
+    expect(source).toContain('checkExternalChanges');
+    expect(source).toContain("window.addEventListener('focus'");
+    expect(source).toContain('data-file-external-conflict');
+    expect(source).toContain('external_reload');
+    expect(source).toContain('data-file-editor-textarea');
   });
 });

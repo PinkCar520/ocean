@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assertUserActionAllowed, resolveWorkspacePath, terminalEnv,
-  type PermissionMode
+  assertUserActionAllowed, isProtectedWorkspaceWritePath,
+  resolveWorkspacePath, terminalEnv, type PermissionMode
 } from './terminal-file'
 
 /**
@@ -414,4 +414,80 @@ export async function createPr(options: {
     throw new SurfaceError('GH_PR_CREATE_FAILED', 'gh returned no PR URL.')
   }
   return { url, existing: false }
+}
+
+// ── Changes tab git actions ──────────────────────────────────────────
+
+export type GitFileAction = 'stage' | 'unstage' | 'discard'
+
+export interface GitFileActionResult {
+  action: GitFileAction
+  path: string
+  /** Porcelain status for the path after the action ('' = clean). */
+  status: string
+}
+
+/**
+ * Stage / unstage / discard one workspace-relative path in the bound
+ * local git workspace. Discard restores the working tree from the
+ * index; an untracked path is removed. Manual tier requires the UI
+ * confirmation; protected paths are refused.
+ */
+export async function gitFileAction(options: {
+  workspace: string
+  action: GitFileAction
+  path: string
+  permissionMode: PermissionMode
+  confirmed?: boolean
+}): Promise<GitFileActionResult> {
+  assertUserActionAllowed(
+    options.permissionMode, options.confirmed, 'Git file action')
+  const path = options.path
+  if (typeof path !== 'string' || !path || path.includes('\0')
+      || path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path)
+      || path.split(/[\\/]+/).includes('..')) {
+    throw new SurfaceError('INVALID_PATH', `Invalid workspace path: ${path}`)
+  }
+  if (isProtectedWorkspaceWritePath(path)) {
+    throw new SurfaceError(
+      'PROTECTED_PATH', `Protected configuration cannot be changed here: ${path}`)
+  }
+  const root = resolveWorkspacePath(options.workspace, '')
+  const inside = await run(
+    'git', ['rev-parse', '--is-inside-work-tree'], { cwd: root })
+  if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
+    throw new SurfaceError(
+      'NOT_GIT', 'This workspace is not a git repository.')
+  }
+  const statusOf = async (): Promise<string> => {
+    const status = await run(
+      'git', ['status', '--porcelain', '--', path], { cwd: root })
+    // Porcelain XY columns: keep the leading space, drop the newline.
+    return status.stdout.replace(/\r?\n$/, '')
+  }
+  let result: ExecResult
+  if (options.action === 'stage') {
+    result = await run('git', ['add', '--', path], { cwd: root })
+  } else if (options.action === 'unstage') {
+    result = await run(
+      'git', ['restore', '--staged', '--', path], { cwd: root })
+    if (result.code !== 0) {
+      result = await run('git', ['reset', '-q', '--', path], { cwd: root })
+    }
+  } else {
+    const before = await statusOf()
+    if (before.startsWith('??')) {
+      rmSync(resolveWorkspacePath(root, path), { recursive: true, force: false })
+      return { action: options.action, path, status: await statusOf() }
+    }
+    result = await run(
+      'git', ['restore', '--worktree', '--', path], { cwd: root })
+  }
+  if (result.code !== 0) {
+    throw new SurfaceError(
+      'GIT_ACTION_FAILED',
+      (result.stderr || result.stdout || 'git action failed')
+        .trim().slice(0, 800))
+  }
+  return { action: options.action, path, status: await statusOf() }
 }

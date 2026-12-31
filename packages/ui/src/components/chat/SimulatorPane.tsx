@@ -11,6 +11,9 @@ import {
 import type {
   LocalSessionBridge, LocalSimulatorInfo,
 } from '../../lib/local-session';
+import {
+  simulatorScreenshotStale, type SimulatorScreenshot,
+} from '../../lib/workspace-panel-boundary';
 
 type Translate = (key: string, options?: any) => string;
 
@@ -32,7 +35,8 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
   const [selected, setSelected] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [screenshot, setScreenshot] = useState<string | null>(null);
+  const [screenshot, setScreenshot] =
+    useState<SimulatorScreenshot | null>(null);
   const [annotating, setAnnotating] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingPath, setRecordingPath] = useState<string | null>(null);
@@ -44,24 +48,37 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
   const drawingRef = useRef(false);
   const available = Boolean(bridge?.getLocalSimulator);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (retake = false) => {
     if (!bridge?.getLocalSimulator) return;
     try {
       const next = await bridge.getLocalSimulator();
       setInfo(next);
-      setSelected((prev) => {
-        if (prev && next.devices.some((device) => device.udid === prev)) {
-          return prev;
-        }
-        return next.devices.find((device) => device.state === 'Booted')
+      const target = selected
+        && next.devices.some((device) => device.udid === selected)
+        ? selected
+        : next.devices.find((device) => device.state === 'Booted')
           ?.udid ?? next.devices[0]?.udid ?? '';
-      });
+      setSelected(target);
+      // Refresh also retakes when the (possibly reselected) device
+      // is booted, so the shot never silently ages behind a fresh
+      // device list.
+      const targetDevice = next.devices.find(
+        (device) => device.udid === target);
+      if (retake && targetDevice?.state === 'Booted'
+          && bridge.screenshotLocalSimulator) {
+        const shot = await bridge.screenshotLocalSimulator(target);
+        setScreenshot({
+          dataUrl: shot.dataUrl, capturedAt: Date.now(),
+          udid: target, deviceName: targetDevice.name,
+        });
+        setAnnotating(false);
+      }
     } catch (err) {
       setError(t('chat.simulator.failed', {
         message: err instanceof Error ? err.message : String(err),
       }));
     }
-  }, [bridge, t]);
+  }, [bridge, selected, t]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -83,10 +100,18 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
     }
   };
 
+  const markScreenshotStale = () => {
+    setScreenshot((prev) => (prev && !prev.stale
+      ? { ...prev, stale: true } : prev));
+  };
+
   const takeScreenshot = () => act(async () => {
     if (!bridge?.screenshotLocalSimulator || !selected) return;
     const shot = await bridge.screenshotLocalSimulator(selected);
-    setScreenshot(shot.dataUrl);
+    setScreenshot({
+      dataUrl: shot.dataUrl, capturedAt: Date.now(),
+      udid: selected, deviceName: device?.name ?? selected,
+    });
     setAnnotating(false);
   });
 
@@ -205,6 +230,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
                   .catch(() => undefined);
                 const next = await bridge?.bootLocalSimulator?.(selected);
                 if (next) setInfo(next);
+                markScreenshotStale();
               }),
             },
             {
@@ -278,6 +304,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
               void act(async () => {
                 const next = await bridge?.eraseLocalSimulator?.(selected);
                 if (next) setInfo(next);
+                markScreenshotStale();
               });
             }}
             className="rounded-lg bg-muted px-3 py-1 text-xs hover:bg-foreground/5">
@@ -303,9 +330,10 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
             </option>
           ))}
         </select>
-        <button type="button" onClick={() => void refresh()}
-          aria-label={t('chat.simulator.refresh')}
-          title={t('chat.simulator.refresh')}
+        <button type="button" data-simulator-refresh
+          onClick={() => void act(() => refresh(true))}
+          aria-label={t('chat.simulator.refresh_retake')}
+          title={t('chat.simulator.refresh_retake')}
           className="shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
           <RefreshCw className="size-4" />
         </button>
@@ -348,6 +376,7 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
               ? await bridge?.shutdownLocalSimulator?.(selected)
               : await bridge?.bootLocalSimulator?.(selected);
             if (next) setInfo(next);
+            markScreenshotStale();
           }),
           !device)}
         {toolButton('open-app', <Square className="size-4" />,
@@ -394,10 +423,26 @@ export function SimulatorPane({ bridge, t }: SimulatorPaneProps) {
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto bg-background px-3 py-4">
         {screenshot ? (
           <>
+            <p data-simulator-screenshot-meta
+              className="mb-2 shrink-0 text-center text-xs text-muted-foreground">
+              {t('chat.simulator.screenshot_meta', {
+                device: screenshot.deviceName,
+                time: new Date(screenshot.capturedAt).toLocaleTimeString(),
+              })}
+              {simulatorScreenshotStale(
+                screenshot, selected, device?.state) && (
+                <span data-simulator-screenshot-stale
+                  className="ml-2 text-status-warning">
+                  {t('chat.simulator.screenshot_stale')}
+                </span>
+              )}
+            </p>
             <div className="relative max-h-full" style={{ transform: `scale(${zoom})` }}>
-              <img ref={imgRef} src={screenshot}
+              <img ref={imgRef} src={screenshot.dataUrl}
                 alt={t('chat.simulator.screenshot')}
-                className="max-h-full max-w-full object-contain" />
+                className={cn('max-h-full max-w-full object-contain',
+                  simulatorScreenshotStale(
+                    screenshot, selected, device?.state) && 'opacity-50')} />
               <canvas ref={canvasRef} data-simulator-annotation
                 onPointerDown={(event) => {
                   if (!annotating) return;

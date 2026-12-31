@@ -274,3 +274,79 @@ describe('WorkspaceTabs fullscreen and file tabs', () => {
     expect(html).not.toContain('data-workspace-fullscreen-button');
   });
 });
+
+describe('right-sidebar boundary (integrate batch 4)', () => {
+  it('cloud environment shows repository, branch and model like local', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel open onOpenChange={() => undefined}
+        environmentLabel="云端" workspaceLabel="owner/repo"
+        branch="dev" modelLabel="自动 · 按峰谷时段自动路由"
+        changesCount={0} onOpenTab={() => undefined} t={t} />,
+    );
+    expect(html).toContain('owner/repo');
+    expect(html).toContain('dev');
+    expect(html).toContain('自动 · 按峰谷时段自动路由');
+    const unbound = renderToStaticMarkup(
+      <ActivityPanel open onOpenChange={() => undefined}
+        environmentLabel="云端" workspaceLabel="未绑定仓库" workspaceUnbound
+        branch="无分支" modelLabel="未选择模型"
+        changesCount={0} onOpenTab={() => undefined} t={t} />,
+    );
+    expect(unbound).toContain('data-activity-folder-unbound');
+    expect(unbound).toContain('未绑定仓库');
+    expect(unbound).toContain('无分支');
+  });
+
+  it('source rows relativize, and state attachment/outside kinds', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel open onOpenChange={() => undefined}
+        environmentLabel="本地" workspacePath="/tmp/repo" branch="main"
+        changesCount={0} onOpenTab={() => undefined}
+        sources={[
+          { name: '/tmp/repo/src/index.ts', kind: 'tool' },
+          { name: 'notes.txt', kind: 'attachment' },
+          { name: '/etc/passwd', kind: 'tool' },
+        ]}
+        t={t} />,
+    );
+    expect(html).toContain('data-activity-source-kind="file"');
+    expect(html).toContain('src/index.ts');
+    expect(html).not.toContain('/tmp/repo/src/index.ts');
+    expect(html).toContain('data-activity-source-kind="attachment"');
+    expect(html).toContain('data-activity-source-kind="outside-workspace"');
+    expect(html).toContain('工作区外');
+  });
+
+  it('running side chat shows mark and stop, delete stays disabled', () => {
+    const html = renderToStaticMarkup(
+      <ActivityPanel open onOpenChange={() => undefined}
+        environmentLabel="本地" workspacePath="/tmp/repo" branch="main"
+        changesCount={0} onOpenTab={() => undefined}
+        sideChats={[{ id: 'side-1', title: '问题', running: true }]}
+        onOpenSideChat={() => undefined}
+        onStopSideChat={() => undefined}
+        onDeleteSideChat={() => undefined}
+        t={t} />,
+    );
+    expect(html).toContain('data-activity-side-chat-running="side-1"');
+    expect(html).toContain('data-activity-side-chat-stop="side-1"');
+    expect(html).toMatch(/data-activity-side-chat-delete="side-1"[^>]*disabled/);
+  });
+
+  it('narrow overlay, real find and reload guard are wired in source', () => {
+    const source = readFileSync(
+      new URL('./WorkspaceTabs.tsx', import.meta.url), 'utf8');
+    expect(source).not.toContain('hidden lg:flex');
+    expect(source).toContain('absolute inset-y-0 right-0');
+    expect(source).toContain('data-workspace-narrow');
+    expect(source).toContain('ocean-workspace-matches');
+    expect(source).toContain('ocean-workspace-match');
+    expect(source).toContain('find_previous');
+    expect(source).toContain('find_next');
+    expect(source).toContain('find_unavailable');
+    expect(source).toContain('data-file-editor-textarea');
+    expect(source).toContain('protectedKinds');
+    expect(source).toContain('canCloseTabs');
+    expect(source).toContain('workspaceTabsStorageKey');
+  });
+});

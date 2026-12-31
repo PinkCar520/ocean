@@ -27,6 +27,9 @@ import {
   referenceFitsCap, type MentionFileOption,
 } from '../../lib/composer';
 import { useSendQueue } from '../../lib/useSendQueue';
+import {
+  registerSideChatStop, stopSideChat,
+} from '../../lib/workspace-panel-boundary';
 import type {
   CloudReferenceResolver, PendingAttachment,
 } from '../../lib/useChatInput';
@@ -163,7 +166,13 @@ export function SideChatPane({
   const [isSearchMode, setIsSearchMode] = useState(search);
   const [isKnowledgeMode, setIsKnowledgeMode] = useState(knowledge);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
-  const [running, setRunning] = useState(false);
+  // A turn started before this pane (re)mounted is still running:
+  // the host state is the truth, so a reopened tab shows the stop
+  // control and queues behind the same turn instead of starting one.
+  const [running, setRunning] = useState(Boolean(chat.running));
+  useEffect(() => {
+    setRunning(Boolean(chat.running));
+  }, [chat.running]);
   const [toolName, setToolName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Checkpoint capture banner, same surface as the main chat: one
@@ -181,6 +190,8 @@ export function SideChatPane({
     useState<LocalApproval | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const localRequestRef = useRef<string | null>(null);
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
   const listRef = useRef<HTMLDivElement>(null);
 
   const unavailable = !parentSessionId;
@@ -391,9 +402,16 @@ export function SideChatPane({
   };
 
   const stop = () => {
+    // This pane owns the turn: abort/cancel directly. A reopened
+    // pane owns nothing locally, so it stops the registered handle
+    // the owning pane left behind when its tab closed.
+    if (!abortRef.current && !localRequestRef.current) {
+      stopSideChat(chat.id);
+      return;
+    }
     abortRef.current?.abort();
     if (localRequestRef.current) {
-      void bridge?.cancelLocalChat(localRequestRef.current)
+      void bridgeRef.current?.cancelLocalChat(localRequestRef.current)
         .catch(() => undefined);
     }
   };
@@ -746,6 +764,10 @@ export function SideChatPane({
     setToolName(null);
     setRunning(true);
     onChatChange((prev) => ({ ...prev, running: true }));
+    // Registered for the whole turn and deliberately not tied to
+    // this pane's mount: closing the tab keeps the turn stoppable
+    // from the activity panel / a reopened tab.
+    const unregisterStop = registerSideChatStop(chat.id, stop);
     try {
       // First question creates the persisted session; a failure here
       // leaves the draft and the typed question untouched.
@@ -843,6 +865,7 @@ export function SideChatPane({
       }
       return false;
     } finally {
+      unregisterStop();
       setRunning(false);
       onChatChange((prev) => ({ ...prev, running: false }));
       setToolName(null);
@@ -1090,6 +1113,18 @@ export function SideChatPane({
             )}
           </div>
         ))}
+        {running && (
+          <p data-side-chat-running
+            className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+            <span aria-hidden="true"
+              className="size-1.5 animate-pulse rounded-full bg-status-success" />
+            {t('chat.side_chat.running')}
+            <button type="button" data-side-chat-stop onClick={stop}
+              className="rounded-md border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-foreground/5">
+              {t('chat.side_chat.stop')}
+            </button>
+          </p>
+        )}
         {toolName && running && (
           <p className="px-1 text-xs text-muted-foreground">
             {t('chat.side_chat.tool_running', { name: toolName })}

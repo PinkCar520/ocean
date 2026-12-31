@@ -262,7 +262,15 @@
       "draft_unbound_local": "Pick a folder first — Files, Terminal, Browser and the other workspace tools appear here once one is chosen.",
       "draft_unbound_cloud": "Pick a repository first — Files, Browser and the other workspace tools appear here once one is chosen.",
       "fullscreen_enter": "Expand sidebar full screen",
-      "fullscreen_exit": "Exit full screen"
+      "fullscreen_exit": "Exit full screen",
+      "find_none": "No matches",
+      "find_previous": "Previous match",
+      "find_next": "Next match",
+      "find_position": "{{index}}/{{count}}",
+      "find_unavailable": "Find is unavailable in this tab.",
+      "running": "Running",
+      "stop_side_chat": "Stop side chat {{name}}",
+      "close_blocked_dirty": "Unsaved file changes must be saved or discarded before closing."
     },
     "changes": {
       "menu": "Changes menu",
@@ -300,7 +308,19 @@
       "comment_placeholder": "Comment on this line",
       "comment_delete": "Delete comment",
       "comment_send": "Send to composer",
-      "comment_local_note": "Comments stay local to this session and are not sent; send one to the composer to hand it to the agent."
+      "comment_local_note": "Comments stay local to this session and are not sent; send one to the composer to hand it to the agent.",
+      "git_stage": "Stage",
+      "git_unstage": "Unstage",
+      "git_discard": "Discard working-tree changes",
+      "git_discard_confirm": "Discard working-tree changes to {{path}}? This cannot be undone.",
+      "git_confirm": "Confirm",
+      "git_cancel": "Cancel",
+      "git_manual_confirm": "Manual tier: confirm this git action.",
+      "git_done": "{{action}} done for {{path}}.",
+      "git_failed": "Git action failed: {{message}}",
+      "git_unavailable_cloud": "Git actions need a bound local git workspace; cloud sessions cannot stage or discard here.",
+      "git_unavailable": "Git actions are unavailable on this host.",
+      "git_refresh_note": "Git status refreshed; the diff list still comes from this session’s tool records."
     },
     "files": {
       "menu": "Files menu",
@@ -386,7 +406,27 @@
       "reference_to_chat": "Reference in chat",
       "reference_added": "Referenced {{reference}} in the chat input.",
       "reference_unavailable": "The conversation is unavailable, so this cannot be referenced in the input.",
-      "line_selection_clear": "Clear selection"
+      "line_selection_clear": "Clear selection",
+      "manage": "Manage files",
+      "new_file": "New file",
+      "new_folder": "New folder",
+      "rename": "Rename",
+      "delete": "Delete",
+      "manage_name_placeholder": "Name",
+      "manage_create_confirm": "Create {{path}}?",
+      "manage_rename_confirm": "Rename {{path}} to {{next}}?",
+      "manage_delete_confirm": "Delete {{path}}? This cannot be undone.",
+      "manage_manual_confirm": "Manual tier: confirm this file operation.",
+      "manage_confirm": "Confirm",
+      "manage_cancel": "Cancel",
+      "manage_done": "Done: {{path}}",
+      "manage_failed": "File operation failed: {{message}}",
+      "manage_dirty_blocked": "Unsaved drafts under {{path}} must be saved or discarded before deleting.",
+      "manage_readonly": "This surface is read-only; files cannot be created, renamed or deleted here.",
+      "manage_unavailable": "File management is unavailable on this host.",
+      "external_changed": "{{path}} changed on disk and was reloaded.",
+      "external_conflict": "{{path}} changed on disk; your unsaved draft is kept. Saving will be refused until you reopen the file.",
+      "external_reload": "Reload from disk"
     },
     "activity": {
       "title": "Activity",
@@ -435,7 +475,15 @@
       "sources_all": "View all",
       "sources_collapse": "Collapse",
       "context_row": "Context {{percent}}%",
-      "side_chats_empty": "No side chats yet. A new side chat is saved under this main session once you send a question."
+      "side_chats_empty": "No side chats yet. A new side chat is saved under this main session once you send a question.",
+      "repository_unbound": "No repository bound",
+      "branch_none": "No branch",
+      "model_none": "Model not selected",
+      "source_attachment_note": "{{name}} is an attachment, not a workspace file.",
+      "source_outside_note": "{{name}} is outside the bound workspace and cannot open in Files.",
+      "source_outside": "outside workspace",
+      "side_chat_running": "Running",
+      "side_chat_stop": "Stop"
     },
     "weekly_insight": {
       "title": "Weekly Insight",
@@ -772,7 +820,9 @@
       "delete": "Delete side chat {{name}}",
       "delete_confirm": "Delete",
       "delete_cancel": "Cancel",
-      "unavailable": "This host does not support persisted side chats yet. Update Desktop and retry."
+      "unavailable": "This host does not support persisted side chats yet. Update Desktop and retry.",
+      "running": "Running",
+      "stop": "Stop"
     },
     "browser_tab": {
       "save_all": "Save all",
@@ -865,7 +915,14 @@
       "setting_up": "Setting up preview",
       "dev_stopped_note": "The dev server stopped. Restart it, or close the browser pane.",
       "picked_element": "Picked element: {{html}}",
-      "hide_logs": "Hide development server logs"
+      "hide_logs": "Hide development server logs",
+      "load_failed": "Page failed to load",
+      "load_failed_detail": "{{url}} could not be loaded: {{message}}",
+      "retry": "Retry",
+      "open_external_retry": "Open externally",
+      "iframe_blocked_note": "If this stays blank, the site may refuse embedding. Open it externally instead.",
+      "iframe_nav_note": "Allowed-sites applies to the address you open here; in-page navigation inside an embedded frame cannot be intercepted on this surface.",
+      "empty_url_hint": "Enter a URL above to preview it here."
     },
     "skill_preview": {
       "preview": "Preview",
@@ -922,7 +979,10 @@
       "open_xcode": "Open Xcode",
       "install_title": "Install the simulator",
       "install_body": "When Xcode first opens, keep iOS selected and click Download & Install.",
-      "xcode_installed": "{{version}} installed"
+      "xcode_installed": "{{version}} installed",
+      "screenshot_meta": "{{device}} · {{time}}",
+      "screenshot_stale": "Stale screenshot — the device state changed after capture.",
+      "refresh_retake": "Refresh devices and retake screenshot"
     },
     "tool_activity": {
       "edited": "Edited {{files}}",
