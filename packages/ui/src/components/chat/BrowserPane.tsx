@@ -117,7 +117,6 @@ export function BrowserPane({
   const configEditor = editors.find(editor => editor.id === 'cursor') ?? editors[0];
   const [url, setUrl] = useState('');
   const [urlInput, setUrlInput] = useState('');
-  const [htmlDoc, setHtmlDoc] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<
     'start' | 'restart' | 'config' | 'save-all' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,7 +134,7 @@ export function BrowserPane({
   const [reloadNonce, setReloadNonce] = useState(0);
   const webviewRef = useRef<WebviewElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const useWebview = Boolean(bridge) && !htmlDoc;
+  const useWebview = Boolean(bridge);
   const canDetect = Boolean(isLocal && workspacePath
     && bridge?.getLocalDevServer);
 
@@ -212,7 +211,6 @@ export function BrowserPane({
         return;
       }
     } catch { /* storage unavailable */ }
-    setHtmlDoc(null);
     setUrl(target);
     setUrlInput(target);
     setStoppedPreview(null);
@@ -258,7 +256,6 @@ export function BrowserPane({
   const clearPreview = () => {
     setUrl('');
     setUrlInput('');
-    setHtmlDoc(null);
     setPreviewPending(null);
     setInspecting(false);
     setMarkTool(null);
@@ -359,7 +356,7 @@ export function BrowserPane({
         if (server?.running?.url && server.running.ready) {
           const target = server.running.url;
           updateServerFailure(previewPending, false);
-          setUrl(target); setUrlInput(target); setHtmlDoc(null);
+          setUrl(target); setUrlInput(target);
           setPreviewPending(null);
           return;
         }
@@ -469,7 +466,7 @@ export function BrowserPane({
     setMarkTool('select');
     setMarks([]);
     inspectGeneration.current++;
-  }, [url, htmlDoc]);
+  }, [url]);
 
   useEffect(() => {
     if (!showLogs || !canDetect) return;
@@ -522,20 +519,6 @@ export function BrowserPane({
         message: err instanceof Error ? err.message : String(err),
       }));
     }
-  };
-
-  const openHtml = () => {
-    const picker = document.createElement('input');
-    picker.type = 'file';
-    picker.accept = '.html,.htm,text/html';
-    picker.onchange = async () => {
-      const file = picker.files?.[0];
-      if (!file) return;
-      setHtmlDoc(await file.text());
-      setUrl('');
-      setUrlInput(file.name);
-    };
-    picker.click();
   };
 
   const configTemplate = () => {
@@ -694,7 +677,6 @@ export function BrowserPane({
                             void detectServers();
                             setUrl('');
                             setUrlInput('');
-                            setHtmlDoc(null);
                             setServerOpen(false);
                           }}
                           className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-40">
@@ -815,11 +797,6 @@ export function BrowserPane({
                 ? t('chat.browser_tab.screenshot_unavailable')
                 : undefined,
               onSelect: () => void saveScreenshot(),
-            },
-            {
-              id: 'open-html',
-              label: t('chat.browser_tab.open_html'),
-              onSelect: openHtml,
             },
             {
               id: 'more-settings',
@@ -943,14 +920,7 @@ export function BrowserPane({
       )}
 
       <div className="relative flex min-h-0 flex-1 justify-center overflow-auto bg-background p-3">
-        {htmlDoc !== null ? (
-          <iframe key={`html-${reloadNonce}`} ref={iframeRef}
-            title={t('chat.workspace_tabs.browser')}
-            srcDoc={htmlDoc}
-            sandbox="allow-scripts allow-same-origin"
-            style={{ width: '100%', maxWidth: '100%' }}
-            className="h-full shrink-0 border-0" />
-        ) : url ? (
+        {url ? (
           useWebview ? (
             React.createElement('webview', {
               // Partition is fixed at attach time; the key remounts
