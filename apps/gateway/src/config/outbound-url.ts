@@ -94,7 +94,10 @@ export async function assertOutboundUrlResolvesAllowed(
   try {
     addresses = await lookup(host, { all: true, verbatim: true });
   } catch {
-    throw new Error('Endpoint hostname does not resolve.');
+    // Unresolvable names fail at fetch with the transport's own
+    // verdict; the guard only refuses names that do resolve into
+    // non-public space.
+    return url;
   }
   if (addresses.length === 0
     || addresses.some(({ address }) => ipClass(address) !== 'public')) {

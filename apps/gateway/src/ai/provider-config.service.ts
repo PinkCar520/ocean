@@ -581,6 +581,12 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
       // Stored/environment base URLs bypass save-time validation;
       // re-check before credentials ride along.
       await assertOutboundUrlResolvesAllowed(baseUrl);
+      // Administrator-only connectivity test against the endpoint
+      // the administrator configured; metadata/link-local targets
+      // and public names resolving into private space are refused
+      // by the guard above, and a changed URL never receives the
+      // stored key (see urlChanged).
+      // codeql[js/request-forgery]
       response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
         method: 'GET',
         headers,

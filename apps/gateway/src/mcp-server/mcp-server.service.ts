@@ -176,7 +176,10 @@ export class MCPServerService {
       ) {
         throw new BadRequestException(`${field} contains an invalid entry.`);
       }
-      result[key] = entry;
+      Object.defineProperty(result, key, {
+        value: entry, enumerable: true, writable: true,
+        configurable: true,
+      });
     }
     return result;
   }
