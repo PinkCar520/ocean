@@ -8,11 +8,10 @@ import { z } from 'zod';
  * drift test in domain.spec.ts fails when the two diverge.
  */
 
-const rfc3339Schema = z
-  .string()
-  .refine((value) => !Number.isNaN(Date.parse(value)), {
-    message: 'invalid RFC 3339 timestamp',
-  });
+// Strict ISO 8601 date-time with an explicit offset: naive
+// timestamps (no Z/offset) and non-ISO strings Date.parse would
+// otherwise accept are rejected as ambiguous evidence.
+const rfc3339Schema = z.string().datetime({ offset: true });
 
 export const sensitivitySchema = z.enum([
   'public',
@@ -35,7 +34,14 @@ export const observationSchema = z
     schemaVersion: z.literal(1),
     subjectId: z.string().min(1),
     kind: z.string().min(1),
-    payload: z.record(z.string(), z.string()),
+    payload: z
+      .record(z.string().max(128), z.string().max(2000))
+      .refine((payload) => Object.keys(payload).length <= 64, {
+        message: 'payload has too many entries',
+      })
+      .refine((payload) => (payload.title?.length ?? 0) <= 500, {
+        message: 'payload title is too long',
+      }),
     source: observationSourceSchema,
     observedAt: rfc3339Schema,
     receivedAt: rfc3339Schema,
@@ -197,7 +203,9 @@ export type DeviceRevocationContract = z.infer<typeof deviceRevocationSchema>;
 export const observationIngestSchema = z
   .object({
     observation: observationSchema,
-    sequence: z.number().int().min(1),
+    // Stored in a Postgres Int column; reject past int32 up front
+    // instead of failing the insert.
+    sequence: z.number().int().min(1).max(2147483647),
   })
   .strict();
 
@@ -205,8 +213,8 @@ export const observationIngestResultSchema = z
   .object({
     observationId: z.string().regex(/^obs_/),
     created: z.boolean(),
-    sequence: z.number().int().min(1),
-    lastSequence: z.number().int().min(0),
+    sequence: z.number().int().min(1).max(2147483647),
+    lastSequence: z.number().int().min(0).max(2147483647),
     gapDetected: z.boolean(),
     outOfOrder: z.boolean(),
     suggestionCount: z.number().int().min(0),

@@ -53,7 +53,7 @@
         "schemaVersion": {"const": 1},
         "subjectId": {"type": "string", "minLength": 1},
         "kind": {"type": "string", "minLength": 1},
-        "payload": {"type": "object", "additionalProperties": {"type": "string"}},
+        "payload": {"type": "object", "maxProperties": 64, "propertyNames": {"maxLength": 128}, "properties": {"title": {"type": "string", "maxLength": 500}}, "additionalProperties": {"type": "string", "maxLength": 2000}},
         "source": {"$ref": "#/$defs/Source"},
         "observedAt": {"type": "string", "format": "date-time"},
         "receivedAt": {"type": "string", "format": "date-time"},
@@ -209,7 +209,7 @@
       "x-swift-name": "OLOObservationIngestContract",
       "properties": {
         "observation": {"$ref": "#/$defs/Observation"},
-        "sequence": {"type": "integer", "minimum": 1}
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 2147483647}
       }
     },
     "ObservationIngestResult": {
@@ -220,8 +220,8 @@
       "properties": {
         "observationId": {"type": "string", "pattern": "^obs_"},
         "created": {"type": "boolean"},
-        "sequence": {"type": "integer", "minimum": 1},
-        "lastSequence": {"type": "integer", "minimum": 0},
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "lastSequence": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         "gapDetected": {"type": "boolean"},
         "outOfOrder": {"type": "boolean"},
         "suggestionCount": {"type": "integer", "minimum": 0}

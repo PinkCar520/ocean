@@ -157,6 +157,14 @@ export class OloContextService {
     const spaceId = SpaceService.lifeSpaceIdFor(device.userId);
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Serialize ingest per device for the whole transaction:
+        // the sequence/watermark checks and the cooldown seed read
+        // in evaluate() are check-then-act, so concurrent ingests
+        // from one device could otherwise both pass the sequence
+        // check, regress the watermark, or both miss the other's
+        // suggestion and break cooldown. Same advisory-lock pattern
+        // as attachment quota; released at transaction end.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`olo-observation-ingest:${device.deviceId}`}))`;
         const replay = async (
           row: { id: string; sequence: number; payloadHash: string; userId: string },
         ): Promise<ObservationIngestResultContract> => {
@@ -375,7 +383,10 @@ export class OloContextService {
       if (!parsed.success) throw new BadRequestException('通知状态无效。');
       status = parsed.data;
     }
-    const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 50) || 50));
+    const limit =
+      options.limit === undefined || Number.isNaN(options.limit)
+        ? 50
+        : Math.min(100, Math.max(1, Math.floor(options.limit)));
     const [rows, unreadCount] = await Promise.all([
       this.prisma.oloProactiveNotification.findMany({
         where: { userId, ...(status ? { status } : {}) },

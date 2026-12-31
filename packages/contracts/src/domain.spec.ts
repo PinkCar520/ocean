@@ -161,6 +161,27 @@ describe('OLO domain contract bindings', () => {
     expect(observationIngestSchema.parse(ingest)).toEqual(ingest);
     expect(observationIngestSchema.safeParse({ ...ingest, sequence: 0 }).success)
       .toBe(false);
+    expect(
+      observationIngestSchema.safeParse({ ...ingest, sequence: 2147483648 }).success,
+    ).toBe(false);
+    // Naive and non-ISO envelope timestamps are rejected.
+    for (const observedAt of ['2026-12-31T00:00:00', 'Dec 31, 2026', '2026-12-31']) {
+      expect(
+        observationIngestSchema.safeParse({
+          ...ingest,
+          observation: { ...ingest.observation, observedAt },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      observationIngestSchema.safeParse({
+        ...ingest,
+        observation: {
+          ...ingest.observation,
+          payload: { title: 'x'.repeat(501) },
+        },
+      }).success,
+    ).toBe(false);
     const notification = {
       id: 'note_1', subjectId: 'person_1', eventKey: 'flight_1',
       kind: 'upcoming_calendar_event', message: '机场出发即将开始，是否需要提前准备？',

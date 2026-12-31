@@ -138,7 +138,36 @@ function createHarness() {
     })),
     space: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id })) },
   };
-  prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
+  // Advisory-lock double: records the lock SQL and serializes on the
+  // lock key until the transaction ends, mirroring
+  // pg_advisory_xact_lock semantics closely enough to prove ingest
+  // holds the lock across its check-then-act section. It cannot
+  // prove Postgres itself serializes; that needs a real-Postgres
+  // (heavy-tier) run.
+  const lockCalls: { sql: string; values: unknown[] }[] = [];
+  const lockTails = new Map<string, Promise<void>>();
+  prisma.$transaction = jest.fn(async (fn: any) => {
+    const releases: (() => void)[] = [];
+    const tx = {
+      ...prisma,
+      $executeRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        lockCalls.push({ sql: strings.join('?'), values });
+        const key = String(values[0]);
+        const previous = lockTails.get(key) ?? Promise.resolve();
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        lockTails.set(key, previous.then(() => held));
+        await previous;
+        releases.push(release);
+        return 1;
+      }),
+    };
+    try {
+      return await fn(tx);
+    } finally {
+      for (const release of releases) release();
+    }
+  });
 
   const audit: any = {
     record: jest.fn(async (data: Row) => {
@@ -153,6 +182,7 @@ function createHarness() {
   };
   return {
     prisma,
+    lockCalls,
     audit,
     auditRows,
     devices,
@@ -377,6 +407,65 @@ describe('OloContextService ingest', () => {
     expect(harness.notifications).toHaveLength(1);
   });
 
+  it('serializes concurrent ingest per device so cooldown and watermark hold', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    // Two concurrent ingests for the same event: without the
+    // advisory lock both could read empty cooldown history and
+    // suggest twice. The double serializes on the lock key (real
+    // Postgres serialization is heavy-tier evidence, not this).
+    const [first, second] = await Promise.all([
+      harness.contextService.ingest(device, ingestBody(), 'key-1', PEAK_NOW),
+      harness.contextService.ingest(
+        device, ingestBody({ id: 'obs_2', sequence: 2 }), 'key-2', PEAK_NOW,
+      ),
+    ]);
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(true);
+    expect(first.suggestionCount + second.suggestionCount).toBe(1);
+    expect(harness.notifications).toHaveLength(1);
+    expect(Math.max(first.lastSequence, second.lastSequence)).toBe(2);
+    expect(harness.devices[0].lastObservationSequence).toBe(2);
+    // The lock SQL is issued once per ingest, keyed by device.
+    expect(harness.lockCalls).toHaveLength(2);
+    for (const call of harness.lockCalls) {
+      expect(call.sql).toContain('pg_advisory_xact_lock(hashtext(');
+      expect(call.values).toEqual([`olo-observation-ingest:${device.deviceId}`]);
+    }
+  });
+
+  it('rejects naive or non-ISO timestamps, oversized sequence and payload', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const naive = ingestBody();
+    naive.observation.observedAt = '2026-12-31T09:00:00';
+    await expect(
+      harness.contextService.ingest(device, naive, 'key-naive', PEAK_NOW),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const nonIso = ingestBody();
+    nonIso.observation.receivedAt = 'Dec 31, 2026';
+    await expect(
+      harness.contextService.ingest(device, nonIso, 'key-noniso', PEAK_NOW),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      harness.contextService.ingest(
+        device, ingestBody({ sequence: 2147483648 }), 'key-seq', PEAK_NOW,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const longTitle = ingestBody();
+    longTitle.observation.payload.title = 'x'.repeat(501);
+    await expect(
+      harness.contextService.ingest(device, longTitle, 'key-title', PEAK_NOW),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const longValue = ingestBody();
+    (longValue.observation.payload as Record<string, string>).note =
+      'x'.repeat(2001);
+    await expect(
+      harness.contextService.ingest(device, longValue, 'key-value', PEAK_NOW),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(harness.observations).toHaveLength(0);
+  });
+
   it('records the off-peak tier outside peak windows', async () => {
     const harness = createHarness();
     const device = await registeredDevice(harness);
@@ -436,6 +525,26 @@ describe('OloContextService notification center', () => {
       status: 'dismissed',
     });
     expect(filtered.items).toHaveLength(1);
+  });
+
+  it('clamps a zero or negative limit to one instead of the default page', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    await harness.contextService.ingest(device, ingestBody(), 'key-1', PEAK_NOW);
+    await harness.contextService.ingest(
+      device,
+      ingestBody({ id: 'obs_2', sequence: 2, eventId: 'flight_2' }),
+      'key-2', PEAK_NOW,
+    );
+    expect(
+      (await harness.contextService.listNotifications('user-1', { limit: 0 })).items,
+    ).toHaveLength(1);
+    expect(
+      (await harness.contextService.listNotifications('user-1', { limit: -5 })).items,
+    ).toHaveLength(1);
+    expect(
+      (await harness.contextService.listNotifications('user-1', { limit: Number.NaN })).items,
+    ).toHaveLength(2);
   });
 
   it('keeps another user from claiming the same observation id', async () => {
