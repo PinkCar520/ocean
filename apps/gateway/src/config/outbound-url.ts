@@ -70,6 +70,14 @@ function ipClass(address: string): 'blocked' | 'private' | 'public' {
   return 'public';
 }
 
+/** Literal loopback/private endpoint an administrator pointed at
+ *  explicitly (local or LAN model server). */
+export function isLiteralLocalEndpoint(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host.endsWith('.localhost')
+    || (isIP(host) !== 0 && ipClass(host) === 'private');
+}
+
 /**
  * Fetch-time guard with DNS resolution. A literal loopback or
  * private address (or `localhost`) is an administrator explicitly

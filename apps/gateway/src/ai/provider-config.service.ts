@@ -23,6 +23,7 @@ import {
 import {
   assertOutboundUrlAllowed,
   assertOutboundUrlResolvesAllowed,
+  isLiteralLocalEndpoint,
 } from '../config/outbound-url';
 import {
   setProviderConfigOverrides,
@@ -581,12 +582,27 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
       // Stored/environment base URLs bypass save-time validation;
       // re-check before credentials ride along.
       const endpoint = await assertOutboundUrlResolvesAllowed(baseUrl);
-      // Administrator-only connectivity test against the endpoint
-      // the administrator configured; metadata/link-local targets
-      // and public names resolving into private space are refused
-      // by the guard above, and a changed URL never receives the
-      // stored key (see urlChanged).
-      // codeql[js/request-forgery] Admin-configured endpoint, guarded above.
+      // The test may only call an endpoint that is already the
+      // provider default, the saved/environment endpoint, or a
+      // literal local/LAN address. A brand-new public custom
+      // endpoint is saved first and tested as the saved endpoint,
+      // so an unsaved draft can never aim the gateway (with a
+      // typed key) at an arbitrary public host.
+      const allowedHosts = [
+        DEFAULT_BASE_URL[providerId],
+        savedBaseUrl,
+      ].flatMap((value) => {
+        if (!value) return [];
+        try { return [new URL(value).hostname]; } catch { return []; }
+      });
+      if (isLiteralLocalEndpoint(endpoint.hostname)) {
+        allowedHosts.push(endpoint.hostname);
+      }
+      if (!allowedHosts.includes(endpoint.hostname)) {
+        return fail(
+          'Save this Base URL first, then run the connectivity test against the saved endpoint.',
+        );
+      }
       response = await fetch(new URL(
         `${endpoint.pathname.replace(/\/+$/, '')}/models`, endpoint,
       ), {

@@ -151,6 +151,17 @@ describe('ProviderConfigService', () => {
       });
     global.fetch = fetchMock as any;
 
+    const unsaved = await svc.testConnectivity('openai', {
+      apiKey: 'sk-wrong',
+      baseUrl: 'https://api.example.com/v1',
+    });
+    expect(unsaved.ok).toBe(false);
+    expect(unsaved.error).toMatch(/Save this Base URL first/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await svc.upsert('openai', {
+      baseUrl: 'https://api.example.com/v1',
+    });
+
     const denied = await svc.testConnectivity('openai', {
       apiKey: 'sk-wrong',
       baseUrl: 'https://api.example.com/v1',
@@ -243,6 +254,9 @@ describe('ProviderConfigService verification fixes', () => {
         status: 200,
         json: async () => ({ data: [{ id: 'other-model' }] }),
       }) as any;
+    await svc.upsert('openai', {
+      baseUrl: 'https://api.example.com/v1',
+    });
     const html = await svc.testConnectivity('openai', {
       apiKey: 'sk-x',
       baseUrl: 'https://api.example.com/v1',
