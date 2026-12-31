@@ -837,18 +837,21 @@ export class SecurityEngine {
       ? cmd.replace(/\.env\.(?:example|sample|template)(?=$|[\s"'])/g, 'env-template')
       : cmd;
 
-    // 1. Dangerous Commands (Strict Block)
-    const dangerousPatterns = [
-      /rm\s+-[rf].*\//,           // rm -rf /
-      />\s*\/dev\/sd/,            // Overwriting disk devices
-      /mkfs/,                     // Formatting
-      /dd\s+if=/,                 // Low-level disk ops
-      /chmod\s+777/,              // Insecure permissions
-      /chown/,                    // Ownership change
-      /visudo/,                   // Sudoers edit
-      /passwd/,                   // Password change
-      /\.ssh\//,                  // Accessing SSH keys
-    ];
+    // 1. Dangerous Commands (Strict Block). Substring and token checks
+    // only: no backtracking patterns on uncontrolled command text.
+    const tokens = cmd.split(/[\s;&|]+/).filter(Boolean);
+    const hasToken = (...names: string[]) =>
+      tokens.some(token => names.includes(token));
+    const dangerous = hasToken('mkfs', 'chown', 'visudo', 'passwd')
+      || cmd.includes('.ssh/')
+      || tokens.some((token, index) => token === 'dd'
+        && (tokens[index + 1] ?? '').startsWith('if='))
+      || tokens.some((token, index) => token === 'chmod'
+        && tokens[index + 1] === '777')
+      || tokens.some((token, index) => token === 'rm'
+        && /^-[a-z]*[rf]/.test(tokens[index + 1] ?? '')
+        && tokens.slice(index + 2).some(arg => arg.includes('/')))
+      || cmd.replace(/\s+/g, '').includes('>/dev/sd');
 
     if (/\.env/.test(credentialScan)) {
       return { allowed: false, riskLevel: 'DANGEROUS', reason: 'Command references a protected environment file.', suggestion: 'Use explicit project template paths; real credential files remain protected.' };
@@ -857,34 +860,49 @@ export class SecurityEngine {
     if (protectedWrites.length) {
       return { allowed: false, riskLevel: 'DANGEROUS', reason: `Command writes to a protected path (${protectedWrites[0]}). Protected configuration cannot be changed through the shell.`, suggestion: 'Use the settings interface for protected configuration; .ocean/launch.json remains writable.' };
     }
-    for (const pattern of dangerousPatterns) {
-      if (pattern.test(cmd)) {
-        return {
-          allowed: false,
-          riskLevel: 'DANGEROUS',
-          reason: 'Command contains dangerous patterns targeting system files or disk devices.',
-          suggestion: 'Refactor the command to only target project-specific files.'
-        };
-      }
+    if (dangerous) {
+      return {
+        allowed: false,
+        riskLevel: 'DANGEROUS',
+        reason: 'Command contains dangerous patterns targeting system files or disk devices.',
+        suggestion: 'Refactor the command to only target project-specific files.'
+      };
     }
 
-    // 2. High Risk (Requires explicit confirmation)
-    const highRiskPatterns = [
-      /^rm\s+/,                   // Any deletion
-      /^git\s+push/,              // Pushing code
-      /^npm\s+publish/,           // Publishing
-      /^curl\s+.*\|\s*bash/,      // Piping web scripts to bash
-      /set\s+.*=/,                // Setting env vars
-    ];
+    // 2. High Risk (Requires explicit confirmation). Linear checks:
+    // word-boundary prefixes and index scans, no backtracking patterns
+    // on uncontrolled command text.
+    const startsWithWord = (word: string) =>
+      cmd.startsWith(word)
+      && (cmd.length === word.length || cmd[word.length] === ' '
+        || cmd[word.length] === '\t');
+    const pipeToBash = startsWithWord('curl') && (() => {
+      const pipe = cmd.indexOf('|');
+      return pipe >= 0 && cmd.slice(pipe + 1).trimStart().startsWith('bash');
+    })();
+    const setsEnv = (() => {
+      let at = cmd.indexOf('set');
+      while (at >= 0) {
+        const before = at === 0 || cmd[at - 1] === ' ' || cmd[at - 1] === '\t'
+          || cmd[at - 1] === ';' || cmd[at - 1] === '&';
+        const after = cmd[at + 3];
+        if (before && (after === ' ' || after === '\t')
+            && cmd.indexOf('=', at + 3) >= 0) return true;
+        at = cmd.indexOf('set', at + 1);
+      }
+      return false;
+    })();
+    const highRisk = startsWithWord('rm')
+      || (startsWithWord('git') && cmd.slice(3).trimStart().startsWith('push'))
+      || (startsWithWord('npm') && cmd.slice(3).trimStart().startsWith('publish'))
+      || pipeToBash || setsEnv;
 
-    for (const pattern of highRiskPatterns) {
-      if (pattern.test(cmd)) {
+    if (highRisk) {
         return {
           allowed: true, // Still allowed but high risk
           riskLevel: 'HIGH',
           reason: 'This command can modify or delete critical resources.'
         };
-      }
     }
 
     // 3. Medium Risk (Structural changes)
