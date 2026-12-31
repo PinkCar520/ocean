@@ -586,8 +586,7 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
       // and public names resolving into private space are refused
       // by the guard above, and a changed URL never receives the
       // stored key (see urlChanged).
-      // codeql[js/request-forgery]
-      response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
+      response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, { // codeql[js/request-forgery]
         method: 'GET',
         headers,
         redirect: 'error',

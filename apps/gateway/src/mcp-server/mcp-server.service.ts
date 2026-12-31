@@ -161,7 +161,7 @@ export class MCPServerService {
     if (entries.length > 64) {
       throw new BadRequestException(`${field} has too many entries.`);
     }
-    const result: Record<string, string> = Object.create(null);
+    const validated: Array<[string, string]> = [];
     for (const [key, entry] of entries) {
       if (
         !key ||
@@ -176,12 +176,11 @@ export class MCPServerService {
       ) {
         throw new BadRequestException(`${field} contains an invalid entry.`);
       }
-      Object.defineProperty(result, key, {
-        value: entry, enumerable: true, writable: true,
-        configurable: true,
-      });
+      validated.push([key, entry]);
     }
-    return result;
+    // fromEntries defines own properties, so a key like
+    // "__proto__" (rejected above anyway) cannot pollute.
+    return Object.fromEntries(validated);
   }
 
   /**
