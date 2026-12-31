@@ -767,12 +767,6 @@ export function ChatSession({
                   });
                 }
               : undefined}
-            onRequestServers={local.isLocal && localWorkspacePath ? () => {
-              setLocalInput((prev: string) => prev
-                ? `${prev}\n${t('chat.browser_tab.add_server_prompt')}`
-                : t('chat.browser_tab.add_server_prompt'));
-              textAreaRef.current?.focus();
-            } : undefined}
             onScreenshot={(dataUrl) => {
               try {
                 const binary = atob(dataUrl.split(',')[1]);

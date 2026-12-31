@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, MousePointer2, RotateCw, Server, Pencil, Square, Type, X, Send, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, MousePointer2, RotateCw, Server, ServerOff, ServerCog, Pencil, Square, Type, X, Send, Check, Globe, Plus } from 'lucide-react';
 import { PaneMenu } from './PaneMenu';
 import { openOverlay, registerOverlay } from '../../lib/overlay-mutex';
 import { UI_LAYER } from '../ui/layers';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
+import { globalToast } from '../GlobalToast';
 import { inspectElement, drawBrowserMarks, type BrowserMark } from '../../lib/browser-inspector';
 import { normalizePreviewUrl } from '../../lib/activity-data';
+
 import {
   browserPartition, parseKeepCookies,
   BROWSER_PARTITION_PERSISTENT, BROWSER_PARTITION_SESSION,
@@ -29,7 +32,6 @@ export interface BrowserPaneProps {
     confirmed: boolean; template: string; editor?: LocalExternalEditorId;
   }) => void;
   onPickElement?: (html: string) => void;
-  onRequestServers?: () => void;
   onScreenshot?: (dataUrl: string) => void;
   t: Translate;
 }
@@ -43,6 +45,15 @@ interface WebviewElement extends HTMLElement {
   capturePage: () => Promise<{ toDataURL: () => string }>;
   getURL: () => string;
   executeJavaScript: (code: string) => Promise<unknown>;
+}
+
+function serverErrorSummary(output: string, fallback: string): string {
+  const lines = output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const portError = [...lines].reverse().find(line =>
+    /EADDRINUSE|port\s+\d+\s+is\s+(?:already\s+)?in use/i.test(line));
+  const errorLine = [...lines].reverse().find(line =>
+    /\b(error|failed|exception)\b/i.test(line));
+  return (portError ?? errorLine ?? fallback).slice(0, 500);
 }
 
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5];
@@ -64,7 +75,7 @@ const WIDTH_PRESETS: Array<{ id: string; width: number | null }> = [
  */
 export function BrowserPane({
   bridge, workspacePath, isLocal, permissionMode, changesCount = 0,
-  onOpenConfigFile, onPickElement, onScreenshot, onRequestServers, t,
+  onOpenConfigFile, onPickElement, onScreenshot, t,
 }: BrowserPaneProps) {
   const [autoOpen, setAutoOpen] = useState(() => {
     try { return window.localStorage.getItem('ocean.browser.auto-open') !== '0'; }
@@ -119,9 +130,18 @@ export function BrowserPane({
   const [zoom, setZoom] = useState(1);
   const [widthPreset, setWidthPreset] = useState('full');
   const [confirming, setConfirming] = useState<
-    'start' | 'restart' | 'config' | null>(null);
+    'start' | 'restart' | 'config' | 'save-all' | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingName, setPendingName] = useState<string | undefined>();
+  const [pendingDetected, setPendingDetected] = useState<string | undefined>();
+  const [showDetection, setShowDetection] = useState(false);
+  const [previewPending, setPreviewPending] = useState<string | null>(null);
+  const [stoppedPreview, setStoppedPreview] = useState<{
+    name?: string;
+    label: string;
+    failure?: { reason: string; outputTail: string };
+  } | null>(null);
+  const [failedServers, setFailedServers] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const webviewRef = useRef<WebviewElement | null>(null);
@@ -130,15 +150,35 @@ export function BrowserPane({
   const canDetect = Boolean(isLocal && workspacePath
     && bridge?.getLocalDevServer);
 
+  const updateServerFailure = (name: string, failed: boolean) => {
+    setFailedServers(previous => {
+      if (previous.has(name) === failed) return previous;
+      const next = new Set(previous);
+      if (failed) next.add(name);
+      else next.delete(name);
+      return next;
+    });
+  };
+
+  const notifyServerFailure = (name: string, message: string) => {
+    globalToast(message, 'warning', {
+      title: t('chat.browser_tab.server_start_failed_title', { name }),
+      durationMs: 8_000,
+    });
+  };
+
+  const recordServerFailure = (name: string, reason: string, outputTail = '') => {
+    updateServerFailure(name, true);
+    setStoppedPreview({ name, label: name, failure: { reason, outputTail } });
+    notifyServerFailure(name, reason);
+    setPreviewPending(null);
+  };
+
   const refresh = useCallback(async () => {
     if (!canDetect || !bridge?.getLocalDevServer || !workspacePath) return;
     try {
       const next = await bridge.getLocalDevServer(workspacePath);
       setInfo(next);
-      if (next.running?.url) {
-        setUrl((prev) => prev || next.running!.url!);
-        setUrlInput((prev) => prev || next.running!.url!);
-      }
     } catch (err) {
       setError(t('chat.browser_tab.failed', {
         message: err instanceof Error ? err.message : String(err),
@@ -186,6 +226,7 @@ export function BrowserPane({
     setHtmlDoc(null);
     setUrl(target);
     setUrlInput(target);
+    setStoppedPreview(null);
     setError(null);
   };
 
@@ -198,21 +239,71 @@ export function BrowserPane({
     navigate(normalized);
   };
 
-  const devAction = async (action: 'start' | 'stop' | 'restart', name?: string) => {
-    if (!bridge || !workspacePath || busy) return;
-    if ((action === 'start' || action === 'restart')
-        && permissionMode === 'manual' && confirming !== action) {
-      setPendingName(name);
-      setConfirming(action);
+  const detectServers = async () => {
+    if (!bridge?.getLocalDevServer || !workspacePath || busy) return;
+    setStoppedPreview(null);
+    setShowDetection(true);
+    setBusy(true);
+    setError(null);
+    try { setInfo(await bridge.getLocalDevServer(workspacePath)); }
+    catch (err) { setError(t('chat.browser_tab.failed', { message: String(err) })); }
+    finally { setBusy(false); }
+  };
+
+  const saveAllServers = async (confirmed = false) => {
+    if (!bridge?.saveAllLocalDevServers || !workspacePath || busy) return;
+    if (permissionMode === 'manual' && !confirmed) {
+      setConfirming('save-all');
       return;
     }
     setConfirming(null);
     setBusy(true);
     setError(null);
     try {
+      setInfo(await bridge.saveAllLocalDevServers({ workspace: workspacePath, permissionMode, confirmed }));
+    } catch (err) {
+      setError(t('chat.browser_tab.failed', { message: String(err) }));
+    } finally { setBusy(false); }
+  };
+
+  const clearPreview = () => {
+    setUrl('');
+    setUrlInput('');
+    setHtmlDoc(null);
+    setPreviewPending(null);
+    setInspecting(false);
+    setMarkTool(null);
+  };
+
+  const previewsServer = (name?: string) => {
+    if (name && previewPending === name) return true;
+    const server = name
+      ? info?.servers?.find(item => item.name === name)?.running
+      : info?.running;
+    return Boolean(server?.url && url === server.url);
+  };
+
+  const devAction = async (action: 'start' | 'stop' | 'restart', name?: string,
+    detectedScript?: string, confirmed = false) => {
+    if (!bridge || !workspacePath || busy) return;
+    if ((action === 'start' || action === 'restart')
+        && permissionMode === 'manual' && !confirmed) {
+      setPendingName(name);
+      setPendingDetected(detectedScript);
+      setConfirming(action);
+      return;
+    }
+    setConfirming(null);
+    setBusy(true);
+    setError(null);
+    if (action !== 'stop') setStoppedPreview(null);
+    if (name) updateServerFailure(name, false);
+    const closeOnStop = action === 'stop' && previewsServer(name);
+    if (action !== 'stop') clearPreview();
+    try {
       const request = {
-        workspace: workspacePath, permissionMode, name,
-        confirmed: permissionMode === 'manual',
+        workspace: workspacePath, permissionMode, name, detectedScript,
+        confirmed,
       };
       const next = action === 'start'
         ? await bridge.startLocalDevServer?.(request)
@@ -221,8 +312,16 @@ export function BrowserPane({
           : await bridge.stopLocalDevServer?.(name ? { workspace: workspacePath, name } : workspacePath);
       if (next) {
         setInfo(next);
+        if (closeOnStop) {
+          const label = name ?? info?.running?.script;
+          if (label) setStoppedPreview({ name, label });
+          clearPreview();
+        }
         const started = name ? next.servers?.find(server => server.name === name)?.running : next.running;
-        if (action !== 'stop' && started?.url) navigate(started.url);
+        if (action !== 'stop' && name) {
+          setPreviewPending(name);
+          setShowDetection(false);
+        } else if (action !== 'stop' && started?.url && started.ready) navigate(started.url);
       }
       if (action !== 'stop') {
         // The server prints its URL shortly after spawn; poll for it.
@@ -230,13 +329,75 @@ export function BrowserPane({
         setTimeout(() => void refresh(), 3000);
       }
     } catch (err) {
-      setError(t('chat.browser_tab.failed', {
+      if (name && action !== 'stop') {
+        const reason = err instanceof Error ? err.message : String(err);
+        recordServerFailure(name, reason);
+      }
+      else setError(t('chat.browser_tab.failed', {
         message: err instanceof Error ? err.message : String(err),
       }));
     } finally {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!previewPending || !bridge?.getLocalDevServer || !workspacePath) return;
+    let active = true;
+    const deadline = Date.now() + 60_000;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await bridge.getLocalDevServer!(workspacePath);
+        if (!active) return;
+        setInfo(next);
+        const server = next.servers?.find(item => item.name === previewPending);
+        const failure = server?.failure;
+        const portConflict = Boolean(failure
+          && /EADDRINUSE|port\s+\d+\s+is\s+(?:already\s+)?in use/i.test(failure.outputTail));
+        if (portConflict) {
+          const port = server?.port ?? '?';
+          const reason = failure?.portOwner
+            ? t('chat.browser_tab.server_port_owner', {
+              port,
+              processName: failure.portOwner.processName,
+              pid: failure.portOwner.pid,
+            })
+            : serverErrorSummary(failure?.outputTail ?? '', t('chat.browser_tab.server_not_ready', { port }));
+          recordServerFailure(previewPending, reason, failure?.outputTail);
+          return;
+        }
+        if (server?.running?.url && server.running.ready) {
+          const target = server.running.url;
+          updateServerFailure(previewPending, false);
+          setUrl(target); setUrlInput(target); setHtmlDoc(null);
+          setPreviewPending(null);
+          return;
+        }
+        if (!server?.running || Date.now() >= deadline) {
+          const port = server?.port ?? '?';
+          const outputTail = failure?.outputTail ?? server?.running?.outputTail ?? '';
+          const reason = failure
+            ? t('chat.browser_tab.server_exited', {
+              code: failure.exitCode ?? '?',
+            })
+            : server?.running
+              ? t('chat.browser_tab.server_not_ready', { port })
+              : t('chat.browser_tab.server_exited', { code: '?' });
+          recordServerFailure(previewPending, serverErrorSummary(outputTail, reason), outputTail);
+          return;
+        }
+      } catch (err) {
+        if (!active) return;
+        const reason = err instanceof Error ? err.message : String(err);
+        recordServerFailure(previewPending, reason);
+        return;
+      }
+      timer = setTimeout(poll, 1000);
+    };
+    timer = setTimeout(poll, 500);
+    return () => { active = false; clearTimeout(timer); };
+  }, [previewPending, bridge, workspacePath, t]);
 
   const prevChangesRef = useRef(changesCount);
   useEffect(() => {
@@ -435,36 +596,42 @@ export function BrowserPane({
     (preset) => preset.id === widthPreset)?.width ?? null;
   const running = info?.running ?? null;
   const selectedRunning = info?.servers?.find(server => server.running?.url === url)?.running ?? running;
+  // A manually entered address also opens a browser page, even when Ocean
+  // does not own the server process.
+  const hasPreviewPage = Boolean(url);
 
   return (
     <div data-browser-pane className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-[46px] shrink-0 items-center gap-1 border-b border-border/60 px-3 py-2">
-        <input value={urlInput}
+        {hasPreviewPage && <input value={urlInput}
           onChange={(event) => setUrlInput(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') go(); }}
           placeholder={t('chat.browser_tab.url_placeholder')}
           aria-label={t('chat.browser_tab.url_placeholder')}
-          className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm outline-none focus:border-border" />
+          className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm outline-none focus:border-border" />}
+        {!hasPreviewPage && <div className="flex-1" />}
         <button type="button" aria-label={t('chat.browser_tab.back')}
+          disabled={!hasPreviewPage}
           onClick={() => {
             if (useWebview) webviewRef.current?.goBack();
             else iframeRef.current?.contentWindow?.history.back();
           }}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+          className="rounded-lg p-1.5 text-muted-foreground enabled:hover:bg-foreground/5 enabled:hover:text-foreground disabled:opacity-40">
           <ArrowLeft className="size-4" />
         </button>
         <button type="button" aria-label={t('chat.browser_tab.forward')}
+          disabled={!hasPreviewPage}
           onClick={() => {
             if (useWebview) webviewRef.current?.goForward();
             else iframeRef.current?.contentWindow?.history.forward();
           }}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+          className="rounded-lg p-1.5 text-muted-foreground enabled:hover:bg-foreground/5 enabled:hover:text-foreground disabled:opacity-40">
           <ArrowRight className="size-4" />
         </button>
         <div className="group relative shrink-0">
           <button type="button" aria-label={t('chat.browser_tab.pick_element')}
             aria-pressed={inspecting}
-            disabled={!useWebview || !url}
+            disabled={!useWebview || !hasPreviewPage}
             onClick={() => {
               if (inspecting) { stopInspect(); setMarkTool('select'); }
               else { setToolbarVisible(true); void pickElement(); }
@@ -472,19 +639,20 @@ export function BrowserPane({
             className={'rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 ' + (inspecting ? 'bg-muted text-foreground' : '')}>
             <MousePointer2 className="size-4" />
           </button>
-          <div role="tooltip" className="pointer-events-none absolute right-0 top-full z-40 mt-2 hidden w-64 rounded-lg bg-incognito-chrome px-3 py-2 text-xs text-white shadow-lg group-hover:block group-focus-within:block">
+          {useWebview && hasPreviewPage && <div role="tooltip" className="pointer-events-none absolute right-0 top-full z-40 mt-2 hidden w-64 rounded-lg bg-incognito-chrome px-3 py-2 text-xs text-white shadow-lg group-hover:block group-focus-within:block">
             <div className="mb-1 flex justify-between font-medium">
               <span>{t('chat.browser_tab.pick_element')}</span><span className="text-incognito-muted">⇧⌘S</span>
             </div>
             <span className="text-incognito-muted">{t('chat.browser_tab.pick_description')}</span>
-          </div>
+          </div>}
         </div>
         <button type="button" aria-label={t('chat.browser_tab.reload')}
+          disabled={!hasPreviewPage}
           onClick={() => {
             if (useWebview) webviewRef.current?.reload();
             else setReloadNonce((nonce) => nonce + 1);
           }}
-          className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+          className="rounded-lg p-1.5 text-muted-foreground enabled:hover:bg-foreground/5 enabled:hover:text-foreground disabled:opacity-40">
           <RotateCw className="size-4" />
         </button>
         <div className="relative shrink-0" onBlur={(event) => {
@@ -496,24 +664,34 @@ export function BrowserPane({
             className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
             <Server className="size-4" />
           </button>
-          {serverOpen && <div role="menu" className={`absolute right-0 top-full ${UI_LAYER.popover} mt-1 w-44 rounded-2xl border border-border bg-popover p-2 shadow-lg`}>
+          {serverOpen && <div role="menu" className={`absolute right-0 top-full ${UI_LAYER.popover} mt-1 max-h-[calc(100vh-1rem)] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-border bg-popover p-2 shadow-lg`}>
             <p className="px-2 py-1 text-sm text-muted-foreground">{t('chat.browser_tab.servers')}</p>
             {(info?.servers ?? []).map(server => {
-              const address = server.running?.url ?? (server.port ? `http://localhost:${server.port}` : null);
-              return <div key={server.name} className="flex items-center gap-1 px-2 py-1">
+              const address = server.running?.ready ? server.running.url : null;
+              const retrying = previewPending === server.name;
+              const ready = Boolean(server.running?.ready && address);
+              return <div key={server.name} className="flex items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-muted">
                 <button type="button" disabled={!server.running || !address}
                   onClick={() => { if (address) navigate(address); setServerOpen(false); }}
-                  className="min-w-0 flex-1 truncate rounded-lg py-1 text-left text-sm enabled:hover:bg-muted">{server.name}</button>
+                  className="min-w-0 flex-1 break-words whitespace-normal rounded-lg py-1.5 text-left text-sm">{server.name}</button>
+                <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+                  {retrying
+                    ? <RotateCw className="size-4 animate-spin text-muted-foreground" />
+                    : ready
+                      ? <Check className="size-4 text-primary" />
+                      : failedServers.has(server.name)
+                        ? <X className="size-4 text-status-danger" />
+                        : null}
+                </span>
                 <button type="button" disabled={busy} aria-label={t(server.running ? 'chat.browser_tab.dev_stop' : 'chat.browser_tab.dev_start')}
                   onClick={() => void devAction(server.running ? 'stop' : 'start', server.name)}
                   className={'rounded-lg px-2 py-1 text-sm ' + (server.running ? 'bg-status-danger-tint/15 text-status-danger' : 'bg-muted hover:bg-foreground/10')}>
                   {server.running ? '■' : '▷'}
                 </button>
-                {server.running && url === address && <Check className="size-4 shrink-0 text-primary" />}
               </div>;
             })}
-            {running && <div className="flex items-center gap-2 px-2 py-1">
-              <button type="button" className="min-w-0 flex-1 truncate rounded-lg py-1 text-left text-sm hover:bg-muted"
+            {running && <div className="flex items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-muted">
+              <button type="button" className="min-w-0 flex-1 break-words whitespace-normal rounded-lg py-1.5 text-left text-sm"
                 disabled={!running.url} onClick={() => { if (running.url) navigate(running.url); setServerOpen(false); }}>
                 {running.script}
               </button>
@@ -522,22 +700,35 @@ export function BrowserPane({
                 className="rounded-lg bg-status-danger-tint/15 px-2 py-1 text-status-danger" aria-label={t('chat.browser_tab.dev_stop')}>■</button>
             </div>}
             {(info?.servers ?? []).some(server => server.running) && <button type="button" disabled={busy}
-              className="w-full rounded-lg px-2 py-1.5 text-left text-sm text-status-danger hover:bg-status-danger-tint/10"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-status-danger hover:bg-status-danger-tint/10"
               onClick={() => {
                 if (!workspacePath || !bridge?.stopLocalDevServer) return;
+                const previewedServer = (info?.servers ?? [])
+                  .find(server => server.running && previewsServer(server.name));
                 setBusy(true);
                 void Promise.all((info?.servers ?? []).filter(server => server.running)
                   .map(server => bridge.stopLocalDevServer!({ workspace: workspacePath, name: server.name })))
-                  .then(() => refresh()).catch(error => setError(String(error))).finally(() => setBusy(false));
-              }}>{t('chat.browser_tab.stop_all')}</button>}
+                  .then(() => {
+                    if (previewedServer) {
+                      setStoppedPreview({ name: previewedServer.name, label: previewedServer.name });
+                      clearPreview();
+                    }
+                    return refresh();
+                  })
+                  .catch(error => setError(String(error))).finally(() => setBusy(false));
+              }}>
+              <ServerOff className="size-4 shrink-0" />
+              {t('chat.browser_tab.stop_all')}
+            </button>}
             <div className="my-2 border-t border-border" />
-            <button type="button" disabled={!onRequestServers}
-              onClick={() => { onRequestServers?.(); setServerOpen(false); }}
-              className="w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-40">
+            <button type="button" disabled={!canDetect}
+              onClick={() => { void detectServers(); setUrl(''); setUrlInput(''); setHtmlDoc(null); setServerOpen(false); }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-40">
+              <span aria-hidden="true" className="relative size-4 shrink-0">
+                <Server className="size-4" />
+                <Plus className="absolute -right-1 -top-1 size-2.5 rounded-full bg-popover" />
+              </span>
               {t('chat.browser_tab.add_server')}</button>
-            {!running && canDetect && <button type="button" disabled={busy || !info?.script}
-              onClick={() => void devAction('start')} className="w-full px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-40">
-              {t('chat.browser_tab.dev_start')}</button>}
           </div>}
         </div>
         <PaneMenu label={t('chat.browser_tab.menu')} compact
@@ -681,6 +872,24 @@ export function BrowserPane({
           {error}
         </p>
       )}
+      {confirming === 'save-all' && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 text-xs">
+          <span>{t('chat.browser_tab.save_all_confirm')}</span>
+          <button type="button" onClick={() => void saveAllServers(true)}
+            className="rounded-lg bg-muted px-2.5 py-1">{t('chat.browser_tab.confirm')}</button>
+          <button type="button" onClick={() => setConfirming(null)}
+            className="rounded-lg border border-border px-2.5 py-1">{t('chat.browser_tab.cancel')}</button>
+        </div>
+      )}
+      {(confirming === 'start' || confirming === 'restart') && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 text-xs">
+          <span>{t('chat.browser_tab.server_confirm')}</span>
+          <button type="button" onClick={() => void devAction(confirming, pendingName, pendingDetected, true)}
+            className="rounded-lg bg-muted px-2.5 py-1">{t('chat.browser_tab.confirm')}</button>
+          <button type="button" onClick={() => setConfirming(null)}
+            className="rounded-lg border border-border px-2.5 py-1">{t('chat.browser_tab.cancel')}</button>
+        </div>
+      )}
       {confirming === 'config' && (
         <div data-browser-config-confirm
           className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 text-xs">
@@ -733,10 +942,126 @@ export function BrowserPane({
               className="h-full shrink-0 border-0" />
           )
         ) : (
-          busy ? (
+          busy || previewPending ? (
             <div className="self-center text-center text-sm text-muted-foreground">
               <div className="mx-auto mb-3 size-5 animate-spin rounded-full border-2 border-border border-t-primary" />
               {t('chat.browser_tab.setting_up')}
+            </div>
+          ) : stoppedPreview ? (
+            <div className="w-full max-w-md self-center px-4">
+              <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+                <Server className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{stoppedPreview.label}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {t(stoppedPreview.failure
+                    ? 'chat.browser_tab.dev_failed'
+                    : 'chat.browser_tab.dev_stopped')}
+                </span>
+                <button type="button"
+                  disabled={!bridge?.restartLocalDevServer && !bridge?.startLocalDevServer}
+                  onClick={() => void devAction(
+                    bridge?.restartLocalDevServer ? 'restart' : 'start',
+                    stoppedPreview.name,
+                  )}
+                  className="shrink-0 rounded-md bg-background px-2 py-1 text-xs hover:bg-foreground/10 disabled:opacity-40">
+                  {t('chat.browser_tab.dev_restart')}
+                </button>
+              </div>
+              {stoppedPreview.failure ? (
+                null
+              ) : (
+                <p className="mt-3 text-center text-xs text-muted-foreground">
+                  {t('chat.browser_tab.dev_stopped_note')}
+                </p>
+              )}
+            </div>
+          ) : canDetect ? (
+            <div className="w-full max-w-md self-center px-4 text-center text-sm">
+              {showDetection ? <>
+                <p className="mb-3 text-muted-foreground">{t('chat.browser_tab.detected_servers')}</p>
+                <div className="overflow-hidden rounded-xl border border-border text-left">
+                  {(info?.detected ?? []).filter(item => !info?.servers?.some(server => server.name === item.script)).map(item =>
+                    <div key={item.script} className="flex items-center gap-2 border-b border-border px-3 py-2 last:border-b-0">
+                      <Server className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate font-mono">{item.command}</span>
+                      <div className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                        {item.framework && <span>{item.framework}</span>}
+                        <span>{item.port ? ':' + item.port : t('chat.browser_tab.port_unknown')}</span>
+                      </div>
+                      <button type="button" disabled={Boolean(info?.configError)}
+                        onClick={() => {
+                          const reachable = info?.candidates.find(candidate => candidate.port === item.port && candidate.reachable);
+                          if (reachable) navigate(reachable.url);
+                          else void devAction('start', item.script, item.script);
+                        }}
+                        title={info?.candidates.some(candidate => candidate.port === item.port && candidate.reachable)
+                          ? t('chat.browser_tab.port_responding') : undefined}
+                        className="rounded-lg bg-muted px-2 py-1 hover:bg-foreground/10 disabled:opacity-40">
+                        {t(info?.candidates.some(candidate => candidate.port === item.port && candidate.reachable)
+                          ? 'chat.browser_tab.open_server' : 'chat.browser_tab.run_server')}
+                      </button>
+                    </div>)}
+                  {(info?.servers ?? []).map(server =>
+                    <div key={server.name} className="flex items-center gap-2 border-b border-border px-3 py-2 last:border-b-0">
+                      <Server className="size-4 text-muted-foreground" />
+                      <span className="flex-1">{server.name}</span>
+                      <span className="w-20 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                        {server.port ? ':' + server.port : t('chat.browser_tab.port_unknown')}
+                      </span>
+                      <button type="button" onClick={() => {
+                        if (server.running?.url && server.running.ready) navigate(server.running.url);
+                        else if (server.running) setPreviewPending(server.name);
+                        else void devAction('start', server.name);
+                      }} className="rounded-lg bg-muted px-2 py-1 hover:bg-foreground/10">
+                        {t(server.running ? 'chat.browser_tab.open_server' : 'chat.browser_tab.run_server')}
+                      </button>
+                    </div>)}
+                </div>
+                {!(info?.detected?.length || info?.servers?.length) && <p className="text-muted-foreground">{t('chat.browser_tab.no_servers')}</p>}
+                {info?.configError && <div className="mt-2 text-status-warning">
+                  <p role="alert">{info.configError}</p>
+                  {onOpenConfigFile && <button type="button" onClick={editConfiguration}
+                    className="mt-1 underline">{t('chat.browser_tab.edit_configuration')}</button>}
+                </div>}
+                <TooltipProvider>
+                <div className="mt-4 flex items-center justify-center gap-2">
+                  <Tooltip>
+                    <TooltipTrigger asChild><button type="button"
+                      onClick={() => setShowDetection(false)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-foreground/10">
+                      <ArrowLeft className="size-3.5" />
+                      {t('chat.browser_tab.back_servers')}
+                    </button></TooltipTrigger>
+                    <TooltipContent variant="inverse" side="top">
+                      {t('chat.browser_tab.back_servers')}
+                    </TooltipContent>
+                  </Tooltip>
+                  {!!info?.detected?.length && (() => {
+                    const allSaved = info.detected.every(item => info.servers?.some(server => server.name === item.script));
+                    const label = t(allSaved ? 'chat.browser_tab.all_saved' : 'chat.browser_tab.save_all');
+                    const unavailable = !bridge?.saveAllLocalDevServers;
+                    return <Tooltip>
+                      <TooltipTrigger asChild><span tabIndex={busy || allSaved || Boolean(info.configError) || unavailable ? 0 : undefined}>
+                      <button type="button" aria-label={label} disabled={busy || allSaved || Boolean(info.configError) || unavailable}
+                        onClick={() => void saveAllServers()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-sm font-medium text-foreground enabled:hover:bg-foreground/10 disabled:cursor-not-allowed disabled:text-foreground">
+                        {allSaved ? <Check className="size-3.5" /> : <ServerCog className="size-3.5" strokeWidth={1.7} />}
+                        {label}
+                      </button></span></TooltipTrigger>
+                      <TooltipContent variant="inverse" side="top">
+                        {unavailable ? t('chat.browser_tab.restart_desktop') : allSaved ? label : t('chat.browser_tab.save_all_tip')}
+                      </TooltipContent>
+                    </Tooltip>;
+                  })()}
+                </div>
+                </TooltipProvider>
+              </> : <>
+                <Globe className="mx-auto mb-3 size-6 text-muted-foreground" />
+                <p className="font-medium">{t('chat.browser_tab.preview_app')}</p>
+                <p className="mt-1 text-muted-foreground">{t('chat.browser_tab.preview_description')}</p>
+                <button type="button" onClick={() => void detectServers()}
+                  className="mt-3 rounded-lg bg-muted px-3 py-2 hover:bg-foreground/10">{t('chat.browser_tab.detect_servers')}</button>
+              </>}
             </div>
           ) : (
             <p className="self-center px-4 text-center text-sm text-muted-foreground">

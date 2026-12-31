@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import {
-  mkdirSync, mkdtempSync, rmSync, writeFileSync
+  mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -309,4 +310,143 @@ test('named launch configurations validate and manage independent processes', as
     await manager.stop(root, 'api')
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('failed named dev server retains exit code and recent output for diagnosis', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-launch-failed-'))
+  const manager = new mod.DevServerManager()
+  const listener = createServer()
+  try {
+    await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve))
+    const port = listener.address().port
+    const output = `Error: Port ${port} is already in use`
+    mkdirSync(join(root, '.ocean'))
+    writeFileSync(join(root, '.ocean', 'launch.json'), JSON.stringify({
+      version: '0.0.1',
+      configurations: [{
+        name: 'web',
+        runtimeExecutable: process.execPath,
+        runtimeArgs: ['-e', `console.error(${JSON.stringify(output)}); process.exit(7)`],
+        port
+      }]
+    }))
+    await manager.start({ workspace: root, name: 'web', permissionMode: 'auto' })
+    let info
+    for (let attempt = 0; attempt < 40; attempt++) {
+      info = await manager.info(root)
+      if (info.servers[0].failure) break
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    assert.equal(info.servers[0].running, null)
+    assert.equal(info.servers[0].failure.exitCode, 7)
+    assert.match(info.servers[0].failure.outputTail, /already in use/)
+    if (process.platform !== 'linux') {
+      assert.deepEqual(info.servers[0].failure.portOwner, {
+        processName: process.platform === 'win32' ? 'node.exe' : 'node',
+        pid: process.pid
+      })
+    }
+  } finally {
+    await manager.stop(root, 'web')
+    await new Promise(resolve => listener.close(resolve))
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('discovers scripts without executing them and preserves launch settings on save', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-detect-'))
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({
+      scripts: { web: 'vite --port 5179', gateway: 'node server.js', test: 'vitest', dev: 'next dev' }
+    }))
+    writeFileSync(join(root, 'pnpm-lock.yaml'), '')
+    const candidates = mod.detectDevServerScripts(root)
+    assert.deepEqual(candidates.map(c => c.script), ['web', 'gateway', 'dev'])
+    assert.deepEqual(candidates[0], { script: 'web', command: 'pnpm run web', framework: 'Vite', port: 5179 })
+    assert.throws(() => mod.saveDetectedDevServer(root, 'test', { permissionMode: 'auto' }))
+    assert.throws(() => mod.saveDetectedDevServer(root, 'web', { permissionMode: 'manual' }))
+    mkdirSync(join(root, '.ocean'))
+    const config = join(root, '.ocean', 'launch.json')
+    writeFileSync(config, JSON.stringify({ version: '0.0.1', script: 'dev',
+      configurations: [{ name: 'api', runtimeExecutable: 'node', runtimeArgs: ['server.js'] }] }))
+    mod.saveDetectedDevServer(root, 'web', { permissionMode: 'manual', confirmed: true })
+    const saved = JSON.parse(readFileSync(config, 'utf8'))
+    assert.equal(saved.script, 'dev')
+    assert.equal(saved.configurations[0].name, 'api')
+    assert.deepEqual(saved.configurations[1], {
+      name: 'web', runtimeExecutable: 'pnpm', runtimeArgs: ['run', 'web'], port: 5179
+    })
+    assert.throws(() => mod.saveDetectedDevServer(root, 'web', { permissionMode: 'auto' }))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('creates a launch file for a detected script and leaves invalid configuration untouched', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-detect-'))
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }))
+    mod.saveDetectedDevServer(root, 'dev', { permissionMode: 'auto' })
+    const config = join(root, '.ocean', 'launch.json')
+    assert.equal(JSON.parse(readFileSync(config, 'utf8')).configurations[0].name, 'dev')
+    writeFileSync(config, '{broken')
+    assert.throws(() => mod.saveDetectedDevServer(root, 'dev', { permissionMode: 'auto' }))
+    assert.equal(readFileSync(config, 'utf8'), '{broken')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('empty or whitespace launch files allow detection and saving', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-empty-launch-'))
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { web: 'vite', gateway: 'node server.js' } }))
+    mkdirSync(join(root, '.ocean'))
+    const config = join(root, '.ocean', 'launch.json')
+    writeFileSync(config, '  \n\t')
+    assert.equal(mod.parseLaunchConfig(root, { web: 'vite' }).invalid, false)
+    const manager = new mod.DevServerManager()
+    assert.equal((await manager.info(root)).configError, null)
+    assert.equal(mod.saveDetectedDevServers(root, ['web', 'gateway'], { permissionMode: 'auto' }), 2)
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).configurations.map(c => c.name), ['web', 'gateway'])
+    assert.equal((await manager.info(root)).servers.every(s => s.running === null), true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('bulk save preserves existing entries, deduplicates and rejects invalid files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-bulk-launch-'))
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { web: 'vite --port 5173', dev: 'next dev' } }))
+    mkdirSync(join(root, '.ocean'))
+    const config = join(root, '.ocean', 'launch.json')
+    const existing = { name: 'web', runtimeExecutable: 'pnpm', runtimeArgs: ['run', 'web'], port: 5199 }
+    writeFileSync(config, JSON.stringify({ version: '0.0.1', configurations: [existing] }))
+    assert.equal(mod.detectDevServerScripts(root).find(c => c.script === 'web').port, 5199)
+    assert.throws(() => mod.saveDetectedDevServers(root, ['dev'], { permissionMode: 'manual' }))
+    assert.equal(mod.saveDetectedDevServers(root, ['web', 'dev', 'dev'], { permissionMode: 'manual', confirmed: true }), 1)
+    const saved = JSON.parse(readFileSync(config, 'utf8'))
+    assert.deepEqual(saved.configurations[0], existing)
+    assert.equal(saved.configurations.length, 2)
+    assert.equal(mod.saveDetectedDevServers(root, ['web', 'dev'], { permissionMode: 'auto' }), 0)
+    writeFileSync(config, '{broken')
+    assert.throws(() => mod.saveDetectedDevServers(root, ['dev'], { permissionMode: 'auto' }))
+    assert.equal(readFileSync(config, 'utf8'), '{broken')
+    assert.equal(mod.parseLaunchConfig(root, {}).invalid, true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('resolves filtered workspace scripts and their local port settings', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-filtered-'))
+  try {
+    for (const name of ['web', 'gateway', 'desktop']) {
+      mkdirSync(join(root, 'apps', name, 'src'), { recursive: true })
+    }
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {
+      web: 'pnpm --filter web dev', gateway: 'pnpm --filter gateway start:dev',
+      desktop: 'pnpm --filter ocean-desktop dev', dev: 'turbo run dev'
+    } }))
+    writeFileSync(join(root, 'apps/web/package.json'), JSON.stringify({ name: 'web', scripts: { dev: 'next dev --port 5173' } }))
+    writeFileSync(join(root, 'apps/gateway/package.json'), JSON.stringify({ name: 'gateway', scripts: { 'start:dev': 'nest start --watch' } }))
+    writeFileSync(join(root, 'apps/gateway/src/main.ts'), 'await app.listen(process.env.PORT ?? 3000);')
+    writeFileSync(join(root, 'apps/desktop/package.json'), JSON.stringify({ name: 'ocean-desktop', scripts: { dev: 'electron-vite dev' } }))
+    writeFileSync(join(root, 'apps/desktop/electron.vite.config.ts'), 'server: { port: 5174 }')
+    assert.deepEqual(mod.detectDevServerScripts(root).map(s => [s.script, s.port]),
+      [['web', 5173], ['gateway', 3000], ['desktop', 5174], ['dev', null]])
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
