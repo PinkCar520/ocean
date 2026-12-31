@@ -550,3 +550,212 @@ describe('side chat sessions (docs/specs/workspace-panels.md)', () => {
     }
   });
 });
+
+describe('session reliability (docs/specs/session-reliability.md)', () => {
+  it('loads by id alone, lists/searches main sessions, archives, pins, renames, deletes', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-reliability-'));
+    try {
+      const dir = path.join(root, 'sessions');
+      const store = new SessionStore(dir);
+      const main = store.createDraft(root, 'Alpha title', 'main-1');
+      await store.save(main.id, root, [
+        { role: 'user', content: 'find the needle here' },
+        { role: 'assistant', content: 'found it' },
+      ], { title: 'Alpha title' });
+      const unbound = store.createDraft(root, 'Unbound', 'main-2');
+      await store.save(unbound.id, root, [
+        { role: 'user', content: 'no folder yet' },
+      ], { title: 'Unbound', workspaceBound: false });
+      const side = store.createDraft(root, 'Side', 'side-9');
+      await store.save(side.id, root, [
+        { role: 'user', content: 'needle in side chat' },
+      ], { sideChat: { parentSessionId: 'main-1' }, title: 'Side' });
+      await writeFile(path.join(dir, 'broken-1.json'), '{not json');
+      await writeFile(path.join(dir, 'journal-tool.json'), '{}');
+
+      // By id alone, whatever folder the caller guesses.
+      const fresh = new SessionStore(dir);
+      expect((await fresh.loadById('main-1')).workspace).toBe(root);
+      await expect(fresh.loadById('missing-1')).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await expect(fresh.loadById('broken-1')).rejects.toThrow();
+
+      const scan = await fresh.listLocalMainSessions();
+      expect(scan.sessions.map((row) => row.id).sort())
+        .toEqual(['main-1', 'main-2']);
+      expect(scan.unreadableCount).toBe(1);
+      expect(scan.sessions.find((row) => row.id === 'main-1')?.workspacePath)
+        .toBe(root);
+      expect(scan.sessions.find((row) => row.id === 'main-2')?.workspacePath)
+        .toBeNull();
+
+      const bodyHit = await fresh.searchLocalMainSessions('needle');
+      expect(bodyHit.hits.map((hit) => hit.id)).toEqual(['main-1']);
+      expect(bodyHit.hits[0].matchIn).toBe('body');
+      expect(bodyHit.hits[0].snippet).toContain('needle');
+      expect(bodyHit.unreadableCount).toBe(1);
+      const titleHit = await fresh.searchLocalMainSessions('alpha');
+      expect(titleHit.hits[0].matchIn).toBe('title');
+
+      expect(await fresh.setLocalPinned('main-1', true)).toBe(true);
+      expect(await fresh.renameLocalMain('main-1', 'Renamed')).toBe(true);
+      expect(await fresh.setLocalArchived('main-1', true)).toBe(true);
+      const archivedScan = await fresh.listLocalMainSessions();
+      const archivedRow = archivedScan.sessions
+        .find((row) => row.id === 'main-1');
+      expect(archivedRow?.archivedAt).toBeTruthy();
+      expect(archivedRow?.pinned).toBe(true);
+      expect(archivedRow?.title).toBe('Renamed');
+      // Archived still searchable, with the archive mark on the row.
+      const archivedHit = await fresh.searchLocalMainSessions('needle');
+      expect(archivedHit.hits[0].archivedAt).toBeTruthy();
+      expect(await fresh.setLocalArchived('main-1', false)).toBe(true);
+
+      // Child sessions and missing files: refuse / already-there.
+      await expect(fresh.setLocalArchived('side-9', true)).rejects.toThrow();
+      await expect(fresh.deleteLocalMain('side-9')).rejects.toThrow();
+      expect(await fresh.setLocalArchived('missing-1', true)).toBe(false);
+      expect(await fresh.deleteLocalMain('missing-1')).toBe(false);
+
+      expect(await fresh.deleteLocalMain('main-2')).toBe(true);
+      await expect(fresh.loadById('main-2')).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      const remaining = await readdir(dir);
+      expect(remaining.some((name) => name.startsWith('main-2'))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('session reliability repairs (docs/specs/session-reliability.md)', () => {
+  it('unbound attribution upgrades on later bind; bound never re-homes', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-rehome-'));
+    try {
+      const dir = path.join(root, 'sessions');
+      const store = new SessionStore(dir);
+      const draft = store.createDraft(root, 'Later bound', 'main-late');
+      await store.save(draft.id, root, [
+        { role: 'user', content: 'before folder' },
+      ], { workspaceBound: false });
+      expect((await store.loadById('main-late')).workspaceBound).toBe(false);
+
+      const bound = path.join(root, 'project');
+      await mkdir(bound, { recursive: true });
+      const fresh = new SessionStore(dir);
+      await fresh.save('main-late', bound, [
+        { role: 'user', content: 'before folder' },
+        { role: 'assistant', content: 'answer' },
+        { role: 'user', content: 'after folder' },
+      ], { workspaceBound: true });
+      const upgraded = await fresh.loadById('main-late');
+      expect(upgraded.workspace).toBe(bound);
+      expect(upgraded.workspaceBound).toBe(true);
+      const scan = await fresh.listLocalMainSessions();
+      expect(scan.sessions[0].workspacePath).toBe(bound);
+
+      // Once bound, a different folder is refused, not re-homed.
+      await expect(fresh.save('main-late', root, [
+        { role: 'user', content: 'elsewhere' },
+      ], { workspaceBound: true })).rejects.toThrow('different workspace');
+      expect((await fresh.loadById('main-late')).workspace).toBe(bound);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('deleting a main session cascades its local side chats', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-cascade-'));
+    try {
+      const dir = path.join(root, 'sessions');
+      const store = new SessionStore(dir);
+      const main = store.createDraft(root, 'Main', 'main-del');
+      await store.save(main.id, root, [
+        { role: 'user', content: 'main q' },
+      ]);
+      const side = store.createDraft(root, 'Side', 'side-del');
+      await store.save(side.id, root, [
+        { role: 'user', content: 'side q' },
+      ], { sideChat: { parentSessionId: 'main-del' }, title: 'Side' });
+      await store.writePendingHistory({
+        version: 1, sessionId: 'side-del', workspace: root,
+        workspaceBound: true,
+        sideChat: { parentSessionId: 'main-del' },
+        turns: [{ role: 'user', content: 'unsaved side' }],
+        message: 'disk full',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      expect(await store.deleteLocalMain('main-del')).toBe(true);
+      await expect(store.loadById('main-del')).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await expect(store.loadById('side-del')).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      expect(await store.listSideChats('main-del')).toEqual([]);
+      expect(await store.readPendingHistory('side-del')).toBeNull();
+      const remaining = await readdir(dir);
+      expect(remaining.some((name) => name.startsWith('side-del')))
+        .toBe(false);
+      expect(remaining.some((name) => name.startsWith('main-del')))
+        .toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('pending records persist, split scan counts, and mark truncation', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-pending-'));
+    try {
+      const dir = path.join(root, 'sessions');
+      const store = new SessionStore(dir);
+      const stamp = new Date().toISOString();
+      await store.writePendingHistory({
+        version: 1, sessionId: 'pend-1', workspace: root,
+        workspaceBound: false,
+        turns: [{ role: 'user', content: 'unsaved needle' }],
+        message: 'disk full', archivedAt: stamp, pinned: true,
+        createdAt: stamp, updatedAt: stamp,
+      });
+      // Pending files are not sessions and never count unreadable.
+      const scan = await store.listLocalMainSessions();
+      expect(scan.sessions).toEqual([]);
+      expect(scan.unreadableCount).toBe(0);
+      const recovered = await new SessionStore(dir).listPendingHistory();
+      expect(recovered.records).toHaveLength(1);
+      expect(recovered.records[0]).toMatchObject({
+        sessionId: 'pend-1', archivedAt: stamp, pinned: true,
+      });
+      expect(recovered.unreadableCount).toBe(0);
+
+      // Corrupt main vs corrupt side-chat manifest count apart.
+      await writeFile(path.join(dir, 'broken-main.json'), '{not json');
+      await writeFile(path.join(dir, 'broken-side.json'), JSON.stringify({
+        version: 1, id: 'broken-side', workspace: root,
+        sideChat: { parentSessionId: 'pend-1' },
+        messages: 'not-an-array',
+      }));
+      const split = await store.listLocalMainSessions();
+      expect(split.unreadableCount).toBe(1);
+      expect(split.sideUnreadableCount).toBe(1);
+
+      // Search truncation is explicit.
+      for (let index = 0; index < 3; index += 1) {
+        const draft = store.createDraft(root, `Hit ${index}`, `hit-${index}`);
+        await store.save(draft.id, root, [
+          { role: 'user', content: 'needle here' },
+        ]);
+      }
+      const search = await store.searchLocalMainSessions('needle', 2);
+      expect(search.hits).toHaveLength(2);
+      expect(search.truncated).toBe(true);
+      expect(search.sideUnreadableCount).toBe(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

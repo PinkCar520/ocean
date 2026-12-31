@@ -1,32 +1,83 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ConfirmDialog } from './ui/confirm-dialog';
-import type { ConversationSummary } from '../lib/useConversations';
+import type {
+  ConversationSearchResult, ConversationSummary,
+} from '../lib/useConversations';
+import {
+  pruneSearchHits, type SessionActionError,
+} from '../lib/session-reliability';
 import { isLifeConversation } from '../lib/space-filter';
 
 interface AllChatsManagerProps {
   conversations: ConversationSummary[];
   onLoadConversation: (id: string) => void;
-  onDeleteConversations: (ids: string[]) => void;
+  onDeleteConversations: (
+    ids: string[],
+  ) => Promise<{ deleted: string[]; failed: string[] }> | void;
+  /** docs/specs/session-reliability.md title + body search, server + local merged. */
+  onSearchConversations?: (
+    query: string,
+  ) => Promise<ConversationSearchResult>;
+  actionError?: SessionActionError | null;
+  onRetryAction?: () => void;
 }
 
 export function AllChatsManager({
   conversations,
   onLoadConversation,
   onDeleteConversations,
+  onSearchConversations,
+  actionError,
+  onRetryAction,
 }: AllChatsManagerProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
 
+  const [searchResult, setSearchResult] =
+    useState<ConversationSearchResult | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchNonce, setSearchNonce] = useState(0);
+  const searchSeqRef = useRef(0);
+  useEffect(() => {
+    const needle = searchQuery.trim();
+    if (!needle || !onSearchConversations) {
+      setSearchResult(null);
+      setSearching(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      void onSearchConversations(needle)
+        .then((result) => {
+          if (searchSeqRef.current !== seq) return;
+          setSearchResult(result);
+          setSearching(false);
+        })
+        .catch(() => {
+          if (searchSeqRef.current !== seq) return;
+          setSearchResult({
+            hits: [], serverFailed: true, localFailed: true,
+            localUnreadableCount: 0, sideUnreadableCount: 0,
+            truncated: false,
+          });
+          setSearching(false);
+        });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [onSearchConversations, searchNonce, searchQuery]);
+
   const filteredChats = useMemo(() => {
     if (!searchQuery.trim()) return conversations;
+    if (onSearchConversations) return searchResult?.hits ?? [];
     const lowerQ = searchQuery.toLowerCase();
     return conversations.filter(c => c.title.toLowerCase().includes(lowerQ));
-  }, [conversations, searchQuery]);
+  }, [conversations, onSearchConversations, searchQuery, searchResult]);
 
   const handleToggleSelect = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -42,10 +93,20 @@ export function AllChatsManager({
     setSelectedIds(new Set(filteredChats.map(c => c.id)));
   };
 
-  const handleDeleteConfirm = () => {
-    onDeleteConversations(Array.from(selectedIds));
-    setSelectedIds(new Set());
+  const handleDeleteConfirm = async () => {
+    const result = await onDeleteConversations(Array.from(selectedIds));
+    // Failed items rolled back in the list and stay selected (docs/specs/session-reliability.md).
+    setSelectedIds(new Set(result?.failed ?? []));
     setIsConfirmOpen(false);
+    // Search hits are held state: prune deleted rows at once and
+    // re-run the search so results never resurrect them (docs/specs/session-reliability.md).
+    if (result?.deleted.length) {
+      const deleted = new Set(result.deleted);
+      setSearchResult((previous) => previous
+        ? { ...previous, hits: pruneSearchHits(previous.hits, deleted) }
+        : previous);
+      setSearchNonce((nonce) => nonce + 1);
+    }
   };
 
   const formatDate = (timestamp: number) => {
@@ -123,12 +184,57 @@ export function AllChatsManager({
           </div>
         </div>
 
+        {actionError && (
+          <div role="alert" className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            <span>{t('sidebar.action_failed', {
+              action: t(`sidebar.action_${actionError.kind}`),
+              sides: actionError.failedSides
+                .map((side) => t(`sidebar.side_${side}`)).join(' / '),
+            })}</span>
+            {onRetryAction && (
+              <button type="button" onClick={onRetryAction} className="shrink-0 font-medium underline">
+                {t('common.retry')}
+              </button>
+            )}
+          </div>
+        )}
+        {searchResult && (searchResult.serverFailed
+          || searchResult.localFailed
+          || searchResult.localUnreadableCount > 0
+          || searchResult.truncated) && (
+          <div role="alert" className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            {searchResult.serverFailed && searchResult.localFailed
+              && searchResult.hits.length === 0
+              ? t('sidebar.search_failed')
+              : searchResult.truncated
+                && !searchResult.serverFailed
+                && !searchResult.localFailed
+                && searchResult.localUnreadableCount === 0
+                ? t('sidebar.search_truncated')
+                : t('sidebar.search_incomplete', {
+                  sides: [
+                    ...(searchResult.serverFailed
+                      ? [t('sidebar.side_server')] : []),
+                    ...(searchResult.localFailed
+                      || searchResult.localUnreadableCount > 0
+                      ? [t('sidebar.side_local')] : []),
+                  ].join(' / '),
+                })}
+          </div>
+        )}
+
         {/* List Body */}
         <div className="mt-4 bg-card border border-border rounded-2xl overflow-hidden">
           {filteredChats.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-24 text-muted-foreground">
               <MessageSquare className="w-12 h-12 mb-4 opacity-20" />
-              <p>{t('all_chats.no_results', '暂未找到包含该关键词的对话')}</p>
+              <p>{searching
+                ? t('sidebar.searching')
+                : searchQuery.trim() && onSearchConversations
+                  ? (searchResult?.serverFailed && searchResult?.localFailed
+                      ? t('sidebar.search_failed')
+                      : t('sidebar.search_no_results'))
+                  : t('all_chats.no_results', '暂未找到包含该关键词的对话')}</p>
             </div>
           ) : (
             <div className="divide-y divide-border/50">
@@ -151,12 +257,22 @@ export function AllChatsManager({
                   <div className="flex-1 py-4 px-2 min-w-0">
                     <h3 className="text-sm font-medium text-foreground truncate pr-4 flex items-center gap-2">
                       <span className="truncate">{chat.title}</span>
+                      {chat.status === 'archived' && (
+                        <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {t('sidebar.archived')}
+                        </span>
+                      )}
                       {isLifeConversation(chat) && (
                         <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {t('space.life', '生活')}
                         </span>
                       )}
                     </h3>
+                    {(chat as { snippet?: string }).snippet && (
+                      <p className="mt-1 text-xs text-muted-foreground truncate">
+                        {(chat as { snippet?: string }).snippet}
+                      </p>
+                    )}
                     <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="size-4 shrink-0" />

@@ -292,7 +292,23 @@ describe('desktop local host message dispatch', () => {
         return { text: 'hi', model: { id: 'routed-model', provider: 'deepseek' }, priceTier: 'offPeak' as const };
       }),
       classify: vi.fn(async () => 'allow'),
-      loadHistory: vi.fn(async () => []),
+      loadHistory: vi.fn(async () => ({
+        turns: [], workspacePath: null, exists: false,
+      })),
+      listLocalSessions: vi.fn(async () => ({
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+      })),
+      searchLocalSessions: vi.fn(async () => ({
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+      })),
+      setLocalSessionArchived: vi.fn(async () => true),
+      deleteLocalSession: vi.fn(async () => true),
+      renameLocalSession: vi.fn(async () => true),
+      setLocalSessionPinned: vi.fn(async () => true),
+      exportLocalSession: vi.fn(async () => ({
+        filename: 'session.md', markdown: '# Session',
+      })),
+      retryHistorySave: vi.fn(async () => true),
       listSideChats: vi.fn(async () => []),
       deleteSideChat: vi.fn(async () => true),
       clearSideChat: vi.fn(async () => true),
@@ -1464,7 +1480,23 @@ describe('desktop local host approval and branch protocol', () => {
         return { text: 'ok', model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak' as const };
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
-      loadHistory: vi.fn(async () => []),
+      loadHistory: vi.fn(async () => ({
+        turns: [], workspacePath: null, exists: false,
+      })),
+      listLocalSessions: vi.fn(async () => ({
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+      })),
+      searchLocalSessions: vi.fn(async () => ({
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+      })),
+      setLocalSessionArchived: vi.fn(async () => true),
+      deleteLocalSession: vi.fn(async () => true),
+      renameLocalSession: vi.fn(async () => true),
+      setLocalSessionPinned: vi.fn(async () => true),
+      exportLocalSession: vi.fn(async () => ({
+        filename: 'session.md', markdown: '# Session',
+      })),
+      retryHistorySave: vi.fn(async () => true),
       listSideChats: vi.fn(async () => []),
       deleteSideChat: vi.fn(async () => true),
       clearSideChat: vi.fn(async () => true),
@@ -1530,7 +1562,23 @@ describe('desktop local host approval and branch protocol', () => {
         return { text: 'ok', model: { id: 'm', provider: 'deepseek' }, priceTier: 'offPeak' as const };
       }) as never,
       classify: vi.fn(async () => 'allow') as never,
-      loadHistory: vi.fn(async () => []),
+      loadHistory: vi.fn(async () => ({
+        turns: [], workspacePath: null, exists: false,
+      })),
+      listLocalSessions: vi.fn(async () => ({
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+      })),
+      searchLocalSessions: vi.fn(async () => ({
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+      })),
+      setLocalSessionArchived: vi.fn(async () => true),
+      deleteLocalSession: vi.fn(async () => true),
+      renameLocalSession: vi.fn(async () => true),
+      setLocalSessionPinned: vi.fn(async () => true),
+      exportLocalSession: vi.fn(async () => ({
+        filename: 'session.md', markdown: '# Session',
+      })),
+      retryHistorySave: vi.fn(async () => true),
       listSideChats: vi.fn(async () => []),
       deleteSideChat: vi.fn(async () => true),
       clearSideChat: vi.fn(async () => true),
@@ -1757,13 +1805,22 @@ describe('desktop local host approval and branch protocol', () => {
       ]);
       expect((await store().loadPersisted('panel-1', workspace)).messages).toHaveLength(4);
       // Reopening restores the same turns for the main message flow.
-      await expect(second.loadHistory('panel-1', workspace)).resolves.toEqual([
-        { role: 'user', content: 'first question' },
-        { role: 'assistant', content: 'first answer' },
-        { role: 'user', content: 'second question' },
-        { role: 'assistant', content: 'second answer' },
-      ]);
-      await expect(second.loadHistory('missing', workspace)).resolves.toEqual([]);
+      await expect(second.loadHistory('panel-1', workspace)).resolves.toEqual({
+        turns: [
+          { role: 'user', content: 'first question' },
+          { role: 'assistant', content: 'first answer' },
+          { role: 'user', content: 'second question' },
+          { role: 'assistant', content: 'second answer' },
+        ],
+        workspacePath: workspace,
+        exists: true,
+      });
+      // By id alone: a different guessed folder still restores.
+      await expect(second.loadHistory('panel-1', home))
+        .resolves.toMatchObject({ workspacePath: workspace, exists: true });
+      await expect(second.loadHistory('missing', workspace)).resolves.toEqual({
+        turns: [], workspacePath: null, exists: false,
+      });
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });
@@ -1831,10 +1888,14 @@ describe('desktop local rewind (#5)', () => {
         's-rewind', workspace, { turnIndex: 1 });
       expect(applied.retainedTurns).toBe(2);
       expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('edit 1');
-      await expect(runtime.loadHistory('s-rewind', workspace)).resolves.toEqual([
-        { role: 'user', content: 'first edit' },
-        { role: 'assistant', content: 'done 1' },
-      ]);
+      await expect(runtime.loadHistory('s-rewind', workspace)).resolves.toEqual({
+        turns: [
+          { role: 'user', content: 'first edit' },
+          { role: 'assistant', content: 'done 1' },
+        ],
+        workspacePath: workspace,
+        exists: true,
+      });
       const after = await runtime.listRewind('s-rewind', workspace);
       expect(after.turns.map(turn => turn.turnIndex)).toEqual([0]);
       expect(after.fork).toMatchObject({ turnIndex: 1, retainedTurns: 2 });
@@ -1958,7 +2019,23 @@ describe('desktop local rewind (#5)', () => {
         }),
         runChat: vi.fn() as never,
         classify: vi.fn(async () => 'allow') as never,
-        loadHistory: vi.fn(async () => []),
+        loadHistory: vi.fn(async () => ({
+        turns: [], workspacePath: null, exists: false,
+      })),
+      listLocalSessions: vi.fn(async () => ({
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+      })),
+      searchLocalSessions: vi.fn(async () => ({
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+      })),
+      setLocalSessionArchived: vi.fn(async () => true),
+      deleteLocalSession: vi.fn(async () => true),
+      renameLocalSession: vi.fn(async () => true),
+      setLocalSessionPinned: vi.fn(async () => true),
+      exportLocalSession: vi.fn(async () => ({
+        filename: 'session.md', markdown: '# Session',
+      })),
+      retryHistorySave: vi.fn(async () => true),
         listSideChats: vi.fn(async () => []),
         deleteSideChat: vi.fn(async () => true),
         clearSideChat: vi.fn(async () => true),
@@ -2062,6 +2139,278 @@ describe('desktop local side chats (docs/specs/workspace-panels.md)', () => {
       expect(await runtime.listSideChats('main-1')).toEqual([]);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('desktop session reliability (docs/specs/session-reliability.md)', () => {
+  const makeRuntime = async (
+    home: string, workspace: string, store?: SessionStore,
+  ) => createDesktopLocalRuntime({
+      env: {}, router: fakeRouter(), classify: vi.fn(async () => 'allow'),
+      runEphemeral: fakeEphemeral('answer') as never,
+      sessionStore: store
+        ?? new SessionStore(join(home, '.ocean', 'sessions')),
+      workspace, now: () => OFF_PEAK,
+    });
+
+  test('corrupt history is explicit unreadable and refuses the turn', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const dir = join(home, '.ocean', 'sessions');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'broken-1.json'), '{not json');
+      const runtime = await makeRuntime(home, workspace);
+      // Corrupt file: explicit unreadable form with local
+      // evidence, never an empty history (docs/specs/session-reliability.md).
+      await expect(runtime.loadHistory('broken-1', workspace))
+        .resolves.toMatchObject({ turns: [], exists: true, unreadable: true });
+      await expect(runtime.runChat(
+        { prompt: 'q', sessionId: 'broken-1', workspace },
+        () => undefined,
+      )).rejects.toThrow('could not be read');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('rich transcript is explicit and never overwritten', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const store = new SessionStore(join(home, '.ocean', 'sessions'));
+      const draft = store.createDraft(workspace, 'Rich', 'rich-1');
+      await store.save(draft.id, workspace, [
+        { role: 'user', content: 'read it' },
+        {
+          role: 'assistant',
+          content: [{
+            type: 'tool-call', toolCallId: 'c1',
+            toolName: 'file_read', input: { path: 'a.txt' },
+          }],
+        },
+      ] as never, { title: 'Rich' });
+      const runtime = await makeRuntime(home, workspace);
+      await expect(runtime.loadHistory('rich-1', workspace)).resolves.toEqual({
+        turns: [], workspacePath: workspace, exists: true,
+        richTranscript: true,
+      });
+      await expect(runtime.runChat(
+        { prompt: 'continue', sessionId: 'rich-1', workspace },
+        () => undefined,
+      )).rejects.toThrow('rich turns');
+      expect((await store.loadById('rich-1')).messages).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('save failure keeps pending turns, supersedes, and retries', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    const dir = join(home, '.ocean', 'sessions');
+    try {
+      const store = new SessionStore(dir);
+      const runtime = await makeRuntime(home, workspace, store);
+      await runtime.runChat(
+        { prompt: 'one', sessionId: 's-save', workspace },
+        () => undefined,
+      );
+      const realSave = store.save.bind(store);
+      store.save = async () => {
+        throw new Error('disk full (test)');
+      };
+      const events: DesktopLocalChatEvent[] = [];
+      const result = await runtime.runChat(
+        { prompt: 'two', sessionId: 's-save', workspace },
+        (event) => events.push(event),
+      );
+      expect(result.text).toBe('answer');
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'history-save-error', sessionId: 's-save',
+      }));
+      // Pending turns win over the stale file.
+      expect((await runtime.loadHistory('s-save', workspace)).turns)
+        .toHaveLength(4);
+      await runtime.runChat(
+        { prompt: 'three', sessionId: 's-save', workspace },
+        () => undefined,
+      );
+      expect((await runtime.loadHistory('s-save', workspace)).turns)
+        .toHaveLength(6);
+      store.save = realSave;
+      await expect(runtime.retryHistorySave('s-save')).resolves.toBe(true);
+      const fresh = await makeRuntime(home, workspace);
+      expect((await fresh.loadHistory('s-save', workspace)).turns)
+        .toHaveLength(6);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('local list, search, archive, export and delete share one surface', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const runtime = await makeRuntime(home, workspace);
+      await runtime.runChat(
+        { prompt: 'find the needle', sessionId: 's-list', workspace },
+        () => undefined,
+      );
+      const scan = await runtime.listLocalSessions();
+      expect(scan.sessions.map((row) => row.id)).toContain('s-list');
+      expect(scan.sessions[0].workspacePath).toBe(workspace);
+      const hits = await runtime.searchLocalSessions('needle');
+      expect(hits.hits.map((hit) => hit.id)).toEqual(['s-list']);
+      const exported = await runtime.exportLocalSession('s-list');
+      expect(exported.markdown).toContain('find the needle');
+      expect(await runtime.setLocalSessionArchived('s-list', true)).toBe(true);
+      expect((await runtime.listLocalSessions()).sessions[0].archivedAt)
+        .toBeTruthy();
+      expect(await runtime.deleteLocalSession('s-list')).toBe(true);
+      expect((await runtime.listLocalSessions()).sessions).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('pending save survives restart; pending-only archive and export work', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    const dir = join(home, '.ocean', 'sessions');
+    try {
+      const store = new SessionStore(dir);
+      const realSave = store.save.bind(store);
+      store.save = async () => {
+        throw new Error('disk full (test)');
+      };
+      const runtime = await makeRuntime(home, workspace, store);
+      await runtime.runChat(
+        { prompt: 'unsaved needle', sessionId: 's-pend', workspace },
+        () => undefined,
+      );
+      // Pending-only: listed, archivable, exportable (docs/specs/session-reliability.md).
+      const scan = await runtime.listLocalSessions();
+      expect(scan.sessions.map((row) => row.id)).toContain('s-pend');
+      expect(await runtime.setLocalSessionArchived('s-pend', true))
+        .toBe(true);
+      const exported = await runtime.exportLocalSession('s-pend');
+      expect(exported.markdown).toContain('unsaved needle');
+
+      // Restart: pending turns + save error re-surface, archive
+      // state rides the pending record.
+      const restarted = await makeRuntime(home, workspace);
+      const history = await restarted.loadHistory('s-pend', workspace);
+      expect(history.turns).toHaveLength(2);
+      expect(history.exists).toBe(true);
+      expect(history.saveError).toContain('disk full');
+      const restartedScan = await restarted.listLocalSessions();
+      expect(restartedScan.sessions[0].archivedAt).toBeTruthy();
+
+      // Retry lands the file and the archive metadata with it.
+      store.save = realSave;
+      const retryRuntime = await makeRuntime(home, workspace, store);
+      await expect(retryRuntime.retryHistorySave('s-pend'))
+        .resolves.toBe(true);
+      const landed = await store.loadById('s-pend');
+      expect(landed.messages).toHaveLength(2);
+      expect(landed.archivedAt).toBeTruthy();
+      expect(await store.readPendingHistory('s-pend')).toBeNull();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('unbound session adopts the later bound folder; delete cascades side chats', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const runtime = await makeRuntime(home, workspace);
+      await runtime.runChat(
+        { prompt: 'no folder yet', sessionId: 's-late' },
+        () => undefined,
+      );
+      let scan = await runtime.listLocalSessions();
+      expect(scan.sessions.find((row) => row.id === 's-late')
+        ?.workspacePath).toBeNull();
+      await runtime.runChat(
+        { prompt: 'now bound', sessionId: 's-late', workspace },
+        () => undefined,
+      );
+      scan = await runtime.listLocalSessions();
+      expect(scan.sessions.find((row) => row.id === 's-late')
+        ?.workspacePath).toBe(workspace);
+      const history = await runtime.loadHistory('s-late', workspace);
+      expect(history.workspacePath).toBe(workspace);
+      expect(history.turns).toHaveLength(4);
+
+      await runtime.runChat(
+        {
+          prompt: 'side question', sessionId: 'side-late',
+          parentSessionId: 's-late', workspace,
+        },
+        () => undefined,
+      );
+      expect(await runtime.listSideChats('s-late')).toHaveLength(1);
+      expect(await runtime.deleteLocalSession('s-late')).toBe(true);
+      expect(await runtime.listSideChats('s-late')).toEqual([]);
+      expect((await runtime.listLocalSessions()).sessions).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('concurrent saves serialize; the newer sequence wins', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    const dir = join(home, '.ocean', 'sessions');
+    try {
+      const store = new SessionStore(dir);
+      const runtime = await makeRuntime(home, workspace, store);
+      await runtime.runChat(
+        { prompt: 'one', sessionId: 's-race', workspace },
+        () => undefined,
+      );
+      const realSave = store.save.bind(store);
+      store.save = async () => {
+        throw new Error('disk full (test)');
+      };
+      await runtime.runChat(
+        { prompt: 'two', sessionId: 's-race', workspace },
+        () => undefined,
+      );
+      // Retry of the pending sequence races the next turn's save:
+      // serialization keeps the older sequence from landing last.
+      let saveCalls = 0;
+      store.save = async (...args: Parameters<SessionStore['save']>) => {
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        return realSave(...args);
+      };
+      await Promise.all([
+        runtime.retryHistorySave('s-race'),
+        runtime.runChat(
+          { prompt: 'three', sessionId: 's-race', workspace },
+          () => undefined,
+        ),
+      ]);
+      const history = await runtime.loadHistory('s-race', workspace);
+      expect(history.turns.map((turn) => turn.content))
+        .toEqual(['one', 'answer', 'two', 'answer', 'three', 'answer']);
+      expect(history.saveError).toBeUndefined();
+      expect(await store.readPendingHistory('s-race')).toBeNull();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
     }
   });
 });

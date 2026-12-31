@@ -816,3 +816,146 @@ describe('SessionService side chats (docs/specs/workspace-panels.md)', () => {
       }));
   });
 });
+
+describe('SessionService reliability (docs/specs/session-reliability.md)', () => {
+  const row = (patch: Record<string, unknown> = {}) => ({
+    id: 's-1', title: 'Alpha', channel: 'web', status: 'active',
+    activeSkillId: null, pinned: false, projectId: null, spaceId: 'work',
+    workspaceId: 'ws-1', bindingRepositoryId: null,
+    bindingEnvironment: 'local', bindingBranch: null,
+    bindingBranchVerified: false, boundAt: null,
+    workspace: {
+      id: 'ws-1', status: 'active',
+      roots: [{ role: 'primary', path: '/work/project' }],
+    },
+    bindingRepository: null,
+    cliSessionId: null, cliSyncEnabled: false, cliSyncedAt: null,
+    permissionMode: 'auto', executionEnvironment: 'local',
+    memoryEnabled: true,
+    updatedAt: new Date(), createdAt: new Date(),
+    _count: { messages: 2 },
+    ...patch,
+  });
+
+  it('list rows carry workspacePath; unbound and stale bindings are null', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findMany.mockResolvedValue([
+      row(),
+      row({
+        id: 's-2', workspaceId: null, bindingEnvironment: null,
+        workspace: null,
+      }),
+      row({
+        id: 's-3',
+        workspace: { id: 'ws-1', status: 'archived', roots: [] },
+      }),
+    ]);
+    const rows = await service.getSessions('user-1', 'work', {
+      includeArchived: true,
+    });
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ['active', 'archived'] }, kind: 'main',
+        }),
+      }),
+    );
+    expect(rows.map((r) => r.workspacePath))
+      .toEqual(['/work/project', null, null]);
+  });
+
+  it('search matches title and body, includes archived, excludes side chats', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findMany.mockResolvedValue([
+      row({
+        status: 'archived',
+        messages: [{ content: 'the needle is here' }],
+      }),
+      row({ id: 's-2', title: 'Needle title', messages: [] }),
+    ]);
+    const { hits, truncated } = await service.searchSessions('user-1', 'needle', 'work');
+    expect(truncated).toBe(false);
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          kind: 'main',
+          status: { in: ['active', 'archived'] },
+          OR: [
+            { title: { contains: 'needle', mode: 'insensitive' } },
+            {
+              messages: {
+                some: {
+                  content: { contains: 'needle', mode: 'insensitive' },
+                },
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    expect(hits[0]).toMatchObject({
+      status: 'archived', matchIn: 'body',
+      workspacePath: '/work/project',
+    });
+    expect(hits[0].snippet).toContain('needle');
+    expect(hits[1].matchIn).toBe('title');
+    await expect(service.searchSessions('user-1', '  ', 'work'))
+      .rejects.toThrow('Invalid search query');
+  });
+
+  it('search truncation is marked incomplete', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findMany.mockResolvedValue(
+      Array.from({ length: 51 }, (_, index) => row({
+        id: `s-${index}`,
+        messages: [{ content: 'the needle is here' }],
+      })),
+    );
+    const result = await service.searchSessions('user-1', 'needle', 'work');
+    expect(result.hits).toHaveLength(50);
+    expect(result.truncated).toBe(true);
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 51 }),
+    );
+  });
+
+  it('exports one session as Markdown in message order', async () => {
+    const { service, prisma } = createService();
+    prisma.session.findUnique.mockResolvedValue({
+      userId: 'user-1', spaceId: 'work',
+      id: 's-1', title: 'Alpha',
+      createdAt: new Date('2026-12-31T09:00:00Z'),
+      updatedAt: new Date('2026-12-31T10:00:00Z'),
+    });
+    prisma.message.findMany.mockResolvedValue([
+      { role: 'user', content: 'question' },
+      { role: 'assistant', content: 'answer' },
+    ]);
+    const exported = await service.exportSession('s-1', 'user-1');
+    expect(exported.filename).toMatch(/\.md$/);
+    expect(exported.markdown).toContain('# Alpha');
+    expect(exported.markdown).toContain('- Session: s-1');
+    expect(exported.markdown.indexOf('question'))
+      .toBeLessThan(exported.markdown.indexOf('answer'));
+  });
+
+  it('archive status is validated and side chats cannot archive', async () => {
+    const { service, prisma } = createService();
+    await service.updateSession('session-1', 'user-1', {
+      status: 'archived',
+    } as never);
+    expect(prisma.session.update).toHaveBeenCalledWith({
+      where: { id: 'session-1' },
+      data: { status: 'archived', updatedAt: expect.any(Date) },
+    });
+    await expect(service.updateSession('session-1', 'user-1', {
+      status: 'deleted',
+    } as never)).rejects.toThrow();
+    prisma.session.findUnique.mockResolvedValue({
+      userId: 'user-1', spaceId: 'work', kind: 'side-chat',
+    });
+    await expect(service.updateSession('side-1', 'user-1', {
+      status: 'archived',
+    } as never)).rejects.toThrow();
+  });
+});

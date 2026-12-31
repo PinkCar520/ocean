@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReasoningEffort } from '@ocean/contracts';
 import { wireModelId } from './model-selection';
+import { shouldSelfHealHistory } from './session-reliability';
 import {
   answerApproval, applyLocalEvent, initialLocalRunState, insertForkMarker,
   localAuditEvent, localAuditStorage, LocalAuditReporter,
@@ -41,6 +42,9 @@ interface UseLocalSessionProps {
   serverEnvironment?: 'local' | 'cloud' | null;
   /** Fired once when a local run settles (refresh the sidebar list). */
   onRunSettled?: (sessionId: string) => void;
+  /** Workspace node online (docs/specs/session-reliability.md): a late online transition
+   * re-reads an empty/failed history once, never over shown turns. */
+  hostOnline?: boolean;
 }
 
 /**
@@ -54,13 +58,25 @@ interface UseLocalSessionProps {
  */
 export function useLocalSession({
   bridge, sessionId, spaceId, permissionMode, selectedModelId, reasoningEffort,
-  workspacePath, client, serverEnvironment, onRunSettled,
+  workspacePath, client, serverEnvironment, onRunSettled, hostOnline,
 }: UseLocalSessionProps) {
   const [draftEnvironment, setDraftEnvironment] =
     useState<SessionEnvironment>(() => defaultDraftEnvironment(Boolean(bridge)));
   const [environments, setEnvironments] = useState(loadSessionEnvironments);
   const [historyTurns, setHistoryTurns] = useState<LocalTurn[]>([]);
   const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
+  // docs/specs/session-reliability.md history reliability state: stored workspace attribution,
+  // explicit read failure (never an empty fake), rich-transcript
+  // form, and a pending-save failure with retry.
+  const [historyWorkspacePath, setHistoryWorkspacePath] =
+    useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRichTranscript, setHistoryRichTranscript] = useState(false);
+  const [historySaveError, setHistorySaveError] =
+    useState<string | null>(null);
+  const [historyExists, setHistoryExists] = useState(false);
+  const historyLoadSeqRef = useRef(0);
+  const historyInFlightRef = useRef(false);
   const [turnMessages, setTurnMessages] = useState<LocalFlowMessage[]>([]);
   const [runState, setRunState] = useState<LocalRunState>(initialLocalRunState);
   const [worktree, setWorktreeState] = useState(false);
@@ -133,8 +149,13 @@ export function useLocalSession({
       ? resolveSessionEnvironment({
           serverEnvironment,
           storedEnvironment,
-          hasLocalHistory:
-            historyLoadedFor === sessionId && historyTurns.length > 0,
+          // A stored file (plain, rich, corrupt or pending-only)
+          // is local evidence even without an environment stamp:
+          // rich/corrupt turns read as zero plain turns, and
+          // resolving cloud would hide their banners (docs/specs/session-reliability.md).
+          hasLocalHistory: historyLoadedFor === sessionId
+            && (historyExists || historyTurns.length > 0
+              || historyRichTranscript),
         })
       : draftEnvironment;
   const isLocal = environment === 'local';
@@ -323,6 +344,84 @@ export function useLocalSession({
       .catch(() => undefined);
   }, [bridge, sessionId, workspacePath]);
 
+  // One history read by session id alone (docs/specs/session-reliability.md). Success restores
+  // turns + stored workspace; failure is explicit state, never an
+  // empty history, and shown messages are never cleared by it.
+  const loadHistoryOnce = useCallback(async (
+    id: string,
+    seq: number,
+  ): Promise<boolean> => {
+    const load = bridgeRef.current?.loadLocalHistory;
+    if (!load) return false;
+    historyInFlightRef.current = true;
+    try {
+      const result = await load(id);
+      if (historyLoadSeqRef.current !== seq) return true;
+      const clean = (result.turns ?? []).filter((turn) =>
+        (turn?.role === 'user' || turn?.role === 'assistant')
+        && typeof turn.content === 'string');
+      setHistoryTurns(clean);
+      turnsRef.current = clean;
+      setHistoryWorkspacePath(result.workspacePath ?? null);
+      setHistoryRichTranscript(Boolean(result.richTranscript));
+      setHistoryExists(Boolean(result.exists));
+      // Corrupt file and pending save failure re-surface on
+      // every reopen, including after switching away and back.
+      setHistoryError(result.unreadable
+        ? result.error ?? 'Local history could not be read.'
+        : null);
+      setHistorySaveError(result.saveError ?? null);
+      branchAppliedRef.current =
+        clean.some((turn) => turn.role === 'user')
+        || Boolean(result.richTranscript)
+        || Boolean(result.unreadable);
+      setHistoryLoadedFor(id);
+      return true;
+    } catch (error) {
+      if (historyLoadSeqRef.current !== seq) return true;
+      setHistoryError(error instanceof Error
+        ? error.message : 'Local history could not be read.');
+      // Unknown history: do not risk switching the checkout of a
+      // session that may already have run. A just-created session
+      // is the exception: its pick was pinned at creation.
+      branchAppliedRef.current =
+        pendingBranchRef.current?.sessionId !== id;
+      setHistoryLoadedFor(id);
+      return false;
+    } finally {
+      if (historyLoadSeqRef.current === seq) {
+        historyInFlightRef.current = false;
+      }
+    }
+  }, []);
+
+  /** Bounded backoff auto-retry, then the banner waits (docs/specs/session-reliability.md). */
+  const loadHistoryWithRetry = useCallback(async (id: string) => {
+    const seq = ++historyLoadSeqRef.current;
+    for (const delay of [0, 500, 1500, 4000]) {
+      if (delay) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+      if (historyLoadSeqRef.current !== seq) return;
+      if (await loadHistoryOnce(id, seq)) return;
+    }
+  }, [loadHistoryOnce]);
+
+  const retryHistory = useCallback(() => {
+    if (sessionId) void loadHistoryWithRetry(sessionId);
+  }, [loadHistoryWithRetry, sessionId]);
+
+  const retryHistorySave = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      await bridgeRef.current?.retryLocalHistorySave?.(sessionId);
+      setHistorySaveError(null);
+    } catch (error) {
+      setHistorySaveError(error instanceof Error
+        ? error.message : 'Local history could not be saved.');
+    }
+  }, [sessionId]);
+
   // Reset per-session state and restore local history into the flow.
   useEffect(() => {
     setTurnMessages([]);
@@ -330,44 +429,65 @@ export function useLocalSession({
     setRewindList(null);
     setHistoryTurns([]);
     setHistoryLoadedFor(null);
+    setHistoryWorkspacePath(null);
+    setHistoryError(null);
+    setHistoryRichTranscript(false);
+    setHistorySaveError(null);
+    setHistoryExists(false);
     turnsRef.current = [];
     branchAppliedRef.current = false;
     requestRef.current = null;
     runMessageIdRef.current = null;
     if (!bridgeRef.current?.loadLocalHistory || !sessionId) return;
-    let active = true;
-    void bridgeRef.current.loadLocalHistory(sessionId, workspacePath)
-      .then((turns) => {
-        if (!active || !Array.isArray(turns)) return;
-        const clean = turns.filter((turn) =>
-          (turn?.role === 'user' || turn?.role === 'assistant')
-          && typeof turn.content === 'string');
-        setHistoryTurns(clean);
-        turnsRef.current = clean;
-        // A session with a stored user turn already applied its
-        // branch pick; never force the checkout again on reopen.
-        branchAppliedRef.current =
-          clean.some((turn) => turn.role === 'user');
-        setHistoryLoadedFor(sessionId);
-      })
-      .catch(() => {
-        // Unknown history: do not risk switching the checkout of a
-        // session that may already have run. A just-created session
-        // is the exception: its pick was pinned at creation and no
-        // turn can have run yet, so a failed history read must not
-        // silently drop the branch.
-        if (active) {
-          branchAppliedRef.current =
-            pendingBranchRef.current?.sessionId !== sessionId;
-          setHistoryLoadedFor(sessionId);
-        }
-      });
-    return () => { active = false; };
+    void loadHistoryWithRetry(sessionId);
+    return () => { historyLoadSeqRef.current += 1; };
     // workspacePath is the binding at open time; rebinding mid-session
     // must not reload (and clobber) the flow. Bridge identity changes
     // every render and must not reset the flow either: presence only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasBridge, sessionId]);
+  }, [hasBridge, loadHistoryWithRetry, sessionId]);
+
+  // Late-arriving directory / node binding self-heals (docs/specs/session-reliability.md): when
+  // the bound folder lands after open and history is empty or the
+  // last read failed, re-read once — never over shown messages or
+  // a running turn.
+  const previousWorkspaceRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousWorkspaceRef.current;
+    previousWorkspaceRef.current = workspacePath;
+    if (!workspacePath || previous === workspacePath) return;
+    if (historyInFlightRef.current) return;
+    if (!shouldSelfHealHistory({
+      sessionId, historyLoadedFor,
+      historyTurnCount: historyTurns.length,
+      historyError: Boolean(historyError),
+      turnMessageCount: turnMessages.length, running,
+    })) return;
+    void loadHistoryWithRetry(sessionId!);
+  }, [
+    historyError, historyLoadedFor, historyTurns.length,
+    loadHistoryWithRetry, running, sessionId, turnMessages.length,
+    workspacePath,
+  ]);
+
+  // Node coming online late self-heals the open session too, not
+  // only the sidebar list (docs/specs/session-reliability.md).
+  const previousHostOnlineRef = useRef(hostOnline);
+  useEffect(() => {
+    const previous = previousHostOnlineRef.current;
+    previousHostOnlineRef.current = hostOnline;
+    if (previous || !hostOnline || historyInFlightRef.current) return;
+    if (!shouldSelfHealHistory({
+      sessionId, historyLoadedFor,
+      historyTurnCount: historyTurns.length,
+      historyError: Boolean(historyError),
+      turnMessageCount: turnMessages.length, running,
+    })) return;
+    void loadHistoryWithRetry(sessionId!);
+  }, [
+    historyError, historyLoadedFor, historyTurns.length, hostOnline,
+    loadHistoryWithRetry, running, sessionId, turnMessages.length,
+  ]);
 
   // The bridge object identity is not stable across renders; refresh
   // only when the session/workspace/run-status key actually changes.
@@ -421,6 +541,17 @@ export function useLocalSession({
   useEffect(() => {
     if (!hasBridge) return;
     return bridgeRef.current!.onLocalChatEvent(({ requestId, event }) => {
+      // Save outcomes belong to the session, not the request (docs/specs/session-reliability.md):
+      // the turn result stands, the banner carries the failure.
+      if (event.type === 'history-save-error'
+          && event.sessionId === sessionId) {
+        setHistorySaveError(event.message);
+        return;
+      }
+      if (event.type === 'history-saved' && event.sessionId === sessionId) {
+        setHistorySaveError(null);
+        return;
+      }
       if (requestRef.current !== requestId) return;
       if (event.type === 'error') runErrorRef.current = requestId;
       setRunState((previous) => applyLocalEvent(previous, event));
@@ -438,7 +569,7 @@ export function useLocalSession({
         ];
       }
     });
-  }, [hasBridge, reportAuditEvent]);
+  }, [hasBridge, reportAuditEvent, sessionId]);
 
   /** Pin the environment to a freshly created session (sticky).
    * The worktree choice locks at the same moment: record it so the
@@ -466,6 +597,13 @@ export function useLocalSession({
   ): Promise<boolean> => {
     const prompt = text.trim();
     if (!bridge || !sessionId || !prompt || running) return false;
+    // A rich transcript or an unreadable history must not be
+    // continued (and overwritten) from the plain-text surface; the
+    // banner above the flow explains and offers retry (docs/specs/session-reliability.md).
+    if (historyRichTranscript || historyError) return false;
+    // Tool root: the explicit binding wins; before it lands, the
+    // stored attribution is the session's folder.
+    const effectiveWorkspace = workspacePath ?? historyWorkspacePath ?? undefined;
     const requestId = `local-${crypto.randomUUID()}`;
     const userMessage = localUserMessage(
       `local-user-${requestId}`, prompt,
@@ -480,14 +618,14 @@ export function useLocalSession({
     setTurnMessages((previous) => [...previous, userMessage]);
     const pendingBranch = pendingBranchRef.current?.sessionId === sessionId
       ? pendingBranchRef.current : null;
-    if (pendingBranch && workspacePath !== pendingBranch.path) {
+    if (pendingBranch && effectiveWorkspace !== pendingBranch.path) {
       // Never apply the pick in another folder, and never drop it
       // silently: surface the refusal in the flow and keep the
       // pick pending for a corrected retry.
       setRunState({
         ...initialLocalRunState, status: 'error',
         error: `Cannot switch to branch ${pendingBranch.branch}: `
-          + `the session workspace is ${workspacePath ?? 'not bound'}, `
+          + `the session workspace is ${effectiveWorkspace ?? 'not bound'}, `
           + `not the folder the branch was picked in (${pendingBranch.path}). `
           + 'Nothing was sent.',
       });
@@ -508,13 +646,13 @@ export function useLocalSession({
         prompt,
         history: priorTurns,
         sessionId,
-        workspace: workspacePath,
+        workspace: effectiveWorkspace,
         permissionMode,
         // Explicit pick wins on the local turn; Auto sends nothing so
         // the host's selection/peak routing decides, as before.
         modelId: wireModelId(selectedModelId),
         reasoningEffort,
-        worktree: worktree && workspacePath ? true : undefined,
+        worktree: worktree && effectiveWorkspace ? true : undefined,
         // First turn only: with worktree on the host starts the
         // session branch at this tip; with it off the checkout
         // already switched at pick time and this is a no-op guard
@@ -522,7 +660,7 @@ export function useLocalSession({
         // branches stand.
         branch: pendingBranch
           ? pendingBranch.branch
-          : workspacePath && selectedBranch && !branchAppliedRef.current
+          : effectiveWorkspace && selectedBranch && !branchAppliedRef.current
             ? selectedBranch : undefined,
         attachments: attachments?.length
           ? attachments.map(({ previewUrl: _preview, ...rest }) => rest)
@@ -549,7 +687,8 @@ export function useLocalSession({
         : previous);
       return false;
     }
-  }, [additionalDirectories, bridge, permissionMode, reasoningEffort, running,
+  }, [additionalDirectories, bridge, historyError, historyRichTranscript,
+    historyWorkspacePath, permissionMode, reasoningEffort, running,
     selectedBranch, selectedModelId, sessionId, workspacePath, worktree]);
 
   // When a run settles, freeze its assistant message into the flow so
@@ -665,21 +804,16 @@ export function useLocalSession({
     const result = await bridge.applyLocalRewind(
       sessionId, workspacePath, target, additionalDirectories);
     if ('turnIndex' in target && result.conversationTruncated !== false) {
-      const turns = bridge.loadLocalHistory
-        ? await bridge.loadLocalHistory(sessionId, workspacePath).catch(() => [])
-        : [];
-      const clean = (Array.isArray(turns) ? turns : []).filter((turn) =>
-        (turn?.role === 'user' || turn?.role === 'assistant')
-        && typeof turn.content === 'string');
-      setHistoryTurns(clean);
-      turnsRef.current = clean;
+      // Reload by id; a failed reload banners instead of emptying.
+      const seq = ++historyLoadSeqRef.current;
+      await loadHistoryOnce(sessionId, seq);
       setTurnMessages([]);
       setRunState(initialLocalRunState);
       runMessageIdRef.current = null;
     }
     await refreshRewind(true);
     return result;
-  }, [additionalDirectories, bridge, refreshRewind, sessionId, workspacePath]);
+  }, [additionalDirectories, bridge, loadHistoryOnce, refreshRewind, sessionId, workspacePath]);
 
   const messages = useMemo<LocalFlowMessage[]>(() => {
     if (!isLocal || !sessionId) return [];
@@ -699,6 +833,12 @@ export function useLocalSession({
     setDraftEnvironment,
     bindEnvironment,
     messages,
+    historyWorkspacePath,
+    historyError,
+    historyRichTranscript,
+    historySaveError,
+    retryHistory,
+    retryHistorySave,
     runState,
     sandboxStatus: runState.sandbox ?? hostSandbox,
     running,
