@@ -138,7 +138,7 @@ export class SubagentRunsService {
           ...(parentSettings?.nonInteractive === true && { nonInteractive: true }),
           // Life-scene children keep the conservative profile and the
           // turn identity, so the permission cap and device-action
-          // binding cannot be shed by delegating (DESIGN.md §4.7).
+          // binding cannot be shed by delegating (docs/specs/olo-device.md).
           ...(parentSettings?.productProfile === 'olo'
             && parentSettings?.lifePermissionProfile === 'conservative' && {
             productProfile: 'olo',

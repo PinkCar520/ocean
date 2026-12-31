@@ -101,7 +101,7 @@ export function createGatewayApprovalHandler(options: {
     console.error(
       chalk.yellow(`\n⚠️ [审批] 工具 ${toolName} 需要批准。${hintText}。`),
     );
-    // Auto fallback state line (DESIGN.md §4.3): the external
+    // Auto fallback state line (docs/specs/permissions-and-approval.md): the external
     // approval entity does not carry it, so the terminal states why
     // this ask reached a human instead of leaving a bare prompt.
     if (context?.classifierNotice) {

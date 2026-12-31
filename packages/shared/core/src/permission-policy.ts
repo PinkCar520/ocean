@@ -324,7 +324,7 @@ export function uniquePermissionRuleIds(rules: NormalizedRule[]): NormalizedRule
 }
 
 /** Why an Auto-mode ask reached the human without a classifier verdict
- * (DESIGN.md §4.3). Structured so approval cards localize it; the
+ * (docs/specs/permissions-and-approval.md). Structured so approval cards localize it; the
  * decision reason stays the diagnostic text. */
 export type ClassifierNotice =
   | 'timeout' | 'unparseable' | 'unavailable' | 'disabled' | 'shadow' | 'paused';
@@ -510,7 +510,7 @@ export function evaluatePermissionDecision(
   }
 
   // Protected write targets deny at evaluate time in every mode
-  // (DESIGN.md §4.3): no card and no allow entry, and neither an
+  // (docs/specs/permissions-and-approval.md): no card and no allow entry, and neither an
   // allow rule nor a session grant overrides it. Host-certified
   // internal resources keep their existing carve-out below.
   const writeTool = ['file_write', 'file_edit', 'file_patch', 'NotebookEdit',

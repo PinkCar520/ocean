@@ -1,5 +1,5 @@
 /**
- * Browser tab cookie retention (DESIGN.md §5.2). The three tiers are
+ * Browser tab cookie retention (docs/specs/workspace-panels.md). The three tiers are
  * three different guest-session partitions on Desktop, not one
  * partition with a label:
  *

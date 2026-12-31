@@ -115,7 +115,7 @@ export async function beginCliTurnCapture(input: {
 }): Promise<CliTurnCapture> {
   const { store, sessionId, workspace, turnIndex } = input;
   // One banner per turn, localized, no raw error or internal path
-  // (DESIGN.md §4.3); a later failure outcome re-emits only when
+  // (docs/specs/permissions-and-approval.md); a later failure outcome re-emits only when
   // the status actually changes, so the surface updates the same
   // banner's status in place instead of repeating it.
   let warnedStatus: string | undefined;

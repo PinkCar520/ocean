@@ -14,7 +14,7 @@ export interface ClassifierEvent {
   toolName: string;
   outcome: ClassifierOutcome;
   shadow: boolean;
-  /** Life-scene device turn verdict (DESIGN.md §4.7). */
+  /** Life-scene device turn verdict (docs/specs/olo-device.md). */
   lifeScene: boolean;
   reason: string;
   model?: string;

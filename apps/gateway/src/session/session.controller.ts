@@ -132,7 +132,7 @@ export class SessionController {
 
   /**
    * GET /api/sessions/search?q=&spaceId=all
-   * 标题+正文搜索（docs/architecture/session-reliability.md）：主会话、含已归档（status 标识），
+   * 标题+正文搜索（docs/specs/session-reliability.md）：主会话、含已归档（status 标识），
    * 结果带命中片段；侧聊永不进入。
    */
   @Get('search')
@@ -156,7 +156,7 @@ export class SessionController {
 
   /**
    * GET /api/sessions/:id/export
-   * 单会话 Markdown 导出（docs/architecture/session-reliability.md），与本机会话同一形态。
+   * 单会话 Markdown 导出（docs/specs/session-reliability.md），与本机会话同一形态。
    */
   @Get(':id/export')
   async exportSession(@Param('id') id: string, @Req() req: any) {

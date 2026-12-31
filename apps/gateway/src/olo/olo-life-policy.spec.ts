@@ -7,7 +7,7 @@ import {
   toolNameTokens,
 } from './olo-life-policy';
 
-describe('life-scene permission profile (DESIGN.md §4.7)', () => {
+describe('life-scene permission profile (docs/specs/olo-device.md)', () => {
   it('caps bypass at auto and leaves manual/auto unchanged', () => {
     expect(capLifePermissionMode('bypass')).toBe('auto');
     expect(capLifePermissionMode('auto')).toBe('auto');

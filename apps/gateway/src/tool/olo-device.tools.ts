@@ -49,7 +49,7 @@ function dispatched(action: {
 }
 
 /**
- * Reminder and Wake as registered device tools (DESIGN.md §4.7).
+ * Reminder and Wake as registered device tools (docs/specs/olo-device.md).
  * They run through the same permission chain as every other tool;
  * execution only persists a device action for the turn's registered
  * device and reports dispatched/unverified. The device executes,

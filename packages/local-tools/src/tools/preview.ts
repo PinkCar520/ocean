@@ -5,7 +5,7 @@ import {
 } from './dev-server.js';
 
 /**
- * Model-facing preview tool (DESIGN.md §4.5): one name, one parameter
+ * Model-facing preview tool (docs/specs/preview-tool-and-prompts.md): one name, one parameter
  * shape and one result shape on every host, backed by the same dev
  * server manager as the Browser tab server menu. Status is read-only;
  * start/stop/restart change local process state and go through the

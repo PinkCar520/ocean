@@ -23,7 +23,7 @@ import {
 export type { MemoryDomain, MemorySource, MemoryVisibility };
 
 /**
- * Unified long-term memory store (DESIGN.md §4.6) — the single
+ * Unified long-term memory store (docs/specs/memory.md) — the single
  * read/write path shared by the management API, the model-facing
  * `memory` tool, device-perception candidates, Worker tail recall
  * and knowledge retrieval. One table, one layer: automatic

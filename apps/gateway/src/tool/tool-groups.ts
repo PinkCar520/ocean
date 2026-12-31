@@ -93,7 +93,7 @@ export const MEMORY_GROUP_TOOL_NAMES = ['memory'] as const;
 export const KNOWLEDGE_GROUP_TOOL_NAMES = ['rag_search'] as const;
 
 /**
- * 生活场景设备动作工具（DESIGN.md §4.7）：只进设备回合的服务端
+ * 生活场景设备动作工具（docs/specs/olo-device.md）：只进设备回合的服务端
  * 盖章工具面，不进 work/code 分组——主对话不能借此派发设备动作，
  * 设备回合也不能借分组拿到 work 工具面。
  */
