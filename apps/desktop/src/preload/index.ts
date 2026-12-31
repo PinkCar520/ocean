@@ -109,6 +109,7 @@ export interface LocalChatRequest {
   skillName?: string
   webSearch?: boolean
   knowledge?: boolean
+  memoryEnabled?: boolean
 }
 
 export interface LocalSideChat {

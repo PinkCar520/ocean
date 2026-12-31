@@ -1364,6 +1364,7 @@
       "add_placeholder": "Add a memory…",
       "add": "Add",
       "edit": "Edit memory",
+      "edit_paused_hint": "Memory is paused; turn it back on to edit.",
       "delete": "Delete memory",
       "empty": "No saved memories yet. Say “remember…” in chat, or add one here.",
       "reset": "Reset memory",

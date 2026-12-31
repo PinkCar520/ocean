@@ -747,6 +747,43 @@ describe('OloContextService unified memory (DESIGN.md 4.6)', () => {
     expect(sensitive.memoryId).toBe(first.memoryId);
   });
 
+  it('replay reports the archived verdict, not current memory state', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const askedBody = candidateBody({
+      id: 'obs_mem_ask', confidence: 0.5, content: '待确认事实',
+    });
+    const asked = await harness.contextService.ingest(
+      device, askedBody, 'mem-key-ask', PEAK_NOW,
+    );
+    expect(asked.memoryDecision).toBe('ask');
+    // Owner approves afterwards; replay still reports the original
+    // ask verdict archived on the observation row.
+    harness.memories[0].status = 'active';
+    const replayAsk = await harness.contextService.ingest(
+      device, askedBody, 'mem-key-ask', PEAK_NOW,
+    );
+    expect(replayAsk.created).toBe(false);
+    expect(replayAsk.memoryDecision).toBe('ask');
+    expect(replayAsk.memoryId).toBe(asked.memoryId);
+    // Stored then deleted: replay still reports store + the id.
+    const storedBody = candidateBody({
+      id: 'obs_mem_store', sequence: 2, content: '后来被删的事实',
+    });
+    const stored = await harness.contextService.ingest(
+      device, storedBody, 'mem-key-store', PEAK_NOW,
+    );
+    expect(stored.memoryDecision).toBe('store');
+    harness.memories.splice(
+      harness.memories.findIndex((row) => row.id === stored.memoryId), 1,
+    );
+    const replayStore = await harness.contextService.ingest(
+      device, storedBody, 'mem-key-store', PEAK_NOW,
+    );
+    expect(replayStore.memoryDecision).toBe('store');
+    expect(replayStore.memoryId).toBe(stored.memoryId);
+  });
+
   it('device explicitness claims are not trusted for sensitive candidates', async () => {
     const harness = createHarness();
     const device = await registeredDevice(harness);

@@ -104,6 +104,43 @@ private struct OLOQueuedControlPlaneRequest: Codable, Identifiable, Sendable {
     let method: String
     let idempotencyKey: String?
     let body: Data?
+    /// Flush attempts that ended in a conflict (HTTP 409). Bounded:
+    /// a sequence/idempotency conflict never resolves by resending
+    /// the identical request, while a concurrent-ingest conflict
+    /// resolves on the next try — so 409 retries a few times, then
+    /// dead-letters instead of blocking the queue forever.
+    var conflictAttempts: Int = 0
+
+    private enum CodingKeys: String, CodingKey {
+        case id, path, method, idempotencyKey, body, conflictAttempts
+    }
+
+    init(id: UUID, path: String, method: String, idempotencyKey: String?, body: Data?) {
+        self.id = id
+        self.path = path
+        self.method = method
+        self.idempotencyKey = idempotencyKey
+        self.body = body
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        path = try container.decode(String.self, forKey: .path)
+        method = try container.decode(String.self, forKey: .method)
+        idempotencyKey = try container.decodeIfPresent(String.self, forKey: .idempotencyKey)
+        body = try container.decodeIfPresent(Data.self, forKey: .body)
+        // Outbox files written before attempt tracking have no key.
+        conflictAttempts = try container.decodeIfPresent(Int.self, forKey: .conflictAttempts) ?? 0
+    }
+}
+
+/// A request the server permanently refused, kept beside the outbox
+/// for inspection instead of silently dropped or retried forever.
+private struct OLODeadLetterRequest: Codable, Sendable {
+    let request: OLOQueuedControlPlaneRequest
+    let statusCode: Int
+    let deadLetteredAt: Date
 }
 
 /// Durable best-effort synchronization. Local Apple actions never wait for this
@@ -164,7 +201,14 @@ actor OLOControlPlaneClient {
                 body: try Self.encode(body)
             )
             pending.append(request)
-            try persist()
+            do {
+                try persist()
+            } catch {
+                // Not durable: take it back out so a caller retry
+                // cannot duplicate a request the file never held.
+                pending.removeAll { $0.id == request.id }
+                throw error
+            }
             await status?.queued(pending.count)
             Task { await retryPending() }
             return true
@@ -199,12 +243,33 @@ actor OLOControlPlaneClient {
             guard let http = response as? HTTPURLResponse else {
                 throw OLOControlPlaneError.invalidResponse
             }
-            guard 200..<300 ~= http.statusCode else {
-                throw OLOControlPlaneError.server(statusCode: http.statusCode)
+            if 200..<300 ~= http.statusCode {
+                pending.removeFirst()
+                try persist()
+                await status?.synced(pending.count)
+                continue
             }
-            pending.removeFirst()
-            try persist()
-            await status?.synced(pending.count)
+            // Poison-pill handling: a permanent refusal (malformed,
+            // forbidden, gone, unprocessable) will refuse the
+            // identical bytes forever, so dead-letter it and let the
+            // rest of the queue flow. 409 gets bounded retries (a
+            // concurrent ingest resolves; a sequence conflict does
+            // not), then dead-letters too. Transient failures
+            // (408/425/429/5xx, network) stop the flush with the
+            // head intact, preserving order.
+            if Self.isPermanentRefusal(http.statusCode) {
+                try await deadLetter(item, statusCode: http.statusCode)
+                continue
+            }
+            if http.statusCode == 409 {
+                pending[0].conflictAttempts += 1
+                if pending[0].conflictAttempts >= Self.maxConflictAttempts {
+                    try await deadLetter(pending[0], statusCode: http.statusCode)
+                    continue
+                }
+                try persist()
+            }
+            throw OLOControlPlaneError.server(statusCode: http.statusCode)
         }
     }
 
@@ -344,6 +409,50 @@ actor OLOControlPlaneClient {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(OLOActionReceiptContract.self, from: data)
+    }
+
+    private static let maxConflictAttempts = 3
+
+    private static func isPermanentRefusal(_ statusCode: Int) -> Bool {
+        [400, 403, 404, 410, 422].contains(statusCode)
+    }
+
+    /// Move the queue head to the dead-letter file (kept for
+    /// inspection, never resent) and continue with the next item.
+    private func deadLetter(
+        _ item: OLOQueuedControlPlaneRequest,
+        statusCode: Int
+    ) async throws {
+        let deadLetterURL = outboxURL
+            .deletingLastPathComponent()
+            .appending(path: "control-plane-dead-letter-v1.json")
+        var deadLetters: [OLODeadLetterRequest] = []
+        if let data = try? Data(contentsOf: deadLetterURL),
+           let decoded = try? JSONDecoder().decode(
+               [OLODeadLetterRequest].self, from: data
+           ) {
+            deadLetters = decoded
+        }
+        deadLetters.append(OLODeadLetterRequest(
+            request: item, statusCode: statusCode, deadLetteredAt: .now
+        ))
+        try FileManager.default.createDirectory(
+            at: deadLetterURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(deadLetters).write(
+            to: deadLetterURL,
+            options: [.atomic, .completeFileProtection]
+        )
+        pending.removeAll { $0.id == item.id }
+        try persist()
+        Self.logger.error(
+            "Control-plane request dead-lettered after HTTP \(statusCode, privacy: .public): \(item.path, privacy: .public)"
+        )
+        await status?.failed(
+            "一条同步请求被服务端拒绝（HTTP \(statusCode)），已移入死信队列。",
+            pendingCount: pending.count
+        )
     }
 
     private func persist() throws {

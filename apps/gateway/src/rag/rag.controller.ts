@@ -88,7 +88,9 @@ export class RAGController {
         : undefined;
     const results = await this.ragService.searchSimilarity(query, limit, workId, {
       memoryDomain,
-      memoryEnabled: body?.memoryEnabled !== false,
+      // Absent stamp = documents only: memory reads require an
+      // explicit true from a turn that synthesized its switches.
+      memoryEnabled: body?.memoryEnabled === true,
     });
     return {
       success: true,

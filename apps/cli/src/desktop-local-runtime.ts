@@ -283,6 +283,11 @@ export interface DesktopLocalChatInput {
    * retrieval endpoint through the host credential; absent/false
    * keeps it out of the surface. */
   knowledge?: boolean;
+  /** Per-session memory switch synthesis for this turn (session row
+   * stamp / draft pick / incognito, resolved by the UI): explicit
+   * false keeps rag_search documents-only. Absent follows the
+   * session default (on); side chats are always off regardless. */
+  memoryEnabled?: boolean;
   /**
    * Ask the user to approve one tool call. Absent or returning false
    * denies; the host handler supplies the protocol-backed version.
@@ -1196,7 +1201,8 @@ export async function createDesktopLocalRuntime(
                   // the main dialogue; side chats never read memory.
                   // Global pause is re-checked server-side.
                   memoryDomain: restrictedTools ? 'chat' : 'work',
-                  memoryEnabled: input.parentSessionId === undefined,
+                  memoryEnabled: input.parentSessionId === undefined
+                    && input.memoryEnabled !== false,
                 }),
             };
           }
@@ -1651,6 +1657,7 @@ export type DesktopLocalHostMessage =
       skillName?: string;
       webSearch?: boolean;
       knowledge?: boolean;
+      memoryEnabled?: boolean;
     }
   | {
       type: 'local-skills';
@@ -2166,7 +2173,7 @@ export function createDesktopLocalHostHandler(deps: {
       reasoningEffort: rawReasoningEffort,
       worktree, branch, attachments: rawAttachments,
       additionalDirectories: rawAdditionalDirectories,
-      skillName, webSearch, knowledge,
+      skillName, webSearch, knowledge, memoryEnabled,
     } = data as {
       prompt?: unknown; history?: unknown; sessionId?: unknown;
       parentSessionId?: unknown;
@@ -2176,6 +2183,7 @@ export function createDesktopLocalHostHandler(deps: {
       branch?: unknown;
       attachments?: unknown; additionalDirectories?: unknown;
       skillName?: unknown; webSearch?: unknown; knowledge?: unknown;
+      memoryEnabled?: unknown;
     };
     const reasoningEffort = rawReasoningEffort === undefined
       ? undefined
@@ -2210,7 +2218,8 @@ export function createDesktopLocalHostHandler(deps: {
           || !skillName || skillName.length > 128
           || /[\s/]/.test(skillName))) ||
         (webSearch !== undefined && typeof webSearch !== 'boolean') ||
-        (knowledge !== undefined && typeof knowledge !== 'boolean')) {
+        (knowledge !== undefined && typeof knowledge !== 'boolean') ||
+        (memoryEnabled !== undefined && typeof memoryEnabled !== 'boolean')) {
       postError(requestId, 'Invalid local chat request.');
       return true;
     }
@@ -2268,6 +2277,7 @@ export function createDesktopLocalHostHandler(deps: {
           skillName: skillName as string | undefined,
           webSearch: webSearch as boolean | undefined,
           knowledge: knowledge as boolean | undefined,
+          memoryEnabled: memoryEnabled as boolean | undefined,
           approve,
         },
         event => {

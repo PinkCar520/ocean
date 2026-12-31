@@ -201,7 +201,9 @@ export async function listMemories(
         ? { status: 'active', visibility: { in: visibleVisibilities(domain) } }
         : {}),
     },
-    orderBy: { updatedAt: 'desc' },
+    // Secondary id sort keeps the tail deterministic when rows
+    // share an updatedAt, so the cap boundary never shuffles.
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     // Bounded even for legacy rows past the per-user cap.
     take: MAX_MEMORIES_PER_USER,
   });
@@ -558,44 +560,54 @@ export async function updateMemory(
   if (!existing) return undefined;
   const content =
     input.content !== undefined ? validateContent(input.content) : undefined;
-  const updated = await prisma.lifeMemory.update({
-    where: { id: memoryId },
-    data: {
-      ...(content !== undefined && {
-        content,
-        contentHash: memoryContentHash(content),
-      }),
-      ...(input.tags !== undefined && { tags: validateTags(input.tags) }),
-      ...(input.type !== undefined && { type: validateType(input.type) }),
-      ...(input.visibility !== undefined && { visibility: input.visibility }),
-    },
-  });
-  if (content !== undefined) {
-    // The stored vector describes the old content. Null it in the
-    // same edit so retrieval can never serve the stale embedding;
-    // the index sync rebuilds from the new content hash. The
-    // embedding column is an Unsupported pgvector type, so this is
-    // raw SQL; unit-test doubles without it simply skip.
-    const raw = (prisma as { $executeRawUnsafe?: unknown }).$executeRawUnsafe;
-    if (typeof raw === 'function') {
-      await (raw as (...args: unknown[]) => Promise<unknown>).call(
-        prisma,
-        'UPDATE life_memories SET embedding = NULL WHERE id = $1 AND "spaceId" = $2',
-        memoryId,
-        spaceId,
-      );
+  const data = {
+    ...(content !== undefined && {
+      content,
+      contentHash: memoryContentHash(content),
+    }),
+    ...(input.tags !== undefined && { tags: validateTags(input.tags) }),
+    ...(input.type !== undefined && { type: validateType(input.type) }),
+    ...(input.visibility !== undefined && { visibility: input.visibility }),
+  };
+  // Content edit, stale-vector nulling and audit commit or roll
+  // back together: a failure between them must never leave new
+  // content served by the old embedding, or an unaudited edit.
+  // The embedding column is an Unsupported pgvector type, so
+  // nulling it is raw SQL on the same transaction client. When the
+  // caller already hands us a transaction client (no $transaction),
+  // the statements already share its transaction.
+  const run = async (tx: PrismaClient) => {
+    const updated = await tx.lifeMemory.update({
+      where: { id: memoryId },
+      data,
+    });
+    if (content !== undefined) {
+      const raw = (tx as { $executeRawUnsafe?: unknown }).$executeRawUnsafe;
+      if (typeof raw === 'function') {
+        await (raw as (...args: unknown[]) => Promise<unknown>).call(
+          tx,
+          'UPDATE life_memories SET embedding = NULL WHERE id = $1 AND "spaceId" = $2',
+          memoryId,
+          spaceId,
+        );
+      }
     }
-  }
-  await auditMemory(prisma, userId, 'memory.updated', {
-    memoryId,
-    fields: [
-      ...(content !== undefined ? ['content'] : []),
-      ...(input.tags !== undefined ? ['tags'] : []),
-      ...(input.type !== undefined ? ['type'] : []),
-      ...(input.visibility !== undefined ? ['visibility'] : []),
-    ],
-  });
-  return updated;
+    await auditMemory(tx, userId, 'memory.updated', {
+      memoryId,
+      fields: [
+        ...(content !== undefined ? ['content'] : []),
+        ...(input.tags !== undefined ? ['tags'] : []),
+        ...(input.type !== undefined ? ['type'] : []),
+        ...(input.visibility !== undefined ? ['visibility'] : []),
+      ],
+    });
+    return updated;
+  };
+  const transact = (prisma as { $transaction?: unknown }).$transaction;
+  return typeof transact === 'function'
+    ? (transact as (fn: (tx: PrismaClient) => Promise<unknown>) => Promise<never>)
+        .call(prisma, run)
+    : run(prisma);
 }
 
 /**

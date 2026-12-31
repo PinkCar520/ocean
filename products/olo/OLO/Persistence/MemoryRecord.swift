@@ -116,13 +116,24 @@ final class MemoryCacheRepository: MemoryStore {
         // anything else in a payload is dropped, never cached.
         let snapshot = items.filter { $0.status == .active && $0.visibility == .life }
         let existing = try context.fetch(FetchDescriptor<MemoryRecord>())
+        // Match by cache id or server id: rows cached before stable
+        // id derivation carry random ids but the same serverId, and
+        // must be adopted in place, not deleted and re-inserted.
         let incomingIds = Set(snapshot.map(\.id))
-        for record in existing where !incomingIds.contains(record.id) {
+        let incomingServerIds = Set(snapshot.compactMap(\.serverId))
+        for record in existing
+        where !incomingIds.contains(record.id)
+            && !(record.serverId.map { incomingServerIds.contains($0) } ?? false) {
             context.delete(record)
         }
         let existingById = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        let existingByServerId = Dictionary(
+            existing.compactMap { record in record.serverId.map { ($0, record) } },
+            uniquingKeysWith: { first, _ in first }
+        )
         for item in snapshot {
-            if let record = existingById[item.id] {
+            if let record = existingById[item.id]
+                ?? item.serverId.flatMap({ existingByServerId[$0] }) {
                 record.serverId = item.serverId
                 record.kindRaw = item.kind.rawValue
                 record.title = item.title

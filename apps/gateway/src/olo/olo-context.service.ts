@@ -180,7 +180,10 @@ export class OloContextService {
         // as attachment quota; released at transaction end.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`olo-observation-ingest:${device.deviceId}`}))`;
         const replay = async (
-          row: { id: string; sequence: number; payloadHash: string; userId: string },
+          row: {
+            id: string; sequence: number; payloadHash: string;
+            userId: string; payload: unknown;
+          },
         ): Promise<ObservationIngestResultContract> => {
           if (row.userId !== device.userId || row.payloadHash !== payloadHash) {
             throw new ConflictException(
@@ -191,28 +194,25 @@ export class OloContextService {
             where: { id: device.deviceId },
             select: { lastObservationSequence: true },
           });
-          // Resolve the row the first ingest landed in: by sourceRef,
-          // or — when that candidate deduplicated onto a pre-existing
-          // twin that keeps its original provenance — by the exact
-          // life-domain content. Without the fallback a replayed
-          // store/ask would misreport as reject.
-          const priorMemory = observation.kind === MEMORY_CANDIDATE_KIND
-            ? (await tx.lifeMemory.findFirst({
-                where: { spaceId, sourceRef: row.id },
-                select: { id: true, status: true },
-              })) ??
-              (observation.payload.content?.trim()
-                ? await tx.lifeMemory.findFirst({
-                    where: {
-                      spaceId,
-                      visibility: 'life',
-                      content: observation.payload.content.trim(),
-                    },
-                    orderBy: { updatedAt: 'desc' },
-                    select: { id: true, status: true },
-                  })
-                : null)
-            : null;
+          // The first ingest archived its adjudication on the
+          // observation row (memoryDecision/memoryId, never the
+          // candidate body). Replay reports that archived verdict
+          // verbatim: the memory row may since have been approved,
+          // edited or deleted, and none of that rewrites what the
+          // original submission was told. Rows archived before the
+          // decision was recorded fall back to reject with no id
+          // rather than guessing from current memory state.
+          const archived = (row.payload ?? {}) as Record<string, unknown>;
+          const archivedDecision =
+            archived.memoryDecision === 'store' ||
+            archived.memoryDecision === 'ask' ||
+            archived.memoryDecision === 'reject'
+              ? archived.memoryDecision
+              : undefined;
+          const archivedMemoryId =
+            typeof archived.memoryId === 'string' && archived.memoryId
+              ? archived.memoryId
+              : undefined;
           return {
             observationId: row.id,
             created: false,
@@ -223,12 +223,8 @@ export class OloContextService {
             suggestionCount: 0,
             ...(observation.kind === MEMORY_CANDIDATE_KIND
               ? {
-                  memoryDecision: priorMemory
-                    ? priorMemory.status === 'active'
-                      ? ('store' as const)
-                      : ('ask' as const)
-                    : ('reject' as const),
-                  ...(priorMemory ? { memoryId: priorMemory.id } : {}),
+                  memoryDecision: archivedDecision ?? ('reject' as const),
+                  ...(archivedMemoryId ? { memoryId: archivedMemoryId } : {}),
                 }
               : {}),
           };

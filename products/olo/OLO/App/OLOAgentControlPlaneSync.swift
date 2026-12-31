@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 protocol AgentControlPlaneSyncing: Sendable {
@@ -337,7 +338,7 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
         if let snapshot = try? await client.fetchMemorySnapshot(credential: credential) {
             let items = snapshot.items.map { item in
                 MemoryItem(
-                    id: UUID(uuidString: item.id) ?? UUID(),
+                    id: Self.stableMemoryID(serverId: item.id),
                     serverId: item.id,
                     kind: Self.memoryKind(for: item.type),
                     title: String(item.content.prefix(40)),
@@ -364,6 +365,23 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
         let next = defaults.integer(forKey: key) + 1
         defaults.set(next, forKey: key)
         return next
+    }
+
+    /// Server memory ids are not UUIDs; deriving the cache id
+    /// deterministically from the server id keeps snapshot identity
+    /// stable across syncs (a fresh UUID per pull would delete and
+    /// re-insert every row, churning identity and ordering).
+    static func stableMemoryID(serverId: String) -> UUID {
+        if let uuid = UUID(uuidString: serverId) { return uuid }
+        var bytes = Array(SHA256.hash(data: Data(serverId.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50 // version 5 shape
+        bytes[8] = (bytes[8] & 0x3F) | 0x80 // RFC 4122 variant
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
     }
 
     private static func memoryKind(for type: String) -> MemoryKind {

@@ -757,7 +757,7 @@ describe('desktop local runtime with a bound workspace', () => {
         options.onText('done');
         return { text: 'done', snapshot: { state: 'completed' } };
       });
-      const knowledgeSearch = vi.fn(async () => ({ status: 'Success', results: [] }));
+      const knowledgeSearch = vi.fn(async (..._args: unknown[]) => ({ status: 'Success', results: [] }));
       const runtime = await createDesktopLocalRuntime({
         env: {}, home: mkdtempSync(join(tmpdir(), 'ocean-desktop-home-')),
         router: fakeRouter(),
@@ -773,6 +773,20 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(seen.tools).toContain('rag_search');
       expect(seen.tools).not.toContain('web_search');
       expect(knowledgeSearch.mock.calls[0].slice(0, 2)).toEqual(['limit', 2]);
+      // Workspace-bound main turn stamps work domain, memory on.
+      expect(knowledgeSearch.mock.calls[0][3]).toEqual({
+        memoryDomain: 'work', memoryEnabled: true,
+      });
+      // Per-session memory off reaches the RAG stamp: documents only.
+      await runtime.runChat(
+        { prompt: 'ask kb', workspace, knowledge: true, webSearch: false,
+          memoryEnabled: false,
+          permissionMode: 'auto', approve: async () => ({ approved: true }) },
+        () => undefined,
+      );
+      expect(knowledgeSearch.mock.calls.at(-1)?.[3]).toEqual({
+        memoryDomain: 'work', memoryEnabled: false,
+      });
       await runtime.runChat(
         { prompt: 'plain', workspace, knowledge: false,
           permissionMode: 'auto', approve: async () => ({ approved: true }) },

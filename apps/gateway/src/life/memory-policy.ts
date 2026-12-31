@@ -84,6 +84,14 @@ export function adjudicateMemoryCandidate(
   if (!candidate.authorizedAutoWrite) {
     return { decision: 'reject', reason: 'no_write_authorization' };
   }
+  // A server-verified explicit owner request is consent in itself:
+  // it stores directly (activating a pending twin of the same fact)
+  // even when the sensitive-topic switch is off or the candidate
+  // confidence is low. Restricted, paused and no-authorization
+  // rejects above still win.
+  if (candidate.explicitUserRequest) {
+    return { decision: 'store', reason: 'explicit_user_request' };
+  }
   const sensitive =
     candidate.sensitiveTopic || candidate.sensitivity === 'sensitive';
   if (sensitive && !candidate.sensitiveTopicsEnabled) {
@@ -95,9 +103,7 @@ export function adjudicateMemoryCandidate(
   ) {
     return { decision: 'ask', reason: 'low_confidence' };
   }
-  return candidate.explicitUserRequest
-    ? { decision: 'store', reason: 'explicit_user_request' }
-    : { decision: 'store', reason: 'authorized_auto_write' };
+  return { decision: 'store', reason: 'authorized_auto_write' };
 }
 
 /** Domains a turn surface may read/write. Main dialogue is the
@@ -187,13 +193,24 @@ export function memorySourceForDomain(domain: MemoryDomain): MemorySource {
  * standing authorization and otherwise pends for confirmation.
  */
 const EXPLICIT_REMEMBER_PATTERN =
-  /(记住|记一下|记下来|别忘了|不要忘|请记|帮我记|remember (this|that|to)|don'?t forget|keep in mind)/i;
+  /(记住|记一下|记下来|别忘了|不要忘|请记|帮我记|确认(保存|记住|记录)|同意(保存|记住|记录)|就(这样|按这个)记|保存(吧|下来)|可以(保存|记住)|remember (this|that|to)|don'?t forget|keep in mind|yes,? (please )?(save|remember) (it|this|that))/i;
+
+/** Negated remember/save phrasing is a refusal, not a request:
+ * 「不要记住」「别记」「不用保存」「don't remember this」 must never
+ * read as explicit consent. 「不要忘/别忘了」 (don't forget) is the
+ * opposite idiom and stays positive, so the negation guard only
+ * covers 记/保存/remember verbs, never 忘/forget. A negated clause
+ * anywhere vetoes the turn: consent is never inferred from a turn
+ * that also says not to remember. */
+const NEGATED_REMEMBER_PATTERN =
+  /((不要|别|不用|无需|不必|不想|禁止|勿)(再)?(记住|记下|记|保存|记录)|不(要|想)被记住|don'?t remember|do not remember|never remember|don'?t save (this|that|it)|do not save (this|that|it))/i;
 
 export function detectExplicitRememberRequest(
   userRequest: unknown,
 ): boolean {
   return (
     typeof userRequest === 'string' &&
+    !NEGATED_REMEMBER_PATTERN.test(userRequest) &&
     EXPLICIT_REMEMBER_PATTERN.test(userRequest)
   );
 }

@@ -67,6 +67,49 @@ describe('memory candidate adjudication (DESIGN.md 4.6)', () => {
     expect(detectExplicitRememberRequest(undefined)).toBe(false);
   });
 
+  it('explicit owner confirmation stores directly, sensitive and low-confidence included', () => {
+    expect(
+      adjudicateMemoryCandidate(
+        candidate({ sensitiveTopic: true, explicitUserRequest: true }),
+      ),
+    ).toEqual({ decision: 'store', reason: 'explicit_user_request' });
+    expect(
+      adjudicateMemoryCandidate(
+        candidate({ confidence: 0.5, explicitUserRequest: true }),
+      ),
+    ).toEqual({ decision: 'store', reason: 'explicit_user_request' });
+    // No write authorization still wins over explicitness.
+    expect(
+      adjudicateMemoryCandidate(
+        candidate({ explicitUserRequest: true, authorizedAutoWrite: false }),
+      ),
+    ).toEqual({ decision: 'reject', reason: 'no_write_authorization' });
+  });
+
+  it('negated remember phrasing is never explicit consent', () => {
+    for (const text of [
+      '不要记住我住在南京',
+      '别记这个',
+      '不用保存这条',
+      '无需记录',
+      "don't remember this",
+      'do not save that',
+      '记住也不要保存', // negated clause vetoes the turn
+    ]) {
+      expect(detectExplicitRememberRequest(text)).toBe(false);
+    }
+    // Don't-forget idiom and confirmation phrasing stay positive.
+    for (const text of [
+      '不要忘了我住在南京',
+      '别忘了这件事',
+      '确认保存这条',
+      '就这样记',
+      "don't forget this",
+    ]) {
+      expect(detectExplicitRememberRequest(text)).toBe(true);
+    }
+  });
+
   it('sensitive topics wait for the switch or owner confirmation', () => {
     expect(
       adjudicateMemoryCandidate(candidate({ sensitiveTopic: true })),

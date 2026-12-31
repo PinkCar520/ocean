@@ -208,6 +208,49 @@ describe('memory-store (A5)', () => {
     expect(await updateMemory(prisma, 'u2', memory.id, { content: '篡改' })).toBeUndefined();
   });
 
+  it('content edit, vector nulling and audit share one transaction', async () => {
+    const { prisma, memories, audits } = fakePrisma();
+    const { memory } = await saveMemory(prisma, 'u1', { content: '旧事实' });
+    const calls: string[] = [];
+    prisma.$transaction = jest.fn(async (fn: any) => {
+      calls.push('tx-begin');
+      const tx = {
+        ...prisma,
+        lifeMemory: {
+          ...prisma.lifeMemory,
+          update: jest.fn(async (args: any) => {
+            calls.push('update');
+            return prisma.lifeMemory.update(args);
+          }),
+        },
+        $executeRawUnsafe: jest.fn(async () => { calls.push('null-embedding'); return 1; }),
+        auditLog: {
+          create: jest.fn(async (args: any) => {
+            calls.push('audit');
+            return prisma.auditLog.create(args);
+          }),
+        },
+      };
+      const result = await fn(tx);
+      calls.push('tx-commit');
+      return result;
+    });
+    const updated = await updateMemory(prisma, 'u1', memory.id, { content: '新事实' });
+    expect(updated?.content).toBe('新事实');
+    expect(calls).toEqual(['tx-begin', 'update', 'null-embedding', 'audit', 'tx-commit']);
+    expect(memories[0].content).toBe('新事实');
+    expect(audits.some((row: any) => row.action === 'memory.updated')).toBe(true);
+    // Vector nulling failure rolls the whole edit back: the error
+    // propagates out of the transaction instead of leaving new
+    // content behind a stale embedding.
+    prisma.$transaction = jest.fn(async (fn: any) => fn({
+      ...prisma,
+      $executeRawUnsafe: jest.fn(async () => { throw new Error('raw failed'); }),
+    }));
+    await expect(updateMemory(prisma, 'u1', memory.id, { content: '再改' }))
+      .rejects.toThrow('raw failed');
+  });
+
   it('global switch defaults on, pause keeps stored memories, reset deletes', async () => {
     const { prisma } = fakePrisma();
     expect(await memoryGloballyEnabled(prisma, 'u1')).toBe(true);
