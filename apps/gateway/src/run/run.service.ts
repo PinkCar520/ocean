@@ -120,11 +120,8 @@ export class RunService {
     const space = await this.spaceService.requireAccessibleSpace(userId, spaceId);
     if (space.type !== 'life') throw new ForbiddenException('OLO Agent Host requires an accessible Life Space.');
     const identity: Record<string, string> = { subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
-      sessionId: turn.sessionId, turnId: turn.turnId };
-    if (turn.kind === 'intent') {
-      identity.kind = turn.kind;
-      identity.intentId = turn.intentId ?? '';
-    }
+      sessionId: turn.sessionId, turnId: turn.turnId, kind: turn.kind,
+      intentId: turn.intentId ?? '' };
     const idempotencyKey = 'olo-turn:' + createHash('sha256')
       .update(JSON.stringify([turn.subjectId, turn.sourceBodyId, turn.turnId])).digest('hex');
     const sessionId = 'olo-session:' + createHash('sha256')
@@ -222,7 +219,8 @@ export class RunService {
     if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||
         snapshot.run.input !== turn.text || metadata?.productProfile !== 'olo' ||
         metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 0 ||
-        !stored || Object.entries(identity).some(([key, value]) => stored[key] !== value))
+        !stored || Object.keys(stored).length !== Object.keys(identity).length ||
+        Object.entries(identity).some(([key, value]) => stored[key] !== value))
       throw new ConflictException('OLO turn identity already used with a different request.');
     return snapshot;
   }

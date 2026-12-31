@@ -395,7 +395,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(credential).toMatch(/^ocean_olo_[0-9a-f]{64}$/);
    expect(JSON.stringify(registered.body.data.device)).not.toContain(credential);
    await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' }).send(turn).expect(403);
-   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' }).send(turn).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(403);
    await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
     .send({ ...turn, sourceBodyId: 'unbound' }).expect(403);
    await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
@@ -409,6 +409,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(second.body.run.id).toBe(runId);
    await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
     .send({ ...turn, transcript: 'changed' }).expect(409);
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
+    .send({ kind: 'intent', subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+     sessionId: turn.sessionId, turnId: turn.turnId,
+     intent: { id: 'task_fixture', subjectId: turn.subjectId, rawIntent: turn.transcript } }).expect(409);
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
    expect(first.body.run.metadata).toMatchObject({ productProfile: 'olo', nonInteractive: true, toolNames: [] });
    const sessionId = first.body.run.metadata.sessionId;
@@ -449,6 +453,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      sessionId: 'intent_session', turnId: intent.body.run.metadata.oloTurn.turnId,
      intent: { id: 'task_fixture', subjectId: turn.subjectId, rawIntent: 'OLO intent fixture' } }).expect(201);
    expect(intentReplay.body.run.id).toBe(intent.body.run.id);
+   await request(app.getHttpServer()).post(endpoint).auth(credential, { type: 'bearer' })
+    .send({ subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+     sessionId: 'intent_session', turnId: intent.body.run.metadata.oloTurn.turnId,
+     transcript: 'OLO intent fixture' }).expect(409);
    worker.start();
    try { await waitFor(intent.body.run.id, 'succeeded'); } finally { worker.stop(); }
    await request(app.getHttpServer()).post(`/api/olo/devices/${deviceId}/revoke`)

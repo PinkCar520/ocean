@@ -76,14 +76,20 @@ function createHarness() {
       return { count };
     }),
   };
+  const space = { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id })) };
+  // Distinct transaction client: audit writes inside a device mutation
+  // must receive this exact client, not the root Prisma client.
+  const tx: any = { oloDevice, space };
   const prisma: any = {
     oloDevice,
-    space: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id })) },
-    $transaction: jest.fn(async (callback: any) => callback(prisma)),
+    space,
+    $transaction: jest.fn(async (callback: any) => callback(tx)),
   };
+  const auditClients: unknown[] = [];
   const audit = {
-    record: jest.fn(async (data: any) => {
+    record: jest.fn(async (data: any, client?: unknown) => {
       auditRows.push(data);
+      auditClients.push(client);
       return { id: `audit-${auditRows.length}` };
     }),
   };
@@ -91,7 +97,7 @@ function createHarness() {
     ensureLifeSpace: jest.fn(async (userId: string) => ({ id: `life-${userId}`, type: 'life' })),
   };
   const service = new OloDeviceService(prisma, spaces as never, audit as never);
-  return { service, rows, auditRows, audit };
+  return { service, rows, auditRows, audit, auditClients, tx };
 }
 
 const registration = { subjectId: 'person_1', bodyId: 'iphone_1', name: 'Phone', platform: 'ios' };
@@ -107,7 +113,7 @@ const intentTurn = oloAgentTurnSchema.parse({
 
 describe('OloDeviceService registration lifecycle', () => {
   it('registers, returns the credential once and stores only its hash', async () => {
-    const { service, rows, auditRows } = createHarness();
+    const { service, rows, auditRows, auditClients, tx } = createHarness();
     const issued = await service.register('user-1', registration);
 
     expect(issued.credential).toMatch(/^ocean_olo_[0-9a-f]{64}$/);
@@ -122,6 +128,7 @@ describe('OloDeviceService registration lifecycle', () => {
     expect(await service.list('user-1')).toEqual([issued.device]);
     expect(auditRows.map((row) => row.action)).toEqual([OLO_DEVICE_REGISTERED_ACTION]);
     expect(auditRows[0]).toMatchObject({ actorUserId: 'user-1', spaceId: 'life-user-1' });
+    expect(auditClients).toEqual([tx]);
   });
 
   it('rejects duplicate registration and cross-user takeover', async () => {
@@ -135,7 +142,7 @@ describe('OloDeviceService registration lifecycle', () => {
   });
 
   it('harness: register -> credential turn -> rotate -> revoke -> rejected', async () => {
-    const { service, auditRows } = createHarness();
+    const { service, auditRows, auditClients, tx } = createHarness();
     const issued = await service.register('user-1', registration);
 
     const device = await service.authenticate(issued.credential);
@@ -164,6 +171,9 @@ describe('OloDeviceService registration lifecycle', () => {
       OLO_DEVICE_REJECTED_ACTION,
     ]);
     expect(auditRows.at(-1)?.inputJson).toMatchObject({ reason: 'revoked', bodyId: 'iphone_1' });
+    // Register/rotate/revoke audit inside their transaction; the
+    // post-revoke rejection audit is not transactional.
+    expect(auditClients).toEqual([tx, tx, tx, undefined]);
   });
 
   it('deregisters, hides from list, rejects calls and allows re-registration', async () => {
