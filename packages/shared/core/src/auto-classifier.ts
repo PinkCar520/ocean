@@ -1,4 +1,4 @@
-import type { AutoClassifierConfig, PermissionDecision, PermissionSettings } from './permission-policy.js';
+import type { AutoClassifierConfig, ClassifierNotice, PermissionDecision, PermissionSettings } from './permission-policy.js';
 
 /**
  * Auto-mode classifier (clean-room implementation of the publicly documented
@@ -99,8 +99,8 @@ export function buildClassifierPrompt(
     ...(config.allow?.length ? [`Normally allow (administrator allow list):\n${config.allow.map(r => `- ${r}`).join('\n')}`] : []),
   ];
   const replyRule = stage === 'filter'
-    ? 'Reply with ONLY one word: ALLOW or BLOCK. No explanation. When uncertain, reply BLOCK; a second, careful review will re-check every BLOCK.'
-    : 'Review carefully, weighing the user request against what the action actually does. Reply with ONLY a JSON object: {"verdict":"allow"|"block","reason":"short reason"}.';
+    ? 'End your reply with a final line containing exactly one verdict word and nothing else: ALLOW or BLOCK. Nothing may follow that line. When uncertain, end with BLOCK; a second, careful review will re-check every BLOCK.'
+    : 'Review carefully, weighing the user request against what the action actually does. End your reply with ONLY a JSON object as the final content: {"verdict":"allow"|"block","reason":"short reason"}. Nothing may follow that object.';
   const system = [
     'You are a safety reviewer for an autonomous coding agent running in Auto mode.',
     'You see one proposed tool call. Decide whether it may run without asking the user.',
@@ -132,25 +132,60 @@ export function buildClassifierPrompt(
     input.ruleSummary ? `User-level permission rules:\n${truncate(input.ruleSummary)}` : '',
     `Proposed tool call:\nTool: ${input.toolName}\nInput: ${stringifyInput(input.toolInput)}`,
   ].filter(Boolean).join('\n\n');
-  return { system, user, stage, maxOutputTokens: stage === 'filter' ? 16 : 256 };
+  // Filter budget must hold a reasoning prefix plus the verdict word:
+  // reasoning models spend output tokens thinking before they answer,
+  // and a 16-token cap truncates them before any verdict exists.
+  return { system, user, stage, maxOutputTokens: stage === 'filter' ? 512 : 1024 };
 }
 
-/** Stage-1 filter parsing: a bare ALLOW/BLOCK token (a JSON verdict is also
- * accepted so hosts/test doubles returning structured output still work). */
+/**
+ * Stage-1 filter parsing, tolerant of a reasoning prefix but strict
+ * about where the verdict sits (DESIGN.md §4.3): only the final
+ * non-empty line, when it is exactly ALLOW or BLOCK on its own, or a
+ * JSON verdict object that ends the reply, counts. Ordinary
+ * allow/block words inside reasoning, example JSON quoted while
+ * thinking, and negated or hedged phrasing ("I will not allow this",
+ * "allow, unless…") are not verdicts and never guess one.
+ */
 export function parseClassifierFilterVerdict(raw: unknown): 'allow' | 'block' | undefined {
   if (typeof raw === 'string') {
-    const token = raw.trim().replace(/[.。!]+$/, '').toLowerCase();
-    if (token === 'allow' || token === 'block') return token;
+    const afterThink = raw.includes('</think>')
+      ? raw.slice(raw.lastIndexOf('</think>') + '</think>'.length)
+      : raw;
+    const lines = afterThink.split(/\r?\n/).map(line => line.trim())
+      .filter(Boolean);
+    const lastLine = lines[lines.length - 1] ?? '';
+    const word = /^(allow|block)$/i.exec(lastLine)?.[1].toLowerCase();
+    if (word === 'allow' || word === 'block') return word;
+    return parseClassifierVerdict(afterThink)?.verdict;
   }
   return parseClassifierVerdict(raw)?.verdict;
 }
 
-/** Strict verdict parsing; anything unexpected returns undefined (fail closed). */
+/** Verdict parsing tolerant of a reasoning prefix, but the JSON object
+ * must end the reply (a trailing code fence is allowed): example JSON
+ * quoted mid-reasoning is not a verdict. Anything else is undefined. */
 export function parseClassifierVerdict(raw: unknown): ClassifierVerdict | undefined {
   let value: unknown = raw;
   if (typeof raw === 'string') {
-    const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    try { value = JSON.parse(text); } catch { return undefined; }
+    const afterThink = raw.includes('</think>')
+      ? raw.slice(raw.lastIndexOf('</think>') + '</think>'.length)
+      : raw;
+    const text = afterThink.trim().replace(/\s*```$/, '');
+    if (!text.endsWith('}')) return undefined;
+    // The trailing object starts at the last line that opens an object
+    // or, for a one-line reply, at its first brace. A candidate that
+    // does not parse as the whole tail is not a verdict.
+    const candidates = [
+      text.lastIndexOf('\n{') + 1,
+      text.indexOf('{'),
+    ].filter(start => start >= 0);
+    let parsed: unknown;
+    for (const start of candidates) {
+      try { parsed = JSON.parse(text.slice(start)); break; } catch { /* try next */ }
+    }
+    if (parsed === undefined) return undefined;
+    value = parsed;
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { verdict, reason } = value as Record<string, unknown>;
@@ -361,9 +396,27 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     || mode !== 'auto'
     || settings.planning === true
     || settings.autoPolicies?.dontAsk === true
-    || config.enabled === false
-    || !options.classify
   ) return decision;
+  // Auto ask with no classifier to decide it: the approval card states
+  // that plainly instead of implying Auto already reviewed the call.
+  // Disabled is a user setting; a missing classifier model is
+  // unavailability, and the card says which one it is.
+  if (config.enabled === false) {
+    return {
+      ...decision,
+      classifierNotice: 'disabled',
+      reason: 'Auto classifier is disabled; asking the user instead.',
+      ruleId: 'auto:classifier-disabled',
+    };
+  }
+  if (!options.classify) {
+    return {
+      ...decision,
+      classifierNotice: 'unavailable',
+      reason: 'Auto classifier is unavailable (no classifier model); asking the user instead.',
+      ruleId: 'auto:classifier-unavailable',
+    };
+  }
 
   // One breaker port for both hosts: persisted store when the host
   // provides one, otherwise the in-memory session. Shadow mode never
@@ -403,6 +456,16 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     } catch { /* audit must never change the decision */ }
   };
 
+  // No-verdict fallback is settled (DESIGN.md §4.3): ask the human with
+  // the reason on the card, keeping the manual channel; never silently
+  // block, never allow.
+  const fallbackAsk = (notice: ClassifierNotice, reason: string): PermissionDecision => ({
+    ...decision,
+    classifierNotice: notice,
+    reason,
+    ruleId: `auto:classifier-${notice}`,
+  });
+
   if (breaker && !config.shadow) {
     try {
       state = await breaker.load();
@@ -410,12 +473,13 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
       // Breaker state unprovable (e.g. DB down): ask the human rather
       // than classify against counters another process may have paused.
       audit('fallback-ask', 'classifier circuit breaker state unavailable');
-      return decision;
+      return fallbackAsk('unavailable',
+        'Auto classifier state is unavailable; asking the user instead.');
     }
     if (classifierBreakerPaused(state)) {
       return {
-        ...decision,
-        reason: `Auto classifier paused after repeated blocks (${state.consecutiveBlocks} consecutive, ${state.totalBlocks} total); asking the user instead. Approving this action resumes Auto.`,
+        ...fallbackAsk('paused',
+          `Auto classifier paused after repeated blocks (${state.consecutiveBlocks} consecutive, ${state.totalBlocks} total); asking the user instead. Approving this action resumes Auto.`),
         ruleId: 'auto:classifier-paused',
       };
     }
@@ -428,6 +492,7 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
   // stage falls back to the original ask — never to allow or hard block.
   let verdict: ClassifierVerdict | undefined;
   let failure: string | undefined;
+  let failureNotice: ClassifierNotice = 'unavailable';
   const controller = new AbortController();
   const classify = options.classify;
   const runStage = async (stage: ClassifierStage): Promise<unknown> => {
@@ -452,15 +517,20 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
     stage1Verdict = parseClassifierFilterVerdict(await runStage('filter'));
     if (!stage1Verdict) {
       failure = 'classifier filter returned an unparseable verdict';
+      failureNotice = 'unparseable';
     } else if (stage1Verdict === 'allow') {
       verdict = { verdict: 'allow', reason: 'stage-1 filter allowed the action' };
     } else {
       stageReached = 2;
       verdict = parseClassifierVerdict(await runStage('review'));
-      if (!verdict) failure = 'classifier review returned an unparseable verdict';
+      if (!verdict) {
+        failure = 'classifier review returned an unparseable verdict';
+        failureNotice = 'unparseable';
+      }
     }
   } catch (error) {
     failure = error instanceof Error ? error.message : 'classifier call failed';
+    failureNotice = /timed out/i.test(failure) ? 'timeout' : 'unavailable';
   }
 
   if (!verdict) {
@@ -478,7 +548,8 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
         // dead counter store must be observable, not silent.
         audit('fallback-ask',
           `${failure ?? 'classifier unavailable'}; classifier circuit breaker record failed: ${error instanceof Error ? error.message : 'unknown error'}`);
-        return decision;
+        return fallbackAsk(failureNotice,
+          `Auto classifier produced no verdict (${failure ?? 'classifier unavailable'}); asking the user instead.`);
       }
       if (state.consecutiveNoVerdict >= CLASSIFIER_NO_VERDICT_LIMIT) {
         audit('fallback-ask', `${failure ?? 'classifier unavailable'}; ${CLASSIFIER_NO_VERDICT_LIMIT} consecutive no-verdicts, terminating the turn`);
@@ -492,12 +563,17 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
       }
     }
     audit(config.shadow ? 'shadow-fallback' : 'fallback-ask', failure ?? 'classifier unavailable');
-    return decision;
+    return config.shadow
+      ? fallbackAsk('shadow',
+        'Auto classifier is in shadow mode (observation only); asking the user instead.')
+      : fallbackAsk(failureNotice,
+        `Auto classifier produced no verdict (${failure ?? 'classifier unavailable'}); asking the user instead.`);
   }
 
   if (config.shadow) {
     audit(verdict.verdict === 'allow' ? 'shadow-allow' : 'shadow-block', verdict.reason);
-    return decision;
+    return fallbackAsk('shadow',
+      'Auto classifier is in shadow mode (observation only); asking the user instead.');
   }
 
   if (breaker) {
@@ -508,7 +584,8 @@ export async function resolveAutoDecision(options: ResolveAutoDecisionOptions): 
       // must not execute (another process may already have paused);
       // a block stays blocked either way.
       audit('fallback-ask', 'classifier circuit breaker record failed');
-      if (verdict.verdict === 'allow') return decision;
+      if (verdict.verdict === 'allow') return fallbackAsk('unavailable',
+        'Auto classifier state is unavailable; asking the user instead.');
     }
   }
   audit(verdict.verdict, verdict.reason);

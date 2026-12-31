@@ -349,12 +349,26 @@ function createWindow(): void {
     const query = request as {
       sessionId?: unknown; workspace?: unknown
       turnIndex?: unknown; checkpointId?: unknown; mode?: unknown
+      additionalDirectories?: unknown
     } | null
     if (!query || typeof query.sessionId !== 'string' || !query.sessionId ||
         query.sessionId.length > 128 ||
         typeof query.workspace !== 'string' || !query.workspace ||
         query.workspace.length > 4096 || !isAbsolute(query.workspace)) return null
-    if (!needsTarget) return { sessionId: query.sessionId, workspace: query.workspace }
+    const additionalDirectories = query.additionalDirectories === undefined
+      ? undefined
+      : Array.isArray(query.additionalDirectories) &&
+          query.additionalDirectories.length <= 16 &&
+          query.additionalDirectories.every((directory) =>
+            typeof directory === 'string' && directory.length > 0 &&
+            directory.length <= 4096 && isAbsolute(directory))
+        ? query.additionalDirectories as string[]
+        : null
+    if (additionalDirectories === null) return null
+    if (!needsTarget) return {
+      sessionId: query.sessionId, workspace: query.workspace,
+      additionalDirectories
+    }
     const turnValid = Number.isInteger(query.turnIndex) &&
       (query.turnIndex as number) >= 0 && (query.turnIndex as number) <= 100_000 &&
       query.checkpointId === undefined
@@ -366,6 +380,7 @@ function createWindow(): void {
     return {
       sessionId: query.sessionId,
       workspace: query.workspace,
+      additionalDirectories,
       target: turnValid
         ? { turnIndex: query.turnIndex as number,
             mode: query.mode as 'both' | 'code' | 'conversation' | undefined }
@@ -376,19 +391,24 @@ function createWindow(): void {
     if (!trusted(event)) throw new Error('Untrusted rewind request.')
     const query = rewindRequest(request, false)
     if (!query) throw new Error('Invalid rewind request.')
-    return workspaceHost.listLocalRewind(query.sessionId, query.workspace)
+    return workspaceHost.listLocalRewind(
+      query.sessionId, query.workspace, query.additionalDirectories)
   })
   ipcMain.handle('workspace-host-local-rewind-preview', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted rewind request.')
     const query = rewindRequest(request, true)
     if (!query?.target) throw new Error('Invalid rewind request.')
-    return workspaceHost.previewLocalRewind(query.sessionId, query.workspace, query.target)
+    return workspaceHost.previewLocalRewind(
+      query.sessionId, query.workspace, query.target,
+      query.additionalDirectories)
   })
   ipcMain.handle('workspace-host-local-rewind-apply', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted rewind request.')
     const query = rewindRequest(request, true)
     if (!query?.target) throw new Error('Invalid rewind request.')
-    return workspaceHost.applyLocalRewind(query.sessionId, query.workspace, query.target)
+    return workspaceHost.applyLocalRewind(
+      query.sessionId, query.workspace, query.target,
+      query.additionalDirectories)
   })
 
   // User terminal/file surface: real PTY shell in the bound

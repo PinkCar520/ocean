@@ -559,7 +559,7 @@
       "mode_both": "Restore code and conversation",
       "mode_code": "Restore code only",
       "mode_conversation": "Restore conversation only",
-      "capture_warning": "Checkpoint capture failed: turn {{turn}} is {{status}}; its code may not be restorable. {{message}}",
+      "capture_warning": "Checkpoint capture failed: turn {{turn}} is {{status}}; its code may not be restorable.",
       "capture_partial": "partially recorded",
       "capture_failed": "not recorded",
       "done_counts": "Rewound: restored {{restored}} · skipped {{skipped}} · failed {{failed}}",
@@ -1425,6 +1425,14 @@
       "rule_unavailable": "This operation cannot be saved as an exact rule; allow once or switch to Auto instead.",
       "session_exact": "The exact same operation is not asked again in this session.",
       "entry_unavailable": "This approval entry does not support that option."
+    },
+    "classifier": {
+      "timeout": "Auto review timed out, so this needs your confirmation.",
+      "unparseable": "Auto review returned an unreadable verdict, so this needs your confirmation.",
+      "unavailable": "Auto review is unavailable, so this needs your confirmation.",
+      "disabled": "Auto review is disabled, so this needs your confirmation.",
+      "shadow": "Auto review is in shadow mode (observation only), so this needs your confirmation.",
+      "paused": "Auto review is paused after repeated blocks, so this needs your confirmation; approving this resumes it."
     }
   },
   "tools": {

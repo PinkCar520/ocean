@@ -466,6 +466,7 @@ export function InkApp(props: InkAppProps) {
             commandGrantEligible: context.commandGrantEligible,
             skillActivationApproval: context.skillActivationApproval,
             permissionSuggestions: context.permissionSuggestions,
+            classifierNotice: context.classifierNotice,
             signal: abortController.signal,
           });
           if(inquiry && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!questions.recordAnswer(context,version,decision.inquiryResponse)))return false;
@@ -493,8 +494,9 @@ export function InkApp(props: InkAppProps) {
       // Issue 4: checkpoint capture for /rewind. Strict scope — only
       // file-tool edits link checkpoints; capture failure warns visibly.
       const rewindWarnings: string[] = [];
+      // One banner per turn: a later status update replaces it.
       const capture = await beginCliTurnCapture({
-        store: createCliRewind({ userId, workspace: props.workspace }),
+        store: createCliRewind({ userId, workspace: props.workspace, additionalDirectories: props.toolContext.commandAdditionalDirectories }),
         sessionId,
         workspace: props.workspace,
         turnIndex: props.activeSession.session.messages
@@ -502,7 +504,7 @@ export function InkApp(props: InkAppProps) {
         prompt: trimmed,
         followingPrompts: following,
         onWarning: message => {
-          rewindWarnings.push(message);
+          rewindWarnings.splice(0, rewindWarnings.length, message);
           setCommandOutput(message);
           setCommandType('error');
         },
@@ -852,7 +854,7 @@ export function InkApp(props: InkAppProps) {
 
       case 'rewind': {
         const result = await runCliRewindCommand({
-          store: createCliRewind({ userId, workspace: props.workspace }),
+          store: createCliRewind({ userId, workspace: props.workspace, additionalDirectories: props.toolContext.commandAdditionalDirectories }),
           sessionStore: props.sessionStore,
           workspace: props.workspace,
           sessionId: props.activeSession.session.id,

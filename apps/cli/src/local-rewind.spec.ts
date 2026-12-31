@@ -353,4 +353,56 @@ describe('local rewind checkpoints (issue 4)', () => {
     expect(preview.conflicts).toEqual(['a.txt']);
     expect(preview.conflictReasons['a.txt']).toContain('external drift');
   });
+
+  test('outside-workspace checkpoint re-verifies with the same authorization', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'ocean-rewind-outside-'));
+    try {
+      const target = join(outside, 'shared.txt');
+      writeFileSync(target, 'before');
+      let granted = true;
+      const authorize = (lexical: string, resolved: string) =>
+        granted && lexical === target && resolved === target;
+      await rewind.beginTurn({
+        sessionId, workspace, effectiveWorkspace: workspace,
+        turnIndex: 0, prompt: 'edit shared',
+      });
+      const checkpointId = await new Checkpoints(
+        { cwd: workspace, userId: 'tester', sessionId,
+          authorizeExternalEdit: authorize }, home,
+      ).change([{ path: target, content: 'after' }]);
+      // Without the host authorization the record cannot verify.
+      const unverified = await rewind.recordCheckpoint({
+        sessionId, workspace, turnIndex: 0, checkpointId,
+        filePath: target,
+      });
+      expect(unverified.status).toBe('failed');
+      expect(unverified.error).not.toContain(outside);
+      // With the same authorization registered, verification passes.
+      rewind.setWorkspaceAuthorization(workspace,
+        { authorizeExternalEdit: authorize });
+      const verified = await rewind.recordCheckpoint({
+        sessionId, workspace, turnIndex: 0, checkpointId,
+        filePath: target,
+      });
+      expect(verified.status).toBe('partial');
+      const result = await rewind.applyCheckpoint(
+        sessionId, workspace, checkpointId);
+      expect(result.counts.restored).toBe(1);
+      expect(readFileSync(target, 'utf8')).toBe('before');
+      // A revoked grant fails explicitly instead of reusing the snapshot.
+      granted = false;
+      const secondId = await new Checkpoints(
+        { cwd: workspace, userId: 'tester', sessionId,
+          authorizeExternalEdit: () => true }, home,
+      ).change([{ path: target, content: 'again' }]);
+      const revoked = await rewind.recordCheckpoint({
+        sessionId, workspace, turnIndex: 0, checkpointId: secondId,
+        filePath: target,
+      });
+      expect(revoked.status).not.toBe('captured');
+      expect(revoked.error).not.toContain(outside);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });

@@ -17,8 +17,8 @@ import {
 } from '../../lib/run-interaction';
 import { wireModelId } from '../../lib/model-selection';
 import {
-  localInquirySteps, type LocalInquiryResponse,
-  type LocalSessionBridge,
+  localInquirySteps, type LocalClassifierNotice,
+  type LocalInquiryResponse, type LocalSessionBridge,
 } from '../../lib/local-session';
 import type { ChatTransport } from '../../lib/chat-host';
 
@@ -91,6 +91,7 @@ interface LocalApproval {
   planReview?: { text: string; digest: string };
   workspacePath?: string;
   rulePattern?: string;
+  classifierNotice?: LocalClassifierNotice;
 }
 
 async function fileToBase64(file: File): Promise<string> {
@@ -141,6 +142,11 @@ export function SideChatPane({
   const [running, setRunning] = useState(false);
   const [toolName, setToolName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Checkpoint capture banner, same surface as the main chat: one
+  // per turn, later outcomes update its status in place.
+  const [rewindWarnings, setRewindWarnings] = useState<Array<{
+    turnIndex: number; status: 'partial' | 'failed';
+  }>>([]);
   const [cloudApproval, setCloudApproval] =
     useState<SideChatApproval | null>(null);
   const [cloudInquiry, setCloudInquiry] =
@@ -331,6 +337,19 @@ export function SideChatPane({
           planReview: event.planReview,
           workspacePath: event.workspacePath,
           rulePattern: event.rulePattern,
+          classifierNotice: event.classifierNotice,
+        });
+      } else if (event.type === 'rewind-warning') {
+        setRewindWarnings(previous => {
+          const entry = {
+            turnIndex: event.turnIndex, status: event.status,
+          };
+          const existing = previous.findIndex(
+            warning => warning.turnIndex === event.turnIndex);
+          return existing >= 0
+            ? previous.map((warning, index) =>
+              index === existing ? entry : warning)
+            : [...previous, entry];
         });
       } else if (event.type === 'error') {
         setError(t('chat.side_chat.failed', { message: event.message }));
@@ -662,6 +681,7 @@ export function SideChatPane({
                   : undefined}
                 status="pending"
                 workspacePath={localApproval.workspacePath}
+                classifierNotice={localApproval.classifierNotice}
                 rulePattern={localApproval.rulePattern}
                 ruleUnavailableScopes={localApproval.rulePattern
                   ? [] : ['session', 'persistent']}
@@ -682,6 +702,20 @@ export function SideChatPane({
             )}
           </div>
         )}
+        {rewindWarnings.map((warning) => (
+          <div
+            key={warning.turnIndex}
+            className="rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm text-status-warning"
+            role="status"
+          >
+            {t('chat.rewind.capture_warning', {
+              turn: warning.turnIndex + 1,
+              status: t(warning.status === 'partial'
+                ? 'chat.rewind.capture_partial'
+                : 'chat.rewind.capture_failed'),
+            })}
+          </div>
+        ))}
         {error && (
           <p role="alert" className="px-1 text-xs text-status-warning">
             {error}

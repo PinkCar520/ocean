@@ -72,3 +72,31 @@ describe('ApprovalCard', () => {
     expect(html).toContain('无法保存为精确规则');
   });
 });
+
+describe('ApprovalCard classifier notice', () => {
+  it('states the auto-review fallback reason in localized words', () => {
+    for (const [notice, text] of [
+      ['timeout', '自动档判定超时'],
+      ['unparseable', '判定结果无法解析'],
+      ['disabled', '自动档判定已禁用'],
+      ['paused', '自动档判定已熔断暂停'],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <ApprovalCard
+          requestId="r2" toolName="bash" args={{ command: 'npm test' }}
+          status="pending" classifierNotice={notice}
+          onApprove={() => undefined} onReject={() => undefined}
+        />,
+      );
+      expect(html, notice).toContain(text);
+    }
+    const manual = renderToStaticMarkup(
+      <ApprovalCard
+        requestId="r3" toolName="bash" args={{ command: 'npm test' }}
+        status="pending"
+        onApprove={() => undefined} onReject={() => undefined}
+      />,
+    );
+    expect(manual).not.toContain('自动档判定');
+  });
+});

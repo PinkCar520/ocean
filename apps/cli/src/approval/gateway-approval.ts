@@ -1,6 +1,7 @@
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import chalk from 'chalk';
-import { skillApprovalPolicyVersion, skillPermissionContextDigest, type SkillActivationApproval } from '@ocean/core';
+import { skillApprovalPolicyVersion, skillPermissionContextDigest, type ClassifierNotice, type SkillActivationApproval } from '@ocean/core';
+import { classifierNoticeLine } from './classifier-notice.js';
 import type { ApprovalDecision } from './types.js';
 
 type GatewayDecision = 'approved' | 'rejected' | 'expired' | 'cancelled';
@@ -29,7 +30,7 @@ export function createGatewayApprovalHandler(options: {
 }): (
   toolName: string,
   args: any,
-  context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval },
+  context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval; classifierNotice?: ClassifierNotice },
 ) => Promise<GatewayDecision | ApprovalDecision> {
   const base = options.gatewayUrl.replace(/\/$/, '');
   const authHeaders = {
@@ -39,7 +40,7 @@ export function createGatewayApprovalHandler(options: {
   };
   const hintText = options.hint ?? '请在对话窗口（Web 审批面板）批准或拒绝';
 
-  return async (toolName: string, args: any, context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval }) => {
+  return async (toolName: string, args: any, context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval; classifierNotice?: ClassifierNotice }) => {
     const signal = context?.signal;
     const currentVersion = () => {
       const host = options.policyVersion?.() ?? new PermissionPolicy(options.workspacePath ?? process.cwd()).getPolicyVersion();
@@ -100,6 +101,13 @@ export function createGatewayApprovalHandler(options: {
     console.error(
       chalk.yellow(`\n⚠️ [审批] 工具 ${toolName} 需要批准。${hintText}。`),
     );
+    // Auto fallback state line (DESIGN.md §4.3): the external
+    // approval entity does not carry it, so the terminal states why
+    // this ask reached a human instead of leaving a bare prompt.
+    if (context?.classifierNotice) {
+      console.error(chalk.yellow(
+        `  ${classifierNoticeLine(context.classifierNotice)}`));
+    }
     console.error(chalk.gray('  等待中…（Ctrl+C 取消）'));
 
     // 轮询审批结果（最长 24h，与 Gateway 端 expiresAt 一致）

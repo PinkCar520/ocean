@@ -141,6 +141,19 @@ export interface LocalRewindOptions {
   now?: () => number;
 }
 
+/** Host authorization re-checked when verifying or rolling back a
+ * checkpoint whose files live outside the workspace (DESIGN.md §4.3):
+ * the same exact-file grant and additional roots the write ran under,
+ * re-evaluated live so a revoked grant fails explicitly. */
+export interface RewindWorkspaceAuthorization {
+  /** Live roots: a function is re-read on every verification, so a
+   * revoked additional directory stops authorizing immediately. */
+  additionalWorkingRoots?:
+    | readonly string[]
+    | (() => readonly string[]);
+  authorizeExternalEdit?: (lexical: string, resolved: string) => boolean;
+}
+
 interface RewindManifest {
   version: 1;
   sessionId: string;
@@ -175,12 +188,22 @@ const digest = (value: string | null): string | null =>
 const keyOf = (value: string): string =>
   createHash('sha256').update(value).digest('hex');
 
-const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+// Capture errors reach the user banner and rewind menu: never carry
+// internal absolute paths there (diagnostics keep the raw error).
+// Path segments may contain spaces (`/Users/Jane Doe/project/…`):
+// a segment continues across spaces only when another separator
+// follows, so the whole path is redacted, not just its first word.
+export const sanitizeCaptureReason = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error))
+    .replace(/(?:[A-Za-z]:)?(?:\/[^\/\s:'")]+(?: [^\/\s:'")]+)*)+/g, '[path]')
+    .replace(/(?:[A-Za-z]:)?(?:\\[^\\\s:'")]+(?: [^\\\s:'")]+)*)+/g, '[path]');
+const reasonOf = sanitizeCaptureReason;
 
 export class LocalRewind {
   /** Serialize manifest read-modify-write per session. */
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly workspaceAuthorization =
+    new Map<string, RewindWorkspaceAuthorization>();
   private maxCheckpointsRetained: number;
   private retentionDays: number;
   private enabled: boolean;
@@ -270,9 +293,26 @@ export class LocalRewind {
     return run;
   }
 
+  /** Register the live host authorization for one workspace (and its
+   * effective worktree root, when different). */
+  setWorkspaceAuthorization(
+    workspace: string,
+    authorization: RewindWorkspaceAuthorization,
+  ): void {
+    this.workspaceAuthorization.set(workspace, authorization);
+  }
+
   private checkpointsFor(workspace: string, sessionId: string): Checkpoints {
+    const authorization = this.workspaceAuthorization.get(workspace);
     return new Checkpoints(
-      { cwd: workspace, userId: this.userId, sessionId },
+      {
+        cwd: workspace, userId: this.userId, sessionId,
+        additionalWorkingRoots: typeof authorization?.additionalWorkingRoots
+          === 'function'
+          ? authorization.additionalWorkingRoots()
+          : authorization?.additionalWorkingRoots,
+        authorizeExternalEdit: authorization?.authorizeExternalEdit,
+      },
       this.home,
     );
   }

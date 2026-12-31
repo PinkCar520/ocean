@@ -36,7 +36,7 @@ import {
 import { resolveApiKey } from './utils/auth.js';
 import { gatewayPrintSession } from './llm/gateway-session.js';
 import { maybeSyncCliSession, runCliSyncCommand } from './llm/cli-session-sync.js';
-import { beginCliTurnCapture, createCliRewind, runCliRewindCommand } from './cli-rewind.js';
+import { beginCliTurnCapture, createCheckpointBannerSink, createCliRewind, runCliRewindCommand } from './cli-rewind.js';
 import { toAgentToolSet, createAgentMcpHost } from './tools/index.js';
 import { createGatewayApprovalHandler } from './approval/gateway-approval.js';
 import { discoverSkills } from './skills/loader.js';
@@ -613,7 +613,7 @@ async function runSingleQuery(
             if (!host) {
               result = await hook;
             } else {
-              const hostDecision = host.request(toolName, input, context?.toolCallId, signal);
+              const hostDecision = host.request(toolName, input, context?.toolCallId, signal, context?.classifierNotice);
               const hookDecision = hook.then(verdict => verdict.permission || verdict.blocked ? verdict : hostDecision);
               result = await Promise.race([hookDecision, hostDecision]);
             }
@@ -655,6 +655,7 @@ async function runSingleQuery(
             skillApprovalContext: context.skillApprovalContext,
             skillActivationApproval: context.skillActivationApproval,
             permissionSuggestions: context.permissionSuggestions,
+            classifierNotice: context.classifierNotice,
             signal,
           });
           if (decision.kind === 'rejected' && decision.interrupt) {
@@ -680,15 +681,18 @@ async function runSingleQuery(
         ? (request: Parameters<typeof runOceanCoreEphemeral>[0]) => runOceanCoreLocal({ ...request, sessionStore })
         : runOceanCoreEphemeral;
       // Issue 4: checkpoint capture so /rewind works on resumed sessions.
+      // Line-oriented host: one banner per turn with its final status.
+      const checkpointBanner = createCheckpointBannerSink(
+        message => console.error(chalk.yellow(message)));
       const capture = sessionStore && sessionId
         ? await beginCliTurnCapture({
-          store: createCliRewind({ userId: options.userId, workspace: options.workspace }),
+          store: createCliRewind({ userId: options.userId, workspace: options.workspace, additionalDirectories: options.commandAdditionalDirectories }),
           sessionId,
           workspace: options.workspace,
           turnIndex: (session?.messages ?? [])
             .filter(message => message.role === 'user').length,
           prompt: query,
-          onWarning: message => console.error(chalk.yellow(message)),
+          onWarning: checkpointBanner.onWarning,
         })
         : undefined;
       try {
@@ -764,6 +768,7 @@ async function runSingleQuery(
       });
       } finally {
         await capture?.finish();
+        checkpointBanner.flush();
       }
       if (sessionMemoryEnabled() && sessionStore && sessionId) {
         const persisted = await sessionStore.loadPersisted(sessionId, options.workspace);
@@ -929,6 +934,7 @@ async function runReadlineRepl(options: ReplOptions) {
               skillApprovalContext: context.skillApprovalContext,
               skillActivationApproval: context.skillActivationApproval,
           permissionSuggestions: context.permissionSuggestions,
+              classifierNotice: context.classifierNotice,
             });
             if (decision.kind === 'rejected' && decision.explicitDenial) {
               return { kind: 'explicit_denial' as const, feedback: decision.reason };
@@ -942,14 +948,17 @@ async function runReadlineRepl(options: ReplOptions) {
           { classify: createCliClassifier(modelRouter, () => approvalPolicy.getClassifierModel()), userRequest: () => trimmed },
         );
         let stopFeedback: string | undefined;
+        // Readline host: one banner per turn with its final status.
+        const checkpointBanner = createCheckpointBannerSink(
+          message => console.error(chalk.yellow(message)));
         const capture = await beginCliTurnCapture({
-          store: createCliRewind({ userId: options.userId, workspace: options.workspace }),
+          store: createCliRewind({ userId: options.userId, workspace: options.workspace, additionalDirectories: options.commandAdditionalDirectories }),
           sessionId: activeSession.session.id,
           workspace: options.workspace,
           turnIndex: activeSession.session.messages
             .filter(message => message.role === 'user').length,
           prompt: trimmed,
-          onWarning: message => console.error(chalk.yellow(message)),
+          onWarning: checkpointBanner.onWarning,
         });
         try {
         await runOceanCoreLocal({
@@ -1020,6 +1029,7 @@ async function runReadlineRepl(options: ReplOptions) {
         });
         } finally {
           await capture.finish();
+          checkpointBanner.flush();
         }
         activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
         messages.splice(0, messages.length, ...activeSession.session.messages);
@@ -1259,7 +1269,7 @@ async function handleCommand(
     case 'rewind': {
       try {
         const result = await runCliRewindCommand({
-          store: createCliRewind({ userId: sessions.userId, workspace: sessions.workspace }),
+          store: createCliRewind({ userId: sessions.userId, workspace: sessions.workspace, additionalDirectories: sessions.commandAdditionalDirectories }),
           sessionStore: sessions.store,
           workspace: sessions.workspace,
           sessionId: sessions.activeSession.session.id,

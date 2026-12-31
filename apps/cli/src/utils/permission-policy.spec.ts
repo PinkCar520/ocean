@@ -91,7 +91,8 @@ describe('CLI permission policy', () => {
       action: 'allow', ruleId: 'internal:plan',
     });
     expect(policy.evaluate('project_memory', { ...input, path: '/unrelated' })).toBe('ask');
-    expect(policy.evaluate('file_write', { path: '.ocean/settings.json' })).toBe('ask');
+    // Protected paths deny at evaluate time: no card (DESIGN.md §4.3).
+    expect(policy.evaluate('file_write', { path: '.ocean/settings.json' })).toBe('deny');
     await mkdir(path.join(workspace, '.ocean'));
     const settings = path.join(workspace, '.ocean', 'settings.json');
     await writeFile(settings, JSON.stringify({ deny: ['project_memory'] }));

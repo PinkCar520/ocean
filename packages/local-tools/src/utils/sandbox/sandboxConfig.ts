@@ -272,10 +272,27 @@ export function convertToSandboxConfigWithWarnings(
     (read ? denyRead : denyWrite).push(target);
   }
   const projection = projectSandboxSettings(layers, workspace, home, writable, managedRulesOnly);
+  // A working root's own `.ocean/launch.json` is exempt from the
+  // generated protected-directory denies (DESIGN.md §4.3), so a
+  // sandboxed shell write to it behaves like an ordinary file write.
+  // An explicit user/rule deny naming the file or its directory
+  // still wins: the exemption only carves the generated denies.
+  const explicitDenies = [
+    ...projection.denyRead, ...projection.denyWrite,
+    ...denyWrite.filter(target => !approved.some(root =>
+      ['.ocean', '.claude', '.agents', '.git', 'AGENTS.md', 'CLAUDE.md',
+        'HEAD', 'objects', 'refs', 'hooks', 'config']
+        .some(name => path.join(root, name) === target)
+      || writable.some(dir => path.join(dir, '.ocean') === target))),
+  ];
+  const exemptFiles = approved
+    .map(root => path.join(root, '.ocean', 'launch.json'))
+    .filter(file => !explicitDenies.some(deny =>
+      deny === file || deny === path.dirname(file)));
   return {
     config: {
       network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
-      filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
+      filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]), exemptFiles: unique(exemptFiles) },
       env: { passthrough: projection.envPassthrough },
     },
     warnings: projection.warnings,

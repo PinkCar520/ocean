@@ -24,18 +24,73 @@ export function createCliRewind(input: {
   userId: string;
   workspace: string;
   home?: string;
+  /** Session additional roots the writes ran under. */
+  additionalDirectories?: readonly string[];
 }): LocalRewind {
   const home = input.home ?? homedir();
   const store = new LocalRewind(home, input.userId);
   try {
-    const settings = new PermissionPolicy(input.workspace, home)
-      .getRewindSettings();
+    const policy = new PermissionPolicy(input.workspace, home, {
+      additionalDirectories: [...(input.additionalDirectories ?? [])],
+    });
+    const settings = policy.getRewindSettings();
     store.configure({
       enabled: settings.enabled,
       retentionDays: settings.retentionDays,
     });
+    // Live re-read on every verification: a revoked exact grant or
+    // additional directory stops authorizing immediately.
+    const livePolicy = () => new PermissionPolicy(input.workspace, home, {
+      additionalDirectories: [...(input.additionalDirectories ?? [])],
+    });
+    store.setWorkspaceAuthorization(input.workspace, {
+      additionalWorkingRoots: () => [
+        ...livePolicy().getAdditionalWorkingDirectories().keys(),
+      ],
+      authorizeExternalEdit: (_lexical, resolved) => {
+        const current = livePolicy();
+        return ['file_write', 'file_edit', 'file_patch', 'NotebookEdit']
+          .some(tool => current.allowsExternalEdit(
+            tool, resolved, input.workspace));
+      },
+    });
   } catch { /* invalid settings deny tools elsewhere; keep defaults */ }
   return store;
+}
+
+/** Localized checkpoint-capture banner, same wording as the
+ * approval surfaces; status is partial or failed. */
+export function checkpointCaptureWarning(
+  turnIndex: number,
+  status: string,
+  locale: string = process.env.LC_ALL ?? process.env.LANG ?? '',
+): string {
+  const zh = /^zh(?:[-_.;]|$)/i.test(locale.trim());
+  const partial = status === 'partial';
+  return zh
+    ? `⚠ 检查点记录失败：第 ${turnIndex + 1} 回合${partial ? '部分记录' : '记录失败'}，该回合可能无法恢复代码。`
+    : `⚠ Checkpoint capture failed: turn ${turnIndex + 1} is ${partial ? 'partially recorded' : 'not recorded'}; its code may not be restorable.`;
+}
+
+/** Single-line banner sink for line-oriented surfaces (readline and
+ * print hosts), which cannot update a printed line in place: the
+ * latest status is held and printed exactly once on flush, so one
+ * turn produces one banner carrying its final status instead of a
+ * repeated line per failure. */
+export function createCheckpointBannerSink(
+  write: (message: string) => void,
+): { onWarning: (message: string) => void; flush: () => void } {
+  let latest: string | undefined;
+  let printed: string | undefined;
+  return {
+    onWarning: message => { latest = message; },
+    flush: () => {
+      if (latest !== undefined && latest !== printed) {
+        printed = latest;
+        write(latest);
+      }
+    },
+  };
 }
 
 export interface CliTurnCapture {
@@ -59,11 +114,15 @@ export async function beginCliTurnCapture(input: {
   onWarning: (message: string) => void;
 }): Promise<CliTurnCapture> {
   const { store, sessionId, workspace, turnIndex } = input;
-  const warn = (status: string, error?: string) => {
-    if (status === 'captured') return;
-    input.onWarning(
-      `⚠ Checkpoint capture ${status} for turn ${turnIndex + 1}: `
-      + `${error ?? 'this turn has no code restore.'}`);
+  // One banner per turn, localized, no raw error or internal path
+  // (DESIGN.md §4.3); a later failure outcome re-emits only when
+  // the status actually changes, so the surface updates the same
+  // banner's status in place instead of repeating it.
+  let warnedStatus: string | undefined;
+  const warn = (status: string, _error?: string) => {
+    if (status === 'captured' || status === warnedStatus) return;
+    warnedStatus = status;
+    input.onWarning(checkpointCaptureWarning(turnIndex, status));
   };
   const begun = await store.beginTurn({
     sessionId,

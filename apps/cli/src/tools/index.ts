@@ -5,7 +5,7 @@ import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectRefe
 import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, referenceFiniteReadOperands, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '@ocean/local-tools/utils/security.js';
-import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
+import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, isExemptLaunchTarget, isProtectedDirectoryCreation, type SkillBinding } from '@ocean/core';
 import { lstat, realpath } from 'node:fs/promises';
 import { executeManagedDirectorySearch, type ManagedDirectorySearch } from '@ocean/local-tools/tools/bashSearchTraversal.js';
 import { GitTool, buildGitArgs, type GitParams } from '@ocean/local-tools/tools/local/git.js';
@@ -397,9 +397,17 @@ export async function toAgentToolSet(
         const createPaths = referenceBashCreatePaths({mode:permissionPolicy.getSelectedMode(),autoPolicies:permissionPolicy.getAutoPolicies()},segment.words);
         if (createPaths) {
           for (const target of createPaths) {
-            const {result} = await checkFilePermission('file_write',{path:target},workDir,false);
+            const {result, resolved} = await checkFilePermission('file_write',{path:target},workDir,false);
+            // Creating a root `.ocean` directory is the launch.json
+            // parent step, and writing the exempt launch file is a
+            // plain default ask: neither is a path restriction, so
+            // Auto classifies and bypass passes like an ordinary
+            // shell write (DESIGN.md §4.3).
+            if (segment.words[0] === 'mkdir'
+              && !isProtectedDirectoryCreation(resolved,
+                [workDir, ...roots])) continue;
             if (result.behavior === 'deny') return 'deny';
-            if (result.behavior !== 'allow') ask = true;
+            if (result.behavior !== 'allow' && !result.defaultAsk) ask = true;
           }
         }
         if (['cat','head','tail','wc','ls','grep','rg','find','fd','fdfind','tree'].includes(segment.words[0])) ask = true;
@@ -471,6 +479,19 @@ export async function toAgentToolSet(
             if(denied)return {allowed:false,resolvedPath:resolved,decisionReason:{type:'rule',reason:denied.reason}};
             const asked=restrictions.find(d=>d?.action==='ask');
             if(asked)return {allowed:false,resolvedPath:resolved,decisionReason:{type:'other',reason:asked.reason}};
+            // Creating a working root's `.ocean` directory (the
+            // launch.json parent step) or naming it as a copy
+            // destination directory is not a protected write
+            // (DESIGN.md §4.3): the command audit above has already
+            // refused every form that lands anything but the exempt
+            // launch file there, so path validation must not deny
+            // the directory itself and break the three-tier
+            // treatment. Explicit deny/ask rules above still win.
+            if(operation!=='read'&&lexical===resolved
+              &&path.basename(resolved).toLowerCase()==='.ocean'
+              &&!isProtectedDirectoryCreation(resolved,
+                [cwd,...additionalWorkingDirectories.keys()]))
+              return {allowed:true,resolvedPath:resolved};
             const {result}=await checkFilePermission(operation==='read'?'file_read':'file_write',{path:lexical},cwd,false);
             return {allowed:result.behavior==='allow'&&!result.requiresResolvedApproval,resolvedPath:resolved,
               decisionReason:result.behavior==='deny'?{type:'rule',reason:result.reason}:result.behavior==='ask'||result.requiresResolvedApproval?{type:'other',reason:result.reason}:undefined};
@@ -742,6 +763,20 @@ export async function toAgentToolSet(
             const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
             return result.behavior === 'ask' ? result.suggestions ?? [] : [];
           },
+          ...(fileTools.has(name) && !readFileTools.has(name) ? {
+            classifierEligibleAsk: async (input: any) => {
+              try {
+                const cwd = (await executionContext()).cwd;
+                const { result, resolved } =
+                  await checkToolPathPermission(name, input, cwd);
+                return result.behavior === 'ask'
+                  && result.defaultAsk === true
+                  && isExemptLaunchTarget(resolved,
+                    [cwd, ...permissionPolicy
+                      .getAdditionalWorkingDirectories().keys()]);
+              } catch { return false; }
+            },
+          } : {}),
           additionalPermission: async (input: any) => {
             try {
               const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
@@ -762,6 +797,112 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => structuredGitRestriction(input, permissionPolicy),
         } : {}),
         ...(name === 'bash' ? {
+          // A shell write whose only target is the exempt launch
+          // file (plus creating its parent directory) is a plain
+          // default ask like an ordinary file write: Auto classifies
+          // it and bypass passes it, instead of the uncertified-
+          // redirect card every other shell write keeps.
+          classifierEligibleAsk: async (input: any) => {
+            try {
+              if (typeof input?.command !== 'string') return false;
+              const cwd = (await executionContext()).cwd;
+              const roots = [cwd, ...permissionPolicy
+                .getAdditionalWorkingDirectories().keys()];
+              const security = new SecurityEngine(cwd, roots.slice(1));
+              if (!security.auditCommand(input.command).allowed) return false;
+              if (permissionPolicy.internalPathRestriction(
+                path.join(cwd, '.ocean', 'launch.json'), true)) return false;
+              const decision = permissionPolicy
+                .evaluateDecision('bash', input);
+              if (decision.action === 'deny'
+                || decision.action === 'ask'
+                  && decision.source !== 'default') return false;
+              const reference = analyzeReferenceBash(input.command);
+              if (reference.kind !== 'simple' || !reference.commands.length)
+                return false;
+              let writesLaunch = false;
+              let createsLaunchParent = false;
+              for (const item of reference.commands) {
+                const writeRedirects = (item.command.redirects ?? [])
+                  .filter((redirect: any) => redirect.op !== '<');
+                for (const redirect of writeRedirects) {
+                  if (!isExemptLaunchTarget(
+                    path.resolve(cwd, redirect.target), roots)) return false;
+                  writesLaunch = true;
+                }
+                const [word, ...args] = item.argv;
+                if (word === 'mkdir') {
+                  const targets = args.filter(arg => !arg.startsWith('-'));
+                  if (!targets.length || !targets.every(target =>
+                    !isProtectedDirectoryCreation(
+                      path.resolve(cwd, target), roots))) return false;
+                  // Creating the launch parent alone follows the
+                  // same three tiers as writing the launch file.
+                  if (targets.some(target => {
+                    const resolved = path.resolve(cwd, target);
+                    return path.basename(resolved).toLowerCase() === '.ocean'
+                      && !isProtectedDirectoryCreation(resolved, roots);
+                  })) createsLaunchParent = true;
+                  continue;
+                }
+                if (word === 'tee' || word === 'sponge') {
+                  const targets = args.filter(arg => !arg.startsWith('-'));
+                  if (!targets.length || !targets.every(target =>
+                    isExemptLaunchTarget(
+                      path.resolve(cwd, target), roots))) return false;
+                  writesLaunch = true;
+                  continue;
+                }
+                if (word === 'cp' || word === 'install') {
+                  // Directory forms land `launch.json` inside the
+                  // root `.ocean`: `cp launch.json .ocean`,
+                  // `cp launch.json .ocean/`, `cp -t .ocean
+                  // launch.json` are the same write.
+                  const destDirIndex = args.findIndex(arg =>
+                    arg === '-t' || arg === '--target-directory');
+                  const destDir = destDirIndex >= 0
+                    ? args[destDirIndex + 1]
+                    : args.find(arg =>
+                      arg.startsWith('--target-directory='))
+                      ?.slice('--target-directory='.length);
+                  const operands = args.filter((arg, index) =>
+                    !arg.startsWith('-')
+                    && !(destDirIndex >= 0 && index === destDirIndex + 1));
+                  const sources = destDir !== undefined
+                    ? operands : operands.slice(0, -1);
+                  const dest = destDir ?? operands[operands.length - 1];
+                  if (!dest || !sources.length || !sources.every(source =>
+                    path.posix.basename(source.replace(/\\/g, '/'))
+                      === 'launch.json')) return false;
+                  const destResolved = path.resolve(cwd, dest);
+                  const landsLaunch = isExemptLaunchTarget(
+                    destResolved, roots)
+                    || (path.basename(destResolved).toLowerCase() === '.ocean'
+                      && !isProtectedDirectoryCreation(destResolved, roots));
+                  if (!landsLaunch) return false;
+                  writesLaunch = true;
+                  continue;
+                }
+                if (word === 'touch') {
+                  const targets = args.filter(arg => !arg.startsWith('-'));
+                  if (!targets.length || !targets.every(target =>
+                    isExemptLaunchTarget(
+                      path.resolve(cwd, target), roots))) return false;
+                  writesLaunch = true;
+                  continue;
+                }
+                if (writeRedirects.length
+                  && ['echo', 'printf', 'cat'].includes(word)) continue;
+                // A literal producer feeding `tee` writes nothing
+                // itself; `cat` is excluded because its read side
+                // keeps its own restrictions.
+                if (!writeRedirects.length
+                  && ['echo', 'printf'].includes(word)) continue;
+                return false;
+              }
+              return writesLaunch || createsLaunchParent;
+            } catch { return false; }
+          },
           evaluateBashPermission: evaluateBash,
           verifyBashDefaultCwd: async input => {
             try { return await verifiedDefaultBashCwd(input, (await executionContext()).cwd); }
@@ -789,6 +930,126 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(name === 'powershell' ? {
+          // A PowerShell write whose only target is the exempt
+          // launch file (plus creating its parent directory) is a
+          // plain default ask like an ordinary file write: Auto
+          // classifies it and bypass passes it, instead of the
+          // always-ask card every other PowerShell command keeps.
+          // Explicit deny/ask rules and planning still win: the
+          // whole-command decision must be a plain default ask (or
+          // allow) and no path restriction may cover the launch
+          // file.
+          classifierEligibleAsk: async (input: any) => {
+            try {
+              if (typeof input?.command !== 'string') return false;
+              const cwd = (await executionContext()).cwd;
+              const roots = [cwd, ...permissionPolicy
+                .getAdditionalWorkingDirectories().keys()];
+              const security = new SecurityEngine(cwd, roots.slice(1));
+              if (!security.auditPowerShellCommand(input.command).allowed)
+                return false;
+              if (permissionPolicy.internalPathRestriction(
+                path.join(cwd, '.ocean', 'launch.json'), true)) return false;
+              if (permissionPolicy.internalPathRestriction(
+                path.join(cwd, '.ocean'), true)) return false;
+              const decision = permissionPolicy
+                .evaluateDecision('powershell', input);
+              if (decision.action === 'deny'
+                || decision.action === 'ask'
+                  && decision.source !== 'default') return false;
+              let writesLaunch = false;
+              let createsLaunchParent = false;
+              const statements = input.command.split(/[;\r\n]+/)
+                .map((statement: string) => statement.trim())
+                .filter(Boolean);
+              if (!statements.length) return false;
+              for (const statement of statements) {
+                // A deny/ask rule naming one statement must not be
+                // laundered by the combined form.
+                const statementDecision = permissionPolicy
+                  .evaluateDecision('powershell', { command: statement });
+                if (statementDecision.action === 'deny'
+                  || statementDecision.action === 'ask'
+                    && statementDecision.source !== 'default') return false;
+                const tokens = [...statement
+                  .matchAll(/"([^"]*)"|'([^']*)'|([^\s|]+)/g)]
+                  .map(match => match[1] ?? match[2] ?? match[3]);
+                const verb = (tokens[0] ?? '').toLowerCase()
+                  .replace(/^[&.(]+/, '');
+                const rest = tokens.slice(1);
+                const named = (names: string[]): string | undefined => {
+                  for (let i = 0; i < rest.length; i++) {
+                    const token = rest[i].toLowerCase();
+                    for (const flag of names) {
+                      if (token === flag) return rest[i + 1];
+                      if (token.startsWith(flag + ':')
+                        || token.startsWith(flag + '=')) {
+                        return rest[i].slice(flag.length + 1);
+                      }
+                    }
+                  }
+                  return undefined;
+                };
+                const positionals: string[] = [];
+                for (let i = 0; i < rest.length; i++) {
+                  const token = rest[i];
+                  if (token === '|') return false;
+                  if (token.startsWith('-')) {
+                    // Switches with a separate value: skip the value
+                    // so it is not mistaken for a path positional.
+                    if (/^-(?:value|encoding|itemtype|type|name)$/i
+                      .test(token)) i++;
+                    continue;
+                  }
+                  positionals.push(token);
+                }
+                const resolveTarget = (target: string) =>
+                  path.resolve(cwd, target.replace(/\\/g, '/'));
+                if (['set-content', 'add-content', 'out-file',
+                  'tee-object', 'sc', 'ac', 'tee'].includes(verb)) {
+                  const target = named(['-path', '-literalpath',
+                    '-filepath']) ?? positionals[0];
+                  if (!target || !isExemptLaunchTarget(
+                    resolveTarget(target), roots)) return false;
+                  writesLaunch = true;
+                  continue;
+                }
+                if (verb === 'mkdir' || verb === 'md'
+                  || ((verb === 'new-item' || verb === 'ni')
+                    && /-(?:itemtype|type)[:=\s]+["']?directory\b/i
+                      .test(statement))) {
+                  const target = named(['-path', '-literalpath'])
+                    ?? positionals[0];
+                  if (!target) return false;
+                  const resolved = resolveTarget(target);
+                  if (path.basename(resolved).toLowerCase() !== '.ocean'
+                    || isProtectedDirectoryCreation(resolved, roots)) {
+                    return false;
+                  }
+                  createsLaunchParent = true;
+                  continue;
+                }
+                if (['copy-item', 'cp'].includes(verb)) {
+                  const dest = named(['-destination',
+                    '-destinationpath']) ?? positionals[1];
+                  const source = positionals[0];
+                  if (!dest || !source
+                    || path.posix.basename(source.replace(/\\/g, '/'))
+                      !== 'launch.json') return false;
+                  const resolved = resolveTarget(dest);
+                  if (!isExemptLaunchTarget(resolved, roots)
+                    && !(path.basename(resolved).toLowerCase() === '.ocean'
+                      && !isProtectedDirectoryCreation(resolved, roots))) {
+                    return false;
+                  }
+                  writesLaunch = true;
+                  continue;
+                }
+                return false;
+              }
+              return writesLaunch || createsLaunchParent;
+            } catch { return false; }
+          },
           additionalPermission: async (input: any) => {
             const execution = await executionContext();
             return checkPowerShellSubcommandPolicy(input, execution.cwd,
@@ -954,7 +1215,7 @@ export async function toAgentToolSet(
               return {data,ui:createUIKit({version:2,uiType:'code_block',props:{command:input.command,output:data.stdout.trim(),status:'success',language:'bash'}})};
             }},input,{...execution,signal:options?.abortSignal});
           }
-          const result = await executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, referenceDiscovery: name === 'glob' && options?.referenceDiscovery === true, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
+          const result = await executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, isCheckpointExemptPath: (resolved: string) => !!scratchpadResource(name, resolved, resolved), getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, referenceDiscovery: name === 'glob' && options?.referenceDiscovery === true, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
           // One todo system: tool execution is the evidence that derives
           // step status (编号3). SOP: an activated skill's AGP declaration
           // instantiates the list when none is active.

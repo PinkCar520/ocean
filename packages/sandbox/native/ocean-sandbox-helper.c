@@ -98,6 +98,10 @@ static const char *deny_read[MAX_PATHS];
 static size_t deny_read_count;
 static const char *deny_write[MAX_PATHS];
 static size_t deny_write_count;
+static const char *allow_files[MAX_PATHS];
+static size_t allow_files_count;
+static const char *allow_create_dirs[MAX_PATHS];
+static size_t allow_create_dirs_count;
 static int proxy_port; /* 0 = no network */
 
 static void die(const char *what) {
@@ -529,10 +533,21 @@ static bool resolve_child_path(pid_t pid, int dirfd, const char *path,
 enum access_kind { ACCESS_READ, ACCESS_WRITE, ACCESS_MUTATE };
 
 /* True when the resolved path must be denied for this access kind. */
+static bool exact_match(const char *path, const char *list[],
+                        size_t count) {
+  for (size_t i = 0; i < count; i++)
+    if (strcmp(path, list[i]) == 0) return true;
+  return false;
+}
+
 static bool path_denied(const char *lexical, enum access_kind kind) {
   char canonical[PATH_MAX];
   canonicalize(lexical, canonical, sizeof(canonical));
   const char *forms[2] = {lexical, canonical};
+  /* Exact exempt files carve out of the directory denies. */
+  for (int i = 0; i < 2; i++)
+    if (exact_match(forms[i], allow_files, allow_files_count))
+      return false;
   for (int i = 0; i < 2; i++) {
     if (under_any(forms[i], deny_read, deny_read_count)) return true;
     if (kind != ACCESS_READ &&
@@ -696,6 +711,19 @@ static int decide(pid_t pid, const struct seccomp_data *data) {
   int dirfd = one.dirfd_arg >= 0 ? (int)args[one.dirfd_arg] : AT_FDCWD;
   if (!resolve_child_path(pid, dirfd, raw, lexical, sizeof(lexical)))
     return EACCES;
+  /* Creating an exempt file's parent directory is allowed; renaming
+   * or removing that directory is not. */
+  bool is_mkdir = nr == __NR_mkdirat;
+#ifdef __NR_mkdir
+  is_mkdir = is_mkdir || nr == __NR_mkdir;
+#endif
+  if (is_mkdir) {
+    char canonical[PATH_MAX];
+    canonicalize(lexical, canonical, sizeof(canonical));
+    if (exact_match(lexical, allow_create_dirs, allow_create_dirs_count) ||
+        exact_match(canonical, allow_create_dirs, allow_create_dirs_count))
+      return 0;
+  }
   return path_denied(lexical, ACCESS_MUTATE) ? EACCES : 0;
 }
 
@@ -804,6 +832,12 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--deny-write") == 0 && i + 1 < argc &&
                deny_write_count < MAX_PATHS) {
       deny_write[deny_write_count++] = argv[++i];
+    } else if (strcmp(argv[i], "--allow-file") == 0 && i + 1 < argc &&
+               allow_files_count < MAX_PATHS) {
+      allow_files[allow_files_count++] = argv[++i];
+    } else if (strcmp(argv[i], "--allow-create-dir") == 0 && i + 1 < argc &&
+               allow_create_dirs_count < MAX_PATHS) {
+      allow_create_dirs[allow_create_dirs_count++] = argv[++i];
     } else if (strcmp(argv[i], "--proxy-port") == 0 && i + 1 < argc) {
       proxy_port = atoi(argv[++i]);
       if (proxy_port <= 0 || proxy_port > 65535) {

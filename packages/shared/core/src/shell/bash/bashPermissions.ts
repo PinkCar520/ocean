@@ -2643,6 +2643,11 @@ export interface BashPermissionHostEvidence {
 export interface BashHostAuthorizationEvidence {
   restriction?: 'deny'|'ask';
   executionCertified: boolean;
+  /** Every segment is a host-verified literal read-only form
+   * (DESIGN.md §4.3): deterministic allow, never sent to the Auto
+   * classifier and never popped as an approval card. Explicit
+   * restrictions above still win; a reference deny still wins. */
+  deterministicReadOnly?: boolean;
   referenceAllowRequired?: boolean;
   mode: PermissionMode;
   autoPolicies?: AutoPolicies;
@@ -2664,16 +2669,29 @@ export function collectBashHostAuthorizationEvidence(
   if(restriction)return result(false,restriction);
   if(planRead&&!decisions.some(d=>d.managedRulesOnly))return result(true);
   const uncertified=()=>result(false,current.action==='deny'?'deny':undefined);
+  if(!segments.length||analyzeReferenceBash(input.command).kind!=='simple'||
+      !agreesWithBashStructure(input.command,segments))return uncertified();
+  const cwdAllowed=!input.cwd||input.cwd==='.'||host.verifiedDefaultCwd;
+  const noDeny=decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny');
+  // Host-verified scoped read (cd + read-only segments, sed print, stat,
+  // pipeline read segments, /dev/null redirects; every operand checked
+  // against the working roots) is deterministic: it must not fall back
+  // to the classifier or an approval card because a second engine
+  // would ask. Write forms never enter the scoped-read candidate.
+  if(host.isScopedRead())return host.verifiedScopedRead&&cwdAllowed&&noDeny
+    ?{...result(true),deterministicReadOnly:true}:uncertified();
   // Retain the host safety checks until the native executor can enforce the
   // complete reference grammar. In particular, an explicit Bash rule must
   // not bypass Sed constraints or parser disagreement.
   if(typeof input.command==='string'&&segments.some(segment=>segment.words[0]==='sed')&&
       checkSedConstraints({command:input.command},{mode,autoPolicies,planning}).behavior==='ask')return uncertified();
-  if(!segments.length||analyzeReferenceBash(input.command).kind!=='simple'||
-      !agreesWithBashStructure(input.command,segments))return uncertified();
-  const cwdAllowed=!input.cwd||input.cwd==='.'||host.verifiedDefaultCwd;
-  if(host.isScopedRead())return host.verifiedScopedRead&&cwdAllowed&&
-    decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny')?result(true):uncertified();
+  // Plain literal read-only compound (ls/grep/cat/head/tail/wc, pipeline
+  // read segments): relative operands only, no redirects, no shell-state
+  // change. Credential and path restrictions are enforced by the host
+  // path gate before this decision can execute.
+  if(cwdAllowed&&noDeny&&!segments.some(segment=>segment.redirects?.length)&&
+      segments.every((segment,i)=>!!literalBashReadOnly(segment,false,i>0&&segments[i-1].operator==='|')))
+    return {...result(true),deterministicReadOnly:true};
   if(segments.some(segment=>segment.redirects?.length)||
     segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return uncertified();
   if(host.verifiedFiniteRead&&cwdAllowed&&decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny'))
@@ -2701,6 +2719,10 @@ export function resolveHostedBashPermission(
   evidence:BashHostAuthorizationEvidence,
 ):PermissionAction {
   if(evidence.restriction==='deny'||reference.behavior==='deny')return 'deny';
+  // Deterministic read-only evidence outranks a reference ask (the host
+  // already verified every segment and operand); it never outranks an
+  // explicit restriction or a reference deny above.
+  if(evidence.deterministicReadOnly&&evidence.executionCertified&&!evidence.restriction)return 'allow';
   if(evidence.restriction==='ask'||reference.behavior==='ask'||!evidence.executionCertified||
       evidence.referenceAllowRequired&&reference.behavior!=='allow')
     return evidence.mode==='auto'&&evidence.autoPolicies?.dontAsk?'deny':'ask';

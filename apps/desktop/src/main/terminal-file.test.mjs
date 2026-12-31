@@ -295,6 +295,40 @@ test('create-only write makes parents, never clobbers, rejects symlinks', () => 
         root, '.ocean/other.json', '{}',
         { permissionMode: 'manual', create: true }),
       (err) => err.code === 'CONFIRMATION_REQUIRED')
+    // Protected paths match the file-tool/shell rule; only the root
+    // launch configuration is exempt (DESIGN.md §4.3).
+    for (const bad of ['.ocean/settings.json', '.git/config',
+      'sub/.ocean/launch.json']) {
+      assert.throws(
+        () => mod.writeWorkspaceFile(
+          root, bad, '{}', { permissionMode: 'auto', create: true }),
+        (err) => err.code === 'PROTECTED_PATH', bad)
+    }
+    assert.equal(mod.isProtectedWorkspaceWritePath('.ocean/launch.json'), false)
+    // A symlink into the protected tree denies by its real relative
+    // path; a symlink to the root launch file stays writable.
+    mkdirSync(join(root, '.ocean'), { recursive: true })
+    writeFileSync(join(root, '.ocean/settings.json'), '{}\n')
+    symlinkSync(join(root, '.ocean/settings.json'), join(root, 'link.json'))
+    assert.throws(
+      () => mod.writeWorkspaceFile(
+        root, 'link.json', '{"evil":true}', { permissionMode: 'auto' }),
+      (err) => err.code === 'PROTECTED_PATH')
+    assert.equal(
+      readFileSync(join(root, '.ocean/settings.json'), 'utf8'), '{}\n')
+    symlinkSync(join(root, '.ocean'), join(root, 'ocean-link'))
+    assert.throws(
+      () => mod.writeWorkspaceFile(
+        root, 'ocean-link/settings.json', '{"evil":true}',
+        { permissionMode: 'auto' }),
+      (err) => err.code === 'PROTECTED_PATH')
+    symlinkSync(join(root, '.ocean/launch.json'), join(root, 'launch-link.json'))
+    mod.writeWorkspaceFile(
+      root, 'launch-link.json', '{"port":3000}\n',
+      { permissionMode: 'auto' })
+    assert.equal(
+      readFileSync(join(root, '.ocean/launch.json'), 'utf8'),
+      '{"port":3000}\n')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })

@@ -77,6 +77,8 @@ export type LocalChatEvent =
       planReview?: { text: string; digest: string }
       workspacePath?: string
       rulePattern?: string
+      classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
+        | 'disabled' | 'shadow' | 'paused'
     }
   | {
       type: 'classifier';
@@ -378,28 +380,37 @@ export class WorkspaceHost {
   }
 
   /** Turn checkpoint rewind (#5); snapshots stay in the host process. */
-  listLocalRewind(sessionId: string, workspace: string): Promise<LocalRewindList> {
-    return this.rewindRequest('local-rewind-list', { sessionId, workspace })
+  listLocalRewind(
+    sessionId: string, workspace: string,
+    additionalDirectories?: readonly string[]
+  ): Promise<LocalRewindList> {
+    return this.rewindRequest('local-rewind-list',
+      { sessionId, workspace, additionalDirectories })
   }
 
   previewLocalRewind(
     sessionId: string, workspace: string,
-    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
+    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string },
+    additionalDirectories?: readonly string[]
   ): Promise<LocalRewindPreview> {
-    return this.rewindRequest('local-rewind-preview', { sessionId, workspace, ...target })
+    return this.rewindRequest('local-rewind-preview',
+      { sessionId, workspace, ...target, additionalDirectories })
   }
 
   applyLocalRewind(
     sessionId: string, workspace: string,
-    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
+    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string },
+    additionalDirectories?: readonly string[]
   ): Promise<LocalRewindPreview> {
-    return this.rewindRequest('local-rewind-apply', { sessionId, workspace, ...target })
+    return this.rewindRequest('local-rewind-apply',
+      { sessionId, workspace, ...target, additionalDirectories })
   }
 
   private rewindRequest<T>(
     type: 'local-rewind-list' | 'local-rewind-preview' | 'local-rewind-apply',
     fields: {
       sessionId: string; workspace: string
+      additionalDirectories?: readonly string[]
       turnIndex?: number; checkpointId?: string
       input?: Record<string, string>
       error?: string
@@ -716,6 +727,7 @@ export class WorkspaceHost {
           approvalId?: unknown; toolName?: unknown; input?: unknown
           expiresAt?: unknown; planReview?: { text: string; digest: string }
           workspacePath?: unknown; rulePattern?: unknown
+          classifierNotice?: unknown
         }
         if (local.type === 'local-chat-event' && typeof local.requestId === 'string' && local.event) {
           this.pendingChats.get(local.requestId)?.(local.event)
@@ -734,7 +746,14 @@ export class WorkspaceHost {
               ...(typeof local.workspacePath === 'string'
                 ? { workspacePath: local.workspacePath } : {}),
               ...(typeof local.rulePattern === 'string'
-                ? { rulePattern: local.rulePattern } : {})
+                ? { rulePattern: local.rulePattern } : {}),
+              ...(local.classifierNotice === 'timeout'
+                || local.classifierNotice === 'unparseable'
+                || local.classifierNotice === 'unavailable'
+                || local.classifierNotice === 'disabled'
+                || local.classifierNotice === 'shadow'
+                || local.classifierNotice === 'paused'
+                ? { classifierNotice: local.classifierNotice } : {})
             })
           } else {
             // Nobody is listening for this run; deny instead of hanging.

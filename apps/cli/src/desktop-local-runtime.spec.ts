@@ -1831,6 +1831,63 @@ describe('desktop local rewind (#5)', () => {
     }
   });
 
+  test('rewind re-verification carries session additional roots; revocation fails closed', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rewind-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rewind-ws-'));
+    const extra = mkdtempSync(join(tmpdir(), 'ocean-rewind-extra-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    try {
+      writeFileSync(join(extra, 'ext.txt'), 'original');
+      const runEphemeral = vi.fn(async (options: any) => {
+        const input = { path: join(extra, 'ext.txt'), content: 'edited' };
+        options.onToolCall('file_write', input, 'call-ext');
+        const result = await options.tools.file_write.execute(
+          input, { toolCallId: 'call-ext' });
+        options.onToolResult('file_write', result, 'call-ext');
+        options.onText('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await createDesktopLocalRuntime({
+        env: {},
+        home,
+        router: fakeRouter(),
+        classify: vi.fn(async () => ({ verdict: 'allow', reason: 'ok' })) as never,
+        runEphemeral: runEphemeral as never,
+        now: () => OFF_PEAK,
+        userId: 'tester',
+        sessionStore: new SessionStore(join(home, '.ocean', 'sessions')),
+      });
+      await runtime.runChat(
+        {
+          prompt: 'edit external', workspace, sessionId: 's-extra',
+          additionalDirectories: [extra],
+          approve: vi.fn(async () => ({ approved: true })),
+        },
+        () => {},
+      );
+      expect(readFileSync(join(extra, 'ext.txt'), 'utf8')).toBe('edited');
+      // No roots passed: the last turn's registration re-verifies.
+      const preview = await runtime.previewRewind(
+        's-extra', workspace, { turnIndex: 0 });
+      expect(preview.restore).toHaveLength(1);
+      expect(preview.restore[0]).toContain('ext.txt');
+      expect(preview.conflicts).toEqual([]);
+      // The caller stating the root was removed revokes immediately.
+      const revoked = await runtime.previewRewind(
+        's-extra', workspace, { turnIndex: 0 }, []);
+      expect(revoked.restore).toEqual([]);
+      expect(revoked.conflicts.length + revoked.failed.length)
+        .toBeGreaterThan(0);
+      expect(readFileSync(join(extra, 'ext.txt'), 'utf8')).toBe('edited');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(extra, { recursive: true, force: true });
+    }
+  });
+
   test('checkpoint capture failure emits a non-blocking rewind-warning', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-rewind-home-'));
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-rewind-ws-'));
@@ -1912,7 +1969,7 @@ describe('desktop local rewind (#5)', () => {
       type: 'local-rewind-preview', requestId: 'w1',
       sessionId: 's1', workspace: '/tmp', turnIndex: 0,
     });
-    expect(previewRewind).toHaveBeenCalledWith('s1', '/tmp', { turnIndex: 0 });
+    expect(previewRewind).toHaveBeenCalledWith('s1', '/tmp', { turnIndex: 0 }, undefined);
     expect(posted.at(-1)).toMatchObject({
       type: 'local-rewind-result', requestId: 'w1',
       result: { restore: ['a.txt'] },

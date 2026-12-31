@@ -574,7 +574,7 @@
       "mode_both": "恢复代码和对话",
       "mode_code": "只恢复代码",
       "mode_conversation": "只恢复对话",
-      "capture_warning": "检查点记录失败：第 {{turn}} 回合{{status}}，该回合可能无法恢复代码。{{message}}",
+      "capture_warning": "检查点记录失败：第 {{turn}} 回合{{status}}，该回合可能无法恢复代码。",
       "capture_partial": "仅部分记录",
       "capture_failed": "未记录",
       "done_counts": "已回滚：恢复 {{restored}} · 跳过 {{skipped}} · 失败 {{failed}}",
@@ -1440,6 +1440,14 @@
       "rule_unavailable": "此操作无法保存为精确规则，只能允许一次或切换到自动。",
       "session_exact": "本会话内完全相同的操作不再询问。",
       "entry_unavailable": "此审批入口不支持该选项。"
+    },
+    "classifier": {
+      "timeout": "自动档判定超时，未能自动判定，因此需要您确认。",
+      "unparseable": "自动档判定结果无法解析，未能自动判定，因此需要您确认。",
+      "unavailable": "自动档判定暂不可用，未能自动判定，因此需要您确认。",
+      "disabled": "自动档判定已禁用，因此需要您确认。",
+      "shadow": "自动档判定处于影子模式（仅观察、不生效），因此需要您确认。",
+      "paused": "自动档判定已熔断暂停（多次拦截后暂停），因此需要您确认；批准本次操作后恢复自动判定。"
     }
   },
   "tools": {

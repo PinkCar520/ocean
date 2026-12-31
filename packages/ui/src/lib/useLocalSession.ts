@@ -381,11 +381,12 @@ export function useLocalSession({
     if (!force && rewindRefreshKeyRef.current === key) return;
     rewindRefreshKeyRef.current = key;
     try {
-      setRewindList(await bridge.listLocalRewind(sessionId, workspacePath));
+      setRewindList(await bridge.listLocalRewind(
+        sessionId, workspacePath, additionalDirectories));
     } catch {
       setRewindList(null);
     }
-  }, [bridge, sessionId, workspacePath]);
+  }, [additionalDirectories, bridge, sessionId, workspacePath]);
 
   useEffect(() => {
     if (isLocal) void refreshRewind();
@@ -647,8 +648,9 @@ export function useLocalSession({
     if (!bridge?.previewLocalRewind || !sessionId || !workspacePath) {
       throw new Error('Rewind is unavailable for this session.');
     }
-    return bridge.previewLocalRewind(sessionId, workspacePath, target);
-  }, [bridge, sessionId, workspacePath]);
+    return bridge.previewLocalRewind(
+      sessionId, workspacePath, target, additionalDirectories);
+  }, [additionalDirectories, bridge, sessionId, workspacePath]);
 
   /** Apply a previewed rewind. A turn target truncates stored history
    * host-side; reload it so the flow, fork marker and model context
@@ -659,7 +661,8 @@ export function useLocalSession({
     if (!bridge?.applyLocalRewind || !sessionId || !workspacePath) {
       throw new Error('Rewind is unavailable for this session.');
     }
-    const result = await bridge.applyLocalRewind(sessionId, workspacePath, target);
+    const result = await bridge.applyLocalRewind(
+      sessionId, workspacePath, target, additionalDirectories);
     if ('turnIndex' in target && result.conversationTruncated !== false) {
       const turns = bridge.loadLocalHistory
         ? await bridge.loadLocalHistory(sessionId, workspacePath).catch(() => [])
@@ -675,7 +678,7 @@ export function useLocalSession({
     }
     await refreshRewind(true);
     return result;
-  }, [bridge, refreshRewind, sessionId, workspacePath]);
+  }, [additionalDirectories, bridge, refreshRewind, sessionId, workspacePath]);
 
   const messages = useMemo<LocalFlowMessage[]>(() => {
     if (!isLocal || !sessionId) return [];

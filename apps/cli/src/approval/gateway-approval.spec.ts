@@ -138,6 +138,29 @@ describe('Gateway CLI approval binding', () => {
     expect(pollCount).toBeGreaterThan(1);
   });
 
+  it('shows the classifier notice status line on the terminal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      if (String(url).endsWith('/lookup')) return new Response('{"granted":false}');
+      if (init?.method === 'POST') return new Response('{"id":"notice"}');
+      return new Response('{"status":"approved"}');
+    }));
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'error')
+      .mockImplementation((...args: unknown[]) => {
+        lines.push(args.map(String).join(' '));
+      });
+    try {
+      const handler = createGatewayApprovalHandler({
+        gatewayUrl: 'http://gateway.test', apiKey: 'key', sessionId: 's', pollIntervalMs: 0,
+      });
+      expect(await handler('file_write', {}, { classifierNotice: 'timeout' }))
+        .toBe('approved');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines.join('\n')).toMatch(/timed out|判定超时/);
+  });
+
   it('fails closed (rejected) when the gateway cannot be reached at creation time', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     const handler = createGatewayApprovalHandler({

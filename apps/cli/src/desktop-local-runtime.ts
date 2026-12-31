@@ -136,6 +136,8 @@ export interface DesktopLocalApprovalRequest {
   /** Precise always-allow rule this call would write; absent when no
    * precise rule can be expressed (rule scopes are then unavailable). */
   rulePattern?: string;
+  /** Auto classifier fallback state shown on the approval card. */
+  classifierNotice?: import('@ocean/core').ClassifierNotice;
 }
 
 export interface DesktopLocalApprovalResponse {
@@ -343,14 +345,19 @@ export interface DesktopLocalRuntime {
     id: string, parentSessionId: string, directories: string[],
   ): Promise<boolean>;
   /** Turn checkpoints for rewind (#5); local-only, ~/.ocean/rewind. */
-  listRewind(sessionId: string, workspace: string): Promise<RewindList>;
+  listRewind(
+    sessionId: string, workspace: string,
+    additionalDirectories?: readonly string[],
+  ): Promise<RewindList>;
   previewRewind(
     sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
+    additionalDirectories?: readonly string[],
   ): Promise<RewindPreview>;
   /** Turn target: mode both (default) truncates stored history at the
    * fork point, code restores files only, conversation truncates only. */
   applyRewind(
     sessionId: string, workspace: string, target: DesktopLocalRewindTarget,
+    additionalDirectories?: readonly string[],
   ): Promise<RewindResult & { retainedTurns?: number }>;
   /** Entry 7: is this folder trusted? With confirm=true the human
    * consent given in the renderer dialog is recorded host-side. */
@@ -612,18 +619,89 @@ export async function createDesktopLocalRuntime(
     rewindPromise ??= resolveUserId().then(
       userId => new LocalRewind(deps.home ?? homedir(), userId));
 
+  /** Session rewind registration from the last turn: the additional
+   * roots and effective (worktree) root the writes ran under, so
+   * list/preview/apply re-verify under the same authorization
+   * instead of overwriting it with an empty one. */
+  const rewindSessions = new Map<string, {
+    workspace: string;
+    effectiveWorkspace?: string;
+    additionalDirectories: string[];
+  }>();
   /** Re-apply fileCheckpointingEnabled/cleanupPeriodDays per workspace. */
-  const configureRewind = async (workspace: string): Promise<LocalRewind> => {
+  const configureRewind = async (
+    workspace: string,
+    extraRoots: readonly string[] = [],
+    effectiveWorkspace?: string,
+    sessionId?: string,
+  ): Promise<LocalRewind> => {
     const store = await rewind();
+    if (sessionId) {
+      rewindSessions.set(sessionId, {
+        workspace,
+        effectiveWorkspace,
+        additionalDirectories: [...extraRoots],
+      });
+      while (rewindSessions.size > 128) {
+        rewindSessions.delete(
+          rewindSessions.keys().next().value as string);
+      }
+    }
     try {
-      const settings = new PermissionPolicy(workspace, deps.home)
-        .getRewindSettings();
+      const livePolicy = () => new PermissionPolicy(workspace, deps.home, {
+        additionalDirectories: [...extraRoots],
+      });
+      const settings = livePolicy().getRewindSettings();
       store.configure({
         enabled: settings.enabled,
         retentionDays: settings.retentionDays,
       });
+      // Re-verification and rollback of outside-workspace checkpoints
+      // re-check the same authorization the write ran under, read
+      // live: a revoked exact grant or additional directory stops
+      // authorizing immediately.
+      const authorization = {
+        additionalWorkingRoots: () => [
+          ...livePolicy().getAdditionalWorkingDirectories().keys(),
+        ],
+        authorizeExternalEdit: (_lexical: string, resolved: string) => {
+          const policy = livePolicy();
+          return ['file_write', 'file_edit', 'file_patch', 'NotebookEdit']
+            .some(tool => policy.allowsExternalEdit(
+              tool, resolved, workspace));
+        },
+      };
+      store.setWorkspaceAuthorization(workspace, authorization);
+      if (effectiveWorkspace && effectiveWorkspace !== workspace) {
+        store.setWorkspaceAuthorization(effectiveWorkspace, authorization);
+      }
     } catch { /* invalid settings deny tools elsewhere; keep defaults */ }
     return store;
+  };
+  /** Resolve the registration for a rewind read/write: the caller's
+   * current additional directories win (revocation is immediate),
+   * then the last turn's registration, then persisted side-chat
+   * directories and the stored worktree binding. */
+  const configureRewindForSession = async (
+    sessionId: string,
+    workspace: string,
+    additionalDirectories?: readonly string[],
+  ): Promise<LocalRewind> => {
+    const registered = rewindSessions.get(sessionId);
+    let extraRoots = additionalDirectories
+      ?? registered?.additionalDirectories;
+    let effectiveWorkspace = registered?.effectiveWorkspace;
+    if ((extraRoots === undefined || effectiveWorkspace === undefined)
+        && sessionStore) {
+      try {
+        const session = await sessionStore.loadPersisted(
+          sessionId, workspace);
+        extraRoots ??= session.sideChat?.additionalDirectories ?? [];
+        effectiveWorkspace ??= session.worktree?.path;
+      } catch { /* no persisted session: workspace roots only */ }
+    }
+    return configureRewind(
+      workspace, extraRoots ?? [], effectiveWorkspace, sessionId);
   };
 
   const classifierStatus = (): DesktopLocalClassifierStatus => ({
@@ -769,17 +847,21 @@ export async function createDesktopLocalRuntime(
       return sessionStore.updateSideChatDirectories(
         id, parentSessionId, directories);
     },
-    async listRewind(sessionId, workspace) {
-      return (await configureRewind(workspace)).list(sessionId, workspace);
+    async listRewind(sessionId, workspace, additionalDirectories) {
+      return (await configureRewindForSession(
+        sessionId, workspace, additionalDirectories))
+        .list(sessionId, workspace);
     },
-    async previewRewind(sessionId, workspace, target) {
-      const store = await configureRewind(workspace);
+    async previewRewind(sessionId, workspace, target, additionalDirectories) {
+      const store = await configureRewindForSession(
+        sessionId, workspace, additionalDirectories);
       return 'turnIndex' in target
         ? store.previewTurn(sessionId, workspace, target.turnIndex)
         : store.previewCheckpoint(sessionId, workspace, target.checkpointId);
     },
-    async applyRewind(sessionId, workspace, target) {
-      const store = await configureRewind(workspace);
+    async applyRewind(sessionId, workspace, target, additionalDirectories) {
+      const store = await configureRewindForSession(
+        sessionId, workspace, additionalDirectories);
       if (!('turnIndex' in target)) {
         return store.applyCheckpoint(sessionId, workspace, target.checkpointId);
       }
@@ -1131,6 +1213,8 @@ export async function createDesktopLocalRuntime(
                 ...(workspace ? { workspacePath: workspace } : {}),
                 ...(requestPattern && !(requestShellOrFile && isArgsHashRulePattern(requestPattern))
                   ? { rulePattern: requestPattern } : {}),
+                ...(context.classifierNotice
+                  ? { classifierNotice: context.classifierNotice } : {}),
               };
               const review = context.toolName === 'ExitPlanMode'
                 ? planHost.reviewPlan() : undefined;
@@ -1332,6 +1416,10 @@ export async function createDesktopLocalRuntime(
         const turnIndex = priorTurns.filter(turn => turn.role === 'user').length;
         const checkpointRecords: Promise<unknown>[] = [];
         const warnCapture = (outcome: { status: string; error?: string }) => {
+          // One banner per turn (DESIGN.md §4.3): every failure
+          // outcome is emitted and the surface folds by turnIndex,
+          // so a later partial/failed status updates the same
+          // banner instead of stacking or going stale.
           if (outcome.status === 'captured') return;
           emit({
             type: 'rewind-warning',
@@ -1342,7 +1430,9 @@ export async function createDesktopLocalRuntime(
           });
         };
         if (input.workspace !== undefined) {
-          const store = await configureRewind(sessionWorkspace);
+          const store = await configureRewind(
+            sessionWorkspace, sessionAdditionalDirectories, workspace,
+            sessionId);
           warnCapture(await store.beginTurn({
             sessionId,
             workspace: sessionWorkspace,
@@ -1605,11 +1695,15 @@ export type DesktopLocalHostMessage =
       requestId: string; id: string; parentSessionId: string;
       directories: string[];
     }
-  | { type: 'local-rewind-list'; requestId: string; sessionId: string; workspace: string }
+  | {
+      type: 'local-rewind-list'; requestId: string; sessionId: string;
+      workspace: string; additionalDirectories?: string[];
+    }
   | {
       type: 'local-rewind-preview' | 'local-rewind-apply';
       requestId: string; sessionId: string; workspace: string;
       turnIndex?: number; checkpointId?: string; mode?: RewindMode;
+      additionalDirectories?: string[];
     };
 
 const MAX_PROMPT_CHARS = 200_000;
@@ -1904,10 +1998,24 @@ export function createDesktopLocalHostHandler(deps: {
     if (message.type === 'local-rewind-list'
         || message.type === 'local-rewind-preview'
         || message.type === 'local-rewind-apply') {
-      const { sessionId, workspace, turnIndex, checkpointId, mode } = data as {
+      const {
+        sessionId, workspace, turnIndex, checkpointId, mode,
+        additionalDirectories: rawAdditionalDirectories,
+      } = data as {
         sessionId?: unknown; workspace?: unknown;
         turnIndex?: unknown; checkpointId?: unknown; mode?: unknown;
+        additionalDirectories?: unknown;
       };
+      const additionalDirectories = rawAdditionalDirectories === undefined
+        ? undefined
+        : Array.isArray(rawAdditionalDirectories)
+          && rawAdditionalDirectories.length <= 16
+          && rawAdditionalDirectories.every(directory =>
+            typeof directory === 'string' && directory.length > 0
+            && directory.length <= MAX_WORKSPACE_CHARS
+            && path.isAbsolute(directory))
+          ? rawAdditionalDirectories as string[]
+          : null;
       const modeValid = mode === undefined
         || mode === 'both' || mode === 'code' || mode === 'conversation';
       const targetValid = message.type === 'local-rewind-list'
@@ -1918,7 +2026,8 @@ export function createDesktopLocalHostHandler(deps: {
       if (!validRequestId(sessionId)
           || typeof workspace !== 'string' || !workspace
           || workspace.length > MAX_WORKSPACE_CHARS
-          || !path.isAbsolute(workspace) || !targetValid || !modeValid) {
+          || !path.isAbsolute(workspace) || !targetValid || !modeValid
+          || additionalDirectories === null) {
         deps.post({
           type: 'local-rewind-result', requestId,
           error: 'Invalid rewind request.',
@@ -1931,10 +2040,12 @@ export function createDesktopLocalHostHandler(deps: {
           ? { turnIndex: turnIndex as number, mode: mode as RewindMode | undefined }
           : { checkpointId: checkpointId as string };
         const result = message.type === 'local-rewind-list'
-          ? await local.listRewind(sessionId, workspace)
+          ? await local.listRewind(sessionId, workspace, additionalDirectories)
           : message.type === 'local-rewind-preview'
-            ? await local.previewRewind(sessionId, workspace, target)
-            : await local.applyRewind(sessionId, workspace, target);
+            ? await local.previewRewind(
+              sessionId, workspace, target, additionalDirectories)
+            : await local.applyRewind(
+              sessionId, workspace, target, additionalDirectories);
         deps.post({ type: 'local-rewind-result', requestId, result });
       } catch (error) {
         deps.post({

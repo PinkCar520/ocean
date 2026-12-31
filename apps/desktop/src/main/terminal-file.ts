@@ -69,6 +69,29 @@ export class TerminalFileError extends Error {
   }
 }
 
+/**
+ * Protected write paths, same rule as file tools and shell
+ * (DESIGN.md §4.3): any `.git`/`.ocean` segment blocks the UI file
+ * writer too, except the workspace root's `.ocean/launch.json`.
+ */
+export function isProtectedWorkspaceWritePath(relPath: string): boolean {
+  const segments = relPath.split(/[\\/]+/)
+    .filter((segment) => segment && segment !== '.')
+    .map((segment) => segment.toLowerCase())
+  if (!segments.some((segment) => segment === '.git' || segment === '.ocean')) {
+    return false
+  }
+  return segments.join('/') !== '.ocean/launch.json'
+}
+
+function assertWorkspaceWriteAllowed(relPath: string): void {
+  if (isProtectedWorkspaceWritePath(relPath)) {
+    throw new TerminalFileError(
+      'PROTECTED_PATH',
+      `Protected configuration cannot be written here: ${relPath}`)
+  }
+}
+
 /** Manual tier: the UI must have shown an explicit confirmation. */
 export function assertUserActionAllowed(
   mode: PermissionMode, confirmed: boolean | undefined, action: string
@@ -321,11 +344,19 @@ export function writeWorkspaceFile(
   }
 ): WorkspaceFileWriteResult {
   assertUserActionAllowed(options.permissionMode, options.confirmed, 'Saving a file')
+  assertWorkspaceWriteAllowed(relPath)
   if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) {
     throw new TerminalFileError('FILE_TOO_LARGE', `Content exceeds ${MAX_FILE_BYTES} bytes.`)
   }
   if (options.create) return createWorkspaceFile(workspace, relPath, content)
   const file = resolveWorkspacePath(workspace, relPath)
+  // The lexical path is not the write target when a symlink is in
+  // play: re-check the real workspace-relative path, so a link (or a
+  // linked directory) into the protected tree denies exactly like
+  // naming the protected file directly. A link to the root's own
+  // `.ocean/launch.json` stays writable.
+  assertWorkspaceWriteAllowed(
+    relative(realpathSync(workspace), file).split(sep).join('/'))
   const opened = openWorkspaceFile(file, relPath)
   const stat = opened.stat
   closeSync(opened.fd)

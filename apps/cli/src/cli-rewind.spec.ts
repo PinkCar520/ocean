@@ -6,10 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Checkpoints } from '@ocean/core/checkpoints';
 import {
-  beginCliTurnCapture, formatRewindList, parseRewindCommand,
-  runCliRewindCommand,
+  beginCliTurnCapture, checkpointCaptureWarning,
+  createCheckpointBannerSink, formatRewindList,
+  parseRewindCommand, runCliRewindCommand,
 } from './cli-rewind.js';
-import { LocalRewind } from './local-rewind.js';
+import { LocalRewind, sanitizeCaptureReason } from './local-rewind.js';
+import { classifierNoticeLine } from './approval/classifier-notice.js';
 import { SessionStore } from './utils/session-store.js';
 
 describe('CLI /rewind (issue 4)', () => {
@@ -164,5 +166,72 @@ describe('CLI /rewind (issue 4)', () => {
     expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('before');
     const session = await sessionStore.load(id, workspace);
     expect(session.messages).toHaveLength(2);
+  });
+});
+
+describe('checkpoint banner and classifier notice localization', () => {
+  test('banner is localized and updates status in place', () => {
+    expect(checkpointCaptureWarning(0, 'failed', 'zh-CN'))
+      .toContain('检查点记录失败');
+    expect(checkpointCaptureWarning(0, 'partial', 'zh-CN'))
+      .toContain('部分记录');
+    expect(checkpointCaptureWarning(1, 'failed', 'en-US'))
+      .toContain('turn 2 is not recorded');
+    expect(checkpointCaptureWarning(1, 'partial', 'en-US'))
+      .toContain('partially recorded');
+  });
+
+  test('capture reasons redact paths containing spaces', () => {
+    const reason = sanitizeCaptureReason(new Error(
+      'failed at /Users/Jane Doe/project/.ocean/x.json: denied'));
+    expect(reason).not.toContain('Jane');
+    expect(reason).not.toContain('Doe');
+    expect(reason).not.toContain('.ocean');
+    expect(reason).toContain('[path]');
+    const windows = sanitizeCaptureReason(new Error(
+      'failed at C:\\Users\\Jane Doe\\project\\x.json: denied'));
+    expect(windows).not.toContain('Jane');
+    expect(windows).toContain('[path]');
+  });
+
+  test('one banner per turn: status updates, repeats do not', async () => {
+    const warnings: string[] = [];
+    const outcomes = [
+      { status: 'partial' }, { status: 'partial' },
+      { status: 'failed' }, { status: 'failed' },
+    ];
+    const store = {
+      beginTurn: async () => ({ status: 'captured' }),
+      markShellUsed: async () => undefined,
+      recordCheckpoint: async () => outcomes.shift(),
+    };
+    const capture = await beginCliTurnCapture({
+      store: store as never, sessionId: 's', workspace: '/ws',
+      turnIndex: 0, prompt: 'p',
+      onWarning: message => warnings.push(message),
+    });
+    for (let i = 0; i < 4; i++) {
+      capture.onToolResult('file_write', {
+        data: { checkpointId: '123e4567-e89b-12d3-a456-426614174000' },
+      }, `call-${i}`);
+    }
+    await capture.finish();
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).not.toBe(warnings[1]);
+    // Line-oriented hosts print one banner with the final status.
+    const printed: string[] = [];
+    const sink = createCheckpointBannerSink(message => printed.push(message));
+    warnings.forEach(message => sink.onWarning(message));
+    sink.flush();
+    sink.flush();
+    expect(printed).toEqual([warnings[1]]);
+  });
+
+  test('classifier notice line states the reason in both locales', () => {
+    expect(classifierNoticeLine('paused', 'zh-CN'))
+      .toContain('因此需要您确认');
+    expect(classifierNoticeLine('unavailable', 'en-US'))
+      .toContain('needs your confirmation');
+    expect(classifierNoticeLine('disabled', 'zh-CN')).toContain('已禁用');
   });
 });

@@ -35,6 +35,7 @@ export type {
   PermissionRule,
   PermissionSettings,
   PermissionDecision,
+  ClassifierNotice,
 } from './permission-policy.js';
 export {
   resolveAutoDecision,
@@ -264,6 +265,7 @@ export { checkPowerShellPathEvidence, extractPathsFromCommand } from './powershe
 export type { PowerShellPathDecision, PowerShellPathHost } from './powershell/pathValidation.js';
 
 export { checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInWorkingPath, pathInAllowedWorkingPath, normalizePatternsToPath, checkEditableInternalPath, checkReadableInternalPath, checkReadPermissionForTool, checkWritePermissionForTool, generateSuggestions, createReadRuleSuggestion } from './permissions/filesystem.js';
+export { isProtectedRelativePath, isProtectedWriteTarget, isProtectedDirectoryCreation, isExemptLaunchTarget, isProtectedLiteralPath } from './filesystem/protected-paths.js';
 export type { FilesystemPermissionContext, InternalPathResource, FilesystemToolPermissionContext, FilesystemToolPermissionResult, FilesystemPermissionSuggestion } from './permissions/filesystem.js';
 
 export { getFileReadIgnorePatterns } from './permission-policy.js';

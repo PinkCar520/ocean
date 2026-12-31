@@ -8,6 +8,9 @@ import { join, posix, sep, resolve } from 'node:path';
 import ignore from 'ignore';
 import type { AutoPolicies, PermissionMode, PermissionRuleOrigin } from '../permission-policy.js';
 import { containsVulnerableUncPath } from '../shell/readOnlyValidation.js';
+import {
+  isExemptLaunchTarget, isProtectedWriteTarget,
+} from '../filesystem/protected-paths.js';
 
 export interface FilesystemPermissionContext {
   workspace: string;
@@ -257,8 +260,15 @@ export function checkPathSafetyForAutoEdit(
     }
   }
 
-  // Check for dangerous files on all paths
+  // Check for dangerous files on all paths. The one exempt target —
+  // a working root's own `.ocean/launch.json` (DESIGN.md §4.3) — is an
+  // ordinary editable file for permission purposes; every other
+  // protected segment stays unsafe here and hard-denies in the write
+  // permission check below.
+  const roots = [context.workspace,
+    ...(context.additionalWorkingDirectories?.keys() ?? [])];
   for (const pathToCheck of pathsToCheck) {
+    if (isExemptLaunchTarget(pathToCheck, roots)) continue;
     if (isDangerousFilePathToAutoEdit(pathToCheck)) {
       return {
         safe: false,
@@ -556,6 +566,10 @@ export type FilesystemToolPermissionResult = {
   requiresResolvedApproval?: boolean;
   requiresWorkingDirectory?: boolean;
   internalResource?: true;
+  /** Plain default ask inside the working roots: no rule, safety or
+   * boundary restriction produced it, so Auto may classify it and
+   * bypass may pass it like any ordinary default ask. */
+  defaultAsk?: true;
   suggestions?: readonly FilesystemPermissionSuggestion[];
 };
 
@@ -626,6 +640,23 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   const decisions = pathsToCheck.map(evaluate);
   const denied = decisions.find(result => result.action === 'deny');
   if (denied) return { behavior: 'deny', reason: denied.reason };
+  // Protected write targets hard-deny at evaluate time (DESIGN.md
+  // §4.3): no approval card, no allow entry, in every mode. The
+  // lexical and resolved forms both count, so a symlink into the
+  // protected tree denies exactly like naming it directly. Host
+  // internal resources are the one carve-out, checked below.
+  if (operation === 'write' && !context.internalResources?.length) {
+    const roots = [...allWorkingDirectories(context)];
+    if (pathsToCheck.some(candidate =>
+      isProtectedWriteTarget(candidate, roots))) {
+      return {
+        behavior: 'deny',
+        reason: 'Protected configuration cannot be written through file tools. '
+          + 'Use the settings interface; only a working root\'s '
+          + '.ocean/launch.json is writable.',
+      };
+    }
+  }
   const request = pathsToCheck[0];
   const resolved = pathsToCheck.slice(1);
   const restricted = decisions.find(result => result.action === 'ask' && result.source !== 'default');
@@ -665,7 +696,7 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
     };
   }
   const ask = decisions.find(result => result.action === 'ask');
-  if (ask) return { behavior: 'ask', reason: ask.reason, requiresResolvedApproval: request !== resolved[0], suggestions: generateSuggestions(context, operation) };
+  if (ask) return { behavior: 'ask', reason: ask.reason, requiresResolvedApproval: request !== resolved[0], ...(ask.source === 'default' && request === resolved[0] ? { defaultAsk: true as const } : {}), suggestions: generateSuggestions(context, operation) };
   return { behavior: 'allow', reason: 'All checked filesystem paths are allowed.' };
 }
 
