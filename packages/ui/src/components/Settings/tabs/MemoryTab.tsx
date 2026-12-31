@@ -272,7 +272,7 @@ export function MemoryTab({
                     {memory.tags?.length ? ` · ${memory.tags.join(', ')}` : ''}
                   </p>
                   {memory.status === 'pending' && (
-                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                    <p className="mt-1 text-xs text-status-warning">
                       {t('user_center.memory.pending')} — {t('user_center.memory.pending_desc')}
                     </p>
                   )}
