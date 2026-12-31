@@ -18,10 +18,6 @@ import {
   type NumberedDiffLine,
 } from '../../lib/changes-pane';
 import { PaneMenu, type PaneMenuItem } from './PaneMenu';
-import {
-  changesCommentsEmpty, changesCommentsStorageKey, emptyChangesComments,
-  parseChangesComments, serializeChangesComments,
-} from '../../lib/workspace-panel-boundary';
 import { UI_LAYER } from '../ui/layers';
 import {
   CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
@@ -40,18 +36,6 @@ export interface ChangesPaneProps {
   onOpenFile?: (relativePath: string) => void;
   /** Put a line comment into the composer; absent = comments stay local. */
   onSendComment?: (text: string) => void;
-  /** Conversation identity for comment persistence: comments and an
-   *  unsent draft survive tab/session switches and reload, stored
-   *  only on this device under this scope. */
-  commentScope?: string;
-  permissionMode?: 'manual' | 'auto' | 'bypass';
-  /** Stage/unstage/discard one workspace-relative path on the bound
-   *  local git workspace; absent = stated unavailable, never faked. */
-  onGitAction?: (input: {
-    action: 'stage' | 'unstage' | 'discard';
-    path: string; confirmed: boolean;
-  }) => Promise<{ status?: string }>;
-  gitUnavailableReason?: string;
   t: Translate;
 }
 
@@ -103,20 +87,9 @@ interface CommentState {
   draft: string;
 }
 
-function loadChangesComments(scope?: string): CommentState {
-  if (!scope || typeof window === 'undefined') return emptyChangesComments;
-  try {
-    return parseChangesComments(window.localStorage.getItem(
-      changesCommentsStorageKey(scope)));
-  } catch {
-    return emptyChangesComments;
-  }
-}
-
 export function ChangesPane({
   entries, workspacePath, rewindAvailable, onRewind, onOpenFile,
-  onSendComment, commentScope, permissionMode = 'auto', onGitAction,
-  gitUnavailableReason, t,
+  onSendComment, t,
 }: ChangesPaneProps) {
   const [scope, setScope] = useState<ChangesScope>('all');
   const [showList, setShowList] = useState(true);
@@ -133,29 +106,9 @@ export function ChangesPane({
   const [hideWhitespace, setHideWhitespace] = useState(false);
   const [visibleByPath, setVisibleByPath] =
     useState<Readonly<Record<string, number>>>({});
-  const [comments, setComments] = useState<CommentState>(
-    () => loadChangesComments(commentScope));
-  const [loadedCommentScope, setLoadedCommentScope] =
-    useState(commentScope);
-  if (loadedCommentScope !== commentScope) {
-    // Scope switch: load that conversation's comments render-phase,
-    // so the previous conversation's draft is never painted (or
-    // persisted) under the new scope.
-    setLoadedCommentScope(commentScope);
-    setComments(loadChangesComments(commentScope));
-  }
-  useEffect(() => {
-    if (!commentScope || loadedCommentScope !== commentScope) return;
-    try {
-      const key = changesCommentsStorageKey(commentScope);
-      if (changesCommentsEmpty(comments)) {
-        window.localStorage.removeItem(key);
-      } else {
-        window.localStorage.setItem(
-          key, serializeChangesComments(comments));
-      }
-    } catch { /* storage unavailable: comments stay in memory */ }
-  }, [comments, commentScope, loadedCommentScope]);
+  const [comments, setComments] = useState<CommentState>({
+    byLine: {}, draftKey: null, draft: '',
+  });
   const fileRefs = useRef(new Map<string, HTMLElement>());
   const scopeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -452,9 +405,6 @@ export function ChangesPane({
               onSendComment={onSendComment}
               relativePath={workspaceRelativePath(file.path, workspacePath)}
               onOpenFile={onOpenFile}
-              permissionMode={permissionMode}
-              onGitAction={onGitAction}
-              gitUnavailableReason={gitUnavailableReason}
               rewindAvailable={rewindAvailable}
               onRewind={onRewind}
               sectionRef={(node) => {
@@ -485,8 +435,7 @@ export function ChangesPane({
 function ChangesFileSection({
   entry, expanded, viewed, sideBySide, wrap, hideWhitespace, query,
   visibleLimit, comments, setComments, onSendComment, relativePath,
-  onOpenFile, permissionMode, onGitAction, gitUnavailableReason,
-  rewindAvailable, onRewind, sectionRef, onToggle,
+  onOpenFile, rewindAvailable, onRewind, sectionRef, onToggle,
   onToggleViewed, onLoadMore, t,
 }: {
   entry: ChangesFileEntry;
@@ -502,9 +451,6 @@ function ChangesFileSection({
   onSendComment?: (text: string) => void;
   relativePath: string | null;
   onOpenFile?: (relativePath: string) => void;
-  permissionMode: 'manual' | 'auto' | 'bypass';
-  onGitAction?: ChangesPaneProps['onGitAction'];
-  gitUnavailableReason?: string;
   rewindAvailable?: boolean;
   onRewind?: (checkpointId: string) => void;
   sectionRef: (node: HTMLElement | null) => void;
@@ -522,56 +468,6 @@ function ChangesFileSection({
   const remaining = allLines.length - lines.length;
   const statsOnly = entry.binary
     || (entry.truncated && entry.file.hunks.length === 0);
-  const [pendingGitAction, setPendingGitAction] = useState<
-    'stage' | 'unstage' | 'discard' | null>(null);
-  const [gitBusy, setGitBusy] = useState(false);
-  const [gitNotice, setGitNotice] = useState<string | null>(null);
-  const [gitError, setGitError] = useState<string | null>(null);
-  const gitReason = !onGitAction
-    ? gitUnavailableReason ?? t('chat.changes.git_unavailable')
-    : !relativePath
-      ? t('chat.changes.open_in_files_unavailable')
-      : undefined;
-  const runGitAction = async (
-    action: 'stage' | 'unstage' | 'discard',
-  ) => {
-    if (!relativePath || !onGitAction || gitBusy) return;
-    setPendingGitAction(null);
-    setGitBusy(true);
-    setGitNotice(null);
-    setGitError(null);
-    try {
-      const result = await onGitAction({
-        action, path: relativePath, confirmed: true,
-      });
-      setGitNotice([
-        t('chat.changes.git_done', {
-          action: t(`chat.changes.git_${action}`), path: relativePath,
-        }),
-        result.status ? `(${result.status})` : '',
-        t('chat.changes.git_refresh_note'),
-      ].filter(Boolean).join(' '));
-    } catch (err) {
-      setGitError(t('chat.changes.git_failed', {
-        message: err instanceof Error ? err.message : String(err),
-      }));
-    } finally {
-      setGitBusy(false);
-    }
-  };
-  const requestGitAction = (
-    action: 'stage' | 'unstage' | 'discard',
-  ) => {
-    // Discard is destructive (always confirmed); the manual tier
-    // confirms every git action. Other tiers run directly.
-    if (action === 'discard' || permissionMode === 'manual') {
-      setPendingGitAction(action);
-      setGitNotice(null);
-      setGitError(null);
-    } else {
-      void runGitAction(action);
-    }
-  };
 
   const lineKey = (numbered: NumberedDiffLine, index: number) =>
     `${entry.path}|${numbered.oldLine ?? ''}|${numbered.newLine ?? ''}|${index}`;
@@ -760,17 +656,6 @@ function ChangesFileSection({
           className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
           <FileSymlink className="size-3.5" />
         </button>
-        {(['stage', 'unstage', 'discard'] as const).map((action) => (
-          <button key={action} type="button"
-            data-changes-git-action={action}
-            disabled={Boolean(gitReason) || gitBusy}
-            title={gitReason ?? t(`chat.changes.git_${action}`)}
-            aria-label={t(`chat.changes.git_${action}`)}
-            onClick={() => requestGitAction(action)}
-            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
-            {t(`chat.changes.git_${action}`)}
-          </button>
-        ))}
         <button type="button" disabled
           title={t('chat.changes.external_open_unavailable')}
           aria-label={t('chat.changes.external_open')}
@@ -789,40 +674,6 @@ function ChangesFileSection({
           {viewed ? <Check className="size-3" /> : <Circle className="size-3" />}
         </button>
       </div>
-      {pendingGitAction && relativePath && (
-        <div role="alert" data-changes-git-confirm
-          className="flex flex-wrap items-center gap-1.5 border-t border-border/60 bg-muted/50 px-3 py-1.5 text-xs">
-          <span>
-            {pendingGitAction === 'discard'
-              ? t('chat.changes.git_discard_confirm', { path: relativePath })
-              : t('chat.changes.git_manual_confirm')}
-            {pendingGitAction === 'discard'
-              && permissionMode === 'manual'
-              ? ` ${t('chat.changes.git_manual_confirm')}` : ''}
-          </span>
-          <button type="button" disabled={gitBusy}
-            onClick={() => void runGitAction(pendingGitAction)}
-            className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5 disabled:opacity-50">
-            {t('chat.changes.git_confirm')}
-          </button>
-          <button type="button" onClick={() => setPendingGitAction(null)}
-            className="rounded-md border border-border bg-background px-2 py-0.5 hover:bg-foreground/5">
-            {t('chat.changes.git_cancel')}
-          </button>
-        </div>
-      )}
-      {gitNotice && (
-        <p role="status" data-changes-git-notice
-          className="border-t border-border/60 px-3 py-1.5 text-[11px] text-muted-foreground">
-          {gitNotice}
-        </p>
-      )}
-      {gitError && (
-        <p role="alert" data-changes-git-error
-          className="border-t border-border/60 px-3 py-1.5 text-[11px] text-status-warning">
-          {gitError}
-        </p>
-      )}
       {expanded && (
         statsOnly ? (
           <p className="border-t border-border/60 px-3 py-2 text-[11px] text-muted-foreground">

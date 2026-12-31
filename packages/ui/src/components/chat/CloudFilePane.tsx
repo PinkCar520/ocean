@@ -40,7 +40,6 @@ export interface CloudFilePaneProps {
     nonce: number;
   } | null;
   fileChanges?: ChangesFileEntry[];
-  draftScope?: string;
   onReferenceLines?: (reference: string) => void;
   t: Translate;
 }
@@ -56,7 +55,7 @@ export interface CloudFilePaneProps {
 export function CloudFilePane({
   sessionId, repositoryId, branch, apiGet, onAskModify, openRequest,
   attachment, onCloseAttachment, onSaveSkill, embeddedTabs, onTabsChange,
-  tabCommand, fileChanges, draftScope, onReferenceLines, t,
+  tabCommand, fileChanges, onReferenceLines, t,
 }: CloudFilePaneProps) {
   const loader = useMemo<FilePaneLoader>(() => {
     const unwrap = async <T,>(url: string): Promise<T> => {
@@ -98,8 +97,7 @@ export function CloudFilePane({
         attachment={attachment} onCloseAttachment={onCloseAttachment}
         onSaveSkill={onSaveSkill} embeddedTabs={embeddedTabs}
         onTabsChange={onTabsChange} tabCommand={tabCommand}
-        fileChanges={fileChanges} draftScope={draftScope}
-        onReferenceLines={onReferenceLines}
+        fileChanges={fileChanges} onReferenceLines={onReferenceLines}
         t={t} />
     </section>
   );

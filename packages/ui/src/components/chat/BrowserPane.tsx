@@ -7,9 +7,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { globalToast } from '../GlobalToast';
 import { inspectElement, drawBrowserMarks, type BrowserMark } from '../../lib/browser-inspector';
 import { normalizePreviewUrl } from '../../lib/activity-data';
-import {
-  BROWSER_IFRAME_SANDBOX, browserSiteAllowed, parseAllowedSites,
-} from '../../lib/workspace-panel-boundary';
 
 import {
   browserPartition, parseKeepCookies,
@@ -134,15 +131,6 @@ export function BrowserPane({
   } | null>(null);
   const [failedServers, setFailedServers] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
-  const [loadFailure, setLoadFailure] = useState<{
-    url: string; message: string;
-  } | null>(null);
-  const [iframeLoaded, setIframeLoaded] = useState(false);
-  const [allowedSites, setAllowedSites] = useState(() => {
-    try {
-      return window.localStorage.getItem('ocean.browser.allowed-sites') ?? '';
-    } catch { return ''; }
-  });
   const [reloadNonce, setReloadNonce] = useState(0);
   const webviewRef = useRef<WebviewElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -194,23 +182,6 @@ export function BrowserPane({
     return () => clearInterval(timer);
   }, [info?.running, refresh]);
 
-  const siteAllowed = (target: string): boolean => {
-    let raw = allowedSites;
-    try {
-      raw = window.localStorage.getItem('ocean.browser.allowed-sites') ?? '';
-    } catch { /* keep state copy */ }
-    const verdict = browserSiteAllowed(target, raw);
-    if (!verdict.allowed) {
-      setError(t('chat.browser_tab.site_not_allowed', {
-        host: verdict.host || target,
-      }));
-      return false;
-    }
-    return true;
-  };
-  const siteAllowedRef = useRef(siteAllowed);
-  siteAllowedRef.current = siteAllowed;
-
   useEffect(() => {
     const webview = webviewRef.current;
     if (!webview || !useWebview) return;
@@ -220,73 +191,30 @@ export function BrowserPane({
         if (current && current !== 'about:blank') setUrlInput(current);
       } catch { /* guest not ready yet */ }
     };
-    const onWillNavigate = (event: Event) => {
-      const target = (event as Event & { url?: string }).url;
-      if (target && !siteAllowedRef.current(target)) {
-        event.preventDefault();
-      }
-    };
-    const onNewWindow = (event: Event) => {
-      const target = (event as Event & { url?: string }).url;
-      event.preventDefault();
-      if (!target) return;
-      if (siteAllowedRef.current(target)) {
-        setUrl(target);
-        setUrlInput(target);
-        setLoadFailure(null);
-        setError(null);
-      }
-    };
-    const onFailLoad = (event: Event) => {
-      const failure = event as Event & {
-        errorCode?: number; errorDescription?: string;
-        validatedURL?: string; isMainFrame?: boolean;
-      };
-      // -3 is ERR_ABORTED (a newer navigation superseded this one).
-      if (failure.isMainFrame === false || failure.errorCode === -3) return;
-      setLoadFailure({
-        url: failure.validatedURL || url,
-        message: failure.errorDescription
-          || `error ${failure.errorCode ?? ''}`.trim(),
-      });
-    };
-    const onFinishLoad = () => setLoadFailure(null);
     webview.addEventListener('did-navigate', onNavigate);
     webview.addEventListener('did-navigate-in-page', onNavigate);
-    webview.addEventListener('will-navigate', onWillNavigate);
-    webview.addEventListener('new-window', onNewWindow);
-    webview.addEventListener('did-fail-load', onFailLoad);
-    webview.addEventListener('did-finish-load', onFinishLoad);
     return () => {
       webview.removeEventListener('did-navigate', onNavigate);
       webview.removeEventListener('did-navigate-in-page', onNavigate);
-      webview.removeEventListener('will-navigate', onWillNavigate);
-      webview.removeEventListener('new-window', onNewWindow);
-      webview.removeEventListener('did-fail-load', onFailLoad);
-      webview.removeEventListener('did-finish-load', onFinishLoad);
     };
   }, [useWebview, url]);
 
-  // Iframe surface: a frame that never fires load is likely refused
-  // embedding; state that with retry/external instead of a blank.
-  useEffect(() => {
-    if (!url || useWebview || iframeLoaded) return;
-    const timer = setTimeout(() => {
-      setLoadFailure((prev) => prev ?? {
-        url, message: t('chat.browser_tab.iframe_blocked_note'),
-      });
-    }, 8000);
-    return () => clearTimeout(timer);
-  }, [url, useWebview, iframeLoaded, reloadNonce, t]);
-
   const navigate = (target: string) => {
-    if (!siteAllowed(target)) return;
+    try {
+      const allowed = (window.localStorage.getItem(
+        'ocean.browser.allowed-sites') ?? '')
+        .split(',').map((entry) => entry.trim()).filter(Boolean);
+      const host = new URL(target).hostname;
+      if (allowed.length > 0 && !allowed.includes(host)
+          && host !== 'localhost' && host !== '127.0.0.1') {
+        setError(t('chat.browser_tab.site_not_allowed', { host }));
+        return;
+      }
+    } catch { /* storage unavailable */ }
     setUrl(target);
     setUrlInput(target);
     setStoppedPreview(null);
     setError(null);
-    setLoadFailure(null);
-    setIframeLoaded(false);
   };
 
   const go = () => {
@@ -329,7 +257,6 @@ export function BrowserPane({
     setUrl('');
     setUrlInput('');
     setPreviewPending(null);
-    setLoadFailure(null);
     setInspecting(false);
     setMarkTool(null);
   };
@@ -660,17 +587,13 @@ export function BrowserPane({
   return (
     <div data-browser-pane className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-[46px] shrink-0 items-center gap-1 border-b border-border/60 px-3 py-2">
-        <input value={urlInput} data-browser-address
+        {hasPreviewPage && <input value={urlInput}
           onChange={(event) => setUrlInput(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') go(); }}
           placeholder={t('chat.browser_tab.url_placeholder')}
           aria-label={t('chat.browser_tab.url_placeholder')}
-          className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm outline-none focus:border-border" />
-        <button type="button" data-browser-go
-          disabled={!urlInput.trim()} onClick={go}
-          className="shrink-0 rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40">
-          {t('chat.browser_tab.go')}
-        </button>
+          className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm outline-none focus:border-border" />}
+        {!hasPreviewPage && <div className="flex-1" />}
         <button type="button" aria-label={t('chat.browser_tab.back')}
           disabled={!hasPreviewPage}
           onClick={() => {
@@ -910,7 +833,6 @@ export function BrowserPane({
                   t('chat.browser_tab.allowed_sites_prompt'), current);
                 if (next !== null) {
                   persistSetting('ocean.browser.allowed-sites', next);
-                  setAllowedSites(next);
                 }
               },
             },
@@ -997,44 +919,7 @@ export function BrowserPane({
         </div>
       )}
 
-      {url && !useWebview && parseAllowedSites(allowedSites).length > 0 && (
-        <p data-browser-iframe-nav-note
-          className="shrink-0 px-3 pt-1.5 text-[11px] text-muted-foreground">
-          {t('chat.browser_tab.iframe_nav_note')}
-        </p>
-      )}
       <div className="relative flex min-h-0 flex-1 justify-center overflow-auto bg-background p-3">
-        {loadFailure && url && (
-          <div role="alert" data-browser-load-failed
-            className="absolute left-1/2 top-3 z-30 w-[min(420px,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-border bg-popover p-3 shadow-lg">
-            <p className="text-sm font-medium">
-              {t('chat.browser_tab.load_failed')}
-            </p>
-            <p className="mt-1 break-all text-xs text-muted-foreground">
-              {t('chat.browser_tab.load_failed_detail', {
-                url: loadFailure.url, message: loadFailure.message,
-              })}
-            </p>
-            <div className="mt-2 flex gap-2">
-              <button type="button" data-browser-retry
-                onClick={() => {
-                  setLoadFailure(null);
-                  setIframeLoaded(false);
-                  if (useWebview) webviewRef.current?.reload();
-                  else setReloadNonce((nonce) => nonce + 1);
-                }}
-                className="rounded-lg bg-muted px-2.5 py-1 text-xs hover:bg-foreground/10">
-                {t('chat.browser_tab.retry')}
-              </button>
-              <button type="button" data-browser-open-external
-                onClick={() => window.open(
-                  loadFailure.url, '_blank', 'noopener')}
-                className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-foreground/5">
-                {t('chat.browser_tab.open_external_retry')}
-              </button>
-            </div>
-          </div>
-        )}
         {url ? (
           useWebview ? (
             React.createElement('webview', {
@@ -1054,11 +939,6 @@ export function BrowserPane({
             <iframe key={`${url}-${reloadNonce}`} ref={iframeRef}
               title={t('chat.workspace_tabs.browser')}
               src={url}
-              sandbox={BROWSER_IFRAME_SANDBOX}
-              onLoad={() => { setIframeLoaded(true); setLoadFailure(null); }}
-              onError={() => setLoadFailure({
-                url, message: t('chat.browser_tab.iframe_blocked_note'),
-              })}
               style={{ width: '100%', maxWidth: '100%' }}
               className="h-full shrink-0 border-0" />
           )
@@ -1185,13 +1065,9 @@ export function BrowserPane({
               </>}
             </div>
           ) : (
-            <div className="max-w-md self-center px-4 text-center text-sm text-muted-foreground">
-              <Globe className="mx-auto mb-3 size-6" />
-              <p>{t(isLocal
-                ? 'chat.browser_tab.local_unavailable'
-                : 'chat.browser_tab.cloud_note')}</p>
-              <p className="mt-1">{t('chat.browser_tab.empty_url_hint')}</p>
-            </div>
+            <p className="self-center px-4 text-center text-sm text-muted-foreground">
+              {t('chat.browser_tab.url_placeholder')}
+            </p>
           )
         )}
         {useWebview && url && toolbarVisible && <>

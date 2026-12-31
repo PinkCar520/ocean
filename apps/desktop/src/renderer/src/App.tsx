@@ -256,7 +256,6 @@ function getWorkspaceHostBridge() {
       listLocalFiles?: LocalSessionBridge['listLocalFiles'];
       readLocalFile?: LocalSessionBridge['readLocalFile'];
       writeLocalFile?: LocalSessionBridge['writeLocalFile'];
-      manageLocalFile?: LocalSessionBridge['manageLocalFile'];
       openLocalFileExternal?: LocalSessionBridge['openLocalFileExternal'];
       listLocalExternalEditors?: LocalSessionBridge['listLocalExternalEditors'];
       openLocalFileInEditor?: LocalSessionBridge['openLocalFileInEditor'];
@@ -279,7 +278,6 @@ function getWorkspaceHostBridge() {
       setLocalSimulatorPasteboard?: LocalSessionBridge['setLocalSimulatorPasteboard'];
       clearLocalBrowserData?: LocalSessionBridge['clearLocalBrowserData'];
       openLocalXcode?: LocalSessionBridge['openLocalXcode'];
-      gitLocalFileAction?: LocalSessionBridge['gitLocalFileAction'];
       getLocalPrStatus?: LocalSessionBridge['getLocalPrStatus'];
       createLocalPr?: LocalSessionBridge['createLocalPr'];
       openFolderPicker?: () => Promise<{
@@ -626,7 +624,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           listLocalFiles: bridge.listLocalFiles,
           readLocalFile: bridge.readLocalFile,
           writeLocalFile: bridge.writeLocalFile,
-          manageLocalFile: bridge.manageLocalFile,
           openLocalFileExternal: bridge.openLocalFileExternal,
           listLocalExternalEditors: bridge.listLocalExternalEditors,
           openLocalFileInEditor: bridge.openLocalFileInEditor,
@@ -651,7 +648,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           setLocalSimulatorPasteboard: bridge.setLocalSimulatorPasteboard,
           clearLocalBrowserData: bridge.clearLocalBrowserData,
           openLocalXcode: bridge.openLocalXcode,
-          gitLocalFileAction: bridge.gitLocalFileAction,
           getLocalPrStatus: bridge.getLocalPrStatus,
           createLocalPr: bridge.createLocalPr,
           listLocalSkills: bridge.listLocalSkills,
