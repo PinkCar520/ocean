@@ -122,7 +122,9 @@ public struct MemoryCandidate: Identifiable, Hashable, Codable, Sendable {
     }
 
     /// Observation payload for the ingest contract: values are
-    /// strings, booleans are the literal "true" when set.
+    /// strings, booleans are the literal "true" when set. The
+    /// explicit flag is a device claim only — the server re-derives
+    /// explicitness and never trusts it as consent.
     public var observationPayload: [String: String] {
         var payload = ["content": content, "type": type]
         if !tags.isEmpty { payload["tags"] = tags.joined(separator: ",") }

@@ -1,5 +1,6 @@
 import {
   adjudicateMemoryCandidate,
+  detectExplicitRememberRequest,
   memoryDomainForRun,
   resolveVisibility,
   visibleVisibilities,
@@ -39,24 +40,31 @@ describe('memory candidate adjudication (DESIGN.md 4.6)', () => {
     });
   });
 
-  it('asks instead of storing without write authorization', () => {
+  it('rejects without write authorization instead of pending', () => {
     expect(
       adjudicateMemoryCandidate(candidate({ authorizedAutoWrite: false })),
-    ).toEqual({ decision: 'ask', reason: 'no_write_authorization' });
+    ).toEqual({ decision: 'reject', reason: 'no_write_authorization' });
   });
 
-  it('device explicit claims do not override a paused switch', () => {
-    expect(
-      adjudicateMemoryCandidate(
-        candidate({ source: 'olo', explicitUserRequest: true, authorizedAutoWrite: false }),
-      ),
-    ).toEqual({ decision: 'ask', reason: 'no_write_authorization' });
-    // The owner's own main-dialogue explicit request does.
-    expect(
-      adjudicateMemoryCandidate(
-        candidate({ explicitUserRequest: true, authorizedAutoWrite: false }),
-      ).decision,
-    ).toBe('store');
+  it('paused memory rejects every candidate, explicit included', () => {
+    for (const patch of [
+      { source: 'olo' as const, explicitUserRequest: true },
+      { explicitUserRequest: true },
+      {},
+    ]) {
+      expect(
+        adjudicateMemoryCandidate(
+          candidate({ ...patch, memoryPaused: true, authorizedAutoWrite: false }),
+        ),
+      ).toEqual({ decision: 'reject', reason: 'memory_paused' });
+    }
+  });
+
+  it('explicitness is detected server-side from the owner words', () => {
+    expect(detectExplicitRememberRequest('记住我住在南京')).toBe(true);
+    expect(detectExplicitRememberRequest('please remember this: I like tea')).toBe(true);
+    expect(detectExplicitRememberRequest('我住在南京')).toBe(false);
+    expect(detectExplicitRememberRequest(undefined)).toBe(false);
   });
 
   it('sensitive topics wait for the switch or owner confirmation', () => {

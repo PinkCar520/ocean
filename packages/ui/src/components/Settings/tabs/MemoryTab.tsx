@@ -219,7 +219,7 @@ export function MemoryTab({
           <option value="life">{t('user_center.memory.visibility_life')}</option>
           <option value="work">{t('user_center.memory.visibility_work')}</option>
         </select>
-        <Button type="submit" disabled={busy || !draft.trim()}>
+        <Button type="submit" disabled={busy || enabled !== true || !draft.trim()}>
           <Plus className="w-4 h-4" /> {t('user_center.memory.add')}
         </Button>
       </form>
@@ -286,7 +286,7 @@ export function MemoryTab({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={busy}
+                    disabled={busy || enabled !== true}
                     onClick={() => void run(() => api.post(`/api/life/memories/${encodeURIComponent(memory.id)}/approve`, {}))}
                   >
                     {t('user_center.memory.approve')}
@@ -296,7 +296,7 @@ export function MemoryTab({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={busy}
+                  disabled={busy || enabled !== true}
                   onClick={() => void run(() => api.patch(`/api/life/memories/${encodeURIComponent(memory.id)}`, {
                     visibility: memory.visibility === 'work' ? 'life' : 'work',
                   }))}
@@ -310,6 +310,7 @@ export function MemoryTab({
                   variant="ghost"
                   size="icon"
                   aria-label={t('user_center.memory.edit')}
+                  disabled={busy || enabled !== true}
                   onClick={() => { setEditingId(memory.id); setEditingText(memory.content); }}
                 >
                   <Pencil className="w-4 h-4" />

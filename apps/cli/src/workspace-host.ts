@@ -23,6 +23,7 @@ async function knowledgeSearch(
   query: string,
   limit: number,
   signal?: AbortSignal,
+  memory?: { memoryDomain: 'chat' | 'work'; memoryEnabled: boolean },
 ): Promise<unknown> {
   if (!hostConfig) {
     throw new Error('Knowledge retrieval is unavailable: host is not connected to the Gateway yet.');
@@ -34,7 +35,7 @@ async function knowledgeSearch(
       'x-ocean-host-id': hostConfig.hostId,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ query, limit }),
+    body: JSON.stringify({ query, limit, ...memory }),
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
       : AbortSignal.timeout(30_000),
@@ -52,8 +53,8 @@ async function knowledgeSearch(
 const handleLocalMessage = createDesktopLocalHostHandler({
   createRuntime: () => createDesktopLocalRuntime({
     workspace: process.cwd(),
-    knowledgeSearch: (query, limit, signal) =>
-      hostConfig ? knowledgeSearch(query, limit, signal) : Promise.reject(
+    knowledgeSearch: (query, limit, signal, memory) =>
+      hostConfig ? knowledgeSearch(query, limit, signal, memory) : Promise.reject(
         new Error('Knowledge retrieval is unavailable: host is not connected to the Gateway yet.'),
       ),
   }),

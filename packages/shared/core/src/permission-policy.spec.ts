@@ -72,9 +72,9 @@ describe('Bypass permission tier', () => {
 });
 
 describe('Life memory tool grant (A5)', () => {
-  it('allows list/save/forget without prompting in manual and auto', () => {
+  it('allows list/search/save/forget without prompting in manual and auto', () => {
     for (const mode of ['manual', 'auto'] as const) {
-      for (const action of ['list', 'save', 'forget']) {
+      for (const action of ['list', 'search', 'save', 'forget']) {
         expect(evaluateToolDecision('memory', [], { action }, mode))
           .toMatchObject({ action: 'allow', ruleId: 'internal:lifeMemory' });
       }
@@ -86,8 +86,10 @@ describe('Life memory tool grant (A5)', () => {
     expect(evaluateToolDecision('memory', deny, { action: 'save' }, 'auto').action).toBe('deny');
     const ask = normalizeRules({ ask: ['memory'] });
     expect(evaluateToolDecision('memory', ask, { action: 'save' }, 'manual').action).toBe('ask');
-    // Planning: list stays readable, save/forget are blocked.
+    // Planning: list/search stay readable, save/forget are blocked.
     expect(evaluateToolDecision('memory', [], { action: 'list' }, 'auto', 'unversioned', undefined,
+      { planning: true }).action).toBe('allow');
+    expect(evaluateToolDecision('memory', [], { action: 'search', query: 'x' }, 'auto', 'unversioned', undefined,
       { planning: true }).action).toBe('allow');
     expect(evaluateToolDecision('memory', [], { action: 'save' }, 'auto', 'unversioned', undefined,
       { planning: true }).action).toBe('deny');

@@ -10,7 +10,10 @@ import {
   saveMemory,
   searchMemories,
 } from '../life/memory-store';
-import { memorySourceForDomain } from '../life/memory-policy';
+import {
+  detectExplicitRememberRequest,
+  memorySourceForDomain,
+} from '../life/memory-policy';
 import {
   MEMORY_SENSITIVE_TOPIC_MARKING_GUIDANCE,
   MEMORY_HARD_BLOCK_GUIDANCE,
@@ -36,8 +39,9 @@ const schema = z.discriminatedUnion('action', [
     // Visibility domain (main dialogue only; other surfaces are
     // clamped server-side to the domain they may see).
     visibility: z.enum(['life', 'work']).optional(),
-    // Set only when the user explicitly asked to remember this fact
-    // in this turn; adjudication treats it as owner consent.
+    // Model claim that the user explicitly asked to remember this
+    // fact. Never trusted as-is: the server re-derives explicitness
+    // from the owner's turn text before adjudication.
     explicitUserRequest: z.boolean().optional(),
     confidence: z.number().min(0).max(1).optional(),
   }),
@@ -74,8 +78,11 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
       const domain = ctx.memoryDomain ?? 'chat';
       try {
         // Pause semantics: list/search/save are gated by the global
-        // switch, forget is not (deleting stays available).
-        const enabled = await memoryGloballyEnabled(prisma, ctx.userId);
+        // switch and the turn stamp (session off / incognito /
+        // side chat); forget survives a global pause (deleting
+        // stays available) but not a no-memory turn.
+        const globallyEnabled = await memoryGloballyEnabled(prisma, ctx.userId);
+        const enabled = globallyEnabled && ctx.memoryEnabled !== false;
         if (args.action === 'list' || args.action === 'search') {
           if (!enabled) {
             return {
@@ -110,9 +117,15 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
             prisma, ctx.userId,
             {
               ...args,
+              // Server-side verdict, not the model's self-report:
+              // explicit only when the owner's own words ask to
+              // remember. An unverified claim adjudicates as
+              // automatic write-back (pends when confirmation is
+              // required) instead of overriding the switches.
+              explicitUserRequest: detectExplicitRememberRequest(ctx.userRequest),
               source: memorySourceForDomain(domain),
               domain,
-              authorizedAutoWrite: enabled,
+              authorizedAutoWrite: enabled && ctx.memoryEnabled !== false,
               sessionId: ctx.sessionId,
               runId: ctx.runId,
             },
@@ -131,6 +144,13 @@ export function createMemoryTool(prisma: PrismaClient): Tool {
                   notice: SENSITIVE_TOPIC_MEMORY_SAVED_NOTICE,
                 }
               : {}),
+          };
+        }
+        if (ctx.memoryEnabled === false && globallyEnabled) {
+          return {
+            forgotten: 0,
+            ids: [],
+            error: 'Memory is off for this turn; nothing was deleted.',
           };
         }
         const result = await forgetMemory(prisma, ctx.userId, args, domain);

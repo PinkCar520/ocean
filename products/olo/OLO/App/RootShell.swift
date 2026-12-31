@@ -35,6 +35,13 @@ struct RootShell: View {
                     status: center.controlPlaneStatus
                 )
                 center.controlPlaneSync = controlPlaneSync
+                // Unified memory: read-only snapshot cache plus the
+                // offline candidate queue, synced through the same
+                // control-plane client (snapshot pull + candidate
+                // flush to the observation outbox).
+                let memoryStore = MemoryCacheRepository(context: modelContext)
+                center.memoryStore = memoryStore
+                Task { await controlPlaneSync.syncMemory(store: memoryStore) }
                 center.wakePlanner.configure(controlPlaneSync: controlPlaneSync)
                 center.agentRuntime = ControlledAgentRuntime(
                     understanding: understanding,

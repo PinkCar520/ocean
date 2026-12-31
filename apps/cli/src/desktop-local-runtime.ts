@@ -421,6 +421,7 @@ export interface DesktopLocalRuntimeDeps {
     query: string,
     limit: number,
     signal?: AbortSignal,
+    memory?: { memoryDomain: 'chat' | 'work'; memoryEnabled: boolean },
   ) => Promise<unknown>;
 }
 
@@ -1189,7 +1190,14 @@ export async function createDesktopLocalRuntime(
                 limit: z.number().int().min(1).max(20).default(5),
               }),
               execute: async (toolInput: { query: string; limit?: number }) =>
-                knowledgeSearch(toolInput.query, toolInput.limit ?? 5, signal),
+                knowledgeSearch(toolInput.query, toolInput.limit ?? 5, signal, {
+                  // Stamp the turn surface: a workspace-bound local
+                  // turn is a work turn, a folder-less local chat is
+                  // the main dialogue; side chats never read memory.
+                  // Global pause is re-checked server-side.
+                  memoryDomain: restrictedTools ? 'chat' : 'work',
+                  memoryEnabled: input.parentSessionId === undefined,
+                }),
             };
           }
           if (restrictedTools) {

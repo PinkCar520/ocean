@@ -661,5 +661,104 @@ describe('OloContextService unified memory (DESIGN.md 4.6)', () => {
     const snapshot = await harness.contextService.memorySnapshot(device, PEAK_NOW);
     expect(snapshot.items).toHaveLength(0);
     expect(snapshot.pendingCount).toBe(1);
+    // The rejected candidate body never lands in the observation
+    // table (and so never in the context view).
+    const stored = harness.observations.find((row) => row.id === 'obs_mem_r');
+    expect(JSON.stringify(stored?.payload)).not.toContain('受限事实');
+    expect(stored?.payload).toMatchObject({ memoryDecision: 'reject' });
+  });
+
+  it('paused memory rejects candidates without pending and ships an empty snapshot', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const stored = await harness.contextService.ingest(
+      device, candidateBody(), 'mem-key-1', PEAK_NOW,
+    );
+    expect(stored.memoryDecision).toBe('store');
+    harness.prisma.userPreference.findUnique.mockResolvedValue({
+      memoryEnabled: false,
+      memorySensitiveTopicsEnabled: false,
+    });
+    const paused = await harness.contextService.ingest(
+      device,
+      candidateBody({ id: 'obs_mem_p', sequence: 2, content: '暂停期间的事实' }),
+      'mem-key-p', PEAK_NOW,
+    );
+    expect(paused.memoryDecision).toBe('reject');
+    expect(paused.memoryId).toBeUndefined();
+    // No pending row was left behind; only the pre-pause memory.
+    expect(harness.memories).toHaveLength(1);
+    expect(harness.memories[0].status).toBe('active');
+    const snapshot = await harness.contextService.memorySnapshot(device, PEAK_NOW);
+    expect(snapshot.items).toEqual([]);
+    expect(snapshot.pendingCount).toBe(0);
+  });
+
+  it('full store returns reject without failing the ingest', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    for (let i = 0; i < 200; i++) {
+      harness.memories.push({
+        id: `seed-${i}`, content: `seed ${i}`, tags: [], type: 'note',
+        source: 'chat', visibility: 'life', status: 'active',
+        sensitivity: 'personal', confidence: 1,
+        spaceId: 'life-user-1', createdAt: new Date(), updatedAt: new Date(),
+      });
+    }
+    const result = await harness.contextService.ingest(
+      device, candidateBody({ content: '装不下的事实' }), 'mem-key-full', PEAK_NOW,
+    );
+    expect(result.created).toBe(true);
+    expect(result.memoryDecision).toBe('reject');
+    expect(harness.memories).toHaveLength(200);
+    expect(harness.observations).toHaveLength(1);
+  });
+
+  it('deduplicated candidate replay resolves the twin; ask on active reports store', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const first = await harness.contextService.ingest(
+      device, candidateBody(), 'mem-key-1', PEAK_NOW,
+    );
+    const secondBody = candidateBody({ id: 'obs_mem_2', sequence: 2 });
+    const second = await harness.contextService.ingest(
+      device, secondBody, 'mem-key-2', PEAK_NOW,
+    );
+    expect(second.memoryDecision).toBe('store');
+    expect(second.memoryId).toBe(first.memoryId);
+    expect(harness.memories).toHaveLength(1);
+    const replay = await harness.contextService.ingest(
+      device, secondBody, 'mem-key-2', PEAK_NOW,
+    );
+    expect(replay.created).toBe(false);
+    expect(replay.memoryDecision).toBe('store');
+    expect(replay.memoryId).toBe(first.memoryId);
+    // A sensitive re-submission of an already-active fact reports
+    // store pointing at the active row, never ask pointing at it.
+    const sensitive = await harness.contextService.ingest(
+      device,
+      candidateBody({
+        id: 'obs_mem_3', sequence: 3,
+        payload: { sensitiveTopic: 'true', explicitUserRequest: 'true' },
+      }),
+      'mem-key-3', PEAK_NOW,
+    );
+    expect(sensitive.memoryDecision).toBe('store');
+    expect(sensitive.memoryId).toBe(first.memoryId);
+  });
+
+  it('device explicitness claims are not trusted for sensitive candidates', async () => {
+    const harness = createHarness();
+    const device = await registeredDevice(harness);
+    const result = await harness.contextService.ingest(
+      device,
+      candidateBody({
+        content: '敏感的个人事实',
+        payload: { sensitiveTopic: 'true', explicitUserRequest: 'true' },
+      }),
+      'mem-key-s', PEAK_NOW,
+    );
+    expect(result.memoryDecision).toBe('ask');
+    expect(harness.memories[0].status).toBe('pending');
   });
 });

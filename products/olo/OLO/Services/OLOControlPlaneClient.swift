@@ -145,12 +145,16 @@ actor OLOControlPlaneClient {
         Task { @MainActor in status?.configure(endpoint: baseURL, pendingCount: initialCount) }
     }
 
+    /// Returns false when the request could not be persisted to the
+    /// outbox, so callers owning a durable queue (memory candidates)
+    /// keep their copy instead of dropping it.
+    @discardableResult
     func enqueue<T: Encodable & Sendable>(
         path: String,
         method: String = "POST",
         idempotencyKey: String? = nil,
         body: T
-    ) async {
+    ) async -> Bool {
         do {
             let request = OLOQueuedControlPlaneRequest(
                 id: UUID(),
@@ -163,9 +167,11 @@ actor OLOControlPlaneClient {
             try persist()
             await status?.queued(pending.count)
             Task { await retryPending() }
+            return true
         } catch {
             Self.logger.error("Unable to persist control-plane request: \(String(describing: error), privacy: .public)")
             await status?.failed(error.localizedDescription, pendingCount: pending.count)
+            return false
         }
     }
 
@@ -180,6 +186,14 @@ actor OLOControlPlaneClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let key = item.idempotencyKey {
                 request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+            }
+            // Gateway device routes authenticate with the registered
+            // device credential, read at send time and never
+            // persisted into the outbox file.
+            if item.path.hasPrefix("/api/olo/"),
+               let credential = ProcessInfo.processInfo.environment["OLO_DEVICE_CREDENTIAL"],
+               !credential.isEmpty {
+                request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
             }
             let (_, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -291,6 +305,31 @@ actor OLOControlPlaneClient {
             try await Task.sleep(for: .milliseconds(500))
         }
         throw OLORemoteAgentError.unknownOutcome
+    }
+
+    /// Unified-memory snapshot (GET /api/olo/memories) with the
+    /// registered device credential: the read-only cache source.
+    /// A paused memory returns an empty snapshot, which clears the
+    /// local cache on replace.
+    func fetchMemorySnapshot(credential: String) async throws -> OLOMemorySnapshotContract {
+        var request = URLRequest(url: baseURL.appending(path: "/api/olo/memories"))
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw OLOControlPlaneError.invalidResponse
+        }
+        guard 200..<300 ~= http.statusCode else {
+            throw OLOControlPlaneError.server(statusCode: http.statusCode)
+        }
+        struct Envelope: Decodable { let data: OLOMemorySnapshotContract }
+        let decoder = JSONDecoder()
+        // Server timestamps carry fractional seconds, which the
+        // plain .iso8601 strategy rejects.
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        decoder.dateDecodingStrategy = .formatted(formatter)
+        return try decoder.decode(Envelope.self, from: data).data
     }
 
     func receipt(actionID: String) async throws -> OLOActionReceiptContract {

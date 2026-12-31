@@ -10,11 +10,17 @@ import { randomUUID } from 'crypto';
 import {
   memoryCitation,
   memoryContentHash,
+  memoryGloballyEnabled,
   searchMemories,
   type MemoryDomain,
 } from '../life/memory-store';
 import { visibleVisibilities } from '../life/memory-policy';
 import { SpaceService } from '../space/space.service';
+
+/** Cosine-distance ceiling for a memory vector hit (similarity
+ * >= 0.35). Without a threshold the nearest memory always returns,
+ * however unrelated, and pollutes retrieval with false recall. */
+export const MEMORY_VECTOR_MAX_DISTANCE = 0.65;
 
 @Injectable()
 export class RAGService {
@@ -230,7 +236,7 @@ export class RAGService {
     query: string,
     limit: number = 5,
     userId?: string,
-    options: { memoryDomain?: MemoryDomain } = {},
+    options: { memoryDomain?: MemoryDomain; memoryEnabled?: boolean } = {},
   ) {
     const text = query.trim();
     // Retrieval must not discover another user's documents simply because an
@@ -297,9 +303,17 @@ export class RAGService {
     // memory table, filtered to the turn's visibility domain.
     // Pending and cross-domain memories never appear; hits carry a
     // citation handle so answers can cite the memory they used.
-    const memoryResults = await this.searchMemoriesForRetrieval(
-      text, count, userId, options.memoryDomain ?? 'work', vectorStr,
-    ).catch(() => []);
+    // The domain must be stamped by the calling turn surface —
+    // there is no default domain, and a turn with memory off
+    // (global pause re-checked in the branch, session off,
+    // incognito, side chat via memoryEnabled) never reads memory
+    // through retrieval either.
+    const memoryResults =
+      options.memoryDomain && options.memoryEnabled !== false
+        ? await this.searchMemoriesForRetrieval(
+            text, count, userId, options.memoryDomain, vectorStr,
+          ).catch(() => [])
+        : [];
     if (memoryResults.length === 0) return documentResults;
     return [...documentResults, ...memoryResults]
       .sort((a, b) => (b.rrf_score ?? 0) - (a.rrf_score ?? 0))
@@ -364,6 +378,12 @@ export class RAGService {
       select: { id: true },
     });
     if (!owner) return [];
+    // Global pause is re-checked at retrieval time: turning memory
+    // off mid-run closes the retrieval branch too, not only recall
+    // injection and the memory tool.
+    if (!(await memoryGloballyEnabled(this.prisma, owner.id).catch(() => false))) {
+      return [];
+    }
     await this.syncMemoryIndex(owner.id).catch(() => 0);
     const hits = new Map<string, any>();
     for (const hit of await searchMemories(this.prisma, owner.id, text, domain, count)) {
@@ -382,15 +402,21 @@ export class RAGService {
       const spaceId = SpaceService.lifeSpaceIdFor(owner.id);
       const visibilities = visibleVisibilities(domain);
       const rows = await this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT id, content, source, visibility,
-           1.0 / (1.0 + (embedding <=> $1::vector)) AS rrf_score
+        `SELECT id, content, source, visibility, "contentHash",
+           1.0 - (embedding <=> $1::vector) AS rrf_score
          FROM life_memories
          WHERE "spaceId" = $2 AND status = 'active'
            AND visibility IN ($3, $4) AND embedding IS NOT NULL
+           AND (embedding <=> $1::vector) <= $6
          ORDER BY embedding <=> $1::vector, id LIMIT $5`,
         vectorStr, spaceId, visibilities[0], visibilities[1] ?? visibilities[0], count,
+        MEMORY_VECTOR_MAX_DISTANCE,
       );
       for (const row of rows) {
+        // A vector whose content hash no longer matches describes
+        // superseded content (edit raced the index sync): never
+        // serve it as a hit for the current text.
+        if (row.contentHash !== memoryContentHash(row.content)) continue;
         const existing = hits.get(row.id);
         const score = Math.max(existing?.rrf_score ?? 0, Number(row.rrf_score) || 0);
         hits.set(row.id, {

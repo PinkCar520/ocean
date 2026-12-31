@@ -161,4 +161,29 @@ describe('memory tool unified domains (DESIGN.md 4.6)', () => {
       { action: 'search', query: '项目' }, { userId: 'u1', memoryDomain: 'olo' } as any);
     expect(hits.memories).toEqual([]);
   });
+
+  it('model-claimed explicitUserRequest is not trusted; owner words are', async () => {
+    const { prisma, memories } = fakePrisma(true, false);
+    const tool = createMemoryTool(prisma);
+    // Claim without a remember request in the owner's words:
+    // sensitive candidate pends instead of storing.
+    const claimed: any = await tool.execute(
+      {
+        action: 'save', content: '用户患有糖尿病',
+        sensitiveTopic: true, explicitUserRequest: true,
+      },
+      { userId: 'u1', userRequest: '我最近身体不太好' } as any);
+    expect(claimed.saved).toBe(false);
+    expect(claimed.decision).toBe('ask');
+    expect(memories.at(-1).status).toBe('pending');
+    // A no-memory turn stamp closes list/search/save/forget.
+    const off: any = await tool.execute(
+      { action: 'search', query: '南京' },
+      { userId: 'u1', memoryEnabled: false } as any);
+    expect(off.memories).toEqual([]);
+    const offForget: any = await tool.execute(
+      { action: 'forget', query: '南京' },
+      { userId: 'u1', memoryEnabled: false } as any);
+    expect(offForget.forgotten).toBe(0);
+  });
 });

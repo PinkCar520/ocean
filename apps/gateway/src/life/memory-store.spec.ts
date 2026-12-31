@@ -192,10 +192,19 @@ describe('memory-store (A5)', () => {
   });
 
   it('update edits own memory and hides other users\u2019', async () => {
-    const { prisma } = fakePrisma();
+    const { prisma, audits } = fakePrisma();
+    prisma.$executeRawUnsafe = jest.fn(async () => 1);
     const { memory } = await saveMemory(prisma, 'u1', { content: '旧事实' });
     const updated = await updateMemory(prisma, 'u1', memory.id, { content: '新事实' });
     expect(updated?.content).toBe('新事实');
+    // Content edit nulls the stale vector so the index rebuilds,
+    // and the edit is audited without the content.
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining('embedding = NULL'), memory.id, 'life-u1',
+    );
+    const updateAudit = audits.find((row: any) => row.action === 'memory.updated');
+    expect(updateAudit).toBeTruthy();
+    expect(JSON.stringify(updateAudit)).not.toContain('新事实');
     expect(await updateMemory(prisma, 'u2', memory.id, { content: '篡改' })).toBeUndefined();
   });
 

@@ -32,8 +32,12 @@ export function createRagSearchTool(
         select: { workId: true },
       });
       if (!user?.workId) throw new TerminalToolError('rag_search: unknown run owner');
+      // No stamped domain / memory off => documents only. The
+      // memory branch never defaults a domain and never bypasses
+      // the turn's memory switches.
       const results = await rag.searchSimilarity(args.query, args.limit, user.workId, {
-        memoryDomain: ctx.memoryDomain ?? 'chat',
+        memoryDomain: ctx.memoryDomain,
+        memoryEnabled: ctx.memoryEnabled,
       });
       return {
         status: 'Success',

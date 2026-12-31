@@ -54,7 +54,7 @@ export class RAGController {
   @Post('search')
   async search(
     @Req() req: any,
-    @Body() body: { query?: unknown; limit?: unknown },
+    @Body() body: { query?: unknown; limit?: unknown; memoryDomain?: unknown; memoryEnabled?: unknown },
     @Headers('x-ocean-host-id') hostId?: string,
     @Headers('authorization') authorization?: string,
   ) {
@@ -78,7 +78,18 @@ export class RAGController {
       }
       workId = host.workId;
     }
-    const results = await this.ragService.searchSimilarity(query, limit, workId);
+    // The local turn stamps its memory domain and switch synthesis
+    // (side chat / session off / incognito => memoryEnabled false);
+    // absent stamps mean documents only — the memory branch never
+    // defaults a domain. Global pause is re-checked server-side.
+    const memoryDomain =
+      body?.memoryDomain === 'chat' || body?.memoryDomain === 'olo' || body?.memoryDomain === 'work'
+        ? body.memoryDomain
+        : undefined;
+    const results = await this.ragService.searchSimilarity(query, limit, workId, {
+      memoryDomain,
+      memoryEnabled: body?.memoryEnabled !== false,
+    });
     return {
       success: true,
       data: {

@@ -122,18 +122,28 @@ export class ToolRuntime {
             'RAG Search',
             { query, limit },
             async (span) => {
+              // This runtime is the main-dialogue surface: stamp the
+              // chat domain explicitly with the run's memory switch
+              // synthesis, never a service-side default.
               const results = await this.ragService.searchSimilarity(
                 query,
                 limit,
                 currentUserId,
+                {
+                  memoryDomain: 'chat',
+                  memoryEnabled: ctx.memoryEnabled !== false && ctx.incognito !== true,
+                },
               );
               span.setAttribute('results_count', results.length);
               return {
                 status: 'Success',
-                results: results.map((r) => ({
+                results: results.map((r: any) => ({
                   title: r.title,
                   content: r.content,
                   score: r.rrf_score ?? r.distance,
+                  ...(r.source === 'memory'
+                    ? { source: 'memory', memoryId: r.memoryId, citation: r.citation }
+                    : {}),
                 })),
               };
             },

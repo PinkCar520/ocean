@@ -287,7 +287,8 @@ export class ToolExecutor {
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
       if (toolCall.name === 'memory'
-          && (runCheck.metadata as { memoryEnabled?: unknown; incognito?: unknown } | null)?.memoryEnabled === false) {
+          && ((runCheck.metadata as { memoryEnabled?: unknown; incognito?: unknown } | null)?.memoryEnabled === false
+            || (runCheck.metadata as { incognito?: unknown } | null)?.incognito === true)) {
         // A5 defense in depth: session/global-off and incognito runs
         // never write memory, even if a stale tool scope lists it.
         permissionDenial = 'Memory is turned off for this Run.';
@@ -643,6 +644,10 @@ export class ToolExecutor {
               sessionId: typeof (runCheck.metadata as { sessionId?: unknown } | null)?.sessionId === 'string'
                 ? (runCheck.metadata as { sessionId: string }).sessionId
                 : undefined,
+              memoryEnabled:
+                (runCheck.metadata as { memoryEnabled?: unknown } | null)?.memoryEnabled !== false
+                && (runCheck.metadata as { incognito?: unknown } | null)?.incognito !== true,
+              userRequest: runCheck.input,
             };
             if (inlineMcpServer) {
               // Re-read the operator config at the actual execution boundary.

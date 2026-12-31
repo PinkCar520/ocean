@@ -159,7 +159,10 @@ describe('ToolRuntime (Agent Runtime 拆分)', () => {
       userMessage: 'hi',
     });
     const result = await tools.rag_search.execute({ query: 'q', limit: 5 });
-    expect(deps.ragService.searchSimilarity).toHaveBeenCalledWith('q', 5, 'u1');
+    expect(deps.ragService.searchSimilarity).toHaveBeenCalledWith('q', 5, 'u1', {
+      memoryDomain: 'chat',
+      memoryEnabled: true,
+    });
     expect(result).toEqual({
       status: 'Success',
       results: [{ title: 't', content: 'c', score: 0.2 }],

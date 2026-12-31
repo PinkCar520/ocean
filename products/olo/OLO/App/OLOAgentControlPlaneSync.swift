@@ -19,6 +19,11 @@ protocol AgentControlPlaneSyncing: Sendable {
         summary: String
     ) async
     func retryPending() async
+    /// Flush queued memory candidates through the observation
+    /// outbox, then pull the unified-memory snapshot into the
+    /// read-only cache. No-op without a configured endpoint and
+    /// registered device credential.
+    func syncMemory(store: any MemoryStore) async
 }
 
 extension AgentControlPlaneSyncing {
@@ -26,6 +31,7 @@ extension AgentControlPlaneSyncing {
         throw OLORemoteAgentError.unavailable
     }
     func retryPending() async {}
+    func syncMemory(store: any MemoryStore) async {}
     func captureVoiceTranscript(_ text: String, sessionID: UUID) async {}
 }
 
@@ -53,6 +59,7 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
     private var readyActionIDs: Set<String> = []
     private var pendingUpdates: [String: [PendingUpdate]] = [:]
     private var intentByTaskID: [UUID: String] = [:]
+    private var memoryStore: (any MemoryStore)?
 
     init(
         client: OLOControlPlaneClient?,
@@ -275,6 +282,97 @@ actor OLOAgentControlPlaneSync: AgentControlPlaneSyncing {
 
     func retryPending() async {
         await client?.retryPending()
+        if let memoryStore {
+            await syncMemory(store: memoryStore)
+        }
+    }
+
+    func syncMemory(store: any MemoryStore) async {
+        memoryStore = store
+        guard let client,
+              let credential = ProcessInfo.processInfo.environment["OLO_DEVICE_CREDENTIAL"],
+              !credential.isEmpty else { return }
+        // 1. Flush the offline candidate queue in capture order into
+        // the durable observation outbox (kind memory.candidate);
+        // the server adjudicates, the device never does. A candidate
+        // leaves the local queue only once the outbox owns it.
+        if let candidates = try? await store.pendingCandidates() {
+            for candidate in candidates {
+                let observation = OLOObservationContract(
+                    id: "obs_\(candidate.id.uuidString.lowercased())",
+                    schemaVersion: 1,
+                    subjectId: subjectID,
+                    kind: "memory.candidate",
+                    payload: candidate.observationPayload,
+                    source: OLOObservationSourceContract(
+                        provider: "olo.ios",
+                        bodyId: bodyID,
+                        sourceRef: candidate.id.uuidString.lowercased()
+                    ),
+                    observedAt: candidate.capturedAt,
+                    receivedAt: .now,
+                    validUntil: nil,
+                    confidence: candidate.confidence,
+                    sensitivity: OLOContractSensitivity(rawValue: candidate.sensitivity) ?? .personal,
+                    permissionScope: "memory.candidate"
+                )
+                let queued = await client.enqueue(
+                    path: "/api/olo/observations",
+                    idempotencyKey: candidate.idempotencyKey,
+                    body: OLOObservationIngestContract(
+                        observation: observation,
+                        sequence: nextObservationSequence()
+                    )
+                )
+                if queued {
+                    try? await store.removeCandidate(id: candidate.id)
+                } else {
+                    break
+                }
+            }
+        }
+        await client.retryPending()
+        // 2. Pull the snapshot and replace the cache wholesale; an
+        // empty snapshot (memory paused) clears the cache.
+        if let snapshot = try? await client.fetchMemorySnapshot(credential: credential) {
+            let items = snapshot.items.map { item in
+                MemoryItem(
+                    id: UUID(uuidString: item.id) ?? UUID(),
+                    serverId: item.id,
+                    kind: Self.memoryKind(for: item.type),
+                    title: String(item.content.prefix(40)),
+                    content: item.content,
+                    tags: item.tags,
+                    source: .explicit,
+                    origin: MemoryOrigin(rawValue: item.source) ?? .olo,
+                    visibility: .life,
+                    status: .active,
+                    importance: .medium,
+                    createdAt: item.createdAt,
+                    updatedAt: item.updatedAt
+                )
+            }
+            try? await store.replaceSnapshot(items)
+        }
+    }
+
+    /// Device outbox sequence for gateway observation ingest:
+    /// strictly increasing per device, persisted across launches.
+    private func nextObservationSequence() -> Int {
+        let defaults = UserDefaults.standard
+        let key = "OLOObservationSequence"
+        let next = defaults.integer(forKey: key) + 1
+        defaults.set(next, forKey: key)
+        return next
+    }
+
+    private static func memoryKind(for type: String) -> MemoryKind {
+        switch type {
+        case "preference": .preference
+        case "diary": .episodic
+        case "reminder": .event
+        default: .fact
+        }
     }
 
     private func sendUpdate(actionID: String, update: PendingUpdate) async {

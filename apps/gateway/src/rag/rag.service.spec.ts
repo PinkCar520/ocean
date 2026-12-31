@@ -116,20 +116,42 @@ it('merges active in-domain memories into retrieval with citations, pending/cros
   (prisma as any).user = {
     findUnique: jest.fn().mockResolvedValue({ id: 'db-1' }),
   };
+  (prisma as any).userPreference = {
+    findUnique: jest.fn().mockResolvedValue({
+      memoryEnabled: true,
+      memorySensitiveTopicsEnabled: false,
+    }),
+  };
   (prisma as any).lifeMemory = {
     findMany: jest.fn(async ({ where }: any) => memories.filter((row) =>
       row.spaceId === where.spaceId
       && row.status === where.status
       && where.visibility.in.includes(row.visibility))),
   };
-  // Work-domain retrieval (default): only the work memory merges.
-  const workHits = await service.searchSimilarity('南京', 5, 'owner');
+  // No stamped domain: documents only, memory never defaults in.
+  const unstamped = await service.searchSimilarity('南京', 5, 'owner');
+  expect(unstamped).toEqual([]);
+  // Memory off for the turn (session/incognito/side chat): no branch.
+  const offHits = await service.searchSimilarity('南京', 5, 'owner', {
+    memoryDomain: 'chat',
+    memoryEnabled: false,
+  });
+  expect(offHits).toEqual([]);
+  // Work-domain retrieval: only the work memory merges.
+  const workHits = await service.searchSimilarity('南京', 5, 'owner', { memoryDomain: 'work' });
   expect(workHits.map((hit: any) => hit.memoryId)).toEqual(['mem-work']);
   expect(workHits[0]).toMatchObject({ source: 'memory' });
   expect(workHits[0].citation).toContain('[memory:mem-work');
   // Main-dialogue retrieval sees both domains, never pending.
   const chatHits = await service.searchSimilarity('南京', 5, 'owner', { memoryDomain: 'chat' });
   expect(chatHits.map((hit: any) => hit.memoryId).sort()).toEqual(['mem-life', 'mem-work']);
+  // Global pause closes the branch even with a stamped domain.
+  (prisma as any).userPreference.findUnique.mockResolvedValue({
+    memoryEnabled: false,
+    memorySensitiveTopicsEnabled: false,
+  });
+  const pausedHits = await service.searchSimilarity('南京', 5, 'owner', { memoryDomain: 'chat' });
+  expect(pausedHits).toEqual([]);
 });
 
 it('syncs memory embeddings by content hash and skips fresh rows', async () => {

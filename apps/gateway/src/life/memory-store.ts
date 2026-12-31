@@ -202,6 +202,8 @@ export async function listMemories(
         : {}),
     },
     orderBy: { updatedAt: 'desc' },
+    // Bounded even for legacy rows past the per-user cap.
+    take: MAX_MEMORIES_PER_USER,
   });
 }
 
@@ -316,6 +318,7 @@ export async function adjudicateAndSaveMemory(
     explicitUserRequest: input.explicitUserRequest === true,
     authorizedAutoWrite:
       input.authorizedAutoWrite ?? settings.memoryEnabled,
+    memoryPaused: !settings.memoryEnabled,
     sensitiveTopic: input.sensitiveTopic === true,
     sensitiveTopicsEnabled: settings.memorySensitiveTopicsEnabled,
   });
@@ -372,7 +375,15 @@ export async function adjudicateAndSaveMemory(
     if (existing.status === 'pending' && adjudication.decision === 'store') {
       const memory = await prisma.lifeMemory.update({
         where: { id: existing.id },
-        data: { status: 'active', confidence },
+        data: {
+          status: 'active',
+          confidence,
+          // Provenance follows the confirming write so idempotent
+          // replay by sourceRef resolves to this row.
+          ...(input.sourceRef ? { sourceRef: input.sourceRef } : {}),
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+          ...(input.runId ? { runId: input.runId } : {}),
+        },
       });
       await auditMemory(
         prisma, userId, MEMORY_APPROVED_ACTION,
@@ -381,20 +392,33 @@ export async function adjudicateAndSaveMemory(
       );
       return { adjudication, memory, deduplicated: true };
     }
+    // An ask candidate whose fact is already active is effectively
+    // stored: report store pointing at the active row, never an ask
+    // pointing at a row that is not pending.
+    const effective =
+      existing.status === 'active' && adjudication.decision === 'ask'
+        ? { decision: 'store' as const, reason: adjudication.reason }
+        : adjudication;
     await auditMemory(
       prisma, userId,
-      adjudication.decision === 'store' ? MEMORY_STORED_ACTION : MEMORY_ASKED_ACTION,
-      { ...auditDetail, memoryId: existing.id, deduplicated: true },
+      effective.decision === 'store' ? MEMORY_STORED_ACTION : MEMORY_ASKED_ACTION,
+      { ...auditDetail, decision: effective.decision, memoryId: existing.id, deduplicated: true },
       input.runId, input.sessionId,
     );
-    return { adjudication, memory: existing, deduplicated: true };
+    return { adjudication: effective, memory: existing, deduplicated: true };
   }
   const count = await prisma.lifeMemory.count({ where: { spaceId } });
   if (count >= MAX_MEMORIES_PER_USER) {
-    throw new MemoryRejectedError(
-      `Memory is full (${MAX_MEMORIES_PER_USER} entries). Forget an old memory before saving a new one.`,
-      { reason: 'memory_full' },
+    // A full store is an adjudication outcome, not an exception:
+    // device ingest must report reject without rolling back the
+    // observation transaction that carries the candidate.
+    const full = { decision: 'reject' as const, reason: 'memory_full' as const };
+    await auditMemory(
+      prisma, userId, MEMORY_REJECTED_ACTION,
+      { ...auditDetail, ...full },
+      input.runId, input.sessionId,
     );
+    return { adjudication: full, deduplicated: false };
   }
   const memory = await prisma.lifeMemory.create({
     data: {
@@ -458,6 +482,24 @@ export async function saveMemory(
   }
   // Reject: re-run validation to surface the precise refusal text
   // (hard-blocked content/tags, restricted sensitivity).
+  if (outcome.adjudication.reason === 'memory_full') {
+    throw new MemoryRejectedError(
+      `Memory is full (${MAX_MEMORIES_PER_USER} entries). Forget an old memory before saving a new one.`,
+      { reason: 'memory_full' },
+    );
+  }
+  if (outcome.adjudication.reason === 'memory_paused') {
+    throw new MemoryRejectedError(
+      'Memory is turned off in settings; nothing was stored. Tell the user memory is paused.',
+      { reason: 'memory_paused' },
+    );
+  }
+  if (outcome.adjudication.reason === 'no_write_authorization') {
+    throw new MemoryRejectedError(
+      'This turn has no memory write authorization (incognito, session memory off, or side chat); nothing was stored.',
+      { reason: 'no_write_authorization' },
+    );
+  }
   if (outcome.adjudication.reason === 'restricted_sensitivity') {
     throw new MemoryRejectedError(
       'Refused to store memory: restricted-sensitivity content is never saved to memory; tell the user it was not stored.',
@@ -516,7 +558,7 @@ export async function updateMemory(
   if (!existing) return undefined;
   const content =
     input.content !== undefined ? validateContent(input.content) : undefined;
-  return prisma.lifeMemory.update({
+  const updated = await prisma.lifeMemory.update({
     where: { id: memoryId },
     data: {
       ...(content !== undefined && {
@@ -528,6 +570,32 @@ export async function updateMemory(
       ...(input.visibility !== undefined && { visibility: input.visibility }),
     },
   });
+  if (content !== undefined) {
+    // The stored vector describes the old content. Null it in the
+    // same edit so retrieval can never serve the stale embedding;
+    // the index sync rebuilds from the new content hash. The
+    // embedding column is an Unsupported pgvector type, so this is
+    // raw SQL; unit-test doubles without it simply skip.
+    const raw = (prisma as { $executeRawUnsafe?: unknown }).$executeRawUnsafe;
+    if (typeof raw === 'function') {
+      await (raw as (...args: unknown[]) => Promise<unknown>).call(
+        prisma,
+        'UPDATE life_memories SET embedding = NULL WHERE id = $1 AND "spaceId" = $2',
+        memoryId,
+        spaceId,
+      );
+    }
+  }
+  await auditMemory(prisma, userId, 'memory.updated', {
+    memoryId,
+    fields: [
+      ...(content !== undefined ? ['content'] : []),
+      ...(input.tags !== undefined ? ['tags'] : []),
+      ...(input.type !== undefined ? ['type'] : []),
+      ...(input.visibility !== undefined ? ['visibility'] : []),
+    ],
+  });
+  return updated;
 }
 
 /**

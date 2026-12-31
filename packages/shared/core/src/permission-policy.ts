@@ -447,7 +447,7 @@ export function evaluateToolDecision(
   // restriction still win; content is bounded and sensitive classes
   // are refused by the tool itself.
   if (toolName === 'memory' && args && typeof args === 'object'
-      && ['list', 'save', 'forget'].includes((args as { action?: unknown }).action as string)) {
+      && ['list', 'search', 'save', 'forget'].includes((args as { action?: unknown }).action as string)) {
     return decision('allow', 'Life memory internal resource.', policyVersion, 'mode', 'internal:lifeMemory');
   }
 
@@ -800,7 +800,7 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
 
   if (toolName === 'preview') return args?.action === 'status';
   if (toolName === 'project_memory') return args?.action === 'list';
-  if (toolName === 'memory') return args?.action === 'list';
+  if (toolName === 'memory') return args?.action === 'list' || args?.action === 'search';
 
   if (toolName === 'local_git' && typeof args?.action === 'string') {
     return ['status', 'diff', 'log', 'branch', 'show', 'worktree_list'].includes(args.action);

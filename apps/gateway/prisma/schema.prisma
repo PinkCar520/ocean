@@ -1251,6 +1251,7 @@ model LifeMemory {
   @@index([spaceId])
   @@index([spaceId, visibility, status])
   @@index([spaceId, source])
+  @@index([spaceId, sourceRef])
   @@map("life_memories")
 }
 

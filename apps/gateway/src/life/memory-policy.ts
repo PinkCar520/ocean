@@ -10,10 +10,17 @@
  *   consent in itself), otherwise the candidate waits for owner
  *   confirmation instead of taking effect;
  * - low-confidence candidates (< 0.8) wait for confirmation;
- * - a candidate with no write authorization (global switch off,
- *   incognito, session memory off, side chat) never takes effect;
+ * - a candidate with no write authorization (incognito, session
+ *   memory off, side chat) is rejected and stores nothing — a
+ *   no-write turn must not leave even a pending row behind;
+ * - while memory is paused (global switch off) every candidate is
+ *   rejected, explicit requests included: pause means no read and
+ *   no write until the owner turns memory back on;
  * - an explicit owner request, or an authorized automatic write-back
- *   under the owner's memory switches, stores.
+ *   under the owner's memory switches, stores. Explicitness is a
+ *   server-side verdict (owner manual entry, or a remember request
+ *   detected in the owner's own turn text); a model/device claim is
+ *   never trusted as-is.
  *
  * `ask` is not a rejection: the candidate is kept as a pending row
  * in the same table, invisible to recall/retrieval until the owner
@@ -35,9 +42,12 @@ export interface MemoryCandidate {
   sensitivity: MemorySensitivity;
   /** 0..1; model/device supplied, defaults to 1 for explicit saves. */
   confidence: number;
-  /** The owner explicitly asked for this fact to be remembered
-   * (manual entry, or an explicit remember request in this turn). */
+  /** Server-verified explicit owner request (manual entry, or a
+   * remember request detected server-side in the owner's turn).
+   * Callers must not pass a model/device self-report through. */
   explicitUserRequest: boolean;
+  /** Global memory switch is off (paused): reject, never pend. */
+  memoryPaused?: boolean;
   /** Standing write authorization for automatic write-back: the
    * global memory switch is on and this turn is not incognito,
    * session-off or a side chat. */
@@ -57,7 +67,9 @@ export interface MemoryAdjudication {
     | 'restricted_sensitivity'
     | 'sensitive_topic_not_enabled'
     | 'low_confidence'
-    | 'no_write_authorization';
+    | 'no_write_authorization'
+    | 'memory_paused'
+    | 'memory_full';
 }
 
 export function adjudicateMemoryCandidate(
@@ -66,13 +78,11 @@ export function adjudicateMemoryCandidate(
   if (candidate.sensitivity === 'restricted') {
     return { decision: 'reject', reason: 'restricted_sensitivity' };
   }
-  // Only the owner's own main-dialogue explicit request overrides a
-  // paused switch; a device/code candidate claiming explicitness is
-  // an unverified assertion and still needs standing authorization.
-  const explicitOverride =
-    candidate.explicitUserRequest && candidate.source === 'chat';
-  if (!explicitOverride && !candidate.authorizedAutoWrite) {
-    return { decision: 'ask', reason: 'no_write_authorization' };
+  if (candidate.memoryPaused) {
+    return { decision: 'reject', reason: 'memory_paused' };
+  }
+  if (!candidate.authorizedAutoWrite) {
+    return { decision: 'reject', reason: 'no_write_authorization' };
   }
   const sensitive =
     candidate.sensitiveTopic || candidate.sensitivity === 'sensitive';
@@ -165,4 +175,25 @@ export function memorySourceForDomain(domain: MemoryDomain): MemorySource {
   if (domain === 'olo') return 'olo';
   if (domain === 'work') return 'code';
   return 'chat';
+}
+
+/**
+ * Server-side detection of an explicit remember request in the
+ * owner's own turn text. The memory tool's model-supplied
+ * `explicitUserRequest` flag is a claim, not evidence: explicitness
+ * is granted only when the owner's words actually ask for it.
+ * Deliberately narrow (remember/记一下/记住 phrasing); a miss simply
+ * adjudicates as automatic write-back, which still stores under
+ * standing authorization and otherwise pends for confirmation.
+ */
+const EXPLICIT_REMEMBER_PATTERN =
+  /(记住|记一下|记下来|别忘了|不要忘|请记|帮我记|remember (this|that|to)|don'?t forget|keep in mind)/i;
+
+export function detectExplicitRememberRequest(
+  userRequest: unknown,
+): boolean {
+  return (
+    typeof userRequest === 'string' &&
+    EXPLICIT_REMEMBER_PATTERN.test(userRequest)
+  );
 }
