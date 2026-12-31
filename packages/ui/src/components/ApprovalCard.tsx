@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
 import {
-  approvalConsequenceKey, approvalTitleKey, presentToolCall,
+  approvalConsequenceKey, approvalTitleKey, formatApprovalCountdown,
+  presentToolCall,
 } from '../lib/approval-presentation';
 import { openOverlay, registerOverlay } from '../lib/overlay-mutex';
 import { UI_LAYER } from './ui/layers';
@@ -286,9 +287,14 @@ export function ApprovalCard({
               {t('approval.add_note')}
             </button>
             <span className="flex-1" />
-            {expiresAt !== undefined && countdownLabel && (
+            {expiresAt !== undefined && (
               <span className="text-[11px] text-muted-foreground/70">
-                {countdownLabel(Math.max(0, Math.ceil((expiresAt - now) / 1000)))}
+                {countdownLabel
+                  ? countdownLabel(Math.max(0, Math.ceil((expiresAt - now) / 1000)))
+                  : t('chat.run_approval.countdown', {
+                    time: formatApprovalCountdown(
+                      Math.max(0, Math.ceil((expiresAt - now) / 1000))),
+                  })}
               </span>
             )}
             <button

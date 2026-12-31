@@ -67,31 +67,48 @@ export function humanTitle(value: unknown): string | undefined {
   return title ? title.slice(0, 200) : undefined;
 }
 
-const CD_PREFIX = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;)\s*/;
-
 /**
  * Fold leading `cd <dir> &&` / `cd <dir>;` prefixes for display. Only
  * literal directories fold; anything dynamic is shown as-is. The executed
- * command is unchanged.
+ * command is unchanged. Linear scan, no backtracking patterns.
  */
 export function foldCdPrefix(command: string): { display: string; cwd?: string } {
-  let display = command;
+  let rest = command;
   let cwd: string | undefined;
   for (;;) {
-    const match = CD_PREFIX.exec(display);
-    if (!match) break;
-    const dir = match[1] ?? match[2] ?? match[3];
+    const trimmed = rest.trimStart();
+    if (!trimmed.startsWith('cd ') && !trimmed.startsWith('cd\t')) break;
+    let i = 3;
+    while (trimmed[i] === ' ' || trimmed[i] === '\t') i += 1;
+    let dir: string;
+    if (trimmed[i] === '"' || trimmed[i] === "'") {
+      const quote = trimmed[i];
+      const close = trimmed.indexOf(quote, i + 1);
+      if (close < 0) break;
+      dir = trimmed.slice(i + 1, close);
+      i = close + 1;
+    } else {
+      const start = i;
+      while (i < trimmed.length && !' \t;&|'.includes(trimmed[i])) i += 1;
+      dir = trimmed.slice(start, i);
+    }
     if (!dir || dir.includes('$') || dir.includes('`')) break;
+    while (trimmed[i] === ' ' || trimmed[i] === '\t') i += 1;
+    if (trimmed.startsWith('&&', i)) i += 2;
+    else if (trimmed[i] === ';') i += 1;
+    else break;
+    const remainder = trimmed.slice(i).trimStart();
+    if (!remainder) break;
     cwd = dir;
-    display = display.slice(match[0].length);
-    if (!display.trim()) { display = command; cwd = undefined; break; }
+    rest = remainder;
   }
-  return cwd ? { display, cwd } : { display: command };
+  return cwd ? { display: rest, cwd } : { display: command };
 }
 
 /**
- * Literal files a shell command writes: redirection, tee, cp/mv target.
- * Dynamic targets are not guessed. Returns base names, de-duplicated.
+ * Literal files a shell command writes: redirection, tee, cp/mv target,
+ * touch. Dynamic targets are not guessed. Returns base names,
+ * de-duplicated. Token scan, linear in the command length.
  */
 export function shellWrittenFiles(command: string | undefined): string[] {
   if (!command) return [];
@@ -101,20 +118,23 @@ export function shellWrittenFiles(command: string | undefined): string[] {
     const target = raw.replace(/^["']|["']$/g, '');
     if (!target || target.includes('$') || target.includes('`')
       || target.includes('*') || target.startsWith('&')
-      || target === '/dev/null' || target.startsWith('/dev/')) return;
+      || target.startsWith('/dev/')) return;
     found.add(baseName(target));
   };
-  for (const match of command.matchAll(/(?:^|[\s;&|])(?:\d*>>?|&>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) {
-    literal(match[1]);
-  }
-  for (const match of command.matchAll(/(?:^|[\s;&|])tee\s+(?:-a\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)/g)) {
-    literal(match[1]);
-  }
-  for (const match of command.matchAll(/(?:^|[\s;&|])(?:cp|mv|install)\s+(?:-\S+\s+)*\S+\s+("[^"]+"|'[^']+'|[^\s;&|]+)/g)) {
-    literal(match[1]);
-  }
-  for (const match of command.matchAll(/(?:^|[\s;&|])touch\s+(?:-\S+\s+)*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) {
-    literal(match[1]);
+  const tokens = command.split(/[\s;&|]+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    const redirect = /^(?:\d*>>?|&>)(.+)$/.exec(token);
+    if (redirect) { literal(redirect[1]); continue; }
+    if (/^(?:\d*>>?|&>)$/.test(token)) { literal(tokens[i + 1]); continue; }
+    if (token === 'tee') {
+      literal(tokens[i + 1] === '-a' ? tokens[i + 2] : tokens[i + 1]);
+    } else if (token === 'cp' || token === 'mv' || token === 'install') {
+      const args = tokens.slice(i + 1).filter(arg => !arg.startsWith('-'));
+      if (args.length >= 2) literal(args[1]);
+    } else if (token === 'touch') {
+      literal(tokens.slice(i + 1).find(arg => !arg.startsWith('-')));
+    }
   }
   return [...found];
 }
@@ -206,7 +226,7 @@ export function toolErrorKey(errorText: string | undefined): string {
   if (/output exceeded|buffer limit|maxBuffer|too large/i.test(errorText)) {
     return 'chat.tool_activity.error_output_limit';
   }
-  if (/\binvalid\b|validation failed|schema|must be (a|an|between)|expected .+ but/i.test(errorText)) {
+  if (/\binvalid\b|validation failed|schema|must be (a|an|between)|expected \S+ but/i.test(errorText)) {
     return 'chat.tool_activity.error_invalid';
   }
   if (/timed out|timeout|deadline/i.test(errorText)) return 'chat.tool_activity.error_timeout';
@@ -275,4 +295,15 @@ export function callLineDelta(
     if (typeof entry.deletions === 'number') deletions += entry.deletions;
   }
   return { additions, deletions };
+}
+
+/** Countdown clock for approval expiry (24h TTL reads as 23:59:12).
+ * The one format every approval surface uses. */
+export function formatApprovalCountdown(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+  return `${h > 0 ? `${h}:` : ''}${mm}:${String(sec).padStart(2, '0')}`;
 }

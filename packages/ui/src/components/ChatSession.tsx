@@ -32,7 +32,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
-import { formatApprovalCountdown } from '../lib/run-interaction';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { McpAppHost } from './McpAppHost';
@@ -2285,7 +2284,6 @@ export function ChatSession({
                   ruleUnavailableScopes={ask.rulePattern ? [] : ['session', 'persistent']}
                   expiresAt={ask.expiresAt}
                   expiredLabel={t('chat.local.approval_expired')}
-                  countdownLabel={(seconds) => t('chat.run_approval.countdown', { time: formatApprovalCountdown(seconds) })}
                   onApprove={(note) => local.answerApproval(
                     ask.approvalId, ask.toolName, true, { feedback: note })}
                   onApproveAuto={(note) => {
