@@ -31,6 +31,8 @@ model User {
   workspaces         Workspace[]
   workspaceHosts     WorkspaceHost[]
   oloDevices         OloDevice[]
+  oloObservations    OloObservation[]
+  oloProactiveNotifications OloProactiveNotification[]
   skillInstallations SkillInstallation[]
   apiKeys            ApiKey[]
   loginSessions      LoginSession[]
@@ -505,11 +507,79 @@ model OloDevice {
   revokedAt         DateTime?
   deregisteredAt    DateTime?
   lastSeenAt        DateTime?
+  // Highest device outbox sequence accepted so far; ingest reports
+  // gaps and late arrivals against this watermark instead of blocking.
+  lastObservationSequence Int @default(0)
+  observations      OloObservation[]
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   @@index([userId, status])
   @@map("olo_devices")
+}
+
+// One ingested device observation. The id is device-issued (obs_*) and
+// globally unique; idempotencyKey is unique per user and payloadHash
+// detects key/id reuse with different content. sequence is the device
+// outbox order, unique per device.
+model OloObservation {
+  id              String   @id
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId        String
+  device          OloDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  subjectId       String
+  bodyId          String
+  kind            String
+  payload         Json
+  sourceProvider  String
+  sourceRef       String
+  observedAt      DateTime
+  receivedAt      DateTime // device-claimed receipt time from the contract
+  serverReceivedAt DateTime @default(now())
+  validUntil      DateTime?
+  confidence      Float
+  sensitivity     String // public | personal | sensitive | restricted
+  permissionScope String
+  schemaVersion   Int      @default(1)
+  sequence        Int
+  idempotencyKey  String
+  payloadHash     String
+  createdAt       DateTime @default(now())
+
+  @@unique([userId, idempotencyKey])
+  @@unique([deviceId, sequence])
+  @@index([userId, subjectId, validUntil])
+  @@map("olo_observations")
+}
+
+// One proactive suggestion in the in-app notification center.
+// status: pending | read | acted | dismissed; acted/dismissed are
+// terminal. priceTier/evaluationMode/modelCostUsd record what the
+// evaluation cost: rule evaluation never calls a paid model.
+model OloProactiveNotification {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId      String
+  eventKey       String
+  kind           String
+  message        String
+  observationId  String
+  status         String    @default("pending")
+  proposedAt     DateTime
+  readAt         DateTime?
+  actedAt        DateTime?
+  dismissedAt    DateTime?
+  priceTier      String // peak | offPeak at evaluation time
+  evaluationMode String    @default("rules")
+  modelCostUsd   Float     @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([userId, status, createdAt])
+  @@index([userId, eventKey, proposedAt])
+  @@map("olo_proactive_notifications")
 }
 
 model Session {

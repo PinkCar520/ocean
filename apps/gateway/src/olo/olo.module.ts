@@ -1,4 +1,6 @@
 import { Global, Module } from '@nestjs/common';
+import { OloContextController } from './olo-context.controller';
+import { OloContextService } from './olo-context.service';
 import { OloDeviceController } from './olo-device.controller';
 import { OloDeviceService } from './olo-device.service';
 
@@ -6,8 +8,8 @@ import { OloDeviceService } from './olo-device.service';
  * registration service with the management endpoints. */
 @Global()
 @Module({
-  controllers: [OloDeviceController],
-  providers: [OloDeviceService],
-  exports: [OloDeviceService],
+  controllers: [OloDeviceController, OloContextController],
+  providers: [OloDeviceService, OloContextService],
+  exports: [OloDeviceService, OloContextService],
 })
 export class OloModule {}

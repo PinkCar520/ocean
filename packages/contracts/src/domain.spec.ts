@@ -14,7 +14,13 @@ import {
   deviceSchema,
   deviceStatusSchema,
   intentSchema,
+  observationIngestResultSchema,
+  observationIngestSchema,
   observationSchema,
+  proactiveNotificationActionSchema,
+  proactiveNotificationSchema,
+  proactiveNotificationStatusSchema,
+  proactiveNotificationStatusUpdateSchema,
   observationSourceSchema,
   permissionDecisionSchema,
   sensitivitySchema,
@@ -45,6 +51,12 @@ describe('OLO domain contract bindings', () => {
         'Device',
         'DeviceCredential',
         'DeviceRevocation',
+        'ObservationIngest',
+        'ObservationIngestResult',
+        'ProactiveNotificationStatus',
+        'ProactiveNotification',
+        'ProactiveNotificationAction',
+        'ProactiveNotificationStatusUpdate',
       ].sort(),
     );
   });
@@ -53,7 +65,13 @@ describe('OLO domain contract bindings', () => {
     for (const schema of [
       sensitivitySchema,
       observationSourceSchema,
-      observationSchema,
+      observationIngestResultSchema,
+  observationIngestSchema,
+  observationSchema,
+  proactiveNotificationActionSchema,
+  proactiveNotificationSchema,
+  proactiveNotificationStatusSchema,
+  proactiveNotificationStatusUpdateSchema,
       intentSchema,
       capabilitySchema,
       permissionDecisionSchema,
@@ -65,6 +83,12 @@ describe('OLO domain contract bindings', () => {
       deviceSchema,
       deviceCredentialSchema,
       deviceRevocationSchema,
+      observationIngestSchema,
+      observationIngestResultSchema,
+      proactiveNotificationStatusSchema,
+      proactiveNotificationSchema,
+      proactiveNotificationActionSchema,
+      proactiveNotificationStatusUpdateSchema,
     ]) {
       expect(schema).toBeDefined();
     }
@@ -118,6 +142,39 @@ describe('OLO domain contract bindings', () => {
     }).success).toBe(false);
     expect(deviceRevocationSchema.parse({ reason: 'lost' })).toEqual({ reason: 'lost' });
     expect(deviceRevocationSchema.parse({})).toEqual({});
+  });
+
+  it('round-trips an observation ingest and a proactive notification', () => {
+    const ingest = {
+      sequence: 7,
+      observation: {
+        id: 'obs_1', schemaVersion: 1, subjectId: 'person_1',
+        kind: 'calendar.event',
+        payload: { eventId: 'flight_1', proactiveOptIn: 'true' },
+        source: { provider: 'fixture', bodyId: 'iphone_1', sourceRef: 'obs_1' },
+        observedAt: '2026-12-31T00:00:00+08:00',
+        receivedAt: '2026-12-31T00:00:00+08:00',
+        validUntil: null, confidence: 1, sensitivity: 'personal',
+        permissionScope: 'calendar.read',
+      },
+    };
+    expect(observationIngestSchema.parse(ingest)).toEqual(ingest);
+    expect(observationIngestSchema.safeParse({ ...ingest, sequence: 0 }).success)
+      .toBe(false);
+    const notification = {
+      id: 'note_1', subjectId: 'person_1', eventKey: 'flight_1',
+      kind: 'upcoming_calendar_event', message: '机场出发即将开始，是否需要提前准备？',
+      observationId: 'obs_1', status: 'pending', statusLabel: '待处理',
+      proposedAt: '2026-12-31T00:00:00+08:00', readAt: null,
+      actedAt: null, dismissedAt: null,
+      createdAt: '2026-12-31T00:00:00+08:00',
+      updatedAt: '2026-12-31T00:00:00+08:00',
+    };
+    expect(proactiveNotificationSchema.parse(notification)).toEqual(notification);
+    expect(proactiveNotificationStatusUpdateSchema.parse({ status: 'read' }))
+      .toEqual({ status: 'read' });
+    expect(proactiveNotificationStatusUpdateSchema.safeParse({ status: 'pending' }).success)
+      .toBe(false);
   });
 
   it('round-trips an action receipt', () => {
