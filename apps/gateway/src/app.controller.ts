@@ -13,4 +13,11 @@ export class AppController {
   getHello(): string {
     return this.appService.getHello();
   }
+
+  /** Version probe for update prompts; public, no user data. */
+  @Public()
+  @Get('api/version')
+  getVersion() {
+    return this.appService.getVersionProbe();
+  }
 }

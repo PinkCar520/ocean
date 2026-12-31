@@ -3,7 +3,10 @@
     "unavailable": "暂时无法连接服务",
     "unavailable_description": "请检查网络或 Gateway 服务状态，然后重试。",
     "retry": "重试",
-    "loading": "正在加载 Ocean…"
+    "loading": "正在加载 Ocean…",
+    "surface_crashed": "这一区域暂时无法显示",
+    "surface_crashed_description": "其他区域仍可继续使用。重试只重新加载这一区域，输入草稿不会丢失。",
+    "reload_page": "刷新整页"
   },
   "workflows": {
     "loading": "加载 Work 投影…",
@@ -798,8 +801,7 @@
       "status_pending": "未读",
       "status_read": "已读",
       "status_acted": "已行动",
-      "status_dismissed": "已忽略",
-      "in_app_only": "通知仅在应用内送达，系统推送尚未接入。"
+      "status_dismissed": "已忽略"
     },
     "incognito_enter": "进入无痕对话",
     "incognito_exit": "退出无痕对话（本次对话不保留）",
@@ -1079,7 +1081,32 @@
     "reference_binary": "引用文件是二进制文件，无法随消息发送：{{path}}",
     "reference_truncated": "引用文件过大已被截断，无法完整发送：{{path}}",
     "reference_too_large": "引用文件超过附件上限：{{path}}",
-    "side_chat_edit_attachments": "原消息的附件不会随编辑重发"
+    "side_chat_edit_attachments": "原消息的附件不会随编辑重发",
+    "reliability": {
+      "notify_approval_title": "Ocean 需要你的确认",
+      "notify_completed_title": "Ocean 回合已完成",
+      "untitled_session": "未命名会话",
+      "offline_banner": "当前离线。云端消息会排队，网络恢复后自动发送；草稿已保存在本机。",
+      "offline_queued": "已离线排队，网络恢复后自动发送",
+      "queue_waiting_network": "等待网络恢复",
+      "reconnecting": "连接中断，正在恢复本轮结果…",
+      "error_offline": "当前离线，消息尚未发送。网络恢复后可重试。",
+      "error_connection": "网络连接失败，请检查网络后重试。",
+      "error_gateway": "服务响应超时，请稍后重试。",
+      "update_desktop": "Ocean 有新版本 {{latest}}（当前 {{current}}）",
+      "update_web": "Ocean 已发布新版本，刷新后生效；草稿不会丢失。",
+      "update_reload": "立即刷新",
+      "update_download": "打开下载页",
+      "update_later": "稍后提醒",
+      "update_no_download": "下载地址尚未配置，请通过原安装渠道获取新版本。",
+      "update_download_failed": "未能打开下载页，请稍后重试。",
+      "system_notify_desktop": "回合完成与待审批会通过系统通知提醒。",
+      "system_notify_web_on": "浏览器通知已开启：回合完成与待审批会提醒你。",
+      "system_notify_web_off": "开启浏览器通知，回合完成与待审批时提醒你。",
+      "system_notify_web_enable": "开启",
+      "system_notify_web_denied": "浏览器通知已被拒绝，请在浏览器站点设置中允许通知。",
+      "system_notify_web_unsupported": "当前浏览器不支持系统通知，侧栏圆点与标题角标仍会提示。"
+    }
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -1148,7 +1175,8 @@
       "claude35": "Claude 3.5 Sonnet",
       "deepseek": "DeepSeek-V3"
     },
-    "retry": "重试"
+    "retry": "重试",
+    "close": "关闭"
   },
   "sidebar": {
     "expandLeft": "展开左侧栏",
@@ -1231,7 +1259,10 @@
       "action_failed": "项目操作失败",
       "remove_title": "移除项目",
       "remove_desc": "确定要移除项目「{{name}}」吗？此操作不会删除本地文件。"
-    }
+    },
+    "attention_approval": "等待审批",
+    "attention_running": "运行中",
+    "attention_unread": "有未读回复"
   },
   "projects": {
     "title": "项目",

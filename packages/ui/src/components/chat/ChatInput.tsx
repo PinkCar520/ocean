@@ -82,6 +82,8 @@ interface ChatInputProps {
   queuedMessages?: Array<{
     id: string; label: string; status: 'waiting' | 'failed';
   }>;
+  /** Queue is paused for network recovery: waiting rows say so. */
+  queuedWaitingNetwork?: boolean;
   onCancelQueued?: (id: string) => void;
   onRetryQueued?: (id: string) => void;
   isModelDropdownOpen: boolean;
@@ -388,9 +390,10 @@ export function AttachmentCard({ file, t, onRemove, onRetry, onPreview }: {
 
 /** Sends waiting behind the running turn: visible in order, each
  *  cancellable; a failed entry stays at the head with retry. */
-export function QueuedMessagesList({ items, t, onCancel, onRetry }: {
+export function QueuedMessagesList({ items, t, onCancel, onRetry, waitingNetwork }: {
   items: NonNullable<ChatInputProps['queuedMessages']>;
   t: any;
+  waitingNetwork?: boolean;
   onCancel?: (id: string) => void;
   onRetry?: (id: string) => void;
 }) {
@@ -410,7 +413,10 @@ export function QueuedMessagesList({ items, t, onCancel, onRetry }: {
             item.status === 'failed' ? "text-status-danger" : "text-muted-foreground",
           )}>
             {t(item.status === 'failed'
-              ? 'chat.queue.failed' : 'chat.queue.waiting')}
+              ? 'chat.queue.failed'
+              : waitingNetwork
+                ? 'chat.reliability.queue_waiting_network'
+                : 'chat.queue.waiting')}
           </span>
           <span className="min-w-0 flex-1 truncate text-foreground" title={item.label}>
             {item.label}
@@ -448,6 +454,7 @@ export const ChatInput = React.memo(({
   retryFile,
   onSystemCommand,
   queuedMessages,
+  queuedWaitingNetwork,
   onCancelQueued,
   onRetryQueued,
   isModelDropdownOpen,
@@ -956,6 +963,7 @@ export const ChatInput = React.memo(({
           </div>
         )}
         <QueuedMessagesList items={queuedMessages ?? []} t={t}
+          waitingNetwork={queuedWaitingNetwork}
           onCancel={onCancelQueued} onRetry={onRetryQueued} />
         <div data-composer-layout={compactComposer ? 'compact' : 'expanded'}
           onDragOver={(event) => {

@@ -27,6 +27,8 @@ import { RunModule } from './run/run.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 import { OloModule } from './olo/olo.module';
 import { ProviderConfigModule } from './ai/provider-config.module';
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
 
 /**
  * AppModule
@@ -60,8 +62,9 @@ import { ProviderConfigModule } from './ai/provider-config.module';
     WorkModule, // Phase 6 6d：Work 投影（项目/任务）
     LifeModule, // Phase 6 6e：Life 投影（个人记忆/隐私）
   ],
-  controllers: [],
+  controllers: [AppController],
   providers: [
+    AppService,
     {
       provide: APP_GUARD,
       useClass: SsoAuthGuard, // 全局认证守卫

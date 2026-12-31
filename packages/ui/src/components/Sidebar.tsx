@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
@@ -69,6 +69,37 @@ import {
   applyLocalTitleOverlay, loadLocalTitles, loadLocalWorktrees,
 } from '../lib/local-session';
 import { isLifeConversation } from '../lib/space-filter';
+import {
+  attentionDot, attentionStore,
+} from '../lib/notification-reliability';
+
+/** Running / pending-approval / unread dot for one row
+ * (notification-reliability §1): approval breathes in warning,
+ * running is brand, unread is a solid foreground dot. */
+function AttentionDot({ sessionId }: { sessionId: string }) {
+  const { t } = useTranslation();
+  const attention = useSyncExternalStore(
+    attentionStore.subscribe,
+    () => attentionStore.getSession(sessionId),
+    () => undefined,
+  );
+  const dot = attentionDot(attention);
+  if (!dot) return null;
+  return (
+    <span
+      data-attention-dot={dot}
+      role="img"
+      aria-label={t(`sidebar.attention_${dot}`)}
+      title={t(`sidebar.attention_${dot}`)}
+      className={cn(
+        'h-2 w-2 shrink-0 rounded-full',
+        dot === 'approval' && 'animate-pulse bg-status-warning',
+        dot === 'running' && 'bg-primary',
+        dot === 'unread' && 'bg-foreground',
+      )}
+    />
+  );
+}
 
 interface SidebarProps {
   isOpen: boolean;
@@ -202,6 +233,7 @@ function ChatRow({
           <Pin className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="truncate flex-1">{chat.title}</span>
+        <AttentionDot sessionId={chat.id} />
         {isLifeConversation(chat) && (
           <span className="shrink-0 inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
             {t('space.life', '生活')}

@@ -28,6 +28,8 @@ import { KnowledgeBase } from '@ocean/ui/components/KnowledgeBase';
 import { Projects } from '@ocean/ui/components/Projects';
 import { AllChatsManager } from '@ocean/ui/components/AllChatsManager';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
+import { ErrorBoundary } from '@ocean/ui/components/ErrorBoundary';
+import { ReliabilityHost } from '@ocean/ui/components/ReliabilityHost';
 import { WorkspaceShellSkeleton } from '@ocean/ui/components/WorkspaceShellSkeleton';
 import { SettingsModal } from '@ocean/ui/components/SettingsModal';
 import { AuthPage } from '@ocean/ui/components/AuthPage';
@@ -829,7 +831,12 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
   return (
     <div className="flex h-screen w-full bg-muted font-sans selection:bg-primary/10 selection:text-primary">
       <Toaster />
+      <ReliabilityHost
+        surface="desktop"
+        onOpenSession={loadConversationAndActivate}
+      />
       {/* 1. 侧边栏 (Fixed App Shell) */}
+      <ErrorBoundary compact>
       <Sidebar
         resourceClient={desktopChatHost.transport.api}
         isOpen={isSidebarOpen}
@@ -863,6 +870,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         onLogout={handleLogout}
         token={token}
       />
+      </ErrorBoundary>
       {/* Reserve the fixed navigation's space in the app layout. */}
       <div aria-hidden="true" className={cn(
         "hidden shrink-0 transition-[width] duration-300 md:block",
@@ -885,6 +893,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         </div>
 
         {/* Main Content Area */}
+        <ErrorBoundary resetKeys={[activeTab, sessionIdFromUrl]}>
         <div className="flex-1 flex overflow-hidden">
           {activeTab === 'chat' || !activeTab ? (
             <div className="flex-1 flex flex-col relative overflow-hidden">
@@ -955,6 +964,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             )
           ) : null}
         </div>
+        </ErrorBoundary>
 
       </main>
       <SettingsModal

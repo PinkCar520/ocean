@@ -27,6 +27,9 @@ import {
   referenceFitsCap, type MentionFileOption,
 } from '../../lib/composer';
 import { useSendQueue } from '../../lib/useSendQueue';
+import { usePersistedDraft } from '../../lib/usePersistedDraft';
+import { useConnectivity } from '../../lib/connectivity';
+import { classifyNetworkError } from '../../lib/notification-reliability';
 import {
   registerSideChatStop, stopSideChat,
 } from '../../lib/workspace-panel-boundary';
@@ -162,6 +165,15 @@ export function SideChatPane({
   const [editError, setEditError] = useState<string | null>(null);
   const [selectedSkill, setSelectedSkill] =
     useState<{ name: string; provider: string; desc?: string } | null>(null);
+  // Side-chat draft persists per side chat (notification-reliability
+  // §3), same rules as the main composer.
+  usePersistedDraft({
+    scope: `side:${chat.id}`,
+    text: input,
+    setText: setInput,
+    skill: selectedSkill,
+    setSkill: (skill) => setSelectedSkill(skill),
+  });
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isSearchMode, setIsSearchMode] = useState(search);
   const [isKnowledgeMode, setIsKnowledgeMode] = useState(knowledge);
@@ -658,7 +670,9 @@ export function SideChatPane({
     search: boolean;
     knowledge: boolean;
   }
-  const sendQueue = useSendQueue(running);
+  const online = useConnectivity();
+  const sendQueue = useSendQueue(
+    running, `side:${chat.id}`, null, !online);
   const sendRef = useRef<
     (snapshot?: SideSnapshot) => Promise<boolean>
   >(async () => false);
@@ -722,7 +736,7 @@ export function SideChatPane({
         return false;
       }
       if (!input.trim() && attachments.length === 0) return false;
-      if (running) {
+      if (running || (!online && !isLocal)) {
         const queued: SideSnapshot = {
           text: input, attachments, skill: selectedSkill,
           search: isSearchMode, knowledge: isKnowledgeMode,
@@ -733,6 +747,7 @@ export function SideChatPane({
         });
         if (!sendQueue.enqueue(
           label, () => sendRef.current(queued),
+          { offlineOk: isLocal },
         )) {
           setError(t('chat.queue.full'));
           return false;
@@ -859,9 +874,12 @@ export function SideChatPane({
         }
       }
       if (!(err instanceof Error && err.name === 'AbortError')) {
-        setError(t('chat.side_chat.failed', {
-          message: err instanceof Error ? err.message : String(err),
-        }));
+        const networkKind = classifyNetworkError(err, online);
+        setError(networkKind
+          ? t(`chat.reliability.error_${networkKind}`)
+          : t('chat.side_chat.failed', {
+            message: err instanceof Error ? err.message : String(err),
+          }));
       }
       return false;
     } finally {
@@ -1307,6 +1325,7 @@ export function SideChatPane({
             if (command === 'clear') requestClear();
           }}
           queuedMessages={sendQueue.items}
+          queuedWaitingNetwork={!online && !isLocal}
           onCancelQueued={sendQueue.cancel}
           onRetryQueued={sendQueue.retry}
           fileMentions={fileMentions}

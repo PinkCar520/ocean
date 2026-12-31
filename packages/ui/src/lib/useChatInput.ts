@@ -4,6 +4,7 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { api } from './api-client';
+import { usePersistedDraft } from './usePersistedDraft';
 import { wireModelId } from './model-selection';
 import {
   isCloudFileMentionId, judgeAttachmentBatch,
@@ -98,6 +99,9 @@ interface UseChatInputProps {
    *  are not in the restored text, so the host stops treating
    *  the editor as their owner. */
   onRestoreAttachments?: (restored: PendingAttachment[]) => void;
+  /** Draft persistence scope (session id / draft / side chat);
+   * null (incognito) never persists (notification-reliability §3). */
+  draftScope?: string | null;
 }
 
 function imagePreviewUrl(file: File): string | undefined {
@@ -136,7 +140,8 @@ export function useChatInput({
   setIsLocalThinking,
   userScrolledUpRef,
   isLoading, client = api, consumePendingUiContext, incognito,
-  localAttachments, resolveCloudReference, onNotice, onRestoreAttachments
+  localAttachments, resolveCloudReference, onNotice, onRestoreAttachments,
+  draftScope = null
 }: UseChatInputProps) {
   const [localInput, setLocalInput] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<{ name: string; provider: string; desc?: string; icon?: any } | null>(null);
@@ -148,20 +153,16 @@ export function useChatInput({
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const autocompleteLastReqRef = useRef<number>(0);
 
-  // 输入草稿持久化（sessionStorage：刷新不丢失，关标签页即清理）
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem('ocean_draft_input');
-      if (saved) setLocalInput(saved);
-    } catch { /* Storage may be unavailable in restricted hosts. */ }
-  }, []);
-  useEffect(() => {
-    try {
-      sessionStorage.setItem('ocean_draft_input', localInput);
-    } catch {
-      /* 不可用时静默 */
-    }
-  }, [localInput]);
+  // 输入草稿按会话持久化（notification-reliability §3）：
+  // 每会话一份、刷新/重启恢复、无痕不落盘。
+  usePersistedDraft({
+    scope: draftScope,
+    text: localInput,
+    setText: setLocalInput,
+    skill: selectedSkill,
+    setSkill: (skill) => setSelectedSkill(
+      skill ? { name: skill.name, provider: skill.provider } : null),
+  });
 
   useEffect(() => {
     try {

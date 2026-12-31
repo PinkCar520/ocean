@@ -26,10 +26,12 @@ it('renders the bell entry with an accessible label and no badge before load', (
   expect(html).not.toContain('data-notification-badge');
 });
 
-it('keeps zh/en notification copy in parity and states in-app-only delivery', () => {
+it('keeps zh/en notification copy in parity and states system-notify status', () => {
   expect(Object.keys(zh.chat.notifications).sort())
     .toEqual(Object.keys(en.chat.notifications).sort());
-  expect(zh.chat.notifications.in_app_only).toContain('系统推送尚未接入');
-  expect(en.chat.notifications.in_app_only).toContain('system push is not connected');
+  expect(Object.keys(zh.chat.reliability).sort())
+    .toEqual(Object.keys(en.chat.reliability).sort());
+  expect(zh.chat.reliability.system_notify_desktop).toContain('系统通知');
+  expect(en.chat.reliability.system_notify_web_denied).toContain('blocked');
   expect(zh.chat.notifications.empty).toBe('暂无主动建议');
 });
