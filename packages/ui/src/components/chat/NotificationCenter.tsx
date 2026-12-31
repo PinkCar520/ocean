@@ -18,10 +18,14 @@ import {
   type NotificationItem,
   type NotificationList,
 } from '../../lib/notification-center';
+import { attentionStore } from '../../lib/notification-reliability';
+import { attentionBridge } from '../ReliabilityHost';
 
 /** In-app notification center (docs/specs/olo-device.md): bell with unread
  * badge, anchored list, per-item read/acted/dismissed transitions.
- * Delivery is in-app only; no system push is claimed here. */
+ * Its unread count feeds the system badge, and the footer states
+ * the system-notification status honestly per surface
+ * (docs/specs/notification-reliability.md §1). */
 
 interface Props {
   client?: NotificationClient;
@@ -128,6 +132,18 @@ export function NotificationCenter({ client = notificationClient, scopeKey }: Pr
   }
 
   const unreadCount = list?.unreadCount ?? 0;
+  // Center unread joins approvals + unread completions in the
+  // system badge; unmounting (sign-out, incognito) clears it.
+  useEffect(() => {
+    attentionStore.setCenterUnread(unreadCount);
+  }, [unreadCount]);
+  useEffect(() => () => attentionStore.setCenterUnread(0), []);
+  const [notifyPermission, setNotifyPermission] = useState<
+    NotificationPermission | 'unsupported' | 'desktop'
+  >(() => attentionBridge()?.notifyAttention
+    ? 'desktop'
+    : typeof Notification === 'undefined'
+      ? 'unsupported' : Notification.permission);
   const badge = unreadBadgeLabel(unreadCount);
   const visible = list ? filterNotifications(list.items, filter) : [];
   const timeFormat = new Intl.DateTimeFormat(i18n.language, {
@@ -307,9 +323,32 @@ export function NotificationCenter({ client = notificationClient, scopeKey }: Pr
             </ul>
           )}
         </div>
-        <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
-          {t('chat.notifications.in_app_only')}
-        </p>
+        <div className="flex items-center gap-2 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1">
+            {t(notifyPermission === 'desktop'
+              ? 'chat.reliability.system_notify_desktop'
+              : notifyPermission === 'granted'
+                ? 'chat.reliability.system_notify_web_on'
+                : notifyPermission === 'denied'
+                  ? 'chat.reliability.system_notify_web_denied'
+                  : notifyPermission === 'unsupported'
+                    ? 'chat.reliability.system_notify_web_unsupported'
+                    : 'chat.reliability.system_notify_web_off')}
+          </span>
+          {notifyPermission === 'default' && (
+            <button
+              type="button"
+              onClick={() => {
+                void Notification.requestPermission()
+                  .then(setNotifyPermission)
+                  .catch(() => setNotifyPermission('denied'));
+              }}
+              className="shrink-0 rounded-lg border border-border px-2 py-1 font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              {t('chat.reliability.system_notify_web_enable')}
+            </button>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );

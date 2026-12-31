@@ -259,6 +259,27 @@ const api = {
   revealInFinder: (path: string) => ipcRenderer.invoke('reveal-in-finder', path),
   setWorkspaceHostSession: (token: string | null) => ipcRenderer.invoke('workspace-host-session', token),
   getWorkspaceHostInfo: () => ipcRenderer.invoke('workspace-host-info'),
+  notifyAttention: (event: {
+    kind: 'turn-completed' | 'approval-pending'
+    title: string
+    body: string
+    sessionId: string
+  }): Promise<boolean> => ipcRenderer.invoke('attention-notify', event),
+  setAttentionBadge: (count: number): Promise<void> =>
+    ipcRenderer.invoke('attention-badge', count),
+  onOpenSession: (listener: (sessionId: string) => void): (() => void) => {
+    const handler = (_event: unknown, sessionId: string) => listener(sessionId)
+    ipcRenderer.on('attention-open-session', handler)
+    return () => ipcRenderer.removeListener('attention-open-session', handler)
+  },
+  checkForUpdate: (): Promise<{
+    status: 'update' | 'current' | 'unknown'
+    currentVersion: string
+    latestVersion: string | null
+    downloadUrl: string | null
+  }> => ipcRenderer.invoke('app-check-update'),
+  openExternalUrl: (url: string): Promise<boolean> =>
+    ipcRenderer.invoke('app-open-external', url),
   // Local conversation on the Core runtime in the workspace host process.
   // Events stream through onLocalChatEvent; the invoke promise resolves
   // after the terminal event and rejects only if the request cannot start.

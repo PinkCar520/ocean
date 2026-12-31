@@ -12,6 +12,8 @@ export interface QueuedSend {
    *  message is never silently dropped. */
   run: () => Promise<boolean>;
   status: 'waiting' | 'failed';
+  /** Local entries may drain while the browser is offline. */
+  offlineOk?: boolean;
 }
 
 /**
@@ -30,6 +32,9 @@ export interface QueuedSend {
  */
 export function useSendQueue(
   busy: boolean, scopeKey = 'default', migrateFrom?: string | null,
+  /** Paused (offline): entries wait visibly and drain on resume
+   * instead of failing one by one (notification-reliability §2). */
+  paused = false,
 ) {
   const queuesRef = useRef(new Map<string, QueuedSend[]>());
   const [items, setItems] = useState<QueuedSend[]>(
@@ -64,13 +69,14 @@ export function useSendQueue(
    *  draft in the composer and says so instead of eating it. */
   const enqueue = useCallback((
     label: string, run: () => Promise<boolean>,
+    options?: { offlineOk?: boolean },
   ): boolean => {
     const scope = scopeRef.current;
     const current = queuesRef.current.get(scope) ?? [];
     if (current.length >= MAX_QUEUED_MESSAGES) return false;
     commit(scope, [...current, {
       id: `queued-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      label, run, status: 'waiting',
+      label, run, status: 'waiting', offlineOk: options?.offlineOk,
     }]);
     return true;
   }, [commit]);
@@ -94,6 +100,7 @@ export function useSendQueue(
     const scope = scopeKey;
     const head = (queuesRef.current.get(scope) ?? [])[0];
     if (!head || head.status === 'failed') return;
+    if (paused && !head.offlineOk) return;
     drainingRef.current = true;
     commit(scope, (queuesRef.current.get(scope) ?? []).slice(1));
     void head.run()
@@ -114,7 +121,7 @@ export function useSendQueue(
         drainingRef.current = false;
         setDrainTick((tick) => tick + 1);
       });
-  }, [busy, items, drainTick, commit, scopeKey]);
+  }, [busy, paused, items, drainTick, commit, scopeKey]);
 
   return { items, enqueue, cancel, retry };
 }

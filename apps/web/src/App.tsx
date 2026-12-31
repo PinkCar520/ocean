@@ -13,6 +13,8 @@ import {
 import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
+import { ErrorBoundary } from '@ocean/ui/components/ErrorBoundary';
+import { ReliabilityHost } from '@ocean/ui/components/ReliabilityHost';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { WorkspaceShellSkeleton } from '@ocean/ui/components/WorkspaceShellSkeleton';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -285,7 +287,13 @@ function AppInternal({
   return (
     <div className="flex h-screen w-full bg-muted font-sans selection:bg-primary/10 selection:text-primary">
       <Toaster />
+      <ReliabilityHost
+        surface="web"
+        client={webChatHost.transport.api}
+        onOpenSession={loadConversationAndActivate}
+      />
       {/* 1. 侧边栏 (Fixed App Shell) */}
+      <ErrorBoundary compact>
       <Sidebar
         resourceClient={webChatHost.transport.api}
         isOpen={isSidebarOpen}
@@ -319,6 +327,7 @@ function AppInternal({
         onLogout={handleLogout}
         token={token}
       />
+      </ErrorBoundary>
       {/* 2. 主区域 (Fluid Workspace) */}
       <main className={cn(
         "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden transition-all duration-300",
@@ -336,6 +345,7 @@ function AppInternal({
         </div>
 
         {/* Main Content Area */}
+        <ErrorBoundary resetKeys={[activeTab, activeSessionId]}>
         <div className="flex-1 flex overflow-hidden">
           {activeTab === 'chat' || !activeTab ? (
             <div className="flex-1 flex flex-col relative overflow-hidden">
@@ -409,6 +419,7 @@ function AppInternal({
             <WorkProjection token={token} />
           ) : null}
         </div>
+        </ErrorBoundary>
 
       </main>
       {token && <ApprovalPanel />}

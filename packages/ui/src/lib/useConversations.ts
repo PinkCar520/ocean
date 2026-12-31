@@ -24,6 +24,7 @@ import {
   type SessionActionError,
   type SessionListError,
 } from './session-reliability';
+import { attentionStore, draftStorageKey } from './notification-reliability';
 
 export interface ConversationSummary {
   id: string;
@@ -582,6 +583,11 @@ export function useConversations({
       .filter((result) => result.failedSides.length > 0)
       .map((result) => result.id);
     if (deleted.length) {
+      // Deleted sessions leave no badge, dot or draft behind.
+      for (const id of deleted) {
+        attentionStore.clear(id);
+        try { localStorage.removeItem(draftStorageKey(id)); } catch { /* ignore */ }
+      }
       const deletedSet = new Set(deleted);
       serverRowsRef.current = serverRowsRef.current
         .filter((row) => !deletedSet.has(row.id));

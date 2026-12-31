@@ -10,6 +10,11 @@ import {
   useChatInput, type ComposerSnapshot,
 } from '../lib/useChatInput';
 import { useSendQueue } from '../lib/useSendQueue';
+import { useConnectivity } from '../lib/connectivity';
+import {
+  attentionStore, classifyNetworkError, reconnectDelay, shouldNotify,
+} from '../lib/notification-reliability';
+import { migratePersistedDraft } from '../lib/usePersistedDraft';
 import {
   mentionReferenceSync, parseSystemCommandText, queuedMessageLabel,
   type MentionFileOption,
@@ -1018,6 +1023,29 @@ export function ChatSession({
     return value;
   }, []);
   const seenMentionFilesRef = useRef<Set<string>>(new Set());
+  // Conversation scope shared by the send queue and draft
+  // persistence: draft scope migrates into the session it becomes.
+  const [queueScope, setQueueScope] = useState(
+    () => sessionId ?? 'draft');
+  const [queueMigrateFrom, setQueueMigrateFrom] =
+    useState<string | null>(null);
+  const queueScopeSessionRef = useRef(sessionId);
+  const queueScopeRef = useRef(queueScope);
+  queueScopeRef.current = queueScope;
+  useEffect(() => {
+    const previous = queueScopeSessionRef.current;
+    queueScopeSessionRef.current = sessionId;
+    if (shouldResetSessionScopedState(previous, sessionId)) {
+      setQueueMigrateFrom(null);
+      setQueueScope(sessionId ?? `draft-${Date.now()}`);
+    } else if (!previous && sessionId) {
+      // Draft became this session: same conversation, queue
+      // migrates under the session scope.
+      setQueueMigrateFrom(queueScopeRef.current);
+      migratePersistedDraft(queueScopeRef.current, sessionId);
+      setQueueScope(sessionId);
+    }
+  }, [sessionId]);
   const {
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments,
     addFiles, retryFile, addReference, removeReference, clearAttachments,
@@ -1035,6 +1063,7 @@ export function ChatSession({
     isSearchMode, isKnowledgeMode, navigate,
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext,
     incognito: incognito && !sessionId && !local.isLocal,
+    draftScope: incognito && !sessionId ? null : queueScope,
     localAttachments: local.isLocal,
     resolveCloudReference: local.isLocal ? undefined : resolveCloudReference,
     onNotice: (reason) => globalToast(t(
@@ -1252,28 +1281,9 @@ export function ChatSession({
   // retains its entries under its scope (shown again on return)
   // and never drains them into another conversation. The
   // draft-to-first-send transition keeps the same scope.
-  const [queueScope, setQueueScope] = useState(
-    () => sessionId ?? 'draft');
-  const [queueMigrateFrom, setQueueMigrateFrom] =
-    useState<string | null>(null);
-  const queueScopeSessionRef = useRef(sessionId);
-  const queueScopeRef = useRef(queueScope);
-  queueScopeRef.current = queueScope;
-  useEffect(() => {
-    const previous = queueScopeSessionRef.current;
-    queueScopeSessionRef.current = sessionId;
-    if (shouldResetSessionScopedState(previous, sessionId)) {
-      setQueueMigrateFrom(null);
-      setQueueScope(sessionId ?? `draft-${Date.now()}`);
-    } else if (!previous && sessionId) {
-      // Draft became this session: same conversation, queue
-      // migrates under the session scope.
-      setQueueMigrateFrom(queueScopeRef.current);
-      setQueueScope(sessionId);
-    }
-  }, [sessionId]);
+  const online = useConnectivity();
   const sendQueue = useSendQueue(
-    isLoading, queueScope, queueMigrateFrom);
+    isLoading, queueScope, queueMigrateFrom, !online);
   const handleSubmitRef = useRef<
     (e?: any, snapshot?: ComposerSnapshot) => Promise<boolean>
   >(async () => false);
@@ -1313,13 +1323,14 @@ export function ChatSession({
   const requestClear = useCallback(() => {
     if (isLoading) {
       if (!sendQueue.enqueue(
-        '/clear', () => executeClearRef.current())) {
+        '/clear', () => executeClearRef.current(),
+        { offlineOk: local.isLocal })) {
         globalToast(t('chat.queue.full'));
       }
       return;
     }
     void executeClear();
-  }, [executeClear, isLoading, sendQueue, t]);
+  }, [executeClear, isLoading, sendQueue, t, local.isLocal]);
 
   // Composer routing by session environment: local sessions run on the
   // Desktop runtime, cloud sessions on the Gateway. A brand-new local
@@ -1349,7 +1360,7 @@ export function ChatSession({
         setLocalInput(t('chat.slash.prompt_template'));
         return true;
       }
-      if (isLoading) {
+      if (isLoading || (!online && !local.isLocal)) {
         const queued = takeSnapshot();
         if (!queued) return false;
         const label = queuedMessageLabel({
@@ -1359,6 +1370,7 @@ export function ChatSession({
         if (!sendQueue.enqueue(
           label,
           () => handleSubmitRef.current(undefined, queued),
+          { offlineOk: local.isLocal },
         )) {
           // Queue full: the draft goes back, nothing is eaten.
           setLocalInput((previous) => previous || queued.text);
@@ -1368,6 +1380,9 @@ export function ChatSession({
           }
           globalToast(t('chat.queue.full'));
           return false;
+        }
+        if (!online && !local.isLocal) {
+          globalToast(t('chat.reliability.offline_queued'));
         }
         return true;
       }
@@ -1449,7 +1464,7 @@ export function ChatSession({
     return onFormSubmit(e, snapshot);
   }, [attachments, clearAttachments, restoreDraftAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
     setLocalInput, setSelectedSkill, t, consumePendingUiContext,
-    isLoading, requestClear, sendQueue, takeSnapshot]);
+    isLoading, requestClear, sendQueue, takeSnapshot, online]);
   handleSubmitRef.current = handleSubmit;
 
   // Prefill a new conversation from the public homepage without automatically sending it.
@@ -2293,9 +2308,160 @@ export function ChatSession({
     && registeredHosts !== null && registeredHosts.length === 0;
   const ghostVisible = !sessionId && (!activeProject || incognitoActive)
     && !local.isLocal && !composerReadOnly;
+  // ── Attention state & system touch (notification-reliability §1) ──
+  // This surface publishes running / pending-approval / unread for
+  // its session; the sidebar dots and the system badge subscribe.
+  // Side-chat turns belong to the main session.
+  const pendingApprovalCount = (pendingApproval ? 1 : 0)
+    + (pendingInquiry ? 1 : 0)
+    + local.runState.approvals.length;
+  const attentionRunning = isLoading
+    || sideChats.some((chat) => chat.running);
+  const attentionPrevRef = useRef(new Map<string, {
+    running: boolean; pending: number;
+  }>());
+  useEffect(() => {
+    if (!sessionId || (incognito && !sessionId)) return;
+    const previous = attentionPrevRef.current.get(sessionId)
+      ?? (() => {
+        const stored = attentionStore.getSession(sessionId);
+        return stored
+          ? { running: stored.running, pending: stored.pendingApprovals }
+          : { running: false, pending: 0 };
+      })();
+    const looking = !document.hidden && document.hasFocus();
+    const notifyWorthy = shouldNotify({
+      documentHidden: document.hidden,
+      windowFocused: document.hasFocus(),
+      viewingSession: true,
+    });
+    let unread = attentionStore.getSession(sessionId)?.unread ?? false;
+    if (previous.running && !attentionRunning) {
+      const failed = Boolean(error)
+        || local.runState.status === 'error' || isStopped;
+      if (!failed && notifyWorthy) {
+        unread = true;
+        attentionStore.notify({
+          kind: 'turn-completed',
+          sessionId,
+          title: conversation?.title ?? '',
+        });
+      }
+    }
+    if (pendingApprovalCount > previous.pending && notifyWorthy) {
+      attentionStore.notify({
+        kind: 'approval-pending',
+        sessionId,
+        title: conversation?.title ?? '',
+      });
+    }
+    if (looking) unread = false;
+    attentionPrevRef.current.set(sessionId, {
+      running: attentionRunning, pending: pendingApprovalCount,
+    });
+    attentionStore.publish({
+      sessionId,
+      running: attentionRunning,
+      pendingApprovals: pendingApprovalCount,
+      unread,
+    });
+  }, [sessionId, incognito, attentionRunning, pendingApprovalCount,
+    error, isStopped, local.runState.status, conversation?.title]);
+  // Returning focus to this session clears its unread mark; merely
+  // focusing the window on another session does not (that surface
+  // publishes for its own session only).
+  useEffect(() => {
+    if (!sessionId) return;
+    const clearWhenLooking = () => {
+      if (!document.hidden && document.hasFocus()) {
+        attentionStore.markRead(sessionId);
+      }
+    };
+    clearWhenLooking();
+    window.addEventListener('focus', clearWhenLooking);
+    document.addEventListener('visibilitychange', clearWhenLooking);
+    return () => {
+      window.removeEventListener('focus', clearWhenLooking);
+      document.removeEventListener('visibilitychange', clearWhenLooking);
+    };
+  }, [sessionId]);
+
+  // ── Stream-drop recovery (notification-reliability §2) ──
+  // A cloud stream that dies on the network is never resent: the
+  // persisted turn is recovered by re-reading history with bounded
+  // backoff. Recovery is proven by a new assistant tail, not by
+  // the refresh merely succeeding.
+  const [reconnecting, setReconnecting] = useState(false);
+  const [recoveredError, setRecoveredError] = useState<Error | null>(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  useEffect(() => {
+    if (!error || local.isLocal || !sessionId || error === recoveredError) {
+      setReconnecting(false);
+      return;
+    }
+    if (!classifyNetworkError(error, online)) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const baselineCount = messagesRef.current.length;
+    const recovered = () => {
+      const current = messagesRef.current;
+      return current.length > baselineCount
+        && current[current.length - 1]?.role === 'assistant';
+    };
+    const attempt = (index: number) => {
+      const delay = reconnectDelay(index);
+      if (delay === null || cancelled) {
+        if (!cancelled && recovered()) setRecoveredError(error);
+        setReconnecting(false);
+        return;
+      }
+      setReconnecting(true);
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        // The refresh lands through a parent re-render, so proof
+        // is checked at the next attempt, not in the same tick.
+        if (recovered()) {
+          setRecoveredError(error);
+          setReconnecting(false);
+          return;
+        }
+        void onStreamFinished(sessionId)
+          .catch(() => undefined)
+          .then(() => { if (!cancelled) attempt(index + 1); });
+      }, delay);
+    };
+    attempt(0);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [error, local.isLocal, sessionId, online, onStreamFinished,
+    recoveredError]);
+  // Network failures present localized; server business errors
+  // keep their own wording (notification-reliability §2).
+  const displayError = useMemo(() => {
+    if (!error || error === recoveredError || reconnecting) return null;
+    const kind = classifyNetworkError(error, online);
+    if (!kind) return error;
+    return new Error(t(`chat.reliability.error_${kind}`));
+  }, [error, recoveredError, reconnecting, online, t]);
+
   const historyBanners: Array<{
     key: string; text: string; retry?: () => void;
+    tone?: 'error' | 'warning'; spinning?: boolean;
   }> = [
+    ...(!online && !local.isLocal ? [{
+      key: 'offline',
+      text: t('chat.reliability.offline_banner'),
+      tone: 'warning' as const,
+    }] : []),
+    ...(reconnecting ? [{
+      key: 'reconnecting',
+      text: t('chat.reliability.reconnecting'),
+      tone: 'warning' as const,
+      spinning: true,
+    }] : []),
     ...(local.isLocal && local.historyError ? [{
       key: 'local-history',
       text: t('session.history_load_failed'),
@@ -2610,9 +2776,19 @@ export function ChatSession({
               <div
                 key={banner.key}
                 role="alert"
-                className="flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+                className={cn(
+                  "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm",
+                  banner.tone === 'warning'
+                    ? "border-status-warning/40 bg-status-warning-tint/10 text-status-warning"
+                    : "border-destructive/40 bg-destructive/10 text-destructive",
+                )}
               >
-                <span>{banner.text}</span>
+                <span className="flex items-center gap-2">
+                  {banner.spinning && (
+                    <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                  )}
+                  {banner.text}
+                </span>
                 {banner.retry && (
                   <button
                     type="button"
@@ -2655,7 +2831,7 @@ export function ChatSession({
                   pendingInquiry={pendingInquiry}
                   isLoading={isLoading}
                   isLocalThinking={isLocalThinking}
-                  error={error}
+                  error={displayError}
                   handleRetry={handleRetry}
                   messageProps={{
                     client: host.transport.api,
@@ -2963,6 +3139,7 @@ export function ChatSession({
             if (command === 'clear') requestClear();
           }}
           queuedMessages={sendQueue.items}
+          queuedWaitingNetwork={!online && !local.isLocal}
           onCancelQueued={sendQueue.cancel}
           onRetryQueued={sendQueue.retry}
           isModelDropdownOpen={isModelDropdownOpen}

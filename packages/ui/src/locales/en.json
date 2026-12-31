@@ -3,7 +3,10 @@
     "unavailable": "Unable to connect to Ocean",
     "unavailable_description": "Check the network or Gateway service and try again.",
     "retry": "Try again",
-    "loading": "Loading Ocean…"
+    "loading": "Loading Ocean…",
+    "surface_crashed": "This area could not be displayed",
+    "surface_crashed_description": "The rest of Ocean keeps working. Retry reloads only this area; your draft is kept.",
+    "reload_page": "Reload page"
   },
   "workflows": {
     "loading": "Loading workspace…",
@@ -783,8 +786,7 @@
       "status_pending": "Unread",
       "status_read": "Read",
       "status_acted": "Acted",
-      "status_dismissed": "Dismissed",
-      "in_app_only": "Notifications arrive in-app only; system push is not connected yet."
+      "status_dismissed": "Dismissed"
     },
     "incognito_enter": "Start incognito chat",
     "incognito_exit": "Exit incognito chat (this conversation is not kept)",
@@ -1065,7 +1067,32 @@
     "reference_binary": "Referenced file is binary and cannot ride the message: {{path}}",
     "reference_truncated": "Referenced file is truncated and cannot be sent in full: {{path}}",
     "reference_too_large": "Referenced file exceeds the attachment limit: {{path}}",
-    "side_chat_edit_attachments": "Attachments on the original message are not resent with the edit"
+    "side_chat_edit_attachments": "Attachments on the original message are not resent with the edit",
+    "reliability": {
+      "notify_approval_title": "Ocean needs your confirmation",
+      "notify_completed_title": "Ocean turn completed",
+      "untitled_session": "Untitled session",
+      "offline_banner": "You are offline. Cloud messages queue and send automatically when the network returns; drafts are saved on this device.",
+      "offline_queued": "Queued while offline; it will send when the network returns",
+      "queue_waiting_network": "Waiting for network",
+      "reconnecting": "Connection dropped; recovering this turn…",
+      "error_offline": "You are offline; the message was not sent. Retry when the network returns.",
+      "error_connection": "Network connection failed. Check your connection and retry.",
+      "error_gateway": "The service timed out. Please retry shortly.",
+      "update_desktop": "Ocean {{latest}} is available (current {{current}})",
+      "update_web": "A new Ocean version is available. Refresh to apply it; your draft is kept.",
+      "update_reload": "Refresh now",
+      "update_download": "Open download page",
+      "update_later": "Remind me later",
+      "update_no_download": "No download address is configured yet; get the new version from your original install channel.",
+      "update_download_failed": "Could not open the download page. Please retry.",
+      "system_notify_desktop": "Turn completions and pending approvals arrive as system notifications.",
+      "system_notify_web_on": "Browser notifications are on for turn completions and pending approvals.",
+      "system_notify_web_off": "Enable browser notifications for turn completions and pending approvals.",
+      "system_notify_web_enable": "Enable",
+      "system_notify_web_denied": "Browser notifications are blocked; allow them in the browser site settings.",
+      "system_notify_web_unsupported": "This browser does not support system notifications; sidebar dots and the title badge still signal."
+    }
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -1133,7 +1160,8 @@
       "claude35": "Claude 3.5 Sonnet",
       "deepseek": "DeepSeek-V3"
     },
-    "retry": "Retry"
+    "retry": "Retry",
+    "close": "Close"
   },
   "sidebar": {
     "expandLeft": "Expand left sidebar",
@@ -1216,7 +1244,10 @@
       "action_failed": "Project action failed",
       "remove_title": "Remove project",
       "remove_desc": "Remove project \"{{name}}\"? Local files are not deleted."
-    }
+    },
+    "attention_approval": "Waiting for approval",
+    "attention_running": "Running",
+    "attention_unread": "Unread reply"
   },
   "projects": {
     "title": "Projects",

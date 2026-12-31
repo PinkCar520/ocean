@@ -45,6 +45,7 @@ linux:
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://example.com/auto-updates
+# No auto-update feed is configured: update prompts come from the
+# server version probe and open the configured download page
+# (docs/specs/notification-reliability.md §5).
+publish: null

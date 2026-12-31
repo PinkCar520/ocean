@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, session, type IpcMainInvokeEvent } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, session, Notification, type IpcMainInvokeEvent } from 'electron'
 import { isAbsolute, join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
@@ -17,6 +17,9 @@ import {
 import * as fs from 'fs'
 import * as os from 'os'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import {
+  desktopUpdateStatus, parseAttentionNotification, parseBadgeCount
+} from './update-check'
 import icon from '../../resources/icon.png?asset'
 
 // 统一应用显示名（菜单栏 / Dock / 关于页 / 通知），避免 dev 模式回退到包名 ocean-desktop
@@ -84,6 +87,66 @@ function createWindow(): void {
     else if (typeof token === 'string' && token && token.length <= 8192) workspaceHost.login(token)
   })
   ipcMain.handle('workspace-host-info', (event) => trusted(event) ? workspaceHost.status() : null)
+  // Attention touch (docs/specs/notification-reliability.md §1):
+  // system notification + dock/taskbar badge for turn completions
+  // and pending approvals. Clicking focuses the window and asks
+  // the renderer to open the session.
+  ipcMain.handle('attention-notify', (event, payload: unknown) => {
+    if (!trusted(event)) return false
+    const parsed = parseAttentionNotification(payload)
+    if (!parsed || !Notification.isSupported()) return false
+    const notification = new Notification({
+      title: parsed.title,
+      body: parsed.body
+    })
+    notification.on('click', () => {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+      mainWindow.webContents.send('attention-open-session', parsed.sessionId)
+    })
+    notification.show()
+    return true
+  })
+  ipcMain.handle('attention-badge', (event, count: unknown) => {
+    if (!trusted(event)) return
+    const parsed = parseBadgeCount(count)
+    if (parsed === null) return
+    // macOS/Linux dock badge; Windows has no count badge, so a
+    // pending count flashes the taskbar until focused instead.
+    if (process.platform === 'win32') {
+      mainWindow.flashFrame(parsed > 0 && !mainWindow.isFocused())
+    } else {
+      app.setBadgeCount(parsed)
+    }
+  })
+  mainWindow.on('focus', () => {
+    if (process.platform === 'win32') mainWindow.flashFrame(false)
+  })
+  // Update check (§5): probe the Gateway version endpoint; missing
+  // data stays 'unknown', never a false "up to date".
+  ipcMain.handle('app-check-update', async (event) => {
+    const currentVersion = app.getVersion()
+    if (!trusted(event)) {
+      return desktopUpdateStatus(currentVersion, null)
+    }
+    try {
+      const base = new URL(__OCEAN_GATEWAY_URL__).href.replace(/\/$/, '')
+      const response = await fetch(`${base}/api/version`, {
+        signal: AbortSignal.timeout(10_000)
+      })
+      if (!response.ok) return desktopUpdateStatus(currentVersion, null)
+      return desktopUpdateStatus(currentVersion, await response.json())
+    } catch {
+      return desktopUpdateStatus(currentVersion, null)
+    }
+  })
+  ipcMain.handle('app-open-external', async (event, url: unknown) => {
+    if (!trusted(event) || typeof url !== 'string'
+      || !url.startsWith('https://') || url.length > 2048) return false
+    await shell.openExternal(url)
+    return true
+  })
   ipcMain.handle('workspace-host-local-chat', async (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted local chat request.')
     const chat = request as Partial<LocalChatRequest> | null
@@ -838,12 +901,17 @@ function createWindow(): void {
     if (details.isMainFrame && !details.isSameDocument) void workspaceHost.stop()
   })
   mainWindow.on('closed', () => {
+    if (process.platform !== 'win32') app.setBadgeCount(0)
     terminals.disposeAll()
     devServers.disposeAll()
     simulator.disposeAll()
     void workspaceHost.stop()
     ipcMain.removeHandler('workspace-host-session')
     ipcMain.removeHandler('workspace-host-info')
+    ipcMain.removeHandler('attention-notify')
+    ipcMain.removeHandler('attention-badge')
+    ipcMain.removeHandler('app-check-update')
+    ipcMain.removeHandler('app-open-external')
     ipcMain.removeHandler('workspace-host-local-chat')
     ipcMain.removeHandler('workspace-host-local-chat-cancel')
     ipcMain.removeHandler('workspace-host-local-status')

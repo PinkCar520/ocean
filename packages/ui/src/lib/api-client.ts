@@ -2,6 +2,9 @@
 export interface ApiError extends Error {
   status?: number;
   data?: any;
+  /** Transport failure class for localized presentation
+   * (docs/specs/notification-reliability.md §2). */
+  code?: 'network' | 'gateway';
 }
 
 export interface ApiTransportPolicy {
@@ -79,7 +82,11 @@ export function createApiTransport({ getToken, resolveInput, onUnauthorized, fet
   
         // 4.2 友好化 502/504 错误
         if (response.status === 502 || response.status === 504) {
-          throw new Error('网关响应超时，请稍后重试或检查 CLI 节点状态');
+          const gatewayError: ApiError = new Error(
+            '网关响应超时，请稍后重试或检查 CLI 节点状态');
+          gatewayError.status = response.status;
+          gatewayError.code = 'gateway';
+          throw gatewayError;
         }
   
         throw error;
@@ -91,6 +98,16 @@ export function createApiTransport({ getToken, resolveInput, onUnauthorized, fet
       // 捕获网络断开等底层错误
       if (err.name === 'AbortError') throw err;
       console.error(`[API Error] ${url}:`, err.message);
+      // A raw fetch TypeError ("Failed to fetch") never reaches the
+      // user: transport failures carry a localized message + code.
+      if (!err.code && typeof err.status !== 'number'
+        && (err.name === 'TypeError'
+          || /failed to fetch|networkerror|load failed/i.test(err.message ?? ''))) {
+        const networkError: ApiError = new Error(
+          '网络连接失败，请检查网络后重试');
+        networkError.code = 'network';
+        throw networkError;
+      }
       throw err;
     }
   }
