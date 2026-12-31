@@ -19,7 +19,7 @@ export function runInteractionMode(metadata: unknown): PermissionMode | undefine
 }
 
 /**
- * Life-scene conservative profile (DESIGN.md §4.7), stamped by the
+ * Life-scene conservative profile (docs/specs/olo-device.md), stamped by the
  * server at OLO turn creation together with productProfile='olo'.
  * Both markers are required and client metadata carrying either one
  * is stripped at Run creation, so a forged profile cannot narrow or

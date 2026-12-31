@@ -261,7 +261,7 @@ export class PermissionService {
   /**
    * Effective settings for one user under an optional session mode.
    * Mode resolution: managed (ceiling) ?? session ?? user layer ?? 'auto'.
-   * Life-scene device turns (DESIGN.md §4.7) cap the resolved mode at
+   * Life-scene device turns (docs/specs/olo-device.md) cap the resolved mode at
    * auto: bypass from any layer is downgraded, manual stays manual.
    * Returns undefined when the policy was never loaded (fail closed).
    */
@@ -367,7 +367,7 @@ export class PermissionService {
       mcpServer?: string;
       sessionKey?: string;
       sessionMode?: PermissionMode;
-      /** Life-scene device turn: cap bypass at auto (DESIGN.md §4.7). */
+      /** Life-scene device turn: cap bypass at auto (docs/specs/olo-device.md). */
       lifeConservative?: boolean;
       userRequest?: string;
       /** Run's main model id, selects the classifier provider tier. */

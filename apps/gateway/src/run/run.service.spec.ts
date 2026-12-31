@@ -1069,7 +1069,7 @@ describe('RunService', () => {
     }
   });
 
-  it('strips forged life-scene markers from ordinary Run creation (DESIGN.md §4.7)', async () => {
+  it('strips forged life-scene markers from ordinary Run creation (docs/specs/olo-device.md)', async () => {
     const snapshot = await service.create('user_1', {
       space: { id: 'work', type: 'work' }, input: 'hello',
       metadata: {

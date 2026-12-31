@@ -407,7 +407,7 @@ export function useChatInput({
     attachmentsRef.current.forEach(revokePreview);
     setAttachments([]);
   }, []);
-  /** Put back attachments a failed send had consumed (docs/architecture/session-reliability.md). */
+  /** Put back attachments a failed send had consumed (docs/specs/session-reliability.md). */
   const restoreAttachments = useCallback(
     (restored: PendingAttachment[]) => {
       onRestoreAttachments?.(restored);

@@ -42,7 +42,7 @@ export const CODE_DIFF_MAX_FILES_WITH_HUNKS = 50;
 export const BOUND_IMAGE_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 
 /**
- * Files 页签永不展示的系统条目（DESIGN.md Files）：操作系统元数据
+ * Files 页签永不展示的系统条目（docs/specs/workspace-panels.md）：操作系统元数据
  * 与版本控制内部目录。点文件是项目配置、照常展示（前端开关控制），
  * 此过滤是硬下限，与 Desktop 本地列举一致。
  */

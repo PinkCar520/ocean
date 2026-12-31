@@ -333,7 +333,7 @@ export interface LocalHistoryResult {
   workspacePath: string | null;
   exists: boolean;
   richTranscript?: boolean;
-  /** Session file exists but could not be read (docs/architecture/session-reliability.md): explicit
+  /** Session file exists but could not be read (docs/specs/session-reliability.md): explicit
    * failure with local evidence, never an empty history. */
   unreadable?: boolean;
   error?: string;
@@ -376,7 +376,7 @@ export interface LocalSessionBridge {
     prompt: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
     sessionId?: string;
-    /** Side chat ownership (DESIGN.md §5.2): main session id; the
+    /** Side chat ownership (docs/specs/workspace-panels.md): main session id; the
      *  turn persists as the side chat's own local session. */
     parentSessionId?: string;
     workspace?: string;
@@ -461,7 +461,7 @@ export interface LocalSessionBridge {
   loadLocalHistory?: (
     sessionId: string, workspace?: string,
   ) => Promise<LocalHistoryResult>;
-  /** Local main-session scan for the sidebar merge (docs/architecture/session-reliability.md). */
+  /** Local main-session scan for the sidebar merge (docs/specs/session-reliability.md). */
   listLocalSessions?: () => Promise<{
     sessions: LocalSessionSummary[];
     unreadableCount: number;
@@ -859,7 +859,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
       return { ...state, warnings: [...state.warnings, event.message] };
     case 'history-save-error':
     case 'history-saved':
-      // Session-level save outcome; the hook banners it (docs/architecture/session-reliability.md).
+      // Session-level save outcome; the hook banners it (docs/specs/session-reliability.md).
       return state;
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,

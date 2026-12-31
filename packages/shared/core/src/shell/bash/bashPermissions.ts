@@ -2644,7 +2644,7 @@ export interface BashHostAuthorizationEvidence {
   restriction?: 'deny'|'ask';
   executionCertified: boolean;
   /** Every segment is a host-verified literal read-only form
-   * (DESIGN.md §4.3): deterministic allow, never sent to the Auto
+   * (docs/specs/permissions-and-approval.md): deterministic allow, never sent to the Auto
    * classifier and never popped as an approval card. Explicit
    * restrictions above still win; a reference deny still wins. */
   deterministicReadOnly?: boolean;

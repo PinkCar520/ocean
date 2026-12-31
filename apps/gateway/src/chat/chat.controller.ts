@@ -353,7 +353,7 @@ export class ChatController {
         || session.permissionMode === 'bypass') {
         sessionPermissionMode = session.permissionMode;
       }
-      // Side chat (DESIGN.md §5.2): an independent persisted session
+      // Side chat (docs/specs/workspace-panels.md): an independent persisted session
       // owned by its main session. The turn runs in the side chat's
       // own history, but permission mode and workspace binding follow
       // the main session's current row — the same rule the local

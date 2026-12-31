@@ -19,7 +19,7 @@ import {
   type NotificationList,
 } from '../../lib/notification-center';
 
-/** In-app notification center (DESIGN.md §4.8): bell with unread
+/** In-app notification center (docs/specs/olo-device.md): bell with unread
  * badge, anchored list, per-item read/acted/dismissed transitions.
  * Delivery is in-app only; no system push is claimed here. */
 

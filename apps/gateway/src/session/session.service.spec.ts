@@ -740,7 +740,7 @@ describe('SessionService fork of synced CLI session (#1) + stamps (#2/#3)', () =
   });
 });
 
-describe('SessionService side chats (DESIGN.md §5.2)', () => {
+describe('SessionService side chats (docs/specs/workspace-panels.md)', () => {
   const parent = {
     id: 'main-1', spaceId: 'work', kind: 'main',
     executionEnvironment: 'cloud', cliSessionId: null,
@@ -817,7 +817,7 @@ describe('SessionService side chats (DESIGN.md §5.2)', () => {
   });
 });
 
-describe('SessionService reliability (docs/architecture/session-reliability.md)', () => {
+describe('SessionService reliability (docs/specs/session-reliability.md)', () => {
   const row = (patch: Record<string, unknown> = {}) => ({
     id: 's-1', title: 'Alpha', channel: 'web', status: 'active',
     activeSkillId: null, pinned: false, projectId: null, spaceId: 'work',

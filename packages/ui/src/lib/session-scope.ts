@@ -1,5 +1,5 @@
 /**
- * Session-scoped UI state isolation (DESIGN.md §5.1/§5.2): side
+ * Session-scoped UI state isolation (docs/specs/workspace-panels.md): side
  * chats, Create PR state and the workspace tab column belong to one
  * conversation. Moving to a different conversation — or back to a
  * new-chat draft — must reset them so nothing from the previous

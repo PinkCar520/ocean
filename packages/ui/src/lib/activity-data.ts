@@ -100,7 +100,7 @@ export interface SideChatMessage {
 }
 
 /**
- * One side chat (DESIGN.md §5.2): an independent persisted session
+ * One side chat (docs/specs/workspace-panels.md): an independent persisted session
  * owned by the main session. `id` is the tab/chat identity; for a
  * persisted chat it is the session id itself (cloud session row or
  * local session file). An empty draft has a client id and

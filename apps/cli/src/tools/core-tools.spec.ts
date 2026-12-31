@@ -404,7 +404,7 @@ describe('CLI file_read tool', () => {
       expect(tools.file_write.description).toContain(root);
       expect(await decision()).toBe('allow');
       expect(await tools.file_write.additionalPermission?.(input)).toBeUndefined();
-      // Scratchpad writes are checkpoint-exempt (DESIGN.md §4.3):
+      // Scratchpad writes are checkpoint-exempt (docs/specs/permissions-and-approval.md):
       // they execute without a snapshot or checkpoint id.
       const scratchpadWrite = await applyApprovalGate(tools).file_write.execute(input, {});
       expect(scratchpadWrite.error).toBeUndefined();

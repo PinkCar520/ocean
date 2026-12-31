@@ -264,7 +264,7 @@ export function checkPathSafetyForAutoEdit(
   }
 
   // Check for dangerous files on all paths. The one exempt target —
-  // a working root's own `.ocean/launch.json` (DESIGN.md §4.3) — is an
+  // a working root's own `.ocean/launch.json` (docs/specs/permissions-and-approval.md) — is an
   // ordinary editable file for permission purposes; every other
   // protected segment stays unsafe here and hard-denies in the write
   // permission check below.
@@ -643,8 +643,7 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   const decisions = pathsToCheck.map(evaluate);
   const denied = decisions.find(result => result.action === 'deny');
   if (denied) return { behavior: 'deny', reason: denied.reason };
-  // Protected write targets hard-deny at evaluate time (DESIGN.md
-  // §4.3): no approval card, no allow entry, in every mode. The
+  // Protected write targets hard-deny at evaluate time (docs/specs/permissions-and-approval.md): no approval card, no allow entry, in every mode. The
   // lexical and resolved forms both count, so a symlink into the
   // protected tree denies exactly like naming it directly. Host
   // internal resources are the one carve-out, checked below.

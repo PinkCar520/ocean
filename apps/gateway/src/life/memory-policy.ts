@@ -1,5 +1,5 @@
 /**
- * Memory candidate adjudication (DESIGN.md §4.6): every long-term
+ * Memory candidate adjudication (docs/specs/memory.md): every long-term
  * memory write is a candidate first — candidate → adjudication →
  * storage, with the decision and its reason recorded in audit.
  *

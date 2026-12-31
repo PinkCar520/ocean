@@ -143,7 +143,7 @@ export interface DispatchDeviceActionInput {
 }
 
 /**
- * Device actions (DESIGN.md §4.7). Server-origin actions exist only
+ * Device actions (docs/specs/olo-device.md). Server-origin actions exist only
  * because the shared permission chain allowed a device tool call in
  * a durable Run; dispatch persists the action for the turn's
  * registered device and returns immediately as prepared/unverified.

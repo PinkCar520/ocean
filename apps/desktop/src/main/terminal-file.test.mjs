@@ -296,7 +296,7 @@ test('create-only write makes parents, never clobbers, rejects symlinks', () => 
         { permissionMode: 'manual', create: true }),
       (err) => err.code === 'CONFIRMATION_REQUIRED')
     // Protected paths match the file-tool/shell rule; only the root
-    // launch configuration is exempt (DESIGN.md §4.3).
+    // launch configuration is exempt (docs/specs/permissions-and-approval.md).
     for (const bad of ['.ocean/settings.json', '.git/config',
       'sub/.ocean/launch.json']) {
       assert.throws(
