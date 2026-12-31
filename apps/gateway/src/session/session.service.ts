@@ -15,6 +15,7 @@ import {
   deriveConversationScene,
   normalizeWorkspaceBinding,
   summarizeWorkspaceBinding,
+  workspacePathOf,
   workspaceBindingAuditData,
 } from './workspace-binding.service';
 
@@ -24,6 +25,53 @@ export function isHiddenCliSyncSession(session: {
   cliSyncEnabled?: boolean;
 }): boolean {
   return Boolean(session.cliSessionId) && session.cliSyncEnabled !== true;
+}
+
+/** Excerpt around the first case-insensitive match (docs/architecture/session-reliability.md). */
+export function searchSnippet(text: string, query: string): string {
+  const folded = text.replace(/\s+/g, ' ').trim();
+  const at = folded.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0) return folded.slice(0, 160);
+  const start = Math.max(0, at - 60);
+  const end = Math.min(folded.length, at + query.length + 100);
+  return `${start > 0 ? '…' : ''}${folded.slice(start, end)}${end < folded.length ? '…' : ''}`;
+}
+
+/** Single-session Markdown export shape, shared with local (docs/architecture/session-reliability.md). */
+export function sessionExportMarkdown(input: {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ReadonlyArray<{ role: string; content: string }>;
+}): string {
+  const lines = [
+    `# ${input.title || 'New Chat'}`,
+    '',
+    `- Session: ${input.id}`,
+    `- Created: ${input.createdAt}`,
+    `- Updated: ${input.updatedAt}`,
+    '',
+  ];
+  for (const message of input.messages) {
+    const role =
+      message.role === 'user'
+        ? 'User'
+        : message.role === 'assistant'
+          ? 'Assistant'
+          : message.role;
+    lines.push(`## ${role}`, '', message.content, '');
+  }
+  return lines.join('\n');
+}
+
+export function sessionExportFilename(title: string, id: string): string {
+  const slug =
+    title
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'session';
+  return `${slug}-${id.slice(0, 8)}.md`;
 }
 
 export interface CreateMessageDto {
@@ -49,24 +97,11 @@ export class SessionService {
   async getSessions(
     userId: string,
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
-    options: { includeUnsyncedCli?: boolean } = {},
+    options: { includeUnsyncedCli?: boolean; includeArchived?: boolean } = {},
   ) {
     // Unified entry: 'all' lists every space the caller belongs to.
     // Membership still scopes the result; isolation semantics unchanged.
-    const spaceScope =
-      spaceId === 'all'
-        ? {
-            in: (
-              await this.prisma.membership.findMany({
-                where: { userId, status: 'active' },
-                select: { spaceId: true },
-              })
-            ).map((membership) => membership.spaceId),
-          }
-        : spaceId;
-    if (spaceId !== 'all') {
-      await this.spaceService.assertAccess(userId, spaceId);
-    }
+    const spaceScope = await this.spaceScope(userId, spaceId);
     const sessions = await this.prisma.session.findMany({
       // 2.7: CLI sessions stay out of the unified list by default; only
       // a session whose per-session sync is explicitly on appears, and
@@ -74,7 +109,9 @@ export class SessionService {
       // listing (continue/fork lookup) opts in via includeUnsyncedCli.
       where: {
         userId,
-        status: 'active',
+        status: options.includeArchived
+          ? { in: ['active', 'archived'] }
+          : 'active',
         // Side chats are owned by their main session and listed only
         // under it (DESIGN.md §5.2), never in the main list.
         kind: 'main',
@@ -124,6 +161,7 @@ export class SessionService {
       projectId: s.projectId,
       spaceId: s.spaceId,
       workspaceId: s.workspaceId,
+      workspacePath: workspacePathOf(s),
       bindingRepositoryId: s.bindingRepositoryId,
       binding: summarizeWorkspaceBinding(s),
       // Source + sync state for list annotation; null for non-CLI-sync rows.
@@ -137,6 +175,134 @@ export class SessionService {
       updatedAt: s.updatedAt,
       createdAt: s.createdAt,
     }));
+  }
+
+  /** Membership-scoped space filter shared by list and search. */
+  private async spaceScope(userId: string, spaceId: string) {
+    if (spaceId !== 'all') {
+      await this.spaceService.assertAccess(userId, spaceId);
+      return spaceId;
+    }
+    return {
+      in: (
+        await this.prisma.membership.findMany({
+          where: { userId, status: 'active' },
+          select: { spaceId: true },
+        })
+      ).map((membership) => membership.spaceId),
+    };
+  }
+
+  /**
+   * Title + message-body search over main sessions (DESIGN.md
+   * docs/architecture/session-reliability.md), archived included and marked by status. Side chats are
+   * never searched; unsynced CLI rows stay invisible as in the list.
+   */
+  async searchSessions(
+    userId: string,
+    query: string,
+    spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
+  ) {
+    const needle = query.trim();
+    if (!needle || needle.length > 200) {
+      throw new BadRequestException('Invalid search query');
+    }
+    const contains = { contains: needle, mode: 'insensitive' as const };
+    const sessions = await this.prisma.session.findMany({
+      where: {
+        userId,
+        kind: 'main',
+        status: { in: ['active', 'archived'] },
+        spaceId: await this.spaceScope(userId, spaceId),
+        NOT: { channel: 'cli', cliSyncEnabled: false },
+        OR: [
+          { title: contains },
+          { messages: { some: { content: contains } } },
+        ],
+      },
+      select: {
+        id: true,
+        title: true,
+        channel: true,
+        status: true,
+        pinned: true,
+        projectId: true,
+        spaceId: true,
+        workspaceId: true,
+        bindingRepositoryId: true,
+        bindingEnvironment: true,
+        bindingBranch: true,
+        bindingBranchVerified: true,
+        boundAt: true,
+        permissionMode: true,
+        executionEnvironment: true,
+        memoryEnabled: true,
+        ...WORKSPACE_BINDING_INCLUDE,
+        updatedAt: true,
+        createdAt: true,
+        _count: { select: { messages: true } },
+        messages: {
+          where: { content: contains },
+          orderBy: { createdAt: 'asc' },
+          take: 1,
+          select: { content: true },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+      // One extra row detects truncation (docs/architecture/session-reliability.md): a capped result
+      // is marked incomplete, never presented as the full set.
+      take: 51,
+    });
+    const truncated = sessions.length > 50;
+    const hits = sessions.slice(0, 50).map((s) => {
+      const titleHit = s.title.toLowerCase().includes(needle.toLowerCase());
+      const body = s.messages[0]?.content ?? '';
+      return {
+        id: s.id,
+        title: s.title,
+        channel: s.channel,
+        status: s.status,
+        pinned: s.pinned,
+        projectId: s.projectId,
+        spaceId: s.spaceId,
+        workspacePath: workspacePathOf(s),
+        binding: summarizeWorkspaceBinding(s),
+        permissionMode: s.permissionMode,
+        executionEnvironment: s.executionEnvironment,
+        memoryEnabled: s.memoryEnabled,
+        messageCount: s._count.messages,
+        updatedAt: s.updatedAt,
+        createdAt: s.createdAt,
+        snippet: searchSnippet(titleHit ? s.title : body, needle),
+        matchIn: titleHit ? ('title' as const) : ('body' as const),
+      };
+    });
+    return { hits, truncated };
+  }
+
+  /** Single-session Markdown export (docs/architecture/session-reliability.md), same shape as local. */
+  async exportSession(id: string, userId: string) {
+    await this.assertOwnership(id, userId);
+    const session = await this.prisma.session.findUnique({
+      where: { id },
+      select: { id: true, title: true, createdAt: true, updatedAt: true },
+    });
+    if (!session) throw new NotFoundException(`Session ${id} not found`);
+    const messages = await this.prisma.message.findMany({
+      where: { sessionId: id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { role: true, content: true },
+    });
+    return {
+      filename: sessionExportFilename(session.title, session.id),
+      markdown: sessionExportMarkdown({
+        id: session.id,
+        title: session.title,
+        createdAt: session.createdAt.toISOString(),
+        updatedAt: session.updatedAt.toISOString(),
+        messages,
+      }),
+    };
   }
 
   async createSession(
@@ -356,6 +522,7 @@ export class SessionService {
         workspace,
         bindingRepository,
       }),
+      workspacePath: workspacePathOf({ ...rest, workspace, bindingRepository }),
       scene: await deriveConversationScene(this.prisma, id),
     };
   }
@@ -476,6 +643,17 @@ export class SessionService {
     data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null; permissionMode?: 'manual' | 'auto' | 'bypass'; memoryEnabled?: boolean | null },
   ) {
     const session = await this.assertOwnership(id, userId);
+    // Archive/restore (docs/architecture/session-reliability.md): only the two list states, main
+    // sessions only — a side chat leaves with its parent.
+    if (data.status !== undefined
+        && data.status !== 'active' && data.status !== 'archived') {
+      throw new BadRequestException(`Invalid session status: ${data.status}`);
+    }
+    if (data.status !== undefined && session.kind === 'side-chat') {
+      throw new BadRequestException(
+        'A side chat cannot be archived or restored on its own',
+      );
+    }
     if (data.projectId) {
       const project = await this.prisma.knowledgeProject.findFirst({
         where: {

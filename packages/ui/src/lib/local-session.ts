@@ -164,6 +164,8 @@ export type LocalChatEvent =
       status: 'partial' | 'failed'; message: string;
     }
   | { type: 'warning'; message: string }
+  | { type: 'history-save-error'; sessionId: string; message: string }
+  | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
   | { type: 'error'; message: string };
 
@@ -326,10 +328,41 @@ export async function saveMemorySensitiveTopics(input: {
   }
 }
 
+export interface LocalHistoryResult {
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+  workspacePath: string | null;
+  exists: boolean;
+  richTranscript?: boolean;
+  /** Session file exists but could not be read (docs/architecture/session-reliability.md): explicit
+   * failure with local evidence, never an empty history. */
+  unreadable?: boolean;
+  error?: string;
+  /** Latest turns pending a failed save; banner on every reopen. */
+  saveError?: string;
+}
+
+export interface LocalSessionSummary {
+  id: string;
+  title: string;
+  workspacePath: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  pinned: boolean;
+  archivedAt: string | null;
+}
+
+export interface LocalSessionSearchHit extends LocalSessionSummary {
+  snippet: string;
+  matchIn: 'title' | 'body';
+}
+
 export interface LocalSideChatRecord {
   id: string;
   title: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  richTranscript?: boolean;
+  saveError?: string;
   additionalDirectories: string[];
   createdAt: string;
   updatedAt: string;
@@ -416,10 +449,31 @@ export interface LocalSessionBridge {
   updateLocalSideChatDirectories?: (
     id: string, parentSessionId: string, directories: string[],
   ) => Promise<boolean>;
-  /** Stored local turns for a session (~/.ocean/sessions); never synced. */
+  /** Stored local turns by session id alone (~/.ocean/sessions);
+   * never synced. Rejects on read failure — never an empty fake. */
   loadLocalHistory?: (
     sessionId: string, workspace?: string,
-  ) => Promise<Array<{ role: 'user' | 'assistant'; content: string }>>;
+  ) => Promise<LocalHistoryResult>;
+  /** Local main-session scan for the sidebar merge (docs/architecture/session-reliability.md). */
+  listLocalSessions?: () => Promise<{
+    sessions: LocalSessionSummary[];
+    unreadableCount: number;
+    sideUnreadableCount?: number;
+  }>;
+  searchLocalSessions?: (query: string) => Promise<{
+    hits: LocalSessionSearchHit[];
+    unreadableCount: number;
+    sideUnreadableCount?: number;
+    truncated?: boolean;
+  }>;
+  setLocalSessionArchived?: (id: string, archived: boolean) => Promise<boolean>;
+  deleteLocalSession?: (id: string) => Promise<boolean>;
+  renameLocalSession?: (id: string, title: string) => Promise<boolean>;
+  setLocalSessionPinned?: (id: string, pinned: boolean) => Promise<boolean>;
+  exportLocalSession?: (
+    id: string,
+  ) => Promise<{ filename: string; markdown: string }>;
+  retryLocalHistorySave?: (id: string) => Promise<boolean>;
   /** Turn checkpoint rewind (#5); absent on hosts without rewind. */
   listLocalRewind?: (
     sessionId: string, workspace: string,
@@ -796,6 +850,10 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
     }
     case 'warning':
       return { ...state, warnings: [...state.warnings, event.message] };
+    case 'history-save-error':
+    case 'history-saved':
+      // Session-level save outcome; the hook banners it (docs/architecture/session-reliability.md).
+      return state;
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,
         model: event.model, priceTier: event.priceTier, approvals: [] };

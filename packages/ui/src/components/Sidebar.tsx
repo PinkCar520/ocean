@@ -31,6 +31,9 @@ import {
   Search,
   Puzzle,
   Terminal,
+  Archive,
+  ArchiveRestore,
+  Download,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
@@ -49,7 +52,12 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuPortal,
 } from './ui/dropdown-menu';
-import type { ConversationSummary } from '../lib/useConversations';
+import type {
+  ConversationSearchResult, ConversationSummary,
+} from '../lib/useConversations';
+import type {
+  SessionActionError, SessionListError,
+} from '../lib/session-reliability';
 import { cliSyncBadge } from '../lib/cli-sync';
 import {
   applyLocalTitleOverlay, loadLocalTitles, loadLocalWorktrees,
@@ -92,6 +100,8 @@ function ChatRow({
   onRename,
   onDelete,
   onPin,
+  onArchiveToggle,
+  onExport,
 }: {
   chat: ConversationSummary;
   isActive: boolean;
@@ -102,6 +112,8 @@ function ChatRow({
   onRename: (title: string) => void;
   onDelete: () => void;
   onPin: () => void;
+  onArchiveToggle?: () => void;
+  onExport?: () => void;
 }) {
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
@@ -239,6 +251,23 @@ function ChatRow({
                 <Pencil className="w-4 h-4 text-muted-foreground" />
                 <span>{t('sidebar.rename')}</span>
               </DropdownMenuItem>
+
+              {onArchiveToggle && (
+                <DropdownMenuItem onClick={onArchiveToggle} className="gap-3 py-1.5 cursor-pointer">
+                  {chat.status === 'archived'
+                    ? <ArchiveRestore className="w-4 h-4 text-muted-foreground" />
+                    : <Archive className="w-4 h-4 text-muted-foreground" />}
+                  <span>{t(chat.status === 'archived'
+                    ? 'sidebar.restore' : 'sidebar.archive')}</span>
+                </DropdownMenuItem>
+              )}
+
+              {onExport && (
+                <DropdownMenuItem onClick={onExport} className="gap-3 py-1.5 cursor-pointer">
+                  <Download className="w-4 h-4 text-muted-foreground" />
+                  <span>{t('sidebar.export_markdown')}</span>
+                </DropdownMenuItem>
+              )}
 
               <DropdownMenuSeparator />
 
@@ -533,6 +562,15 @@ export function Sidebar({
   onRenameConversation,
   onDeleteConversation,
   onPinConversation,
+  archivedConversations,
+  listError,
+  actionError,
+  onRetryList,
+  onRetryAction,
+  onArchiveConversation,
+  onRestoreConversation,
+  onExportConversation,
+  onSearchConversations,
   initialProjects,
   user,
   onLogout,
@@ -593,6 +631,11 @@ export function Sidebar({
   // info, so local worktree sessions are marked from the same local
   // record that restores their isolation on reopen.
   const localWorktrees = loadLocalWorktrees();
+  const visibleArchived = applyLocalTitleOverlay(
+    (archivedConversations ?? []) as ConversationSummary[],
+    loadLocalTitles(),
+  );
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
 
   // 移除内部强制排序，严格遵循 App.tsx 传入的原始数组顺序（Index 排序）
   const recentChats = visibleConversations.slice(0, 12);
@@ -627,8 +670,48 @@ export function Sidebar({
       onRename={title => onRenameConversation?.(chat.id, title)}
       onDelete={() => onDeleteConversation?.(chat.id)}
       onPin={() => onPinConversation?.(chat.id, !chat.pinned)}
+      onArchiveToggle={onArchiveConversation || onRestoreConversation
+        ? () => {
+            if (chat.status === 'archived') onRestoreConversation?.(chat.id);
+            else onArchiveConversation?.(chat.id);
+          }
+        : undefined}
+      onExport={onExportConversation
+        ? () => onExportConversation(chat.id)
+        : undefined}
     />
   );
+
+  // docs/architecture/session-reliability.md banners: partial list failure and dual-write action
+  // failure name the failed side and offer retry; shown rows stay.
+  const listBannerText = (error: SessionListError): string => {
+    const parts: string[] = [];
+    if (error.serverFailed && error.localFailed) {
+      parts.push(t('sidebar.list_failed_both'));
+    } else if (error.serverFailed) {
+      parts.push(t('sidebar.list_failed_server'));
+    } else if (error.localFailed) {
+      parts.push(t('sidebar.list_failed_local'));
+    }
+    if (error.localUnreadableCount > 0) {
+      parts.push(t('sidebar.list_unreadable_local', {
+        count: error.localUnreadableCount,
+      }));
+    }
+    if (error.sideUnreadableCount > 0) {
+      parts.push(t('sidebar.list_unreadable_side', {
+        count: error.sideUnreadableCount,
+      }));
+    }
+    return parts.join(' ');
+  };
+  const actionBannerText = (error: SessionActionError): string =>
+    t('sidebar.action_failed', {
+      action: t(`sidebar.action_${error.kind}`),
+      sides: error.failedSides
+        .map((side) => t(`sidebar.side_${side}`))
+        .join(' / '),
+    });
 
   // 按日期分组：Today / Yesterday / Last 7 days / Older
   type GroupKey = 'today' | 'yesterday' | 'last7' | 'older';
@@ -821,6 +904,27 @@ export function Sidebar({
           <div className={cn("flex-1 mt-5 overflow-y-auto no-scrollbar relative", visuallyCollapsed ? "px-2 hidden" : "px-3")}>
             <div className="absolute top-0 left-6 right-6 h-px bg-border -mt-2 opacity-70" />
 
+            {listError && (
+              <div role="alert" className="mb-2 flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+                <span>{listBannerText(listError)}</span>
+                {onRetryList && (
+                  <button type="button" onClick={onRetryList} className="shrink-0 font-medium underline">
+                    {t('common.retry')}
+                  </button>
+                )}
+              </div>
+            )}
+            {actionError && (
+              <div role="alert" className="mb-2 flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+                <span>{actionBannerText(actionError)}</span>
+                {onRetryAction && (
+                  <button type="button" onClick={onRetryAction} className="shrink-0 font-medium underline">
+                    {t('common.retry')}
+                  </button>
+                )}
+              </div>
+            )}
+
             <button
               onClick={() => onMainTabChange('all_chats')}
               className={cn(
@@ -894,6 +998,29 @@ export function Sidebar({
                 })
               )}
             </div>
+
+            {visibleArchived.length > 0 && (
+              <section className="mt-3">
+                <button
+                  type="button"
+                  aria-expanded={archivedExpanded}
+                  onClick={() => setArchivedExpanded(expanded => !expanded)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-muted-foreground hover:bg-foreground/5"
+                >
+                  <Archive className="w-4 h-4" />
+                  {t('sidebar.archived')}
+                  <span className="text-xs text-muted-foreground/70">
+                    {visibleArchived.length}
+                  </span>
+                  <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', !archivedExpanded && '-rotate-90')} />
+                </button>
+                {archivedExpanded && (
+                  <div className="space-y-0.5">
+                    {visibleArchived.map(renderChat)}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
 
           {/* 5. Bottom Profile */}
@@ -928,6 +1055,7 @@ export function Sidebar({
         isOpen={isSearchModalOpen}
         onClose={() => setIsSearchModalOpen(false)}
         conversations={conversations}
+        onSearchConversations={onSearchConversations}
         projects={projects}
         onSelectChat={(id) => {
           if (onLoadConversation) onLoadConversation(id);

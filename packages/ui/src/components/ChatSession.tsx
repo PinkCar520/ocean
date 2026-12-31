@@ -127,6 +127,9 @@ export interface ChatSessionProps {
   alignSidebarToggleWithHeader?: boolean;
   reserveLeftSidebarToggle?: boolean;
   isLoadingHistory?: boolean;
+  /** Server history read failed (docs/architecture/session-reliability.md): banner + retry, never empty. */
+  historyError?: boolean;
+  onRetryHistory?: () => void;
   onMainTabChange?: (id: string) => void;
   onOpenProject?: (id: string) => void;
   /** 当前会话所属 Space（已有会话归属不变；新会话默认 work） */
@@ -175,6 +178,8 @@ export function ChatSession({
   alignSidebarToggleWithHeader,
   reserveLeftSidebarToggle,
   isLoadingHistory,
+  historyError,
+  onRetryHistory,
   onMainTabChange,
   onOpenProject,
   spaceId,
@@ -345,8 +350,21 @@ export function ChatSession({
         (snapshot) => snapshot.workspaceId === boundWorkspaceId,
       )?.roots.find((root) => root.role === 'primary')?.path
     : undefined;
-  const localWorkspacePath = selectedWorkspacePath ?? boundWorkspacePath
-    ?? workspacePaths[0];
+  // Entry 7: switching the primary folder mid-session overrides the
+  // bound path for this session immediately (binding row updated
+  // server-side too); the next local turn reloads instructions,
+  // rules, permissions, skills and MCP from the new root.
+  const [workspaceOverride, setWorkspaceOverride] = useState<{
+    sessionId: string; path: string;
+  } | null>(null);
+  // docs/architecture/session-reliability.md: an existing session never guesses the first registered
+  // folder; its attribution comes from the binding, the list row,
+  // or the stored local history. Only a draft defaults.
+  const localWorkspacePath = (workspaceOverride?.sessionId === sessionId
+    ? workspaceOverride.path : undefined)
+    ?? selectedWorkspacePath ?? boundWorkspacePath
+    ?? (conversation?.workspacePath || undefined)
+    ?? (sessionId ? undefined : workspacePaths[0]);
   const local = useLocalSession({
     bridge: localBridge,
     sessionId,
@@ -360,6 +378,7 @@ export function ChatSession({
     client: host.transport.api,
     serverEnvironment: conversation?.executionEnvironment,
     onRunSettled: (id) => { void onStreamFinished(id); },
+    hostOnline: workspaceHost?.health === 'online',
   });
   // Draft creation stamps the current permission mode and (Desktop
   // only) the chosen environment onto the new session row (#2/#3).
@@ -391,6 +410,8 @@ export function ChatSession({
       permissionMode, localBridge, local.draftEnvironment, draftMemoryOff,
       draftRepository, incognito],
   );
+  const effectiveLocalWorkspacePath = localWorkspacePath
+    ?? local.historyWorkspacePath ?? undefined;
   const messages = local.isLocal ? local.messages : cloudMessages;
 
   // Checkpoint rewind (#5): local sessions only. The entry points are
@@ -401,7 +422,7 @@ export function ChatSession({
   const [rewindBusy, setRewindBusy] = useState(false);
   const [rewindError, setRewindError] = useState<string | null>(null);
   const [rewindMode, setRewindMode] = useState<LocalRewindMode>('both');
-  const rewindAvailable = local.isLocal && Boolean(localWorkspacePath)
+  const rewindAvailable = local.isLocal && Boolean(effectiveLocalWorkspacePath)
     && !local.running;
   const openRewind = useCallback((target: LocalRewindTarget) => {
     setRewindMode('both');
@@ -498,18 +519,18 @@ export function ChatSession({
   const readLocalFile = localBridge?.readLocalFile;
   const writeLocalFile = localBridge?.writeLocalFile;
   const localFileLoader = useMemo<FilePaneLoader | undefined>(() =>
-    listLocalFiles && readLocalFile && localWorkspacePath
+    listLocalFiles && readLocalFile && effectiveLocalWorkspacePath
       ? {
-          list: (path) => listLocalFiles(localWorkspacePath, path),
-          read: (path) => readLocalFile(localWorkspacePath, path),
+          list: (path) => listLocalFiles(effectiveLocalWorkspacePath, path),
+          read: (path) => readLocalFile(effectiveLocalWorkspacePath, path),
           write: writeLocalFile
             ? (request) => writeLocalFile({
-                workspace: localWorkspacePath, permissionMode, ...request,
+                workspace: effectiveLocalWorkspacePath, permissionMode, ...request,
               })
             : undefined,
         }
       : undefined,
-  [listLocalFiles, readLocalFile, writeLocalFile, localWorkspacePath, permissionMode]);
+  [listLocalFiles, readLocalFile, writeLocalFile, effectiveLocalWorkspacePath, permissionMode]);
   const cloudFilesBound = !local.isLocal && sessionId
     && bindingInit?.sessionId === sessionId
     && bindingInit.binding
@@ -565,7 +586,7 @@ export function ChatSession({
   // and session switches keep the shell (and its scrollback) alive;
   // a draft's shell follows it into the created session.
   const terminalSessionKey = sessionId
-    ?? `draft:${localWorkspacePath ?? ''}`;
+    ?? `draft:${effectiveLocalWorkspacePath ?? ''}`;
   const previousTerminalKeyRef = useRef(terminalSessionKey);
   useEffect(() => {
     const previous = previousTerminalKeyRef.current;
@@ -582,7 +603,7 @@ export function ChatSession({
         return (
           <ChangesPane
             entries={changesEntries}
-            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
             rewindAvailable={rewindAvailable}
             onRewind={(checkpointId) => openRewind({ checkpointId })}
             onOpenFile={(path) => {
@@ -623,23 +644,23 @@ export function ChatSession({
         };
         return local.isLocal ? (
           <FilePane loader={localFileLoader}
-            loaderKey={localWorkspacePath ?? undefined} surface="local"
+            loaderKey={effectiveLocalWorkspacePath ?? undefined} surface="local"
             emptyReason="unbound-local"
             permissionMode={permissionMode} openRequest={fileOpenRequest}
-            workspacePath={localWorkspacePath ?? undefined}
+            workspacePath={effectiveLocalWorkspacePath ?? undefined}
             externalEditors={externalEditors}
-            onOpenEditor={localBridge?.openLocalFileInEditor && localWorkspacePath
-              ? (path, editor) => localBridge.openLocalFileInEditor!(localWorkspacePath, path, editor)
+            onOpenEditor={localBridge?.openLocalFileInEditor && effectiveLocalWorkspacePath
+              ? (path, editor) => localBridge.openLocalFileInEditor!(effectiveLocalWorkspacePath, path, editor)
               : undefined}
             onOpenExternal={localBridge?.openLocalFileExternal
-              && localWorkspacePath
+              && effectiveLocalWorkspacePath
               ? (path) => localBridge.openLocalFileExternal!(
-                  localWorkspacePath, path)
+                  effectiveLocalWorkspacePath, path)
               : undefined}
             onRevealInFolder={localBridge?.revealLocalFile
-              && localWorkspacePath
+              && effectiveLocalWorkspacePath
               ? (path) => localBridge.revealLocalFile!(
-                  localWorkspacePath, path)
+                  effectiveLocalWorkspacePath, path)
               : undefined}
             {...filePaneProps}
             {...attachmentProps} t={t} />
@@ -675,7 +696,7 @@ export function ChatSession({
       case 'terminal':
         return (
           <TerminalPane bridge={localBridge}
-            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
             sessionKey={terminalSessionKey} t={t} />
         );
       case 'side-chat': {
@@ -701,7 +722,7 @@ export function ChatSession({
             }}
             isLocal={local.isLocal}
             bridge={localBridge}
-            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
             permissionMode={reviewMode ?? permissionMode}
             onPermissionModeChange={handleComposerPermissionModeChange}
             selectedModelId={selectedModelId}
@@ -726,16 +747,16 @@ export function ChatSession({
       case 'browser':
         return (
           <BrowserPane bridge={localBridge}
-            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
             isLocal={local.isLocal}
             permissionMode={permissionMode}
             changesCount={changesCount}
-            onOpenConfigFile={local.isLocal && localWorkspacePath
+            onOpenConfigFile={local.isLocal && effectiveLocalWorkspacePath
               && localBridge?.writeLocalFile
               ? ({ confirmed, template, editor }) => {
                   const openConfig = () => {
                     if (editor && localBridge.openLocalFileInEditor) {
-                      void localBridge.openLocalFileInEditor(localWorkspacePath,
+                      void localBridge.openLocalFileInEditor(effectiveLocalWorkspacePath,
                         '.ocean/launch.json', editor).catch((error: unknown) => {
                         globalToast(error instanceof Error ? error.message : String(error));
                       });
@@ -751,7 +772,7 @@ export function ChatSession({
                   // Create-only write: an existing launch.json is
                   // opened as-is, never clobbered by the template.
                   void localBridge.writeLocalFile!({
-                    workspace: localWorkspacePath,
+                    workspace: effectiveLocalWorkspacePath,
                     path: '.ocean/launch.json',
                     content: template,
                     permissionMode,
@@ -830,6 +851,7 @@ export function ChatSession({
   const {
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments,
     addFiles: addFilesRaw, addReference, removeReference, clearAttachments,
+    restoreAttachments,
     removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
@@ -867,16 +889,16 @@ export function ChatSession({
   const [localFileMentions, setLocalFileMentions] = useState<
     Array<{ id: string; label: string; desc?: string }>>([]);
   const mentionRootsKey = local.isLocal
-    ? [localWorkspacePath ?? '', ...local.additionalDirectories].join('\n')
+    ? [effectiveLocalWorkspacePath ?? '', ...local.additionalDirectories].join('\n')
     : '';
   useEffect(() => {
     if (!local.isLocal || !localBridge?.listLocalFiles
-        || !localWorkspacePath) {
+        || !effectiveLocalWorkspacePath) {
       setLocalFileMentions([]);
       return;
     }
     let live = true;
-    const roots = [localWorkspacePath, ...local.additionalDirectories];
+    const roots = [effectiveLocalWorkspacePath, ...local.additionalDirectories];
     const walk = async (
       root: string, rootIndex: number, dir: string, depth: number,
       out: Array<{ id: string; label: string; desc?: string }>,
@@ -926,7 +948,7 @@ export function ChatSession({
     }
     let live = true;
     void localBridge.listLocalSkills(
-      localWorkspacePath, local.additionalDirectories)
+      effectiveLocalWorkspacePath, local.additionalDirectories)
       .then((skills) => {
         if (live && Array.isArray(skills)) {
           setLocalSkills(skills.filter(skill =>
@@ -967,20 +989,24 @@ export function ChatSession({
     }
   }, [addReference, attachments, localFileMentions, removeReference]);
 
-  // Additional folders: picker -> trust check -> confirmation when needed.
+  // Entry 7 folder changes: picker -> trust check -> confirm dialog
+  // (untrusted folders always confirm; switching the primary always
+  // confirms because rules reload and rewind scope resets).
   const [folderChange, setFolderChange] = useState<{
-    path: string; trusted: boolean;
+    kind: 'add' | 'switch'; path: string; trusted: boolean;
   } | null>(null);
   const [folderChangeBusy, setFolderChangeBusy] = useState(false);
-  const beginAddFolder = useCallback(async () => {
+  const beginFolderChange = useCallback(async (kind: 'add' | 'switch') => {
     if (!sessionId || !localBridge?.pickLocalFolder) return;
     const path = await localBridge.pickLocalFolder().catch(() => null);
     if (!path) return;
-    if (path === localWorkspacePath
-        || local.additionalDirectories.includes(path)) {
+    if (kind === 'add'
+        && (path === effectiveLocalWorkspacePath
+          || local.additionalDirectories.includes(path))) {
       globalToast(t('chat.local.folder_already_added'));
       return;
     }
+    if (kind === 'switch' && path === effectiveLocalWorkspacePath) return;
     let trusted = false;
     try {
       trusted = (await localBridge.checkLocalWorkspaceTrust?.(path))
@@ -989,14 +1015,14 @@ export function ChatSession({
       globalToast(t('chat.local.folder_unavailable'));
       return;
     }
-    if (trusted) {
+    if (kind === 'add' && trusted) {
       local.setAdditionalDirectories(
         [...local.additionalDirectories, path]);
       globalToast(t('chat.local.folder_added', { path }));
       return;
     }
-    setFolderChange({ path, trusted });
-  }, [local, localBridge, localWorkspacePath, sessionId, t]);
+    setFolderChange({ kind, path, trusted });
+  }, [local, localBridge, effectiveLocalWorkspacePath, sessionId, t]);
   const confirmFolderChange = useCallback(async () => {
     if (!folderChange || !sessionId || folderChangeBusy) return;
     setFolderChangeBusy(true);
@@ -1004,16 +1030,31 @@ export function ChatSession({
       if (!folderChange.trusted) {
         await localBridge?.checkLocalWorkspaceTrust?.(folderChange.path, true);
       }
-      local.setAdditionalDirectories(
-        [...local.additionalDirectories, folderChange.path]);
-      globalToast(t('chat.local.folder_added', { path: folderChange.path }));
+      if (folderChange.kind === 'add') {
+        local.setAdditionalDirectories(
+          [...local.additionalDirectories, folderChange.path]);
+        globalToast(t('chat.local.folder_added', { path: folderChange.path }));
+      } else {
+        // Ensure the workspace record exists, then rebind the session
+        // row; the override makes the next turn run in the new root
+        // even before the sidebar snapshot refreshes.
+        const snapshot = await onWorkspacePathChange?.(folderChange.path);
+        if (snapshot?.workspaceId) {
+          await host.transport.api.put(
+            `/api/sessions/${encodeURIComponent(sessionId)}/workspace-binding`,
+            { environment: 'local', workspaceId: snapshot.workspaceId });
+        }
+        setWorkspaceOverride({ sessionId, path: folderChange.path });
+        globalToast(t('chat.local.folder_switched', { path: folderChange.path }));
+      }
       setFolderChange(null);
     } catch {
       globalToast(t('chat.local.folder_unavailable'));
     } finally {
       setFolderChangeBusy(false);
     }
-  }, [folderChange, folderChangeBusy, local, localBridge, sessionId, t]);
+  }, [folderChange, folderChangeBusy, host, local, localBridge,
+    onWorkspacePathChange, sessionId, t]);
 
   // Composer routing by session environment: local sessions run on the
   // Desktop runtime, cloud sessions on the Gateway. A brand-new local
@@ -1036,6 +1077,8 @@ export function ChatSession({
         globalToast(t('chat.local.slash_unavailable'));
         return;
       }
+      const submittedInput = localInput;
+      const submittedAttachments = attachments;
       setLocalInput('');
       const pendingAttachments = attachments.map((attachment) => ({
         name: attachment.name,
@@ -1054,16 +1097,22 @@ export function ChatSession({
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
         { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled });
-      // Issue 12: a failed local send keeps the skill chip selection
-      // (same as cloud) so resending needs no re-pick; a newer pick
-      // made during the run wins.
-      if (!sent && pendingSkill) {
-        setSelectedSkill((previous) => previous ?? pendingSkill);
+      // A failed local send eats nothing (docs/architecture/session-reliability.md): input, attachments
+      // and the skill chip (issue 12) all come back for resend.
+      // Anything typed or attached during the run wins / is kept.
+      if (!sent) {
+        setLocalInput((previous) => previous || submittedInput);
+        if (submittedAttachments.length) {
+          restoreAttachments(submittedAttachments);
+        }
+        if (pendingSkill) {
+          setSelectedSkill((previous) => previous ?? pendingSkill);
+        }
       }
       return;
     }
     await onFormSubmit(e);
-  }, [attachments, clearAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
+  }, [attachments, clearAttachments, restoreAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
     setLocalInput, setSelectedSkill, t, consumePendingUiContext]);
 
   // Prefill a new conversation from the public homepage without automatically sending it.
@@ -1355,6 +1404,11 @@ export function ChatSession({
           sessionId: row.id,
           title: row.title,
           messages: row.messages,
+          // Rich transcript: explicit form, never an empty chat.
+          loadError: row.richTranscript
+            ? t('session.history_rich_transcript')
+            : row.saveError
+              ? t('session.history_save_failed') : undefined,
           additionalDirectories: row.additionalDirectories,
           persisted: true,
           messagesLoaded: true,
@@ -1413,7 +1467,7 @@ export function ChatSession({
     return () => { live = false; };
     // localBridge identity is unstable across renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, local.isLocal, host]);
+  }, [sessionId, local.isLocal, host, workspaceHost?.health === 'online']);
   // Activity panel data: Gateway MCP connector status and, for local
   // sessions, the host git/gh Create PR chain. Fetched on panel open
   // so the status is current, not a mount-time snapshot.
@@ -1463,9 +1517,9 @@ export function ChatSession({
         setConnectorsError(false);
       })
       .catch(() => { if (live) setConnectorsError(true); });
-    if (local.isLocal && localWorkspacePath
+    if (local.isLocal && effectiveLocalWorkspacePath
         && localBridge?.getLocalPrStatus) {
-      void localBridge.getLocalPrStatus(localWorkspacePath)
+      void localBridge.getLocalPrStatus(effectiveLocalWorkspacePath)
         .then((status) => { if (live) setPrStatus(status); })
         .catch(() => { if (live) setPrStatus(null); });
     } else {
@@ -1474,11 +1528,11 @@ export function ChatSession({
     return () => { live = false; };
     // localBridge identity is unstable across renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activityPanelOpen, host, local.isLocal, localWorkspacePath, sessionId]);
+  }, [activityPanelOpen, host, local.isLocal, effectiveLocalWorkspacePath, sessionId]);
   const createPrFromPanel = useCallback(async (input: {
     title: string; body: string; draft: boolean;
   }) => {
-    if (!localBridge?.createLocalPr || !localWorkspacePath || prBusy) return;
+    if (!localBridge?.createLocalPr || !effectiveLocalWorkspacePath || prBusy) return;
     // A result landing after a session switch belongs to the old
     // conversation and must not surface in the new one.
     const startedInSession = sessionId;
@@ -1488,7 +1542,7 @@ export function ChatSession({
     setPrError(null);
     try {
       const result = await localBridge.createLocalPr({
-        workspace: localWorkspacePath,
+        workspace: effectiveLocalWorkspacePath,
         title: input.title,
         body: input.body,
         draft: input.draft,
@@ -1505,7 +1559,7 @@ export function ChatSession({
     } finally {
       if (stillCurrent()) setPrBusy(false);
     }
-  }, [localBridge, localWorkspacePath, permissionMode, prBusy, sessionId, t]);
+  }, [localBridge, effectiveLocalWorkspacePath, permissionMode, prBusy, sessionId, t]);
   const prevChangesCountRef = useRef(0);
   useEffect(() => {
     const prev = prevChangesCountRef.current;
@@ -1550,7 +1604,7 @@ export function ChatSession({
     submitted: status === 'submitted',
   });
   const workspaceBound = local.isLocal
-    ? Boolean(localWorkspacePath) : Boolean(draftRepository);
+    ? Boolean(effectiveLocalWorkspacePath) : Boolean(draftRepository);
   // iOS Simulator joins a local draft only on detection: iOS
   // project markers in the folder (root or ios/) or a usable host
   // simulator. Probed when the sidebar opens; the simulator answer
@@ -1560,11 +1614,11 @@ export function ChatSession({
   } | null>(null);
   const simulatorDetectedRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (started || !local.isLocal || !localWorkspacePath
+    if (started || !local.isLocal || !effectiveLocalWorkspacePath
         || !isRightSidebarOpen) return;
-    if (iosDetected?.workspace === localWorkspacePath) return;
+    if (iosDetected?.workspace === effectiveLocalWorkspacePath) return;
     let live = true;
-    const workspace = localWorkspacePath;
+    const workspace = effectiveLocalWorkspacePath;
     void (async () => {
       let detected = simulatorDetectedRef.current ?? false;
       let probeFailed = false;
@@ -1609,15 +1663,15 @@ export function ChatSession({
     // localBridge identity is unstable across renders; the probe
     // keys are the draft state, folder and sidebar visibility.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, local.isLocal, localWorkspacePath, isRightSidebarOpen,
+  }, [started, local.isLocal, effectiveLocalWorkspacePath, isRightSidebarOpen,
     iosDetected?.workspace]);
   const availableKinds = useMemo(() => workspaceEntryKinds({
     started,
     environment: local.isLocal ? 'local' : 'cloud',
     bound: workspaceBound,
-    iosDetected: iosDetectionApplies(iosDetected, localWorkspacePath),
+    iosDetected: iosDetectionApplies(iosDetected, effectiveLocalWorkspacePath),
   }), [started, local.isLocal, workspaceBound, iosDetected,
-    localWorkspacePath]);
+    effectiveLocalWorkspacePath]);
   // Workspace/activity shortcuts (DESIGN.md §5.1/§5.2) bind
   // identically on Desktop and Web, so the labels in the entry list
   // and "+" menu are true on both surfaces. Gates: the activity
@@ -1860,7 +1914,34 @@ export function ChatSession({
     && registeredHosts !== null && registeredHosts.length === 0;
   const ghostVisible = !sessionId && (!activeProject || incognitoActive)
     && !local.isLocal && !composerReadOnly;
-  const isEmptyConversation = messages.length === 0 && !isLoadingHistory;
+  const historyBanners: Array<{
+    key: string; text: string; retry?: () => void;
+  }> = [
+    ...(local.isLocal && local.historyError ? [{
+      key: 'local-history',
+      text: t('session.history_load_failed'),
+      retry: local.retryHistory,
+    }] : []),
+    ...(local.isLocal && local.historyRichTranscript ? [{
+      key: 'rich-history',
+      text: t('session.history_rich_transcript'),
+      retry: local.retryHistory,
+    }] : []),
+    ...(local.isLocal && local.historySaveError ? [{
+      key: 'local-save',
+      text: t('session.history_save_failed'),
+      retry: () => { void local.retryHistorySave(); },
+    }] : []),
+    ...(!local.isLocal && conversation?.source !== 'local' && historyError
+      ? [{
+          key: 'cloud-history',
+          text: t('session.cloud_history_load_failed'),
+          retry: onRetryHistory,
+        }]
+      : []),
+  ];
+  const isEmptyConversation = messages.length === 0 && !isLoadingHistory
+    && historyBanners.length === 0;
   const lastVisibleMessageId = messages.at(-1)?.id;
   const visibleMessages = useMemo(() => {
     const unique = new Map(messages.map((message, index) => [message.id || (message as { createdAt?: string | Date }).createdAt || index, message]));
@@ -1973,7 +2054,7 @@ export function ChatSession({
             environmentLabel={local.isLocal
               ? workspaceHost?.name ?? t('chat.local.environment.local')
               : t('chat.local.environment.cloud')}
-            workspacePath={local.isLocal ? localWorkspacePath : undefined}
+            workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
             branch={local.isLocal ? local.branchPillLabel : undefined}
             modelLabel={local.isLocal && local.runState.model
               ? `${local.runState.model.id} · ${t(`chat.local.price_tier.${local.runState.priceTier ?? 'offPeak'}`)}${local.runState.permissionMode ? ` · ${local.runState.permissionMode}` : ''}`
@@ -2116,6 +2197,24 @@ export function ChatSession({
           )}
         >
           <div data-conversation-content className="max-w-[800px] mx-auto space-y-8">
+            {historyBanners.map((banner) => (
+              <div
+                key={banner.key}
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                <span>{banner.text}</span>
+                {banner.retry && (
+                  <button
+                    type="button"
+                    onClick={banner.retry}
+                    className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10"
+                  >
+                    {t('common.retry')}
+                  </button>
+                )}
+              </div>
+            ))}
 
             <AnimatePresence mode="popLayout" initial={false}>
               {isLoadingHistory ? (
@@ -2129,7 +2228,7 @@ export function ChatSession({
                     <Skeleton className="h-32 max-w-[80%] flex-1 rounded-[20px] rounded-tl-[4px] border border-border bg-card" />
                   </div>
                 </div>
-              ) : messages.length === 0 ? (
+              ) : messages.length === 0 && historyBanners.length === 0 ? (
                 /* 还原 EmptyState 在此处的渲染，但逻辑改为判断 messages */
                 <EmptyState
                   key="empty-conversation"
@@ -2473,7 +2572,7 @@ export function ChatSession({
           onOpenProject={onOpenProject}
           initialPermissionMode={reviewMode ?? permissionMode}
           onPermissionModeChange={handleComposerPermissionModeChange}
-          workspacePath={localWorkspacePath}
+          workspacePath={effectiveLocalWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
@@ -2484,7 +2583,10 @@ export function ChatSession({
             ? handleMentionFilesChange : undefined}
           onAddFolder={local.isLocal && sessionId
             && localBridge?.pickLocalFolder
-            ? () => void beginAddFolder() : undefined}
+            ? () => void beginFolderChange('add') : undefined}
+          onSwitchFolder={local.isLocal && sessionId
+            && localBridge?.pickLocalFolder
+            ? () => void beginFolderChange('switch') : undefined}
           environment={sessionId
             ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
             : local.draftEnvironment}
@@ -2553,16 +2655,20 @@ export function ChatSession({
       {folderChange && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-4"
           role="dialog" aria-modal="true"
-          aria-label={t('chat.local.add_folder')}>
+          aria-label={t(folderChange.kind === 'add'
+            ? 'chat.local.add_folder' : 'chat.local.switch_folder')}>
           <div className="w-full max-w-md rounded-2xl border border-border bg-background p-5 shadow-xl">
             <h2 className="text-base font-semibold">
-              {t('chat.local.add_folder')}
+              {t(folderChange.kind === 'add'
+                ? 'chat.local.add_folder' : 'chat.local.switch_folder')}
             </h2>
             <p className="mt-2 break-all text-sm text-muted-foreground">
               {folderChange.path}
             </p>
             <p className="mt-2 text-sm text-muted-foreground">
-              {t('chat.local.add_folder_desc')}
+              {t(folderChange.kind === 'add'
+                ? 'chat.local.add_folder_desc'
+                : 'chat.local.switch_folder_desc')}
             </p>
             {!folderChange.trusted && (
               <p className="mt-2 text-sm text-muted-foreground">

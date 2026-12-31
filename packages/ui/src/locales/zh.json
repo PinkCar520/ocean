@@ -690,12 +690,15 @@
       "attachments_only_prompt": "请查看附件",
       "attachments_notice": "本地附件不会上传到 Ocean 服务器，但内容会随本次模型请求发送给模型服务商。",
       "add_folder": "添加附加文件夹",
+      "switch_folder": "切换主目录",
       "add_folder_desc": "该文件夹将加入本会话，Ocean 可在其中读写（仍走同一权限审批链），可随时移除。下一条消息起生效。",
+      "switch_folder_desc": "保留当前对话；下一条消息起从新目录重载项目指令、规则与权限。回滚（rewind）范围按新目录重新计算，旧目录的检查点不再可用。",
       "folder_trust_desc": "此文件夹尚未受信任。确认后将记录信任，Ocean 才能在其中执行工具。",
       "folder_trust_confirm": "信任并继续",
       "folder_already_added": "该文件夹已在本会话中",
       "folder_unavailable": "文件夹不可用或操作失败",
       "folder_added": "已添加附加文件夹：{{path}}",
+      "folder_switched": "已切换主目录：{{path}}",
       "additional_folders": "附加文件夹：",
       "remove_folder": "移除附加文件夹 {{path}}"
     },
@@ -809,11 +812,11 @@
       "stop_all": "停止所有服务器",
       "add_server_prompt": "检测此项目的开发服务器，将它们写入 .ocean/launch.json，保留已有配置。然后告诉我应在浏览器的「服务器」菜单中启动哪一个。",
       "pick_description": "向 Ocean 发送屏幕截图以及该元素的 HTML、样式、选择器和 React 组件信息。",
+      "edit_in_editor": "在 {{editor}} 中编辑配置",
       "pick_element_hint": "选择元素或添加标注 ⇧⌘S",
       "servers": "服务器",
       "add_server": "检测并添加开发服务器",
       "show_logs": "显示开发服务器日志",
-      "hide_logs": "隐藏开发服务器日志",
       "no_logs": "暂无服务器日志",
       "annotate": "标注页面",
       "pen": "画笔",
@@ -831,6 +834,9 @@
       "screenshot_unavailable": "截图需要 Desktop 预览面，当前面无法捕获页面。",
       "open_html": "打开 HTML 文件",
       "open_external": "在系统浏览器打开",
+      "zoom": "缩放",
+      "width": "预览宽度",
+      "width_full": "全宽",
       "dev_detected": "开发脚本：{{command}}",
       "dev_none": "这个工作区没有 dev/start/preview 脚本。",
       "dev_start": "启动开发服务器",
@@ -852,7 +858,7 @@
       "failed": "浏览器操作失败：{{message}}",
       "output": "Dev server 输出",
       "pick_element": "选择页面元素",
-      "edit_configuration": "编辑服务器配置",
+      "edit_configuration": "编辑配置",
       "more_settings": "更多设置",
       "auto_open": "自动打开 Ocean 写的文件",
       "auto_verify": "自动验证改动",
@@ -872,7 +878,8 @@
       "config_hint": "dev server 覆盖配置在 .ocean/launch.json（script、port、url），下次探测时生效。",
       "setting_up": "Setting up preview",
       "dev_stopped_note": "开发服务器已停止。请重启开发服务器，或关闭浏览器窗格。",
-      "picked_element": "已选元素：{{html}}"
+      "picked_element": "已选元素：{{html}}",
+      "hide_logs": "隐藏开发服务器日志"
     },
     "skill_preview": {
       "preview": "预览",
@@ -1040,7 +1047,8 @@
       "gpt4o": "GPT-4o (推荐)",
       "claude35": "Claude 3.5 Sonnet",
       "deepseek": "DeepSeek-V3"
-    }
+    },
+    "retry": "重试"
   },
   "sidebar": {
     "expandLeft": "展开左侧栏",
@@ -1076,7 +1084,31 @@
     "delete_chat_desc": "这将永久删除对话 \"{{title}}\" 及其消息历史。此操作无法撤销。",
     "admin": "管理员",
     "cli_synced": "CLI · 已同步",
-    "cli_synced_hint": "由 CLI 同步：消息文本和工具活动已上传到 Gateway。在 CLI 关闭同步即可将其移出列表并删除已同步副本。"
+    "cli_synced_hint": "由 CLI 同步：消息文本和工具活动已上传到 Gateway。在 CLI 关闭同步即可将其移出列表并删除已同步副本。",
+    "archive": "归档",
+    "restore": "恢复",
+    "archived": "已归档",
+    "export_markdown": "导出 Markdown",
+    "list_failed_server": "服务端会话列表读取失败，当前显示的是本机与上次的列表。",
+    "list_failed_local": "本机会话扫描失败，当前显示的是服务端列表。",
+    "list_failed_both": "服务端与本机会话列表都读取失败，当前显示的是上次的列表。",
+    "list_unreadable_local": "有 {{count}} 个本机会话文件无法读取，未能列出。",
+    "list_unreadable_side": "有 {{count}} 个本机侧边聊天文件无法读取。",
+    "action_failed": "{{action}}未完全生效：{{sides}}一侧失败。可以重试。",
+    "side_server": "服务端",
+    "side_local": "本机",
+    "action_archive": "归档",
+    "action_restore": "恢复",
+    "action_delete": "删除",
+    "action_export": "导出",
+    "action_rename": "重命名",
+    "action_pin": "置顶",
+    "action_project": "移动到项目",
+    "search_incomplete": "搜索不完整：{{sides}}一侧失败，以下是另一侧的结果。",
+    "search_truncated": "搜索结果较多，仅显示前一部分，结果不完整。",
+    "search_failed": "搜索失败，请重试。",
+    "search_no_results": "没有找到匹配的会话。",
+    "searching": "正在搜索…"
   },
   "projects": {
     "title": "项目",
@@ -1746,5 +1778,11 @@
     "mode_bypass_desc": "跳过全部审批直接执行，仅在隔离环境使用。",
     "advanced_rules": "高级规则",
     "know_more": "了解更多"
+  },
+  "session": {
+    "history_load_failed": "本机历史读取失败，消息未加载。可以重试；已显示的内容不会被清空。",
+    "history_rich_transcript": "这个会话保存的是带工具调用的完整记录，当前纯文本面无法展示，也不会覆盖它。",
+    "history_save_failed": "本轮对话未能保存到本机。可以重试保存；继续发送不会丢失中间回合。",
+    "cloud_history_load_failed": "会话历史读取失败，消息未加载。可以重试。"
   }
 }

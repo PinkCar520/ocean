@@ -177,6 +177,52 @@ function createWindow(): void {
     }
     return workspaceHost.localHistory(query.sessionId, query.workspace)
   })
+  ipcMain.handle('workspace-host-local-sessions', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted local session request.')
+    const query = request as {
+      action?: unknown; id?: unknown; query?: unknown
+      archived?: unknown; pinned?: unknown; title?: unknown
+    } | null
+    const actions = [
+      'list', 'search', 'archive', 'delete', 'rename', 'pin',
+      'export', 'retry-save'
+    ]
+    if (!query || typeof query.action !== 'string'
+        || !actions.includes(query.action)
+        || (query.action !== 'list' && query.action !== 'search'
+          && (typeof query.id !== 'string' || !query.id
+            || query.id.length > 128))
+        || (query.action === 'search'
+          && (typeof query.query !== 'string' || !query.query.trim()
+            || query.query.length > 200))
+        || (query.action === 'archive' && typeof query.archived !== 'boolean')
+        || (query.action === 'pin' && typeof query.pinned !== 'boolean')
+        || (query.action === 'rename'
+          && (typeof query.title !== 'string' || !query.title.trim()
+            || query.title.length > 200))) {
+      throw new Error('Invalid local session request.')
+    }
+    switch (query.action) {
+      case 'list': return workspaceHost.listLocalSessions()
+      case 'search':
+        return workspaceHost.searchLocalSessions(query.query as string)
+      case 'archive':
+        return workspaceHost.setLocalSessionArchived(
+          query.id as string, query.archived as boolean)
+      case 'delete':
+        return workspaceHost.deleteLocalSession(query.id as string)
+      case 'rename':
+        return workspaceHost.renameLocalSession(
+          query.id as string, query.title as string)
+      case 'pin':
+        return workspaceHost.setLocalSessionPinned(
+          query.id as string, query.pinned as boolean)
+      case 'export':
+        return workspaceHost.exportLocalSession(query.id as string)
+      default:
+        return workspaceHost.retryLocalHistorySave(query.id as string)
+    }
+  })
   for (const [channel, run] of [
     ['workspace-host-local-side-chats',
       (query: { parentSessionId: string }) =>

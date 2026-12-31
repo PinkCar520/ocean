@@ -36,10 +36,12 @@ export class SessionController {
     @Req() req: any,
     @Query('spaceId') spaceId?: string,
     @Query('includeCli') includeCli?: string,
+    @Query('includeArchived') includeArchived?: string,
   ) {
     const userId = req.user?.dbId;
     const sessions = await this.sessionService.getSessions(userId, spaceId, {
       includeUnsyncedCli: includeCli === '1',
+      includeArchived: includeArchived === '1',
     });
     return { success: true, data: sessions };
   }
@@ -125,6 +127,42 @@ export class SessionController {
       userId,
       CliSyncService.parseCliSessionId(cliSessionId),
     );
+    return { success: true, data };
+  }
+
+  /**
+   * GET /api/sessions/search?q=&spaceId=all
+   * 标题+正文搜索（docs/architecture/session-reliability.md）：主会话、含已归档（status 标识），
+   * 结果带命中片段；侧聊永不进入。
+   */
+  @Get('search')
+  async searchSessions(
+    @Req() req: any,
+    @Query('q') q?: string,
+    @Query('spaceId') spaceId?: string,
+  ) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    if (!q?.trim() || q.trim().length > 200) {
+      throw new BadRequestException('Invalid search query');
+    }
+    const data = await this.sessionService.searchSessions(
+      userId,
+      q,
+      spaceId ?? 'all',
+    );
+    return { success: true, data };
+  }
+
+  /**
+   * GET /api/sessions/:id/export
+   * 单会话 Markdown 导出（docs/architecture/session-reliability.md），与本机会话同一形态。
+   */
+  @Get(':id/export')
+  async exportSession(@Param('id') id: string, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException();
+    const data = await this.sessionService.exportSession(id, userId);
     return { success: true, data };
   }
 

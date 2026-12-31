@@ -675,12 +675,15 @@
       "attachments_only_prompt": "Please look at the attachment",
       "attachments_notice": "Local attachments are not uploaded to the Ocean server, but their contents are sent to the model provider with this request.",
       "add_folder": "Add folder",
+      "switch_folder": "Switch primary folder",
       "add_folder_desc": "This folder joins the session; Ocean can read and write there under the same permission chain. You can remove it anytime. Takes effect from the next message.",
+      "switch_folder_desc": "The conversation is kept; project instructions, rules and permissions reload from the new folder from the next message. Rewind scope resets to the new folder; old checkpoints no longer apply.",
       "folder_trust_desc": "This folder is not trusted yet. Confirming records trust so Ocean can run tools there.",
       "folder_trust_confirm": "Trust and continue",
       "folder_already_added": "That folder is already in this session",
       "folder_unavailable": "Folder unavailable or operation failed",
       "folder_added": "Added folder: {{path}}",
+      "folder_switched": "Switched primary folder: {{path}}",
       "additional_folders": "Additional folders:",
       "remove_folder": "Remove folder {{path}}"
     },
@@ -795,11 +798,11 @@
       "stop_all": "Stop all servers",
       "add_server_prompt": "Detect this project's dev servers and write them to .ocean/launch.json. Preserve existing entries. Then tell me which server to start in Browser → Servers.",
       "pick_description": "Send a screenshot and the element’s HTML, styles, selector, and React component details to Ocean.",
+      "edit_in_editor": "Edit configuration in {{editor}}",
       "pick_element_hint": "Select element or annotate ⇧⌘S",
       "servers": "Servers",
       "add_server": "Detect and add dev servers",
       "show_logs": "Show development server logs",
-      "hide_logs": "Hide development server logs",
       "no_logs": "No server logs yet",
       "annotate": "Annotate page",
       "pen": "Pen",
@@ -817,6 +820,9 @@
       "screenshot_unavailable": "Screenshots need the Desktop preview; this surface cannot capture the page.",
       "open_html": "Open HTML file",
       "open_external": "Open in system browser",
+      "zoom": "Zoom",
+      "width": "Preview width",
+      "width_full": "Full width",
       "dev_detected": "Dev script: {{command}}",
       "dev_none": "No dev/start/preview script in this workspace.",
       "dev_start": "Start dev server",
@@ -838,7 +844,7 @@
       "failed": "Browser action failed: {{message}}",
       "output": "Dev server output",
       "pick_element": "Pick element",
-      "edit_configuration": "Edit server configuration",
+      "edit_configuration": "Edit configuration",
       "more_settings": "More settings",
       "auto_open": "Auto-open files Ocean writes",
       "auto_verify": "Auto-verify changes",
@@ -858,7 +864,8 @@
       "config_hint": "Dev-server overrides live in .ocean/launch.json (script, port, url) and take effect on the next detection.",
       "setting_up": "Setting up preview",
       "dev_stopped_note": "The dev server stopped. Restart it, or close the browser pane.",
-      "picked_element": "Picked element: {{html}}"
+      "picked_element": "Picked element: {{html}}",
+      "hide_logs": "Hide development server logs"
     },
     "skill_preview": {
       "preview": "Preview",
@@ -1025,7 +1032,8 @@
       "gpt4o": "GPT-4o (Recommended)",
       "claude35": "Claude 3.5 Sonnet",
       "deepseek": "DeepSeek-V3"
-    }
+    },
+    "retry": "Retry"
   },
   "sidebar": {
     "expandLeft": "Expand left sidebar",
@@ -1061,7 +1069,31 @@
     "delete_chat_desc": "This will permanently delete the conversation \"{{title}}\" and its message history. This action cannot be undone.",
     "admin": "Admin",
     "cli_synced": "CLI · Synced",
-    "cli_synced_hint": "Synced from the CLI: message text and tool activity are uploaded to the Gateway. Turn sync off in the CLI to remove it from this list and delete the synced copy."
+    "cli_synced_hint": "Synced from the CLI: message text and tool activity are uploaded to the Gateway. Turn sync off in the CLI to remove it from this list and delete the synced copy.",
+    "archive": "Archive",
+    "restore": "Restore",
+    "archived": "Archived",
+    "export_markdown": "Export Markdown",
+    "list_failed_server": "The server session list could not be read; showing local and previous sessions.",
+    "list_failed_local": "The local session scan failed; showing the server list.",
+    "list_failed_both": "Both the server and local session lists failed to load; showing the previous list.",
+    "list_unreadable_local": "{{count}} local session file(s) could not be read and are not listed.",
+    "list_unreadable_side": "{{count}} local side-chat file(s) could not be read.",
+    "action_failed": "{{action}} did not fully apply: the {{sides}} side failed. You can retry.",
+    "side_server": "server",
+    "side_local": "local",
+    "action_archive": "Archive",
+    "action_restore": "Restore",
+    "action_delete": "Delete",
+    "action_export": "Export",
+    "action_rename": "Rename",
+    "action_pin": "Pin",
+    "action_project": "Move to project",
+    "search_incomplete": "Search is incomplete: the {{sides}} side failed; showing the other side's results.",
+    "search_truncated": "Many sessions match; showing only the first part. Results are incomplete.",
+    "search_failed": "Search failed. Please retry.",
+    "search_no_results": "No matching sessions.",
+    "searching": "Searching…"
   },
   "projects": {
     "title": "Projects",
@@ -1731,5 +1763,11 @@
     "mode_bypass_desc": "Skip all approvals and execute directly. Use only in isolated environments.",
     "advanced_rules": "Advanced rules",
     "know_more": "Learn more"
+  },
+  "session": {
+    "history_load_failed": "Local history could not be read, so messages are not loaded. You can retry; anything already shown stays.",
+    "history_rich_transcript": "This session is stored as a full transcript with tool calls. The plain-text view cannot show it and will not overwrite it.",
+    "history_save_failed": "This turn could not be saved locally. You can retry saving; sending more will not lose the turns in between.",
+    "cloud_history_load_failed": "Session history could not be read, so messages are not loaded. You can retry."
   }
 }

@@ -136,6 +136,17 @@ export interface StoredSession {
   };
   gitBranch?: string;
   tag?: string;
+  /** False only for a Desktop session first saved with no bound
+   *  folder: `workspace` then records the host default root for
+   *  identity, but must not be shown as a bound folder (docs/architecture/session-reliability.md).
+   *  Absent means bound (CLI sessions run in their workspace). */
+  workspaceBound?: boolean;
+  /** Sidebar pin for a local-only session (docs/architecture/session-reliability.md); server rows pin
+   *  on the server row instead. */
+  pinned?: boolean;
+  /** Archive stamp (docs/architecture/session-reliability.md); absent/null = active. Archived
+   *  sessions leave the main list and stay restorable. */
+  archivedAt?: string | null;
   /**
    * Side chat ownership (DESIGN.md §5.2): present only on a side
    * chat session, pointing at its main session. Side chats are
@@ -148,6 +159,115 @@ export interface StoredSession {
     /** Extra folders added in the side chat; restored on reopen. */
     additionalDirectories?: string[];
   };
+}
+
+/** Local main-session summary for the Desktop sidebar merge (docs/architecture/session-reliability.md). */
+export interface LocalSessionSummary {
+  id: string;
+  title: string;
+  /** Stored workspace; null when the session was never folder-bound. */
+  workspacePath: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  pinned: boolean;
+  archivedAt: string | null;
+}
+
+/** Sidebar scan result: readable rows plus how many session files
+ *  could not be read, so a partial list is never shown as complete.
+ *  Counts split main vs child (side chat / subagent): a corrupt
+ *  child file must not inflate the main list's unreadable count,
+ *  and a file too corrupt to classify counts as main (unknown). */
+export interface LocalSessionScan {
+  sessions: LocalSessionSummary[];
+  unreadableCount: number;
+  sideUnreadableCount: number;
+}
+
+export interface LocalSessionSearchResult {
+  hits: LocalSessionSearchHit[];
+  unreadableCount: number;
+  sideUnreadableCount: number;
+  /** More hits matched than the limit returned; never present a
+   *  truncated result as the complete set. */
+  truncated: boolean;
+}
+
+/**
+ * A local history save that failed (docs/architecture/session-reliability.md), persisted beside the
+ * session files so the unsaved turns and the failure banner
+ * survive an app restart instead of vanishing with the process.
+ * The latest complete turn sequence wins; metadata applied while
+ * only the pending record exists (archive/pin/rename) rides here
+ * and lands on the session file when a save finally succeeds.
+ */
+export interface PendingHistoryRecord {
+  version: 1;
+  sessionId: string;
+  workspace: string;
+  workspaceBound: boolean;
+  sideChat?: {
+    parentSessionId: string;
+    additionalDirectories?: string[];
+  };
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+  message: string;
+  title?: string;
+  archivedAt?: string | null;
+  pinned?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalSessionSearchHit extends LocalSessionSummary {
+  snippet: string;
+  matchIn: 'title' | 'body';
+}
+
+/** Plain text of one stored message: string content, else text parts. */
+export function sessionMessageText(message: ModelMessage): string {
+  if (typeof message.content === 'string') return message.content;
+  if (!Array.isArray(message.content)) return '';
+  return message.content
+    .filter((part): part is Extract<typeof part, { type: 'text' }> =>
+      part?.type === 'text' && typeof part.text === 'string')
+    .map(part => part.text).join('\n');
+}
+
+/** Excerpt around the first case-insensitive match, whitespace folded. */
+export function searchSnippet(text: string, query: string): string {
+  const folded = text.replace(/\s+/g, ' ').trim();
+  const at = folded.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0) return folded.slice(0, 160);
+  const start = Math.max(0, at - 60);
+  const end = Math.min(folded.length, at + query.length + 100);
+  return `${start > 0 ? '…' : ''}${folded.slice(start, end)}${end < folded.length ? '…' : ''}`;
+}
+
+/** Single-session Markdown export (docs/architecture/session-reliability.md), same shape local and cloud. */
+export function sessionExportMarkdown(input: {
+  id: string; title: string; createdAt: string; updatedAt: string;
+  messages: ReadonlyArray<{ role: string; content: string }>;
+}): string {
+  const lines = [
+    `# ${input.title || 'New Chat'}`, '',
+    `- Session: ${input.id}`,
+    `- Created: ${input.createdAt}`,
+    `- Updated: ${input.updatedAt}`, '',
+  ];
+  for (const message of input.messages) {
+    const role = message.role === 'user' ? 'User'
+      : message.role === 'assistant' ? 'Assistant' : message.role;
+    lines.push(`## ${role}`, '', message.content, '');
+  }
+  return lines.join('\n');
+}
+
+export function sessionExportFilename(title: string, id: string): string {
+  const slug = title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'session';
+  return `${slug}-${id.slice(0, 8)}.md`;
 }
 
 /** Read-only picker projection. Foreign project transcripts are never returned. */
@@ -340,6 +460,291 @@ export class SessionStore {
     return this.scanSessions(session => session.workspace === path.resolve(workspace));
   }
 
+  /**
+   * Read one session by identity alone (docs/architecture/session-reliability.md): the stored workspace
+   * is the session's home workspace, never a filter the caller guesses. A
+   * missing file rejects with ENOENT (empty history); a corrupt or
+   * unsupported file rejects with its real cause.
+   */
+  async loadById(id: string): Promise<StoredSession> {
+    const draft = this.drafts.get(id);
+    if (draft) return structuredClone(draft);
+    await this.ensureDirectory();
+    return structuredClone(await this.readFile(this.filePath(id)));
+  }
+
+  /** Every local main session for the sidebar merge (docs/architecture/session-reliability.md), active
+   *  and archived. Side chats and subagent sessions never enter. */
+  async listLocalMainSessions(): Promise<LocalSessionScan> {
+    const { sessions, unreadableCount, sideUnreadableCount } =
+      await this.scanSessionsDetailed(
+        session => !session.sideChat && !session.subagent);
+    return {
+      sessions: sessions.map(localSessionSummary),
+      unreadableCount,
+      sideUnreadableCount,
+    };
+  }
+
+  /** Title + body search over local main sessions (docs/architecture/session-reliability.md), archived
+   *  included. Runs entirely on this machine; only snippets leave. */
+  async searchLocalMainSessions(
+    query: string, limit = 50,
+  ): Promise<LocalSessionSearchResult> {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return {
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0,
+        truncated: false,
+      };
+    }
+    const { sessions, unreadableCount, sideUnreadableCount } =
+      await this.scanSessionsDetailed(
+        session => !session.sideChat && !session.subagent);
+    const hits: LocalSessionSearchHit[] = [];
+    for (const session of sessions) {
+      if (session.title.toLowerCase().includes(needle)) {
+        hits.push({
+          ...localSessionSummary(session),
+          snippet: searchSnippet(session.title, query.trim()),
+          matchIn: 'title',
+        });
+        continue;
+      }
+      const body = session.messages
+        .map(message => sessionMessageText(message))
+        .find(text => text.toLowerCase().includes(needle));
+      if (body !== undefined) {
+        hits.push({
+          ...localSessionSummary(session),
+          snippet: searchSnippet(body, query.trim()),
+          matchIn: 'body',
+        });
+      }
+    }
+    const cap = Math.max(0, limit);
+    return {
+      hits: hits.slice(0, cap),
+      unreadableCount,
+      sideUnreadableCount,
+      truncated: hits.length > cap,
+    };
+  }
+
+  /** Archive or restore one local main session (docs/architecture/session-reliability.md). A missing
+   *  file is already in the requested state for dual-write callers
+   *  (returns false); side chats/subagents are refused. */
+  async setLocalArchived(id: string, archived: boolean): Promise<boolean> {
+    const session = await this.loadMainForUpdate(id, 'archive');
+    if (!session) return false;
+    session.archivedAt = archived ? new Date().toISOString() : null;
+    await this.write(session);
+    return true;
+  }
+
+  async setLocalPinned(id: string, pinned: boolean): Promise<boolean> {
+    const session = await this.loadMainForUpdate(id, 'pin');
+    if (!session) return false;
+    session.pinned = pinned;
+    await this.write(session);
+    return true;
+  }
+
+  async renameLocalMain(id: string, title: string): Promise<boolean> {
+    const value = title.trim();
+    if (!value || value.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test(value)) {
+      throw new Error('Invalid session title.');
+    }
+    const session = await this.loadMainForUpdate(id, 'rename');
+    if (!session) return false;
+    session.title = value;
+    await this.write(session);
+    return true;
+  }
+
+  /** Delete one local main session, manifest and transcript body
+   *  together (docs/architecture/session-reliability.md), with its local side chats: a side chat never
+   *  outlives its main session on this machine. Missing main is
+   *  already-deleted (false) unless orphaned side chats remain
+   *  from a partial delete, which this call finishes. Side
+   *  chats/subagents as the target are refused so this path can
+   *  never remove a child session out from under its parent. */
+  async deleteLocalMain(id: string): Promise<boolean> {
+    await this.ensureDirectory();
+    const file = this.filePath(id);
+    let session: StoredSession | null = null;
+    try {
+      session = await this.readFile(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (session) {
+      assertMainSession(session, 'delete');
+      assertNoActiveTurn(session, 'delete');
+    }
+    const children = await this.listSideChats(id);
+    for (const child of children) assertNoActiveTurn(child, 'delete');
+    if (!session && children.length === 0) {
+      this.drafts.delete(id);
+      return false;
+    }
+    // Children first: a failure leaves the main session in place
+    // and the whole delete retryable; nothing is half-orphaned.
+    for (const child of children) {
+      await this.deleteSessionFiles(child.id);
+      await this.clearPendingHistory(child.id).catch(() => undefined);
+    }
+    if (session) await this.deleteSessionFiles(id);
+    this.drafts.delete(id);
+    return true;
+  }
+
+  /** Remove one session's manifest + transcript under its writer
+   *  lock, re-validating identity inside the lock. */
+  private async deleteSessionFiles(id: string): Promise<void> {
+    const file = this.filePath(id);
+    const release = await acquireProcessLock(`${file}.lock`).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new Error('Session is being written; retry after the turn ends.');
+      }
+      throw error;
+    });
+    try {
+      let current: StoredSession;
+      try {
+        current = await this.readFile(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+      }
+      assertNoActiveTurn(current, 'delete');
+      // Rename both files out of the catalog first, then unlink:
+      // a failure mid-way never leaves a readable manifest whose
+      // transcript body is gone, or vice versa.
+      const stamp = `.delete-${randomUUID()}`;
+      const manifestTrash = `${file}${stamp}`;
+      const transcriptTrash = `${file}l${stamp}`;
+      await fs.rename(file, manifestTrash);
+      let transcriptMoved = false;
+      try {
+        await fs.rename(`${file}l`, transcriptTrash);
+        transcriptMoved = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          await fs.rename(manifestTrash, file).catch(() => undefined);
+          throw error;
+        }
+      }
+      await fs.unlink(manifestTrash);
+      if (transcriptMoved) await fs.unlink(transcriptTrash);
+      this.drafts.delete(id);
+    } finally {
+      await release();
+    }
+  }
+
+  /** Load a main session for a metadata update; null when absent. */
+  private async loadMainForUpdate(
+    id: string, action: string,
+  ): Promise<StoredSession | null> {
+    await this.ensureDirectory();
+    let session: StoredSession;
+    try {
+      session = await this.readFile(this.filePath(id));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+    assertMainSession(session, action);
+    assertNoActiveTurn(session, action);
+    return session;
+  }
+
+  /** Whether a session file is persisted (an in-memory draft
+   * does not count). */
+  async hasSessionFile(id: string): Promise<boolean> {
+    await this.ensureDirectory();
+    try {
+      const stats = await fs.lstat(this.filePath(id));
+      return stats.isFile() && !stats.isSymbolicLink();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  private pendingPath(id: string): string {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
+      throw new Error('Invalid session id.');
+    }
+    return path.join(this.rootDir, `${id}.pending.json`);
+  }
+
+  /** Persist a failed history save (docs/architecture/session-reliability.md) so it survives restart. */
+  async writePendingHistory(record: PendingHistoryRecord): Promise<void> {
+    await this.ensureDirectory();
+    const serialized = JSON.stringify(record);
+    if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) {
+      throw new Error('Pending history exceeds local storage limit.');
+    }
+    await atomicWriteFile(this.pendingPath(record.sessionId), serialized, {
+      defaultMode: 0o600,
+    });
+  }
+
+  /** One pending record; null when none, throws when corrupt so
+   *  the failure surfaces instead of reading as "nothing pending". */
+  async readPendingHistory(
+    id: string,
+  ): Promise<PendingHistoryRecord | null> {
+    await this.ensureDirectory();
+    const file = this.pendingPath(id);
+    let raw: string;
+    try {
+      raw = await readBoundedTextFile(
+        file, 'Pending history file is unsafe or too large.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+    return parsePendingHistory(raw, id);
+  }
+
+  async clearPendingHistory(id: string): Promise<boolean> {
+    await this.ensureDirectory();
+    try {
+      await fs.unlink(this.pendingPath(id));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  /** Every pending record (restart recovery) plus how many pending
+   *  files were corrupt, so recovery never silently drops one. */
+  async listPendingHistory(): Promise<{
+    records: PendingHistoryRecord[];
+    unreadableCount: number;
+  }> {
+    await this.ensureDirectory();
+    const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
+    const records: PendingHistoryRecord[] = [];
+    let unreadableCount = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.pending.json')) continue;
+      const id = entry.name.slice(0, -'.pending.json'.length);
+      try {
+        const record = await this.readPendingHistory(id);
+        if (record) records.push(record);
+      } catch {
+        unreadableCount += 1;
+      }
+    }
+    records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { records, unreadableCount };
+  }
+
   /** Side chats owned by one main session, oldest first. Workspace
    *  is not part of the identity: the parent session id is. */
   async listSideChats(parentSessionId: string): Promise<StoredSession[]> {
@@ -389,6 +794,11 @@ export class SessionStore {
         throw new Error('Session is not a side chat of this main session.');
       }
       await fs.unlink(file);
+      // The transcript body goes with the manifest; leaving it
+      // would orphan the side chat's content on disk.
+      await fs.unlink(`${file}l`).catch(error => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      });
       this.drafts.delete(id);
       return true;
     } finally {
@@ -471,19 +881,55 @@ export class SessionStore {
   }
 
   private async scanSessions(include: (session: StoredSession) => boolean): Promise<StoredSession[]> {
+    return (await this.scanSessionsDetailed(include)).sessions;
+  }
+
+  private async scanSessionsDetailed(
+    include: (session: StoredSession) => boolean,
+  ): Promise<{
+    sessions: StoredSession[];
+    unreadableCount: number;
+    sideUnreadableCount: number;
+  }> {
     await this.ensureDirectory();
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
     const sessions: StoredSession[] = [];
+    let unreadableCount = 0;
+    let sideUnreadableCount = 0;
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      // Tool journals and pending-save records share the directory;
+      // they are not sessions and must not count as unreadable
+      // session files (docs/architecture/session-reliability.md).
+      if (!entry.isFile() || !entry.name.endsWith('.json')
+          || entry.name.startsWith('journal-')
+          || entry.name.endsWith('.pending.json')) continue;
+      const file = path.join(this.rootDir, entry.name);
       try {
-        const session = await this.readFile(path.join(this.rootDir, entry.name));
+        const session = await this.readFile(file);
         if (include(session)) sessions.push(session);
       } catch {
-        // Ignore corrupt/unreadable session files and keep other sessions available.
+        // Keep other sessions available; the counts let callers say
+        // the list is partial instead of presenting it as complete.
+        // Split main vs child by the manifest marker when it is
+        // still parseable; unclassifiable counts as main.
+        if (await this.isChildManifest(file)) sideUnreadableCount += 1;
+        else unreadableCount += 1;
       }
     }
-    return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { sessions, unreadableCount, sideUnreadableCount };
+  }
+
+  /** Best-effort child classification of an unreadable manifest. */
+  private async isChildManifest(file: string): Promise<boolean> {
+    try {
+      const parsed = JSON.parse(await readBoundedTextFile(
+        file, 'Session file is unsafe or too large.')) as Record<string, unknown>;
+      return Boolean(parsed && typeof parsed === 'object'
+        && (parsed.sideChat || parsed.subagent));
+    } catch {
+      return false;
+    }
   }
 
   /** Select the same startup identity for both interactive hosts. */
@@ -820,8 +1266,31 @@ export class SessionStore {
      *  parent on an existing side chat is an identity error. */
     sideChat?: StoredSession['sideChat'];
     title?: string;
+    /** Whether this save ran with a bound folder (docs/architecture/session-reliability.md). True
+     *  upgrades an unbound record; false only stamps a record that
+     *  was never bound, so unbinding never rewrites the home workspace. */
+    workspaceBound?: boolean;
   } = {}): Promise<StoredSession> {
-    const session = await this.load(id, workspace);
+    // Attribution upgrade (docs/architecture/session-reliability.md): a record first saved unbound
+    // (workspace = host default root, workspaceBound false) adopts
+    // the folder bound later as its home workspace. A bound record
+    // never re-homes: mid-session folder switches only move the
+    // tool root, and load() below keeps refusing a foreign folder.
+    let session: StoredSession;
+    try {
+      session = await this.load(id, workspace);
+    } catch (error) {
+      if (options.workspaceBound !== true
+          || !(error instanceof Error)
+          || error.message !== 'Session belongs to a different workspace.') {
+        throw error;
+      }
+      const existing = await this.loadById(id);
+      if (existing.workspaceBound !== false) throw error;
+      const draft = this.drafts.get(id);
+      session = draft ?? existing;
+      session.workspace = path.resolve(workspace);
+    }
     if (options.sideChat) {
       if (session.subagent) throw new Error('A child session cannot be a side chat.');
       if (session.sideChat
@@ -839,6 +1308,11 @@ export class SessionStore {
       };
     }
     if (options.title?.trim()) session.title = options.title.trim().slice(0, 200);
+    if (options.workspaceBound === true) session.workspaceBound = true;
+    else if (options.workspaceBound === false
+        && session.workspaceBound === undefined) {
+      session.workspaceBound = false;
+    }
     if (options.resetPlanFile) {
       if (messages.length || session.subagent || session.coreTurn?.ownerPid !== undefined)
         throw new Error('Cannot reset plan identity for an active, child or nonempty session.');
@@ -998,6 +1472,14 @@ export class SessionStore {
       || (session.sync.lastSyncedAt !== undefined && typeof session.sync.lastSyncedAt !== 'string'))) {
       throw new Error('Invalid session sync state.');
     }
+    if ((session.archivedAt !== undefined && session.archivedAt !== null
+        && (typeof session.archivedAt !== 'string'
+          || !Number.isFinite(Date.parse(session.archivedAt))))
+      || (session.pinned !== undefined && typeof session.pinned !== 'boolean')
+      || (session.workspaceBound !== undefined
+        && typeof session.workspaceBound !== 'boolean')) {
+      throw new Error('Invalid session archive state.');
+    }
     if (session.sideChat !== undefined && (!session.sideChat
       || typeof session.sideChat !== 'object'
       || typeof session.sideChat.parentSessionId !== 'string'
@@ -1084,6 +1566,107 @@ export class SessionStore {
       this.drafts.delete(session.id);
     } finally { await release(); }
   }
+}
+
+/** Read one bounded regular file through a single handle: the
+ *  no-follow open pins the inode, so the size/type check and the
+ *  read cannot be split by a swap. Symlinks surface as the unsafe
+ *  error; a missing file keeps its ENOENT for the caller. */
+async function readBoundedTextFile(
+  file: string, unsafeMessage: string,
+): Promise<string> {
+  let handle;
+  try {
+    handle = await fs.open(
+      file,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+      throw new Error(unsafeMessage);
+    }
+    throw error;
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) {
+      throw new Error(unsafeMessage);
+    }
+    return await handle.readFile('utf-8');
+  } finally {
+    await handle.close();
+  }
+}
+
+function parsePendingHistory(
+  raw: string, expectedId: string,
+): PendingHistoryRecord {
+  const invalid = () => new Error('Invalid pending history record.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw invalid();
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw invalid();
+  }
+  const record = parsed as PendingHistoryRecord;
+  if (record.version !== 1 || record.sessionId !== expectedId
+      || typeof record.workspace !== 'string' || !record.workspace
+      || typeof record.workspaceBound !== 'boolean'
+      || typeof record.message !== 'string'
+      || typeof record.createdAt !== 'string'
+      || !Number.isFinite(Date.parse(record.createdAt))
+      || typeof record.updatedAt !== 'string'
+      || !Number.isFinite(Date.parse(record.updatedAt))
+      || !Array.isArray(record.turns)
+      || record.turns.some((turn) => !turn
+        || (turn.role !== 'user' && turn.role !== 'assistant')
+        || typeof turn.content !== 'string')
+      || (record.title !== undefined && typeof record.title !== 'string')
+      || (record.pinned !== undefined
+        && typeof record.pinned !== 'boolean')
+      || (record.archivedAt !== undefined && record.archivedAt !== null
+        && (typeof record.archivedAt !== 'string'
+          || !Number.isFinite(Date.parse(record.archivedAt))))
+      || (record.sideChat !== undefined && (!record.sideChat
+        || typeof record.sideChat.parentSessionId !== 'string'
+        || !/^[a-zA-Z0-9_-]{1,64}$/.test(record.sideChat.parentSessionId)
+        || record.sideChat.parentSessionId === expectedId))) {
+    throw invalid();
+  }
+  return record;
+}
+
+function localSessionSummary(session: StoredSession): LocalSessionSummary {
+  return {
+    id: session.id,
+    title: session.title,
+    workspacePath: session.workspaceBound === false
+      ? null : session.workspace,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    messageCount: session.messages.length,
+    pinned: session.pinned === true,
+    archivedAt: session.archivedAt ?? null,
+  };
+}
+
+function assertMainSession(session: StoredSession, action: string): void {
+  if (session.sideChat || session.subagent) {
+    throw new Error(`Cannot ${action} a side chat or subagent session here.`);
+  }
+}
+
+function assertNoActiveTurn(session: StoredSession, action: string): void {
+  if (session.coreTurn?.ownerPid === undefined) return;
+  try {
+    process.kill(session.coreTurn.ownerPid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+    throw error;
+  }
+  throw new Error(`Session has an active turn; stop it before ${action}.`);
 }
 
 function hasTerminalToolReceipt(
