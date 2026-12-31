@@ -9,7 +9,7 @@ import {
 import { loadNodePtyFactory } from './terminal-pty'
 import { listExternalEditors, openInExternalEditor } from './external-editors'
 import {
-  DevServerManager, SimulatorManager, createPr, prStatus
+  DevServerManager, SimulatorManager, createPr, prStatus, saveDetectedDevServer, saveDetectedDevServers, detectDevServerScripts
 } from './workspace-surfaces'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -537,10 +537,11 @@ function createWindow(): void {
   const simulator = new SimulatorManager()
   const devRequest = (request: unknown) => {
     const req = request as {
-      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown; name?: unknown
+      workspace?: unknown; permissionMode?: unknown; confirmed?: unknown; name?: unknown; detectedScript?: unknown
     } | null
     if (!req || !validWorkspace(req.workspace)
         || (req.name !== undefined && (typeof req.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(req.name)))
+        || (req.detectedScript !== undefined && (typeof req.detectedScript !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(req.detectedScript) || req.name !== req.detectedScript))
         || !validMode(req.permissionMode)
         || (req.confirmed !== undefined
           && typeof req.confirmed !== 'boolean')) {
@@ -548,7 +549,7 @@ function createWindow(): void {
     }
     return {
       workspace: req.workspace, permissionMode: req.permissionMode,
-      confirmed: req.confirmed, name: req.name as string | undefined
+      confirmed: req.confirmed, name: req.name as string | undefined, detectedScript: req.detectedScript as string | undefined
     }
   }
   const udidRequest = (value: unknown): string => {
@@ -566,7 +567,18 @@ function createWindow(): void {
   })
   ipcMain.handle('local-dev-server-start', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
-    return devServers.start(devRequest(request))
+    const options = devRequest(request)
+    if (options.detectedScript) {
+      saveDetectedDevServer(options.workspace, options.detectedScript, options)
+    }
+    return devServers.start(options)
+  })
+  ipcMain.handle('local-dev-server-save-all', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted dev server request.')
+    const options = devRequest(request)
+    const scripts = detectDevServerScripts(options.workspace).map(candidate => candidate.script)
+    saveDetectedDevServers(options.workspace, scripts, options)
+    return devServers.info(options.workspace)
   })
   ipcMain.handle('local-dev-server-stop', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted dev server request.')
@@ -725,6 +737,7 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-open-editor')
     ipcMain.removeHandler('local-dev-server-info')
     ipcMain.removeHandler('local-dev-server-start')
+    ipcMain.removeHandler('local-dev-server-save-all')
     ipcMain.removeHandler('local-dev-server-stop')
     ipcMain.removeHandler('local-dev-server-restart')
     ipcMain.removeHandler('local-simulator-info')

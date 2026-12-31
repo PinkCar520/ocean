@@ -1,12 +1,12 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import {
-  existsSync, mkdtempSync, readFileSync, rmSync
+  existsSync, mkdtempSync, readFileSync, readdirSync, rmSync
 } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import {
-  assertUserActionAllowed, resolveWorkspacePath, terminalEnv,
+  assertUserActionAllowed, resolveWorkspacePath, terminalEnv, readWorkspaceFile, writeWorkspaceFile,
   type PermissionMode
 } from './terminal-file'
 
@@ -84,9 +84,82 @@ export interface DevServerRunning {
   url: string | null
   startedAt: number
   outputTail: string
+  ready?: boolean
+}
+
+export interface DevServerFailure {
+  exitCode: number | null
+  outputTail: string
+  portOwner?: { processName: string; pid: number }
+}
+
+export interface DetectedDevServer {
+  script: string
+  command: string
+  framework: string | null
+  port: number | null
+}
+
+function findFilteredPackage(workspace: string, name: string): string | null {
+  // Resolve exact package names in the conventional workspace app/package
+  // directories without executing package-manager commands.
+  const roots = ['apps', 'packages', 'agents']
+  for (const parent of roots) {
+    let entries: string[]
+    try { entries = readdirSync(join(workspace, parent)) } catch { continue }
+    for (const entry of entries) {
+      const dir = join(workspace, parent, entry)
+      try {
+        const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+        if (pkg.name === name) return dir
+      } catch { /* not a package */ }
+    }
+  }
+  return null
+}
+
+function scriptDetails(workspace: string, value: string, depth = 0): { framework: string | null; port: number | null } {
+  const framework = /\belectron(?:-vite)?\b/.test(value) ? 'Electron'
+    : /\bnext\s+(dev|start)\b/.test(value) ? 'Next.js'
+    : /\bvite\b/.test(value) ? 'Vite'
+    : /\bastro\b/.test(value) ? 'Astro' : null
+  const explicit = portHintsFromText(value)[0]
+  if (depth < 2) {
+    const filtered = value.match(/^pnpm\s+--filter\s+([\w@/-]+)\s+(?:run\s+)?([\w:-]+)\s*$/)
+    if (filtered) {
+      const dir = findFilteredPackage(workspace, filtered[1])
+      if (dir) {
+        try {
+          const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+          const command = pkg.scripts?.[filtered[2]]
+          if (typeof command === 'string') return scriptDetails(dir, command, depth + 1)
+        } catch { /* unreadable package */ }
+      }
+    }
+  }
+  const files = framework === 'Electron' ? ['electron.vite.config.ts', 'electron.vite.config.js']
+    : CONFIG_FILES.filter(file => framework === 'Next.js' ? file.startsWith('next.config.')
+      : framework === 'Vite' ? file.startsWith('vite.config.')
+      : framework === 'Astro' ? file.startsWith('astro.config.') : false)
+  let configured: number | undefined
+  for (const file of files) {
+    try { configured ??= portHintsFromText(readFileSync(join(workspace, file), 'utf8'))[0] } catch { /* absent */ }
+  }
+  // Nest's listen fallback is often declared in its entry point.
+  if (!framework && /\bnest\s+start\b/.test(value)) {
+    for (const file of ['src/main.ts', 'apps/gateway/src/main.ts']) {
+      try {
+        const source = readFileSync(join(workspace, file), 'utf8')
+        const match = source.match(/\.listen\(\s*(?:process\.env\.PORT\s*\?\?\s*)?(\d{2,5})\s*\)/)
+        if (match && Number(match[1]) <= 65535) configured ??= Number(match[1])
+      } catch { /* absent */ }
+    }
+  }
+  return { framework, port: explicit ?? configured ?? (framework === 'Next.js' ? 3000 : framework === 'Vite' ? 5173 : null) }
 }
 
 export interface DevServerInfo {
+  detected: DetectedDevServer[]
   workspace: string
   script: string | null
   command: string | null
@@ -94,7 +167,12 @@ export interface DevServerInfo {
   configError: string | null
   candidates: DevServerCandidate[]
   running: DevServerRunning | null
-  servers?: Array<{ name: string; port?: number; running: DevServerRunning | null }>
+  servers?: Array<{
+    name: string
+    port?: number
+    running: DevServerRunning | null
+    failure?: DevServerFailure
+  }>
 }
 
 /** Ports named by a dev script or framework config text. */
@@ -214,6 +292,7 @@ export function parseLaunchConfig(
       error: `could not be read (${error instanceof Error ? error.message : String(error)})`
     }
   }
+  if (!raw.trim()) return { invalid: false, error: null }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -282,6 +361,81 @@ export function parseLaunchConfig(
     delete config.url
   }
   return config
+}
+
+/** Discover common workspace entry scripts without executing project code. */
+export function detectDevServerScripts(workspace: string): DetectedDevServer[] {
+  let scripts: Record<string, unknown> = {}
+  try {
+    const pkg = JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
+    if (pkg.scripts && typeof pkg.scripts === 'object') scripts = pkg.scripts
+  } catch { return [] }
+  const manager = detectPackageManager(workspace)
+  let savedPorts = new Map<string, number>()
+  let defaultScript: string | undefined
+  let defaultPort: number | undefined
+  try {
+    const config = JSON.parse(readFileSync(join(workspace, LAUNCH_CONFIG_RELATIVE_PATH), 'utf8'))
+    savedPorts = new Map(readNamedLaunchConfigs(workspace)
+      .filter(entry => entry.port !== undefined).map(entry => [entry.name, entry.port!]))
+    if (typeof config.script === 'string' && Number.isInteger(config.port) && config.port > 0 && config.port <= 65535) {
+      defaultScript = config.script
+      defaultPort = config.port
+    }
+  } catch { /* absent, empty or invalid config is reported separately */ }
+  return Object.entries(scripts).flatMap(([script, value]) => {
+    if (!/^(dev|start|preview|web|gateway|desktop)$/.test(script)
+        || !/^[a-zA-Z0-9_-]{1,64}$/.test(script) || typeof value !== 'string' || !value.trim()) return []
+    const details = scriptDetails(workspace, value)
+    const port = savedPorts.get(script) ?? (defaultScript === script ? defaultPort : undefined)
+      ?? details.port
+    return [{ script, command: `${manager} run ${script}`, framework: details.framework, port }]
+  })
+}
+
+/** Save discovered scripts in one write. Existing named entries are preserved. */
+export function saveDetectedDevServers(workspace: string, scripts: readonly string[],
+  options: { permissionMode: PermissionMode; confirmed?: boolean }): number {
+  assertUserActionAllowed(options.permissionMode, options.confirmed, 'Saving dev servers')
+  const root = resolveWorkspacePath(workspace, '')
+  const detected = detectDevServerScripts(root)
+  const requested = [...new Set(scripts)]
+  if (requested.some(script => !detected.some(candidate => candidate.script === script)))
+    throw new Error('Unknown detected dev server.')
+  const configPath = LAUNCH_CONFIG_RELATIVE_PATH
+  let config: Record<string, unknown> = { version: '0.0.1' }
+  let mtime: number | undefined
+  try {
+    const opened = readWorkspaceFile(root, configPath)
+    if (opened.binary || opened.truncated) throw new Error('Invalid launch configuration.')
+    const parsed: unknown = opened.content.trim() ? JSON.parse(opened.content) : { version: '0.0.1' }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid launch configuration.')
+    config = parsed as Record<string, unknown>
+    mtime = opened.mtimeMs
+  } catch (error) {
+    if (!['ENOENT', 'PATH_NOT_FOUND'].includes((error as { code?: string }).code ?? '') || existsSync(join(root, configPath))) throw error
+  }
+  if (config.configurations !== undefined && !Array.isArray(config.configurations))
+    throw new Error('Invalid launch configurations.')
+  // Validate existing entries before modifying the file.
+  if (config.configurations !== undefined) readNamedLaunchConfigs(root)
+  const entries = (config.configurations ?? []) as Array<Record<string, unknown>>
+  const additions = requested.filter(script => !entries.some(entry => entry.name === script)).map(script => {
+    const candidate = detected.find(item => item.script === script)!
+    return { name: script, runtimeExecutable: detectPackageManager(root),
+      runtimeArgs: ['run', script], ...(candidate.port ? { port: candidate.port } : {}) }
+  })
+  if (!additions.length) return 0
+  if (entries.length + additions.length > 32) throw new Error('Too many launch configurations.')
+  writeWorkspaceFile(root, configPath, JSON.stringify({ ...config, configurations: [...entries, ...additions] }, null, 2) + '\n',
+    { ...options, ...(mtime === undefined ? { create: true } : { expectedMtimeMs: mtime }) })
+  return additions.length
+}
+
+export function saveDetectedDevServer(workspace: string, script: string,
+  options: { permissionMode: PermissionMode; confirmed?: boolean }): void {
+  if (!saveDetectedDevServers(workspace, [script], options))
+    throw new Error('A launch configuration with this name already exists.')
 }
 
 export function planDevServer(workspace: string): DevServerPlan {
@@ -353,6 +507,32 @@ interface DevServerSession {
   startedAt: number
   output: string
   url: string | null
+  failure?: DevServerFailure
+}
+
+async function findPortOwner(port: number): Promise<{ processName: string; pid: number } | undefined> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined
+  if (process.platform === 'win32') {
+    const netstat = await run('netstat', ['-ano', '-p', 'tcp'], { timeoutMs: 2_000 })
+    const listener = netstat.stdout.split(/\r?\n/).find(line => {
+      const match = line.match(/^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i)
+      return match && Number(match[1]) === port
+    })
+    const match = listener?.match(/^\s*TCP\s+\S+:\d+\s+\S+\s+LISTENING\s+(\d+)\s*$/i)
+    if (!match) return undefined
+    const pid = Number(match[1])
+    const task = await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { timeoutMs: 2_000 })
+    return { processName: task.stdout.match(/^"([^"]+)"/)?.[1] ?? 'unknown', pid }
+  }
+
+  const listeners = await run(
+    'lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { timeoutMs: 2_000 }
+  )
+  const pid = Number(listeners.stdout.trim().split(/\s+/)[0])
+  if (!Number.isInteger(pid) || pid < 1) return undefined
+  const processInfo = await run('ps', ['-p', String(pid), '-o', 'comm='], { timeoutMs: 2_000 })
+  const processName = basename(processInfo.stdout.trim())
+  return { processName: processName || 'unknown', pid }
 }
 
 export class DevServerManager {
@@ -393,15 +573,39 @@ export class DevServerManager {
     const session = this.sessions.get(root)
     let named: NamedLaunchConfig[] = []
     try { named = readNamedLaunchConfigs(root) } catch { /* reported by configError */ }
-    const servers = named.map(config => {
+    const detected = detectDevServerScripts(root)
+    const servers = await Promise.all(named.map(async config => {
       const current = this.sessions.get(this.sessionKey(root, config.name))
-      return { name: config.name, port: config.port,
+      const port = config.port ?? detected.find(item =>
+        item.script === config.name && config.runtimeArgs?.[0] === 'run' && config.runtimeArgs?.[1] === item.script
+      )?.port ?? undefined
+      let failure = current?.failure
+      if (current) {
+        const outputTail = current.output.slice(-4000)
+        const portConflict = port
+          && /EADDRINUSE|port\s+\d+\s+is\s+(?:already\s+)?in use/i.test(outputTail)
+        if (current.child.exitCode !== null || portConflict) {
+          failure = {
+            exitCode: current.child.exitCode,
+            outputTail,
+            ...(portConflict && port ? {
+              portOwner: current.failure?.portOwner ?? await findPortOwner(port)
+            } : {})
+          }
+          current.failure = failure
+        }
+      }
+      return { name: config.name, port,
         running: current && current.child.exitCode === null ? {
           pid: current.child.pid ?? 0, script: current.script, command: current.command,
-          url: current.url, startedAt: current.startedAt, outputTail: current.output.slice(-4000)
-        } : null }
-    })
+          url: current.url, startedAt: current.startedAt, outputTail: current.output.slice(-4000),
+          ready: current.url ? await probePort(Number(new URL(current.url).port || 80)) : false
+        } : null,
+        ...(failure ? { failure } : {})
+      }
+    }))
     return {
+      detected,
       servers,
       workspace: root,
       script: plan.script,

@@ -246,6 +246,7 @@ function getWorkspaceHostBridge() {
       checkLocalWorkspaceTrust?: LocalSessionBridge['checkLocalWorkspaceTrust'];
       getLocalDevServer?: LocalSessionBridge['getLocalDevServer'];
       startLocalDevServer?: LocalSessionBridge['startLocalDevServer'];
+      saveAllLocalDevServers?: LocalSessionBridge['saveAllLocalDevServers'];
       stopLocalDevServer?: LocalSessionBridge['stopLocalDevServer'];
       restartLocalDevServer?: LocalSessionBridge['restartLocalDevServer'];
       getLocalSimulator?: LocalSessionBridge['getLocalSimulator'];
@@ -631,6 +632,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             bridge.checkLocalWorkspaceTrust,
           getLocalDevServer: bridge.getLocalDevServer,
           startLocalDevServer: bridge.startLocalDevServer,
+          saveAllLocalDevServers: bridge.saveAllLocalDevServers,
           stopLocalDevServer: bridge.stopLocalDevServer,
           restartLocalDevServer: bridge.restartLocalDevServer,
           getLocalSimulator: bridge.getLocalSimulator,
