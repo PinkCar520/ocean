@@ -13,6 +13,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
+import { Skeleton } from './ui/skeleton';
 
 export function Projects({
   initialProjects,
@@ -34,6 +35,7 @@ export function Projects({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'newest' | 'assets'>('newest');
   const [isLoading, setIsLoading] = useState(initialProjects === undefined);
+  const [loadError, setLoadError] = useState(false);
 
   // New Project Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -52,13 +54,14 @@ export function Projects({
 
   const fetchProjects = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(false);
     try {
       const res = await api.get<any>('/api/knowledge-projects');
-      if (res.success) {
-        setProjects(res.data);
-      }
+      if (!res.success || !Array.isArray(res.data)) throw new Error('Project list response was invalid');
+      setProjects(res.data);
     } catch (err) {
       console.error('Failed to fetch projects:', err);
+      setLoadError(true);
     } finally {
       setIsLoading(false);
     }
@@ -196,11 +199,37 @@ export function Projects({
         </section>
 
         {/* Projects Grid */}
-        <section className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6 pt-4">
-          {isLoading ? (
-            <div className="col-span-full py-20 flex flex-col items-center justify-center">
-              <Loader2 className="w-8 h-8 text-primary animate-spin mb-2" />
-              <p className="text-muted-foreground font-medium">{t('common.syncing')}</p>
+        <section aria-busy={isLoading} className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6 pt-4">
+          {isLoading && projects.length === 0 && !loadError && (
+            <p className="sr-only" role="status">{t('app_status.loading')}</p>
+          )}
+          {isLoading && projects.length > 0 && (
+            <p role="status" className="col-span-full flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {t('common.syncing')}
+            </p>
+          )}
+          {isLoading && projects.length === 0 && !loadError ? (
+            <div className="col-span-full grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6" aria-hidden="true">
+              {Array.from({ length: 6 }, (_, index) => (
+                <div key={index} className="overflow-hidden rounded-[16px] border border-border/50 bg-card">
+                  <Skeleton className="h-48 w-full rounded-none" />
+                  <div className="grid gap-3 p-4">
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-3 w-full" />
+                    <Skeleton className="h-3 w-4/5" />
+                    <div className="flex justify-between pt-2">
+                      <Skeleton className="h-3 w-16" />
+                      <Skeleton className="h-3 w-20" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : loadError && projects.length === 0 ? (
+            <div role="alert" className="col-span-full flex flex-col items-center gap-3 py-20 text-center">
+              <p className="text-sm text-muted-foreground">{t('app_status.unavailable_description')}</p>
+              <Button variant="outline" onClick={() => void fetchProjects()}>{t('app_status.retry')}</Button>
             </div>
           ) : filteredProjects.length === 0 ? (
             <div className="col-span-full py-24 flex flex-col items-center justify-center text-center">

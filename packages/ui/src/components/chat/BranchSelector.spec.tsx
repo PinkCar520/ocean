@@ -9,6 +9,7 @@ import {
   DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '../ui/dropdown-menu';
+import { TooltipProvider } from '../ui/tooltip';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
 
@@ -49,7 +50,7 @@ const wherePanel = (overrides: Partial<BranchControl> = {}) =>
 describe('BranchSelector pill', () => {
   it('shows the branch with a branch icon before the first message', () => {
     const html = renderToStaticMarkup(
-      <BranchSelector control={control()} t={t} />);
+      <TooltipProvider><BranchSelector control={control()} t={t} /></TooltipProvider>);
     expect(html).toContain('data-branch-pill');
     expect(html).toContain('aria-label="Branch: main"');
     expect(html).toContain('>main<');
@@ -64,25 +65,24 @@ describe('BranchSelector pill', () => {
 
   it('locks after the first message as a read-only identifier', () => {
     const html = renderToStaticMarkup(
-      <BranchSelector
+      <TooltipProvider><BranchSelector
         control={control({
           label: 'ocean/session-abc',
           onSelectBranch: undefined,
           onWorktreeChange: undefined,
         })}
-        t={t} />);
+        t={t} /></TooltipProvider>);
     expect(html).toContain('data-branch-pill');
     expect(html).toContain('ocean/session-abc');
     expect(html).toContain('disabled');
-    expect(html).toContain(
-      'Branch is picked before the first message and locked after sending');
+    expect(html).toContain('data-state="closed"');
   });
 
   it('detached HEAD with no pick still renders a truthful pill', () => {
     const html = renderToStaticMarkup(
-      <BranchSelector
+      <TooltipProvider><BranchSelector
         control={control({ label: undefined, selectedBranch: undefined })}
-        t={t} />);
+        t={t} /></TooltipProvider>);
     expect(html).toContain('detached HEAD');
   });
 });

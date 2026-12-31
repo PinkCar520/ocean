@@ -28,6 +28,7 @@ import { KnowledgeBase } from '@ocean/ui/components/KnowledgeBase';
 import { Projects } from '@ocean/ui/components/Projects';
 import { AllChatsManager } from '@ocean/ui/components/AllChatsManager';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
+import { WorkspaceShellSkeleton } from '@ocean/ui/components/WorkspaceShellSkeleton';
 import { SettingsModal } from '@ocean/ui/components/SettingsModal';
 import { AuthPage } from '@ocean/ui/components/AuthPage';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -773,8 +774,13 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     );
   }
 
-  if (!isInitialized) {
-    return <div className="h-screen w-full flex items-center justify-center bg-muted"><div className="animate-pulse font-bold text-muted-foreground">Loading...</div></div>;
+  if (!isInitialized || workspaceHostHealth === 'starting' || workspaceHostHealth === 'reconnecting') {
+    return (
+      <WorkspaceShellSkeleton
+        page={activeProject?.id ? 'project_detail' : activeTab}
+        label={t('app_status.loading')}
+      />
+    );
   }
 
   return (
@@ -826,17 +832,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           <div className="w-9" />
         </div>
 
-        {workspaceHostHealth !== 'online' && (
-          <div role="status" className="px-4 py-1 text-xs text-muted-foreground">
-            {i18n.language.startsWith('zh')
-              ? { starting: '正在启动本机 Workspace Host', reconnecting: '本机 Workspace Host 正在重连',
-                  unauthorized: '本机 Workspace Host 凭证被拒绝', unavailable: '本机 Workspace Host 不可用',
-                  'signed-out': '本机 Workspace Host 已停止' }[workspaceHostHealth]
-              : { starting: 'Starting local Workspace Host', reconnecting: 'Local Workspace Host reconnecting',
-                  unauthorized: 'Local Workspace Host credential rejected', unavailable: 'Local Workspace Host unavailable',
-                  'signed-out': 'Local Workspace Host stopped' }[workspaceHostHealth]}
-          </div>
-        )}
         {/* Main Content Area */}
         <div className="flex-1 flex overflow-hidden">
           {activeTab === 'chat' || !activeTab ? (

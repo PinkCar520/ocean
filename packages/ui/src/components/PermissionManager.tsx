@@ -11,6 +11,7 @@ import { api } from '../lib/api-client';
 import { Input } from './ui/input';
 import { BypassPermissionDialog } from './BypassPermissionDialog';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select';
+import { Skeleton } from './ui/skeleton';
 
 // ──────────────────────────────────────────────
 // Types
@@ -104,6 +105,7 @@ export function PermissionManager({ token, onModeSaved }: {
   const [version, setVersion] = useState(0);
   const [effective, setEffective] = useState<EffectiveSettings | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingRule, setEditingRule] = useState<number | null>(null);
   const [newRule, setNewRule] = useState<PermissionRule>({ action: 'ask', pattern: '', comment: '' });
@@ -155,6 +157,7 @@ export function PermissionManager({ token, onModeSaved }: {
       setError(err.message);
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   };
 
@@ -265,16 +268,49 @@ export function PermissionManager({ token, onModeSaved }: {
   // Render
   // ──────────────────────────────────────────────
 
-  if (loading) {
+  if (loading && !hasLoaded) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <div className="text-muted-foreground">{t('permissions.loading')}</div>
+      <div aria-busy="true" className="space-y-8 py-4">
+        <p className="sr-only" role="status">{t('permissions.loading')}</p>
+        <div className="flex items-center justify-between gap-4">
+          <div className="grid gap-2">
+            <Skeleton className="h-6 w-44" />
+            <Skeleton className="h-4 w-64 max-w-full" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="size-9 rounded-xl" />
+            <Skeleton className="h-9 w-24 rounded-xl" />
+          </div>
+        </div>
+        <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
+          <Skeleton className="h-5 w-36" />
+          <div className="grid gap-3 sm:grid-cols-3">
+            {Array.from({ length: 3 }, (_, index) => (
+              <div key={index} className="grid gap-2 rounded-xl border border-border/50 p-3">
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-3 w-full" />
+                <Skeleton className="h-3 w-4/5" />
+              </div>
+            ))}
+          </div>
+        </section>
+        {Array.from({ length: 3 }, (_, index) => (
+          <section key={index} className="space-y-4 rounded-2xl border border-border bg-card p-4">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-4 w-full max-w-2xl" />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Skeleton className="h-10 w-full rounded-lg" />
+              <Skeleton className="h-10 w-full rounded-lg" />
+            </div>
+          </section>
+        ))}
       </div>
     );
   }
 
   return (
-    <div className="space-y-8">
+    <div aria-busy={loading} className="space-y-8">
+      {loading && <p className="sr-only" role="status">{t('permissions.loading')}</p>}
       <BypassPermissionDialog open={bypassConfirmationOpen}
         onOpenChange={setBypassConfirmationOpen}
         onConfirm={() => setSettings(current => ({ ...current, mode: 'bypass' }))} />

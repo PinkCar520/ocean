@@ -4,11 +4,12 @@ import { contextTriggerClass } from './contextTriggerStyles';
 
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
-  AlertTriangle, ChevronDown, Cloud, GitBranch, Laptop, Loader2,
+  AlertTriangle, ChevronDown, Cloud, Folder, GitBranch, Laptop, Loader2,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import type { api } from '../../lib/api-client';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { globalToast } from '../GlobalToast';
 import {
   bindingChipDisplay, bindingChipReducer, bindingErrorCode,
@@ -37,34 +38,75 @@ export function WorkspaceBindingChipView({ display, t, disabled, title, onClick 
   onClick?: () => void;
 }) {
   if (display.environment === null) {
+    const bindLabel = t('chat.binding.bind');
     return (
-      <button type="button" disabled={disabled || display.busy} title={title}
-        onClick={onClick} className={cn(chipClass, 'text-muted-foreground')}>
-        {display.busy
-          ? <Loader2 className="size-3.5 animate-spin" />
-          : <GitBranch className="size-3.5" />}
-        {display.busy ? t('chat.binding.binding') : t('chat.binding.bind')}
-      </button>
+      <Tooltip delayDuration={250}>
+        <TooltipTrigger asChild>
+          <span className="inline-flex">
+            <button type="button" disabled={disabled || display.busy}
+              aria-label={bindLabel}
+              onClick={onClick} className={cn(chipClass, 'text-muted-foreground')}>
+              {display.busy
+                ? <Loader2 className="size-3.5 animate-spin" />
+                : <GitBranch className="size-3.5" />}
+              <Folder data-context-compact-icon className="size-3.5" aria-hidden="true" />
+              <span data-context-label="folder">{display.busy ? t('chat.binding.binding') : bindLabel}</span>
+            </button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" variant="inverse">{title ?? bindLabel}</TooltipContent>
+      </Tooltip>
     );
   }
   const EnvironmentIcon = display.environment === 'cloud' ? Cloud : Laptop;
   const stale = display.stale;
+  const environmentLabel = t(`chat.binding.environment.${display.environment}`);
+  const bindingLabel = stale ? t('chat.binding.stale') : display.label ?? environmentLabel;
+  const ariaLabel = display.branch
+    ? `${environmentLabel}: ${bindingLabel}; ${t('chat.local.branch')}: ${display.branch}`
+    : `${environmentLabel}: ${bindingLabel}`;
   return (
-    <button type="button" disabled={disabled || display.busy} title={title}
+    <button type="button" disabled={disabled || display.busy}
+      aria-label={ariaLabel}
       onClick={onClick}
       className={cn(chipClass, display.warning ? 'text-status-warning' : 'text-foreground')}>
-      {display.busy
-        ? <Loader2 className="size-3.5 animate-spin" />
-        : display.warning
-          ? <AlertTriangle className="size-3.5" />
-          : <EnvironmentIcon className="size-3.5" />}
-      <span className="max-w-40 truncate">
-        {stale ? t('chat.binding.stale') : display.label ?? t(`chat.binding.environment.${display.environment}`)}
-      </span>
+      <Tooltip delayDuration={250}>
+        <TooltipTrigger asChild>
+          <span className="inline-flex">
+            {display.busy
+              ? <Loader2 className="size-3.5 animate-spin" />
+              : display.warning
+                ? <AlertTriangle className="size-3.5" />
+                : <EnvironmentIcon className="size-3.5" />}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" variant="inverse">{title ?? environmentLabel}</TooltipContent>
+      </Tooltip>
+      <Tooltip delayDuration={250}>
+        <TooltipTrigger asChild>
+          <span className="inline-flex min-w-0 items-center">
+            <Folder data-context-compact-icon className="size-3.5" aria-hidden="true" />
+            <span data-context-label="folder" className="max-w-40 truncate">
+              {bindingLabel}
+            </span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" variant="inverse" className="max-w-80 break-all">
+          {title ?? bindingLabel}
+        </TooltipContent>
+      </Tooltip>
       {display.branch && (
-        <span className="inline-flex items-center gap-0.5 font-mono text-muted-foreground">
-          <GitBranch className="size-3" />{display.branch}
-        </span>
+        <Tooltip delayDuration={250}>
+          <TooltipTrigger asChild>
+            <span className="inline-flex items-center gap-0.5 font-mono text-muted-foreground">
+                <GitBranch className="size-3" />
+                <span data-context-label="branch">{display.branch}</span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" variant="inverse" className="max-w-80 break-all">
+            {title ?? display.branch}
+          </TooltipContent>
+        </Tooltip>
       )}
       <ChevronDown className="size-3 text-muted-foreground" />
     </button>

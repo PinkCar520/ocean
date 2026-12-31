@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 import { cn } from '../lib/utils';
+import { Loader2 } from 'lucide-react';
+import { WorkspacePageSkeleton } from './WorkspaceShellSkeleton';
 
 interface Repo {
   id: string;
@@ -47,6 +49,7 @@ export function CodeProjection({ token }: { token: string | null }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [repos, setRepos] = useState<Repo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [terminals, setTerminals] = useState<Terminal[]>([]);
@@ -67,6 +70,7 @@ export function CodeProjection({ token }: { token: string | null }) {
       setError(true);
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   };
 
@@ -96,13 +100,19 @@ export function CodeProjection({ token }: { token: string | null }) {
     </div>
   );
 
-  if (loading) {
-    return <div className="flex-1 flex items-center justify-center text-muted-foreground">{t('workflows.code_view.loading')}</div>;
+  if (loading && !hasLoaded) {
+    return <WorkspacePageSkeleton page="code" label={t('workflows.code_view.loading')} />;
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div aria-busy={loading} className="flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-5xl space-y-6">
+        {loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t('workflows.code_view.loading')}
+          </p>
+        )}
         <div>
           <h1 className="text-xl font-bold text-foreground">{t('workflows.code_view.title')}</h1>
           <p className="text-sm text-muted-foreground">{t('workflows.code_view.description')}</p>

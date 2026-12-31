@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   BindingMenuView, BindingPickerView, WorkspaceBindingChipView,
 } from './WorkspaceBindingChip';
+import { TooltipProvider } from '../ui/tooltip';
 import {
   bindingChipDisplay, bindingStateFromServer, unboundBindingState,
 } from '../../lib/workspace-binding';
@@ -23,7 +24,7 @@ const noop = () => undefined;
 describe('WorkspaceBindingChipView', () => {
   it('shows the bind button while unbound', () => {
     const html = renderToStaticMarkup(
-      <WorkspaceBindingChipView t={t} display={bindingChipDisplay(unboundBindingState)} />);
+      <TooltipProvider><WorkspaceBindingChipView t={t} display={bindingChipDisplay(unboundBindingState)} /></TooltipProvider>);
     expect(html).toContain('绑定仓库');
   });
 
@@ -31,9 +32,14 @@ describe('WorkspaceBindingChipView', () => {
     const state = bindingStateFromServer(
       { environment: 'cloud', repositoryId: 'r1', branch: 'main' }, 'ocean');
     const html = renderToStaticMarkup(
-      <WorkspaceBindingChipView t={t} display={bindingChipDisplay(state)} />);
+      <TooltipProvider><WorkspaceBindingChipView t={t} display={bindingChipDisplay(state)} /></TooltipProvider>);
     expect(html).toContain('ocean');
     expect(html).toContain('main');
+    expect(html).toContain('data-context-label="folder"');
+    expect(html).toContain('data-context-label="branch"');
+    expect(html).toContain('data-context-compact-icon');
+    expect(html).toContain('aria-label="云端仓库: ocean; 分支: main"');
+    expect(html.match(/data-state="closed"/g)).toHaveLength(3);
     expect(html).not.toContain('绑定已失效');
   });
 
@@ -41,7 +47,7 @@ describe('WorkspaceBindingChipView', () => {
     const state = bindingStateFromServer(
       { environment: 'local', branch: 'dev', stale: true });
     const html = renderToStaticMarkup(
-      <WorkspaceBindingChipView t={t} display={bindingChipDisplay(state)} />);
+      <TooltipProvider><WorkspaceBindingChipView t={t} display={bindingChipDisplay(state)} /></TooltipProvider>);
     expect(html).toContain('绑定已失效');
     expect(html).toContain('dev');
     expect(html).toContain('text-status-warning');

@@ -431,3 +431,36 @@
   height: 0;
   pointer-events: none;
 }
+
+/* Composer context bar: data-collapse (see contextBarFit.ts) swaps labels for
+   their icons only as far as the row needs. */
+[data-context-compact-icon] {
+  display: none;
+}
+
+[data-context-bar] > * {
+  flex-shrink: 0;
+}
+
+[data-context-bar][data-collapse~="environment"] [data-context-label="environment"],
+[data-context-bar][data-collapse~="folder"] [data-context-label="folder"],
+[data-context-bar][data-collapse~="folder"] [data-context-separator],
+[data-context-bar][data-collapse~="branch"] [data-context-label="branch"] {
+  display: none;
+}
+
+[data-context-bar][data-collapse~="folder"] [data-context-compact-icon] {
+  display: inline-flex;
+}
+
+[data-context-bar][data-collapse~="branch-shrink"] > [data-context-item="branch"] {
+  flex-shrink: 1;
+  min-width: 7.5rem;
+}
+
+/* Icons only and still too narrow: the model name truncates instead. */
+[data-context-bar][data-collapse~="branch"] > [data-context-model],
+[data-context-bar][data-collapse~="branch"] > [data-context-model] > button {
+  min-width: 0;
+  flex-shrink: 1;
+}

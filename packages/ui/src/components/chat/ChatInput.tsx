@@ -1,6 +1,7 @@
 'use client';
 
 import { contextTriggerClass } from './contextTriggerStyles';
+import { observeContextBar } from './contextBarFit';
 
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
 import type { ReasoningEffort } from '@ocean/contracts';
@@ -171,8 +172,6 @@ interface ChatInputProps {
   onMentionFilesChange?: (referencePaths: string[]) => void;
   /** Entry 7: add an additional folder mid-session (local only). */
   onAddFolder?: () => void;
-  /** Entry 7: switch the primary folder mid-session (local only). */
-  onSwitchFolder?: () => void;
   /** Per-chat memory switch (Anthropic shape): lives in the "+" menu,
    *  changeable only before the first message, locked afterwards.
    *  Absent hides the item (local / read-only composers). */
@@ -345,7 +344,6 @@ export const ChatInput = React.memo(({
   skillsError,
   onMentionFilesChange,
   onAddFolder,
-  onSwitchFolder,
   memory,
 }: ChatInputProps) => {
   const activeModel = models.find(m => m.id === selectedModelId) || models[0] || { name: 'Loading...' };
@@ -466,6 +464,14 @@ export const ChatInput = React.memo(({
     ?.split(/[\\/]/)
     .filter(Boolean)
     .pop() || workspacePath;
+  const workspaceFolderAction = workspaceFolderEditable && desktopApi?.openFolderPicker
+    ? t('chat.workspace_folder_select')
+    : workspacePath
+      ? t('chat.workspace_folder_bound')
+      : t('chat.workspace_folder_none');
+  const workspaceFolderDisplayName = workspaceFolderName || t(
+    workspaceFolderEditable ? 'chat.workspace_folder_select' : 'chat.workspace_folder_none',
+  );
 
   const selectWorkspacePath = async (path: string | undefined) => {
     try {
@@ -736,7 +742,7 @@ export const ChatInput = React.memo(({
       embedded
         ? "shrink-0"
         : cn("px-4 md:px-8",
-          isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto")
+          isEmpty ? "mb-auto shrink-0 pt-6" : "shrink-0 pt-2 pb-2 bg-gradient-to-t from-background via-background to-transparent mt-auto")
     )}>
       <div className="max-w-[800px] mx-auto relative">
         {(localSandbox?.warnings ?? []).map((warning) => (
@@ -940,12 +946,6 @@ export const ChatInput = React.memo(({
                     <DropdownMenuItem disabled={composerDisabled} onClick={onAddFolder} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
                       <FolderPlus className="w-4 h-4 text-muted-foreground shrink-0" />
                       <span className="text-sm font-medium text-foreground">{t('chat.local.add_folder')}</span>
-                    </DropdownMenuItem>
-                  )}
-                  {localEnvironment && onSwitchFolder && (
-                    <DropdownMenuItem disabled={composerDisabled} onClick={onSwitchFolder} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
-                      <Folder className="w-4 h-4 text-muted-foreground shrink-0" />
-                      <span className="text-sm font-medium text-foreground">{t('chat.local.switch_folder')}</span>
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSub>
@@ -1214,7 +1214,9 @@ export const ChatInput = React.memo(({
             cloud, "+" menu entry). Permission is not in this row:
             it sits in the composer bottom row, left side, right
             of "+". */}
-        <div data-context-bar className="relative mx-2 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 px-1 text-[11px]">
+        {/* contain: the unwrapped row must never widen the chat column. */}
+        <div ref={observeContextBar} data-context-bar
+          className="relative mx-2 mt-2 flex items-center gap-x-1 px-1 text-[11px] [contain:inline-size]">
           {!hideContextControls && (
             <>
           {!hideContextPickers && (
@@ -1224,39 +1226,42 @@ export const ChatInput = React.memo(({
               <EnvironmentSelector environment={environment}
                 options={environmentOptions}
                 onChange={onEnvironmentChange} t={t} />
-              <span className="text-muted-foreground/50">/</span>
+              <span data-context-separator className="text-muted-foreground/50">/</span>
             </>
           )}
           {environment === 'local' ? (
             <>
-              <button
-  type="button"
-  ref={workspacePickerTriggerRef}
-  onClick={() => setIsWorkspacePickerOpen((open) => !open)}
-  disabled={!workspaceFolderEditable || !desktopApi?.openFolderPicker}
-  className={cn(
-    contextTriggerClass,
-    "min-w-0 text-[11px] text-foreground",
-    !(workspaceFolderEditable && desktopApi?.openFolderPicker) && "cursor-default opacity-80",
-  )}
-  aria-label={workspaceFolderEditable && desktopApi?.openFolderPicker
-    ? t('chat.workspace_folder_select')
-    : workspacePath
-      ? t('chat.workspace_folder_bound')
-      : t('chat.workspace_folder_none')}
->
-  <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-  <span className="truncate">
-    {workspaceFolderName || t(
-      workspaceFolderEditable
-        ? 'chat.workspace_folder_select'
-        : 'chat.workspace_folder_none',
-    )}
-  </span>
-  {workspaceFolderEditable && desktopApi?.openFolderPicker && (
-    <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-  )}
-</button>
+              <Tooltip delayDuration={250}>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex shrink-0">
+                    <button
+                      type="button"
+                      ref={workspacePickerTriggerRef}
+                      onClick={() => setIsWorkspacePickerOpen((open) => !open)}
+                      disabled={!workspaceFolderEditable || !desktopApi?.openFolderPicker}
+                      className={cn(
+                        contextTriggerClass,
+                        "min-w-0 text-[11px] text-foreground",
+                        !(workspaceFolderEditable && desktopApi?.openFolderPicker) && "cursor-default opacity-80",
+                      )}
+                      aria-label={workspaceFolderName
+                        ? `${workspaceFolderAction}: ${workspaceFolderName}`
+                        : workspaceFolderAction}
+                    >
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span data-context-label="folder" className="truncate">
+                        {workspaceFolderDisplayName}
+                      </span>
+                      {workspaceFolderEditable && desktopApi?.openFolderPicker && (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                      )}
+                    </button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top" variant="inverse" className="max-w-80 break-all">
+                  {workspaceFolderDisplayName}
+                </TooltipContent>
+              </Tooltip>
               {branchControl && (
                 <BranchSelector control={branchControl} t={t} />
               )}
@@ -1340,8 +1345,10 @@ export const ChatInput = React.memo(({
             </>
           ) : (
             cloudFolderControl ?? (
-              <span className="px-2 py-1 text-muted-foreground">
-                {t('chat.workspace_folder_none')}
+              <span role="img" aria-label={t('chat.workspace_folder_none')}
+                className="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-muted-foreground">
+                <Folder aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                <span data-context-label="folder" aria-hidden="true">{t('chat.workspace_folder_none')}</span>
               </span>
             )
           )}
@@ -1349,7 +1356,7 @@ export const ChatInput = React.memo(({
           )}
             </>
           )}
-          <div className="ml-auto shrink-0">
+          <div data-context-model className="ml-auto flex shrink-0 items-center gap-1">
             <DropdownMenu open={isModelDropdownOpen && !composerDisabled} onOpenChange={setIsModelDropdownOpen}>
   <DropdownMenuTrigger asChild>
     <button disabled={composerDisabled}
@@ -1409,9 +1416,9 @@ export const ChatInput = React.memo(({
     )}
   </DropdownMenuContent>
 </DropdownMenu>
+            {tokenUsage !== undefined && <TokenUsageIndicators usage={tokenUsage} t={t} />}
           </div>
         </div>
-        {tokenUsage !== undefined && <TokenUsageIndicators usage={tokenUsage} t={t} />}
       </div>
 
       <BypassPermissionDialog open={bypassConfirmationOpen}

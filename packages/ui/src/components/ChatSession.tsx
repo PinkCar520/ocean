@@ -32,6 +32,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
+import { Skeleton } from './ui/skeleton';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { McpAppHost } from './McpAppHost';
@@ -343,16 +344,7 @@ export function ChatSession({
         (snapshot) => snapshot.workspaceId === boundWorkspaceId,
       )?.roots.find((root) => root.role === 'primary')?.path
     : undefined;
-  // Entry 7: switching the primary folder mid-session overrides the
-  // bound path for this session immediately (binding row updated
-  // server-side too); the next local turn reloads instructions,
-  // rules, permissions, skills and MCP from the new root.
-  const [workspaceOverride, setWorkspaceOverride] = useState<{
-    sessionId: string; path: string;
-  } | null>(null);
-  const localWorkspacePath = (workspaceOverride?.sessionId === sessionId
-    ? workspaceOverride.path : undefined)
-    ?? selectedWorkspacePath ?? boundWorkspacePath
+  const localWorkspacePath = selectedWorkspacePath ?? boundWorkspacePath
     ?? workspacePaths[0];
   const local = useLocalSession({
     bridge: localBridge,
@@ -974,24 +966,20 @@ export function ChatSession({
     }
   }, [addReference, attachments, localFileMentions, removeReference]);
 
-  // Entry 7 folder changes: picker -> trust check -> confirm dialog
-  // (untrusted folders always confirm; switching the primary always
-  // confirms because rules reload and rewind scope resets).
+  // Additional folders: picker -> trust check -> confirmation when needed.
   const [folderChange, setFolderChange] = useState<{
-    kind: 'add' | 'switch'; path: string; trusted: boolean;
+    path: string; trusted: boolean;
   } | null>(null);
   const [folderChangeBusy, setFolderChangeBusy] = useState(false);
-  const beginFolderChange = useCallback(async (kind: 'add' | 'switch') => {
+  const beginAddFolder = useCallback(async () => {
     if (!sessionId || !localBridge?.pickLocalFolder) return;
     const path = await localBridge.pickLocalFolder().catch(() => null);
     if (!path) return;
-    if (kind === 'add'
-        && (path === localWorkspacePath
-          || local.additionalDirectories.includes(path))) {
+    if (path === localWorkspacePath
+        || local.additionalDirectories.includes(path)) {
       globalToast(t('chat.local.folder_already_added'));
       return;
     }
-    if (kind === 'switch' && path === localWorkspacePath) return;
     let trusted = false;
     try {
       trusted = (await localBridge.checkLocalWorkspaceTrust?.(path))
@@ -1000,13 +988,13 @@ export function ChatSession({
       globalToast(t('chat.local.folder_unavailable'));
       return;
     }
-    if (kind === 'add' && trusted) {
+    if (trusted) {
       local.setAdditionalDirectories(
         [...local.additionalDirectories, path]);
       globalToast(t('chat.local.folder_added', { path }));
       return;
     }
-    setFolderChange({ kind, path, trusted });
+    setFolderChange({ path, trusted });
   }, [local, localBridge, localWorkspacePath, sessionId, t]);
   const confirmFolderChange = useCallback(async () => {
     if (!folderChange || !sessionId || folderChangeBusy) return;
@@ -1015,31 +1003,16 @@ export function ChatSession({
       if (!folderChange.trusted) {
         await localBridge?.checkLocalWorkspaceTrust?.(folderChange.path, true);
       }
-      if (folderChange.kind === 'add') {
-        local.setAdditionalDirectories(
-          [...local.additionalDirectories, folderChange.path]);
-        globalToast(t('chat.local.folder_added', { path: folderChange.path }));
-      } else {
-        // Ensure the workspace record exists, then rebind the session
-        // row; the override makes the next turn run in the new root
-        // even before the sidebar snapshot refreshes.
-        const snapshot = await onWorkspacePathChange?.(folderChange.path);
-        if (snapshot?.workspaceId) {
-          await host.transport.api.put(
-            `/api/sessions/${encodeURIComponent(sessionId)}/workspace-binding`,
-            { environment: 'local', workspaceId: snapshot.workspaceId });
-        }
-        setWorkspaceOverride({ sessionId, path: folderChange.path });
-        globalToast(t('chat.local.folder_switched', { path: folderChange.path }));
-      }
+      local.setAdditionalDirectories(
+        [...local.additionalDirectories, folderChange.path]);
+      globalToast(t('chat.local.folder_added', { path: folderChange.path }));
       setFolderChange(null);
     } catch {
       globalToast(t('chat.local.folder_unavailable'));
     } finally {
       setFolderChangeBusy(false);
     }
-  }, [folderChange, folderChangeBusy, host, local, localBridge,
-    onWorkspacePathChange, sessionId, t]);
+  }, [folderChange, folderChangeBusy, local, localBridge, sessionId, t]);
 
   // Composer routing by session environment: local sessions run on the
   // Desktop runtime, cloud sessions on the Gateway. A brand-new local
@@ -2138,13 +2111,14 @@ export function ChatSession({
 
             <AnimatePresence mode="popLayout" initial={false}>
               {isLoadingHistory ? (
-                <div key="history-loading" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
-                  <div className="flex justify-end w-full opacity-60">
-                    <div className="bg-muted w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
+                <div key="history-loading" aria-busy="true" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
+                  <p className="sr-only" role="status">{t('app_status.loading')}</p>
+                  <div className="flex justify-end w-full">
+                    <Skeleton className="h-14 w-2/3 rounded-[20px] rounded-tr-[4px]" />
                   </div>
-                  <div className="flex justify-start w-full gap-4 mt-2 opacity-60">
-                    <div className="w-8 h-8 rounded-xl bg-border animate-pulse shrink-0"></div>
-                    <div className="flex-1 max-w-[80%] h-32 rounded-[20px] bg-card animate-pulse rounded-tl-[4px] border border-border"></div>
+                  <div className="flex justify-start w-full gap-4 mt-2">
+                    <Skeleton className="size-8 shrink-0 rounded-xl" />
+                    <Skeleton className="h-32 max-w-[80%] flex-1 rounded-[20px] rounded-tl-[4px] border border-border bg-card" />
                   </div>
                 </div>
               ) : messages.length === 0 ? (
@@ -2455,7 +2429,9 @@ export function ChatSession({
             ? t('chat.local_readonly_placeholder') : undefined}
           localEnvironment={local.isLocal}
           localSandbox={local.isLocal ? local.sandboxStatus : undefined}
-          tokenUsage={local.isLocal ? undefined : tokenUsage}
+          tokenUsage={local.isLocal
+            ? (tokenUsage?.context ? tokenUsage : localContextEstimate ?? undefined)
+            : tokenUsage}
           isEmpty={isEmptyConversation}
           localInput={localInput}
           setLocalInput={setLocalInput}
@@ -2500,10 +2476,7 @@ export function ChatSession({
             ? handleMentionFilesChange : undefined}
           onAddFolder={local.isLocal && sessionId
             && localBridge?.pickLocalFolder
-            ? () => void beginFolderChange('add') : undefined}
-          onSwitchFolder={local.isLocal && sessionId
-            && localBridge?.pickLocalFolder
-            ? () => void beginFolderChange('switch') : undefined}
+            ? () => void beginAddFolder() : undefined}
           environment={sessionId
             ? (local.isLocal || localReadOnly ? 'local' : 'cloud')
             : local.draftEnvironment}
@@ -2572,20 +2545,16 @@ export function ChatSession({
       {folderChange && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-4"
           role="dialog" aria-modal="true"
-          aria-label={t(folderChange.kind === 'add'
-            ? 'chat.local.add_folder' : 'chat.local.switch_folder')}>
+          aria-label={t('chat.local.add_folder')}>
           <div className="w-full max-w-md rounded-2xl border border-border bg-background p-5 shadow-xl">
             <h2 className="text-base font-semibold">
-              {t(folderChange.kind === 'add'
-                ? 'chat.local.add_folder' : 'chat.local.switch_folder')}
+              {t('chat.local.add_folder')}
             </h2>
             <p className="mt-2 break-all text-sm text-muted-foreground">
               {folderChange.path}
             </p>
             <p className="mt-2 text-sm text-muted-foreground">
-              {t(folderChange.kind === 'add'
-                ? 'chat.local.add_folder_desc'
-                : 'chat.local.switch_folder_desc')}
+              {t('chat.local.add_folder_desc')}
             </p>
             {!folderChange.trusted && (
               <p className="mt-2 text-sm text-muted-foreground">

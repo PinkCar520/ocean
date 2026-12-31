@@ -14,6 +14,7 @@ import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnau
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
+import { WorkspaceShellSkeleton } from '@ocean/ui/components/WorkspaceShellSkeleton';
 import { useConversations } from '@ocean/ui/lib/useConversations';
 import { logout } from './app/actions/auth';
 import { createSession, deleteSession, renameSession } from './app/actions/sessions';
@@ -263,7 +264,12 @@ function AppInternal({
   }
 
   if (!isInitialized) {
-    return <div className="h-screen w-full flex items-center justify-center bg-muted"><div className="animate-pulse font-bold text-muted-foreground">Loading...</div></div>;
+    return (
+      <WorkspaceShellSkeleton
+        page={activeProject?.id || routeProjectId ? 'project_detail' : activeTab}
+        label={t('app_status.loading')}
+      />
+    );
   }
 
   return (

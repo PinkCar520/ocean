@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, MousePointer2, RotateCw, Server, ServerOff, ServerCog, Pencil, Square, Type, X, Send, Check, Globe, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, MousePointer2, RotateCw, Server, ServerOff, ServerCog, Pencil, Square, Type, X, Send, Check, Globe, Plus, ScrollText, FileCog } from 'lucide-react';
 import { PaneMenu } from './PaneMenu';
 import { openOverlay, registerOverlay } from '../../lib/overlay-mutex';
 import { UI_LAYER } from '../ui/layers';
@@ -41,7 +41,6 @@ interface WebviewElement extends HTMLElement {
   reload: () => void;
   goBack: () => void;
   goForward: () => void;
-  setZoomFactor: (factor: number) => void;
   capturePage: () => Promise<{ toDataURL: () => string }>;
   getURL: () => string;
   executeJavaScript: (code: string) => Promise<unknown>;
@@ -55,14 +54,6 @@ function serverErrorSummary(output: string, fallback: string): string {
     /\b(error|failed|exception)\b/i.test(line));
   return (portError ?? errorLine ?? fallback).slice(0, 500);
 }
-
-const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5];
-const WIDTH_PRESETS: Array<{ id: string; width: number | null }> = [
-  { id: 'full', width: null },
-  { id: '1280', width: 1280 },
-  { id: '768', width: 768 },
-  { id: '390', width: 390 },
-];
 
 /**
  * Browser tab (DESIGN.md §5.2): local sessions preview the workspace
@@ -127,8 +118,6 @@ export function BrowserPane({
   const [url, setUrl] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [htmlDoc, setHtmlDoc] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [widthPreset, setWidthPreset] = useState('full');
   const [confirming, setConfirming] = useState<
     'start' | 'restart' | 'config' | 'save-all' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -549,11 +538,6 @@ export function BrowserPane({
     picker.click();
   };
 
-  const applyZoom = (level: number) => {
-    setZoom(level);
-    try { webviewRef.current?.setZoomFactor(level); } catch { /* noop */ }
-  };
-
   const configTemplate = () => {
     const config: Record<string, string | number> = {};
     if (info?.script) config.script = info.script;
@@ -592,10 +576,27 @@ export function BrowserPane({
     }
   };
 
-  const width = WIDTH_PRESETS.find(
-    (preset) => preset.id === widthPreset)?.width ?? null;
   const running = info?.running ?? null;
+  const activeServers = (info?.servers ?? []).filter(server => server.running);
   const selectedRunning = info?.servers?.find(server => server.running?.url === url)?.running ?? running;
+  const logOutput = stoppedPreview?.failure?.outputTail
+    || selectedRunning?.outputTail;
+  const stopAllServers = () => {
+    if (!workspacePath || !bridge?.stopLocalDevServer || busy || activeServers.length === 0) return;
+    const previewedServer = activeServers.find(server => previewsServer(server.name));
+    setBusy(true);
+    void Promise.all(activeServers.map(server =>
+      bridge.stopLocalDevServer!({ workspace: workspacePath, name: server.name })))
+      .then(() => {
+        if (previewedServer) {
+          setStoppedPreview({ name: previewedServer.name, label: previewedServer.name });
+          clearPreview();
+        }
+        return refresh();
+      })
+      .catch(error => setError(String(error)))
+      .finally(() => setBusy(false));
+  };
   // A manually entered address also opens a browser page, even when Ocean
   // does not own the server process.
   const hasPreviewPage = Boolean(url);
@@ -665,7 +666,52 @@ export function BrowserPane({
             <Server className="size-4" />
           </button>
           {serverOpen && <div role="menu" className={`absolute right-0 top-full ${UI_LAYER.popover} mt-1 max-h-[calc(100vh-1rem)] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-border bg-popover p-2 shadow-lg`}>
-            <p className="px-2 py-1 text-sm text-muted-foreground">{t('chat.browser_tab.servers')}</p>
+            <div className="flex items-center justify-between gap-2 px-2 py-1">
+              <p className="text-sm text-muted-foreground">{t('chat.browser_tab.servers')}</p>
+              <TooltipProvider delayDuration={250}>
+                <div className="flex items-center gap-1">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span tabIndex={activeServers.length && bridge?.stopLocalDevServer ? undefined : 0} className="inline-flex">
+                        <button type="button" aria-label={t('chat.browser_tab.stop_all')}
+                          disabled={busy || activeServers.length === 0 || !bridge?.stopLocalDevServer}
+                          onClick={stopAllServers}
+                          className="rounded-lg p-1.5 text-status-danger transition-colors hover:bg-status-danger-tint/10 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40">
+                          <ServerOff className="size-4" />
+                        </button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent variant="inverse" side="top">
+                      {t('chat.browser_tab.stop_all')}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span tabIndex={canDetect && !busy ? undefined : 0} className="inline-flex">
+                        <button type="button" aria-label={t('chat.browser_tab.add_server')}
+                          disabled={!canDetect || busy}
+                          onClick={() => {
+                            void detectServers();
+                            setUrl('');
+                            setUrlInput('');
+                            setHtmlDoc(null);
+                            setServerOpen(false);
+                          }}
+                          className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-40">
+                          <span aria-hidden="true" className="relative block size-4">
+                            <Server className="size-4" />
+                            <Plus className="absolute -right-1 -top-1 size-2.5 rounded-full bg-popover" />
+                          </span>
+                        </button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent variant="inverse" side="top">
+                      {t('chat.browser_tab.add_server')}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              </TooltipProvider>
+            </div>
             {(info?.servers ?? []).map(server => {
               const address = server.running?.ready ? server.running.url : null;
               const retrying = previewPending === server.name;
@@ -699,36 +745,63 @@ export function BrowserPane({
               <button type="button" disabled={busy} onClick={() => void devAction('stop')}
                 className="rounded-lg bg-status-danger-tint/15 px-2 py-1 text-status-danger" aria-label={t('chat.browser_tab.dev_stop')}>■</button>
             </div>}
-            {(info?.servers ?? []).some(server => server.running) && <button type="button" disabled={busy}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-status-danger hover:bg-status-danger-tint/10"
-              onClick={() => {
-                if (!workspacePath || !bridge?.stopLocalDevServer) return;
-                const previewedServer = (info?.servers ?? [])
-                  .find(server => server.running && previewsServer(server.name));
-                setBusy(true);
-                void Promise.all((info?.servers ?? []).filter(server => server.running)
-                  .map(server => bridge.stopLocalDevServer!({ workspace: workspacePath, name: server.name })))
-                  .then(() => {
-                    if (previewedServer) {
-                      setStoppedPreview({ name: previewedServer.name, label: previewedServer.name });
-                      clearPreview();
-                    }
-                    return refresh();
-                  })
-                  .catch(error => setError(String(error))).finally(() => setBusy(false));
-              }}>
-              <ServerOff className="size-4 shrink-0" />
-              {t('chat.browser_tab.stop_all')}
-            </button>}
             <div className="my-2 border-t border-border" />
-            <button type="button" disabled={!canDetect}
-              onClick={() => { void detectServers(); setUrl(''); setUrlInput(''); setHtmlDoc(null); setServerOpen(false); }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-40">
-              <span aria-hidden="true" className="relative size-4 shrink-0">
-                <Server className="size-4" />
-                <Plus className="absolute -right-1 -top-1 size-2.5 rounded-full bg-popover" />
-              </span>
-              {t('chat.browser_tab.add_server')}</button>
+            <TooltipProvider delayDuration={250}>
+              <div className="flex items-center justify-end gap-1 px-1">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={canDetect ? undefined : 0} className="inline-flex">
+                      <button type="button" role="menuitemcheckbox"
+                        aria-label={t(showLogs
+                          ? 'chat.browser_tab.hide_logs'
+                          : 'chat.browser_tab.show_logs')}
+                        aria-checked={showLogs}
+                        data-server-menu-action="logs"
+                        disabled={!canDetect}
+                        onClick={() => {
+                          setShowLogs(value => !value);
+                          void refresh();
+                          setServerOpen(false);
+                        }}
+                        data-state={showLogs ? 'on' : 'off'}
+                        className={`rounded-lg p-2 transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${showLogs
+                          ? 'bg-primary/10 text-primary hover:bg-primary/15'
+                          : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+                        <ScrollText className="size-4" />
+                      </button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent variant="inverse" side="top">
+                    {t(showLogs
+                      ? 'chat.browser_tab.hide_logs'
+                      : 'chat.browser_tab.show_logs')}
+                  </TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={onOpenConfigFile ? undefined : 0} className="inline-flex">
+                      <button type="button" role="menuitem"
+                        aria-label={t('chat.browser_tab.edit_configuration')}
+                        data-server-menu-action="edit-configuration"
+                        data-state={onOpenConfigFile ? 'available' : 'unavailable'}
+                        disabled={!onOpenConfigFile}
+                        onClick={() => {
+                          editConfiguration();
+                          setServerOpen(false);
+                        }}
+                        className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-95 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50">
+                        <FileCog className="size-4" />
+                      </button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent variant="inverse" side="top">
+                    {t(onOpenConfigFile
+                      ? 'chat.browser_tab.edit_configuration'
+                      : 'chat.browser_tab.edit_configuration_unavailable')}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </TooltipProvider>
           </div>}
         </div>
         <PaneMenu label={t('chat.browser_tab.menu')} compact
@@ -747,26 +820,6 @@ export function BrowserPane({
               id: 'open-html',
               label: t('chat.browser_tab.open_html'),
               onSelect: openHtml,
-            },
-            {
-              id: 'server-logs',
-              label: t('chat.browser_tab.show_logs'),
-              separatorBefore: true,
-              checked: showLogs,
-              disabled: !canDetect,
-              onSelect: () => { setShowLogs(value => !value); void refresh(); },
-            },
-            {
-              id: 'edit-configuration',
-              label: configEditor && bridge?.openLocalFileInEditor
-                ? t('chat.browser_tab.edit_in_editor', { editor: configEditor.name })
-                : t('chat.browser_tab.edit_configuration'),
-              separatorBefore: true,
-              disabled: !onOpenConfigFile,
-              reason: !onOpenConfigFile
-                ? t('chat.browser_tab.edit_configuration_unavailable')
-                : undefined,
-              onSelect: editConfiguration,
             },
             {
               id: 'more-settings',
@@ -848,22 +901,6 @@ export function BrowserPane({
                     })));
               },
             },
-            ...ZOOM_LEVELS.map((level, index) => ({
-              id: `zoom-${level}`,
-              label: `${t('chat.browser_tab.zoom')} ${Math.round(level * 100)}%`,
-              checked: zoom === level,
-              separatorBefore: index === 0,
-              onSelect: () => applyZoom(level),
-            })),
-            ...WIDTH_PRESETS.map((preset, index) => ({
-              id: `width-${preset.id}`,
-              label: `${t('chat.browser_tab.width')}: ${preset.width
-                ? `${preset.width}px`
-                : t('chat.browser_tab.width_full')}`,
-              checked: widthPreset === preset.id,
-              separatorBefore: index === 0,
-              onSelect: () => setWidthPreset(preset.id),
-            })),
           ]} />
       </div>
 
@@ -911,11 +948,7 @@ export function BrowserPane({
             title={t('chat.workspace_tabs.browser')}
             srcDoc={htmlDoc}
             sandbox="allow-scripts allow-same-origin"
-            style={{
-              width: width ?? '100%', maxWidth: '100%',
-              // Chromium zoom for the iframe preview surface.
-              zoom,
-            } as React.CSSProperties}
+            style={{ width: '100%', maxWidth: '100%' }}
             className="h-full shrink-0 border-0" />
         ) : url ? (
           useWebview ? (
@@ -928,7 +961,7 @@ export function BrowserPane({
               partition,
               'data-browser-webview': true,
               style: {
-                width: width ?? '100%', maxWidth: '100%', height: '100%',
+                width: '100%', maxWidth: '100%', height: '100%',
                 flexShrink: 0,
               },
             })
@@ -936,9 +969,7 @@ export function BrowserPane({
             <iframe key={`${url}-${reloadNonce}`} ref={iframeRef}
               title={t('chat.workspace_tabs.browser')}
               src={url}
-              style={{
-                width: width ?? '100%', maxWidth: '100%', zoom,
-              } as React.CSSProperties}
+              style={{ width: '100%', maxWidth: '100%' }}
               className="h-full shrink-0 border-0" />
           )
         ) : (
@@ -1142,8 +1173,8 @@ export function BrowserPane({
 
       </div>
       {showLogs && <div className="shrink-0 border-t border-border p-3">
-        <p className="text-xs text-muted-foreground">{t('chat.browser_tab.show_logs')}</p>
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{selectedRunning?.outputTail || t('chat.browser_tab.no_logs')}</pre>
+        <p className="text-xs text-muted-foreground">{t('chat.browser_tab.output')}</p>
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{logOutput || t('chat.browser_tab.no_logs')}</pre>
       </div>}
 
 
