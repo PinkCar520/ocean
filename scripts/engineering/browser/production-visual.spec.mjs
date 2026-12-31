@@ -242,6 +242,8 @@ async function shell(page,host,lang,theme,info,records){
   account:tr.user_center.tabs.account,
   instructions:tr.user_center.tabs.instructions,
   permissions:tr.permissions.title,
+  providers:tr.user_center.providers.title,
+  connectors:tr.user_center.connectors.title,
   memory:tr.user_center.memory.title,
   billing:tr.user_center.tabs.billing,
  };

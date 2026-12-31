@@ -19,6 +19,7 @@ import type {
 } from '@modelcontextprotocol/sdk/types.js';
 import { tool, jsonSchema } from 'ai';
 import * as fs from 'fs';
+import { expandConnectorEnv } from './connector-env';
 import * as path from 'path';
 
 import {
@@ -214,9 +215,12 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   private replaceVars(value: string): string {
-    return value.replace(/\$\{(\w+)\}/g, (_, name) => {
-      return this.configService.get<string>(name) || process.env[name] || '';
-    });
+    // Only OCEAN_CONNECTOR_* gateway variables may be referenced;
+    // anything else expands empty instead of leaking a secret.
+    return expandConnectorEnv(
+      value,
+      (name) => this.configService.get<string>(name) ?? process.env[name],
+    );
   }
 
   private resolveServerConfig(config: MCPServerConfig): MCPServerConfig {

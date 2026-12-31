@@ -1,5 +1,6 @@
 import { MCPOAuthService } from './mcp-oauth.service';
-import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
 import { ModuleRef } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
@@ -116,7 +117,54 @@ export class MCPClientPool implements OnModuleDestroy {
     private readonly moduleRef: ModuleRef,
     private readonly rpcGateway: RpcGateway,
     @Optional() private readonly oauth?: MCPOAuthService,
+    @Optional() @Inject('PRISMA_CLIENT')
+    private readonly prisma?: PrismaClient | null,
   ) {}
+
+  /**
+   * Connectors created in Settings live in the database, not the
+   * config files (settings-configuration spec §2). They merge into
+   * every scope's config (file entries win on id conflict) and
+   * their fingerprint joins the scope version, so creating,
+   * editing, disabling or deleting one rebuilds connections on the
+   * next turn without a restart.
+   */
+  private async databaseServers(): Promise<MCPServerConfig[]> {
+    if (!this.prisma) return [];
+    try {
+      const rows = await this.prisma.mCPServer.findMany({
+        where: { enabled: true },
+      });
+      return rows.flatMap((row) => {
+        const transport = row.transport as MCPServerConfig['transport'];
+        if (!transport || !['stdio', 'sse', 'http'].includes(transport)) return [];
+        if (transport === 'stdio' && !row.command) return [];
+        if ((transport === 'sse' || transport === 'http') && !row.url) {
+          return [];
+        }
+        return [{
+          id: row.id,
+          name: row.name,
+          description: row.description ?? undefined,
+          transport,
+          command: row.command ?? undefined,
+          args: Array.isArray(row.args)
+            ? (row.args as string[])
+            : undefined,
+          env: (row.env as Record<string, string> | null) ?? undefined,
+          url: row.url ?? undefined,
+          headers:
+            (row.headers as Record<string, string> | null) ?? undefined,
+          enabled: true,
+          approved: row.approved,
+        } satisfies MCPServerConfig];
+      });
+    } catch {
+      // Storage unreachable: file-configured connectors keep serving.
+      this.logger.warn('Database connectors could not be loaded.');
+      return [];
+    }
+  }
 
   private assertActive(): void {
     if (this.destroyed) throw new Error('MCP pool is shutting down');
@@ -272,7 +320,11 @@ export class MCPClientPool implements OnModuleDestroy {
     // Read before cache reuse so atomic replacement/removal revokes old credentials.
     const env = await readMCPUserEnv(userHome);
     this.assertActive();
-    const envVersion = createHash('sha256').update(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
+    const databaseServers = await this.databaseServers();
+    const envVersion = createHash('sha256').update(JSON.stringify([
+      Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
+      databaseServers,
+    ])).digest('hex');
     let entry = this.scopes.get(key);
     let retired: typeof entry;
     if (entry && entry.envVersion !== envVersion) {
@@ -306,11 +358,32 @@ export class MCPClientPool implements OnModuleDestroy {
             env,
             envFallback: process.env.OCEAN_MCP_ENV_FALLBACK === '1',
           });
-          for (const server of config.mcpServers) {
-            if (server.url && (server.transport === 'http' || server.transport === 'sse')) {
-              server.oauthFetch = this.oauth?.transportFetch(scope.userId, server.id, server.url);
+          const fileIds = new Set(config.mcpServers.map((server) => server.id));
+          config.mcpServers.push(
+            ...databaseServers.filter((server) => !fileIds.has(server.id)),
+          );
+          // One connector's broken OAuth registration (URL binding
+          // mismatch, unsafe endpoint) must not take down the whole
+          // pool: skip that connector, keep the rest serving. It is
+          // dropped rather than connected without its token.
+          config.mcpServers = config.mcpServers.filter((server) => {
+            if (!server.url || (server.transport !== 'http' && server.transport !== 'sse')) {
+              return true;
             }
-          }
+            try {
+              server.oauthFetch = this.oauth?.transportFetch(
+                scope.userId,
+                server.id,
+                server.url,
+              );
+              return true;
+            } catch (error) {
+              this.logger.warn(
+                `Connector "${server.id}" skipped: OAuth configuration is invalid (${error instanceof Error ? error.message : 'unknown error'}). Other connectors are unaffected.`,
+              );
+              return false;
+            }
+          });
           await manager.initialize(config as any);
         }),
       };

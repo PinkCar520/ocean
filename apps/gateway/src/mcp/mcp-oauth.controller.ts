@@ -35,6 +35,10 @@ export class MCPOAuthController {
     if (error) throw new BadRequestException('OAuth authorization denied');
     return this.oauth.callback(state, code);
   }
+  @Get(':serverId/status')
+  status(@Req() request: any, @Param('serverId') serverId: string) {
+    return this.oauth.status(this.principal(request), serverId);
+  }
   @Delete(':serverId')
   disconnect(@Req() request: any, @Param('serverId') serverId: string) {
     return this.oauth.disconnect(this.principal(request), serverId);

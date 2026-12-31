@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Brain, ChevronRight, CircleUserRound, CreditCard,
-  MonitorSmartphone, Shield, Sparkles, X, Search,
+  MonitorSmartphone, PlugZap, ServerCog, Shield, Sparkles, X, Search,
   ShieldCheck, RefreshCw
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -20,20 +20,32 @@ import { MemoryTab } from './tabs/MemoryTab';
 import { AccountTab } from './tabs/AccountTab';
 import { BillingTab } from './tabs/BillingTab';
 import { Skeleton } from '../ui/skeleton';
+import { ProvidersTab } from './tabs/ProvidersTab';
+import { ConnectorsTab } from './tabs/ConnectorsTab';
+import {
+  SETTINGS_TAB_KEYWORDS,
+  filterSettingsTabs,
+} from '../../lib/settings-search';
 
 function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved' | 'localMemorySettings'>) {
   const { t } = useTranslation();
   const { isLoading, loadError, fetchProfile, userProfile, saveStatus } = useSettings();
   const [activeTab, setActiveTab] = useState('general');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const navigation = [
     { id: 'general', label: t('user_center.tabs.general'), icon: MonitorSmartphone },
     { id: 'account', label: t('user_center.tabs.account'), icon: CircleUserRound },
     { id: 'instructions', label: t('user_center.tabs.instructions', 'Custom Instructions'), icon: Sparkles },
     { id: 'permissions', label: t('user_center.tabs.permissions', 'Permissions'), icon: Shield },
+    { id: 'providers', label: t('user_center.tabs.providers', 'Model Providers'), icon: ServerCog },
+    { id: 'connectors', label: t('user_center.tabs.connectors', 'Connectors'), icon: PlugZap },
     { id: 'memory', label: t('user_center.tabs.memory', 'Memory'), icon: Brain },
     { id: 'billing', label: t('user_center.tabs.billing'), icon: CreditCard },
-  ];
+  ].map(tab => ({ ...tab, keywords: SETTINGS_TAB_KEYWORDS[tab.id] ?? [] }));
+  // Search narrows the rail only; the open page is never interrupted
+  // (settings-configuration spec §4). Enter jumps to the first match.
+  const visibleNavigation = filterSettingsTabs(navigation, searchQuery);
 
   return (
     <div className="relative flex h-full min-h-0 w-full overflow-hidden text-foreground">
@@ -56,6 +68,14 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="text"
+                value={searchQuery}
+                onChange={event => setSearchQuery(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && visibleNavigation.length > 0) {
+                    setActiveTab(visibleNavigation[0].id);
+                  }
+                  if (event.key === 'Escape') setSearchQuery('');
+                }}
                 placeholder={t('user_center.common.search')}
                 aria-label={t('user_center.common.search')}
                 className="h-9 pl-9 pr-4 text-sm"
@@ -63,7 +83,12 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
             </div>
             <h3 className="text-xs font-medium text-muted-foreground mb-3 px-2">{t('settings.settings')}</h3>
             <div className="flex flex-col space-y-1">
-              {navigation.map(tab => (
+              {visibleNavigation.length === 0 && (
+                <p className="px-2 py-3 text-xs text-muted-foreground">
+                  {t('user_center.search_empty', 'No matching settings page')}
+                </p>
+              )}
+              {visibleNavigation.map(tab => (
                 <button 
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
@@ -127,6 +152,8 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
                 {activeTab === 'account' && <AccountTab onSignOut={onSignOut} />}
                 {activeTab === 'instructions' && <InstructionsTab />}
                 {activeTab === 'permissions' && <PermissionsTab onPermissionModeSaved={onPermissionModeSaved} />}
+                {activeTab === 'providers' && <ProvidersTab />}
+                {activeTab === 'connectors' && <ConnectorsTab />}
                 {activeTab === 'memory' && <MemoryTab localMemorySettings={localMemorySettings} />}
                 {activeTab === 'billing' && <BillingTab onConversationsCleared={onConversationsCleared} />}
               </motion.div>
