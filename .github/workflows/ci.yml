@@ -200,7 +200,7 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
       - name: Isolated PostgreSQL Worker and provider protocol acceptance
-      run: bash apps/gateway/scripts/verify-postgres.sh --ci
+        run: bash apps/gateway/scripts/verify-postgres.sh --ci
       - name: Gateway boot smoke
         run: |
           set -euo pipefail
