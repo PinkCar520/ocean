@@ -617,6 +617,10 @@ export class ProviderConfigService implements OnModuleInit, OnModuleDestroy {
         }
         const endpoint =
           await assertOutboundUrlResolvesAllowed(savedBaseUrl);
+        // By design: this tests the administrator-saved provider
+        // endpoint after outbound and DNS-rebinding guards; a
+        // custom saved host is the feature, not user input.
+        // codeql[js/request-forgery]
         response = await fetch(new URL(
           `${endpoint.pathname.replace(/\/+$/, '')}/models`, endpoint,
         ), requestInit);
