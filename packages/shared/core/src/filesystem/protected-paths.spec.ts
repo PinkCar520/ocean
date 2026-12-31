@@ -287,4 +287,19 @@ describe('protected write paths (DESIGN.md §4.3)', () => {
         { path: 'sub/.ocean/launch.json' }).action).toBe('deny');
     }
   });
+
+  it('flags trailing dots and whitespace in linear time', async () => {
+    const { hasSuspiciousWindowsPathPattern } =
+      await import('../permissions/filesystem.js');
+    expect(hasSuspiciousWindowsPathPattern('.git.')).toBe(true);
+    expect(hasSuspiciousWindowsPathPattern('.claude ')).toBe(true);
+    expect(hasSuspiciousWindowsPathPattern('settings.json\t')).toBe(true);
+    expect(hasSuspiciousWindowsPathPattern('src/index.ts')).toBe(false);
+    expect(hasSuspiciousWindowsPathPattern('')).toBe(false);
+    // Long tab run must not backtrack (polynomial-regex guard).
+    expect(hasSuspiciousWindowsPathPattern(`a${'\t'.repeat(100000)}b`))
+      .toBe(false);
+    expect(hasSuspiciousWindowsPathPattern(`a${'\t'.repeat(100000)}`))
+      .toBe(true);
+  });
 });

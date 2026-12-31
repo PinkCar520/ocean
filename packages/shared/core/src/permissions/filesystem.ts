@@ -197,7 +197,10 @@ export function hasSuspiciousWindowsPathPattern(path: string): boolean {
   // Check for trailing dots and spaces that Windows strips during path resolution
   // Examples: .git., .claude , .bashrc..., settings.json.
   // This can bypass string matching if ".git" is blocked but ".git." is used
-  if (/[.\s]+$/.test(path)) {
+  // Linear scan from the end: a trailing run of dots/whitespace exists
+  // exactly when the final character is a dot or whitespace.
+  const lastChar = path[path.length - 1]
+  if (lastChar === '.' || (lastChar !== undefined && /\s/.test(lastChar))) {
     return true
   }
 
