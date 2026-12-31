@@ -14,6 +14,7 @@ import type {
   LocalPrStatus, LocalWorktreeEntry,
 } from '../../lib/local-session';
 import type { ConnectorStatus, SourceFile } from '../../lib/activity-data';
+import { sourceOpenTarget } from '../../lib/workspace-panel-boundary';
 import type { SessionTokenUsage } from './TokenUsageIndicators';
 import type { WorkspaceTabKind } from '../../lib/workspace-tabs';
 import {
@@ -27,7 +28,14 @@ export interface ActivityPanelProps {
   onOpenChange: (open: boolean) => void;
   /** Environment line, e.g. local machine name or cloud. */
   environmentLabel: string;
+  /** Bound workspace path (local folder); relativizes source rows. */
   workspacePath?: string;
+  /** Workspace/repository display label; cloud shows the bound
+   *  repository (or the unbound state) in the same row position. */
+  workspaceLabel?: string;
+  /** True when workspaceLabel names the unbound state: the row is
+   *  stated, not a dead click into an empty Files tab. */
+  workspaceUnbound?: boolean;
   branch?: string;
   modelLabel?: string;
   /** Gateway MCP connector status; hidden when there is no data. */
@@ -61,6 +69,8 @@ export interface ActivityPanelProps {
    *  or reuses the empty draft. */
   sideChats?: Array<{ id: string; title: string; running?: boolean }>;
   onOpenSideChat?: (id: string) => void;
+  /** Stop a running side chat turn from the list. */
+  onStopSideChat?: (id: string) => void;
   onNewSideChat?: () => void;
   /** Delete the side chat session itself (not just its tab). */
   onDeleteSideChat?: (id: string) => void;
@@ -110,13 +120,13 @@ const ROW = 'flex min-h-[34px] w-full items-center gap-2 rounded-lg px-1.5 py-1.
  * no data are hidden entirely rather than showing placeholder rows.
  */
 export function ActivityPanel({
-  open, onOpenChange, environmentLabel, workspacePath, branch,
-  modelLabel, connectors, connectorsError = false, onReconnectConnector,
+  open, onOpenChange, environmentLabel, workspacePath, workspaceLabel,
+  workspaceUnbound = false, branch, modelLabel, connectors, connectorsError = false, onReconnectConnector,
   changesCount, changesAdditions = 0, changesDeletions = 0,
   onOpenSource, onAddSourceFiles,
   prStatus, prUnavailableReason, prBusy = false, prError, prResult,
   permissionMode = 'auto', sessionScopeKey, onCreatePr, sideChats,
-  onOpenSideChat, onNewSideChat, onDeleteSideChat,
+  onOpenSideChat, onStopSideChat, onNewSideChat, onDeleteSideChat,
   sideChatsLoading = false, sideChatsError,
   sources, contextUsage, contextEstimate = false,
   worktrees = [],
@@ -135,6 +145,7 @@ export function ActivityPanel({
   const [sourcesAll, setSourcesAll] = useState(false);
   const [confirmDeleteSideChatId, setConfirmDeleteSideChatId] =
     useState<string | null>(null);
+  const [sourceNotice, setSourceNotice] = useState<string | null>(null);
   const [envSaved, setEnvSaved] = useState(() => {
     try {
       return window.localStorage.getItem('ocean.saved-environment')
@@ -155,6 +166,7 @@ export function ActivityPanel({
     setConnectorsOpen(false);
     setSourcesAll(false);
     setConfirmDeleteSideChatId(null);
+    setSourceNotice(null);
   }
   const prReason = prUnavailableReason
     ?? (prStatus && !prStatus.available && !prStatus.existingPrUrl
@@ -224,17 +236,26 @@ export function ActivityPanel({
                 {environmentLabel}
               </span>
             </div>
-            {workspacePath && (
-              <button type="button" data-activity-folder
-                onClick={() => {
-                  onOpenChange(false); onOpenTab('files');
-                }}
-                className={`${ROW} hover:bg-muted`}>
-                <Folder className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                  {workspacePath}
-                </span>
-              </button>
+            {(workspaceLabel ?? workspacePath) && (
+              workspaceUnbound ? (
+                <div data-activity-folder-unbound className={ROW}>
+                  <Folder className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                    {workspaceLabel ?? workspacePath}
+                  </span>
+                </div>
+              ) : (
+                <button type="button" data-activity-folder
+                  onClick={() => {
+                    onOpenChange(false); onOpenTab('files');
+                  }}
+                  className={`${ROW} hover:bg-muted`}>
+                  <Folder className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                    {workspaceLabel ?? workspacePath}
+                  </span>
+                </button>
+              )
             )}
             {branch && (
               <div data-activity-branch>
@@ -536,8 +557,25 @@ export function ActivityPanel({
                     }}
                     className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
                       'flex min-w-0 flex-1 items-center text-left')}>
+                    {chat.running && (
+                      <span role="img"
+                        aria-label={t('chat.activity.side_chat_running')}
+                        title={t('chat.activity.side_chat_running')}
+                        data-activity-side-chat-running={chat.id}
+                        className="size-2 shrink-0 animate-pulse rounded-full bg-status-success" />
+                    )}
                     <span className="min-w-0 truncate">{chat.title}</span>
                   </button>
+                  {chat.running && onStopSideChat && (
+                    <button type="button"
+                      data-activity-side-chat-stop={chat.id}
+                      aria-label={t('chat.activity.side_chat_stop')}
+                      title={t('chat.activity.side_chat_stop')}
+                      onClick={() => onStopSideChat(chat.id)}
+                      className="shrink-0 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+                      {t('chat.activity.side_chat_stop')}
+                    </button>
+                  )}
                   {onDeleteSideChat && (
                     confirmDeleteSideChatId === chat.id ? (
                       <span className="flex shrink-0 items-center gap-1">
@@ -599,26 +637,49 @@ export function ActivityPanel({
               ) : undefined}>
               <ul>
                 {(sourcesAll ? sources : sources.slice(0, 3))
-                  .map((source) => (
+                  .map((source) => {
+                  const target = sourceOpenTarget(source, workspacePath);
+                  return (
                   <li key={`${source.kind}:${source.name}`}>
                     <button type="button"
-                      data-activity-source={source.name}
+                      data-activity-source={target.displayPath}
+                      data-activity-source-kind={target.kind}
+                      title={target.displayPath}
                       onClick={() => {
-                        onOpenChange(false);
-                        onOpenSource?.(source.name);
+                        if (target.kind === 'file') {
+                          onOpenChange(false);
+                          onOpenSource?.(target.openPath);
+                        } else if (target.kind === 'attachment') {
+                          setSourceNotice(t(
+                            'chat.activity.source_attachment_note',
+                            { name: source.name }));
+                        } else {
+                          setSourceNotice(t(
+                            'chat.activity.source_outside_note',
+                            { name: source.name }));
+                        }
                       }}
                       className={`${ROW} min-h-8 hover:bg-muted`}>
                       <FileText className="size-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                        {source.name}
+                        {target.displayPath}
                       </span>
                       <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {t(`chat.activity.sources_${source.kind}`)}
+                        {target.kind === 'outside-workspace'
+                          ? t('chat.activity.source_outside')
+                          : t(`chat.activity.sources_${source.kind}`)}
                       </span>
                     </button>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
+              {sourceNotice && (
+                <p role="status" data-activity-source-notice
+                  className="px-1.5 py-1 text-[11px] leading-snug text-muted-foreground">
+                  {sourceNotice}
+                </p>
+              )}
               {sources.length > 3 && (
                 <button type="button" data-activity-sources-all
                   onClick={() => setSourcesAll((value) => !value)}

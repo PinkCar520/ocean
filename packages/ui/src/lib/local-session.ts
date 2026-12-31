@@ -532,6 +532,24 @@ export interface LocalSessionBridge {
      *  created inside the workspace. */
     create?: boolean;
   }) => Promise<{ path: string; sizeBytes: number; mtimeMs: number }>;
+  /** Files tab management (create/rename/delete), confined to the
+   *  bound workspace; absent on Web/cloud, where the pane states the
+   *  read-only reason instead of faking the controls. */
+  manageLocalFile?: (request: {
+    workspace: string;
+    action: 'create-file' | 'create-folder' | 'rename' | 'delete';
+    path: string; nextPath?: string;
+    permissionMode: 'manual' | 'auto' | 'bypass';
+    confirmed?: boolean;
+  }) => Promise<{ action: string; path: string; nextPath?: string }>;
+  /** Changes tab git actions on one workspace-relative path. */
+  gitLocalFileAction?: (request: {
+    workspace: string;
+    action: 'stage' | 'unstage' | 'discard';
+    path: string;
+    permissionMode: 'manual' | 'auto' | 'bypass';
+    confirmed?: boolean;
+  }) => Promise<{ action: string; path: string; status: string }>;
   /** Manual worktree cleanup; absent on hosts without worktree support.
    * commitFirst commits dirty changes to the worktree branch before
    * removing the directory (branch retained either way). */

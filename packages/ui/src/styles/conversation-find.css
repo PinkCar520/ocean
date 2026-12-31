@@ -7,3 +7,13 @@
   background-color: #ffab57;
   color: #352208;
 }
+
+::highlight(ocean-workspace-matches) {
+  background-color: #ffe19b;
+  color: #352208;
+}
+
+::highlight(ocean-workspace-match) {
+  background-color: #ffab57;
+  color: #352208;
+}

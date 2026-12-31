@@ -1,4 +1,5 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SideChatPane } from './SideChatPane';
@@ -250,5 +251,46 @@ describe('iOS Simulator tab', () => {
     expect(html).toContain('Install the simulator');
     expect(html).toContain('Open Xcode');
     expect(html).toContain('simctl 没有主屏幕/旋转控制');
+  });
+});
+
+
+describe('right-sidebar boundary surfaces (integrate batch 4)', () => {
+  it('browser empty state can type a URL on cloud and local alike', () => {
+    for (const isLocal of [false, true]) {
+      const html = renderToStaticMarkup(
+        <BrowserPane isLocal={isLocal} permissionMode="auto" t={t} />,
+      );
+      expect(html).toContain('data-browser-address');
+      expect(html).toContain('data-browser-go');
+      expect(html).toContain('在上方输入网址即可在此预览');
+    }
+    const source = readFileSync(
+      new URL('./BrowserPane.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('sandbox={BROWSER_IFRAME_SANDBOX}');
+    expect(source).toContain('will-navigate');
+    expect(source).toContain('new-window');
+    expect(source).toContain('did-fail-load');
+    expect(source).toContain('data-browser-load-failed');
+    expect(source).toContain('iframe_nav_note');
+  });
+
+  it('simulator screenshot carries device/time and stale marking', () => {
+    const source = readFileSync(
+      new URL('./SimulatorPane.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('data-simulator-screenshot-meta');
+    expect(source).toContain('data-simulator-screenshot-stale');
+    expect(source).toContain('simulatorScreenshotStale');
+    expect(source).toContain('refresh(true)');
+    expect(source).toContain('refresh_retake');
+  });
+
+  it('side chat stop is registered beyond the pane mount', () => {
+    const source = readFileSync(
+      new URL('./SideChatPane.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('registerSideChatStop(chat.id, stop)');
+    expect(source).toContain('useState(Boolean(chat.running))');
+    expect(source).toContain('data-side-chat-running');
+    expect(source).toContain('data-side-chat-stop');
   });
 });

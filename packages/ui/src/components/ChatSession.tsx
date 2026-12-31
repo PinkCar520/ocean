@@ -101,6 +101,7 @@ import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
 import { useMessageSpeech } from '../lib/useMessageSpeech';
 import { globalToast } from './GlobalToast';
+import { stopSideChat } from '../lib/workspace-panel-boundary';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import {
   Tooltip,
@@ -237,6 +238,17 @@ export function ChatSession({
   const [bindingInit, setBindingInit] = useState<{
     sessionId: string; binding: SessionBinding;
   } | null>(null);
+  // Per-conversation workspace scope: tab snapshot + Changes comment
+  // persistence key. A draft keeps its scope into the session it
+  // creates; switching away and back restores that conversation's
+  // scope, and a fresh draft gets a fresh scope.
+  const [workspaceScopeKey, setWorkspaceScopeKey] = useState(() => (
+    sessionId ? `session:${sessionId}`
+      : `draft:${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`));
+  const workspaceScopeBySessionRef = useRef(new Map<string, string>(
+    sessionId ? [[sessionId, `session:${sessionId}`]] : []));
+  const workspaceScopeRef = useRef(workspaceScopeKey);
+  workspaceScopeRef.current = workspaceScopeKey;
   useEffect(() => {
     setBindingInit(null);
     if (!sessionId) return;
@@ -646,6 +658,7 @@ export function ChatSession({
   const listLocalFiles = localBridge?.listLocalFiles;
   const readLocalFile = localBridge?.readLocalFile;
   const writeLocalFile = localBridge?.writeLocalFile;
+  const manageLocalFile = localBridge?.manageLocalFile;
   const localFileLoader = useMemo<FilePaneLoader | undefined>(() =>
     listLocalFiles && readLocalFile && effectiveLocalWorkspacePath
       ? {
@@ -656,9 +669,14 @@ export function ChatSession({
                 workspace: effectiveLocalWorkspacePath, permissionMode, ...request,
               })
             : undefined,
+          manage: manageLocalFile
+            ? (request) => manageLocalFile({
+                workspace: effectiveLocalWorkspacePath, permissionMode, ...request,
+              })
+            : undefined,
         }
       : undefined,
-  [listLocalFiles, readLocalFile, writeLocalFile, effectiveLocalWorkspacePath, permissionMode]);
+  [listLocalFiles, readLocalFile, writeLocalFile, manageLocalFile, effectiveLocalWorkspacePath, permissionMode]);
   const cloudFilesBound = !local.isLocal && sessionId
     && bindingInit?.sessionId === sessionId
     && bindingInit.binding
@@ -743,6 +761,18 @@ export function ChatSession({
               setLocalInput((prev: string) => prev ? `${prev}\n${text}` : text);
               textAreaRef.current?.focus();
             }}
+            commentScope={workspaceScopeKey}
+            permissionMode={permissionMode}
+            onGitAction={local.isLocal && effectiveLocalWorkspacePath
+              && localBridge?.gitLocalFileAction
+              ? (input) => localBridge.gitLocalFileAction!({
+                  workspace: effectiveLocalWorkspacePath,
+                  permissionMode, ...input,
+                })
+              : undefined}
+            gitUnavailableReason={!local.isLocal
+              ? t('chat.changes.git_unavailable_cloud')
+              : t('chat.changes.git_unavailable')}
             t={t}
           />
         );
@@ -772,7 +802,8 @@ export function ChatSession({
         };
         return local.isLocal ? (
           <FilePane loader={localFileLoader}
-            loaderKey={effectiveLocalWorkspacePath ?? undefined} surface="local"
+            loaderKey={effectiveLocalWorkspacePath ?? undefined}
+            draftScope={workspaceScopeKey} surface="local"
             emptyReason="unbound-local"
             permissionMode={permissionMode} openRequest={fileOpenRequest}
             workspacePath={effectiveLocalWorkspacePath ?? undefined}
@@ -794,6 +825,7 @@ export function ChatSession({
             {...attachmentProps} t={t} />
         ) : cloudFilesBound ? (
           <CloudFilePane sessionId={sessionId!}
+            draftScope={workspaceScopeKey}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
             {...filePaneProps}
@@ -806,6 +838,7 @@ export function ChatSession({
           // Draft pick, session not created yet: the picked
           // repository (and branch) reads read-only, same pane.
           <CloudFilePane repositoryId={draftRepository.repositoryId}
+            draftScope={workspaceScopeKey}
             branch={draftRepository.branch}
             apiGet={host.transport.api.get} t={t}
             openRequest={fileOpenRequest}
@@ -816,7 +849,8 @@ export function ChatSession({
               textAreaRef.current?.focus();
             }} />
         ) : (
-          <FilePane loader={undefined} surface="cloud"
+          <FilePane loader={undefined} draftScope={workspaceScopeKey}
+            surface="cloud"
             emptyReason="unbound-cloud" {...filePaneProps}
             {...attachmentProps} t={t} />
         );
@@ -1527,13 +1561,9 @@ export function ChatSession({
   const [workspaceTabCloseRequest, setWorkspaceTabCloseRequest] =
     useState<{ tabId: string; nonce: number } | null>(null);
   const workspaceTabNonceRef = useRef(0);
-  useEffect(() => terminalSessions.onExit(terminalSessionKey, () => {
-    workspaceTabNonceRef.current += 1;
-    setWorkspaceTabCloseRequest({
-      tabId: 'terminal', nonce: workspaceTabNonceRef.current,
-    });
-    terminalSessions.close(terminalSessionKey);
-  }), [terminalSessionKey]);
+  // A shell that exits on its own stays on its exit row (exit code /
+  // signal, Enter or right-click to restart). Only closing the
+  // terminal tab ends and forgets the shell — no auto-close here.
   const openWorkspaceTabKind = useCallback((kind: WorkspaceTabKind) => {
     workspaceTabNonceRef.current += 1;
     setWorkspaceTabRequest({ kind, nonce: workspaceTabNonceRef.current });
@@ -1622,7 +1652,7 @@ export function ChatSession({
 
   const openSideChatById = useCallback((id: string) => {
     const chat = sideChats.find((entry) => entry.id === id);
-    if (!chat || chat.running) return;
+    if (!chat) return;
     void loadSideChatMessages(chat);
     openSideChatTabInstance(chat);
   }, [sideChats, loadSideChatMessages, openSideChatTabInstance]);
@@ -1805,7 +1835,21 @@ export function ChatSession({
   useEffect(() => {
     const previous = sessionIdRefForScope.current;
     sessionIdRefForScope.current = sessionId;
+    if (!previous && sessionId) {
+      // Draft became this session: same conversation, same scope.
+      workspaceScopeBySessionRef.current.set(
+        sessionId, workspaceScopeRef.current);
+    }
     if (!shouldResetSessionScopedState(previous, sessionId)) return;
+    if (sessionId) {
+      const scope = workspaceScopeBySessionRef.current.get(sessionId)
+        ?? `session:${sessionId}`;
+      workspaceScopeBySessionRef.current.set(sessionId, scope);
+      setWorkspaceScopeKey(scope);
+    } else {
+      setWorkspaceScopeKey(
+        `draft:${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`);
+    }
     setSideChats([]);
     setSideChatsLoading(false);
     setSideChatsError(null);
@@ -2390,10 +2434,39 @@ export function ChatSession({
               ? workspaceHost?.name ?? t('chat.local.environment.local')
               : t('chat.local.environment.cloud')}
             workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
-            branch={local.isLocal ? local.branchPillLabel : undefined}
+            workspaceLabel={local.isLocal ? undefined : (() => {
+              const binding = bindingInit?.sessionId === sessionId
+                ? bindingInit.binding : null;
+              if (binding && binding.environment === 'cloud'
+                  && !('stale' in binding)) {
+                return binding.label ?? binding.repositoryId;
+              }
+              if (draftRepository) {
+                return draftRepository.label ?? draftRepository.repositoryId;
+              }
+              return t('chat.activity.repository_unbound');
+            })()}
+            workspaceUnbound={!local.isLocal && !draftRepository
+              && !(bindingInit?.sessionId === sessionId
+                && bindingInit.binding
+                && bindingInit.binding.environment === 'cloud'
+                && !('stale' in bindingInit.binding))}
+            branch={local.isLocal ? local.branchPillLabel : (() => {
+              const binding = bindingInit?.sessionId === sessionId
+                ? bindingInit.binding : null;
+              if (binding && binding.environment === 'cloud'
+                  && !('stale' in binding) && binding.branch) {
+                return binding.branch;
+              }
+              return draftRepository?.branch
+                ?? t('chat.activity.branch_none');
+            })()}
             modelLabel={local.isLocal && local.runState.model
               ? `${local.runState.model.id} · ${t(`chat.local.price_tier.${local.runState.priceTier ?? 'offPeak'}`)}${local.runState.permissionMode ? ` · ${local.runState.permissionMode}` : ''}`
-              : undefined}
+              : isAutoModelId(selectedModelId)
+                ? `${t('chat.model_auto')} · ${t('chat.model_auto_desc')}`
+                : selectedModel?.name ?? selectedModelId
+                  ?? t('chat.activity.model_none')}
             connectors={connectors}
             connectorsError={connectorsError}
             onReconnectConnector={(id) => {
@@ -2425,7 +2498,7 @@ export function ChatSession({
             prError={prError}
             prResult={prResult}
             permissionMode={permissionMode}
-            sessionScopeKey={workspaceResetNonce}
+            sessionScopeKey={workspaceScopeKey}
             onCreatePr={(input) => void createPrFromPanel(input)}
             sideChats={sideChats
               .filter((chat) => chat.persisted)
@@ -2435,6 +2508,7 @@ export function ChatSession({
                 running: chat.running,
               }))}
             onOpenSideChat={openSideChatById}
+            onStopSideChat={(id) => { stopSideChat(id); }}
             onNewSideChat={newSideChat}
             onDeleteSideChat={(id) => void deleteSideChat(id)}
             sideChatsLoading={sideChatsLoading}
@@ -3085,9 +3159,33 @@ export function ChatSession({
               : 'chat.workspace_tabs.draft_unbound_cloud')
             : null}
           closeRequest={workspaceTabCloseRequest}
+          protectedKinds={[
+            ...(terminalSessions.state(terminalSessionKey)?.status === 'running'
+              || terminalSessions.state(terminalSessionKey)?.status === 'starting'
+              ? ['terminal' as const] : []),
+            ...(sideChats.some((chat) => chat.running)
+              ? ['side-chat' as const] : []),
+            ...(fileTabSummaries.some((tab) => tab.dirty)
+              ? ['files' as const] : []),
+          ]}
+          sessionScopeKey={workspaceScopeKey}
+          canCloseTabs={(tabs) => {
+            if (!tabs.some((tab) => tab.kind === 'files')) return true;
+            const dirty = fileTabSummaries.find((tab) => tab.dirty);
+            if (!dirty) return true;
+            // Unsaved drafts never vanish with the tab: surface the
+            // file's own dirty-close confirmation instead.
+            globalToast(t('chat.workspace_tabs.close_blocked_dirty'));
+            openWorkspaceTabKind('files');
+            sendFileTabCommand('close', dirty.id);
+            return false;
+          }}
           onNewSideChat={newSideChat}
           sideChatTitles={Object.fromEntries(
             sideChats.map((chat) => [chat.id, chat.title]))}
+          sideChatRunning={Object.fromEntries(
+            sideChats.map((chat) => [chat.id, Boolean(chat.running)]))}
+          onStopSideChat={(id) => { stopSideChat(id); }}
           renderContent={renderWorkspaceTab}
           fileTabs={fileTabSummaries}
           activeFileTabId={activeFileTabId}
@@ -3095,7 +3193,8 @@ export function ChatSession({
           onCloseFileTab={(id) => sendFileTabCommand('close', id)}
           onReorderFileTab={(id, targetId) => sendFileTabCommand(
             'reorder', id, targetId)}
-          onCloseTabs={(kinds) => {
+          onCloseTabs={(tabs) => {
+            const kinds = tabs.map((tab) => tab.kind);
             // Closing the terminal tab is the explicit end of the
             // shell; hiding/switching keeps it running.
             if (kinds.includes('terminal')) {

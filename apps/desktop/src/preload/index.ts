@@ -440,6 +440,13 @@ const api = {
     confirmed?: boolean; expectedMtimeMs?: number; create?: boolean
   }): Promise<{ path: string; sizeBytes: number; mtimeMs: number }> =>
     ipcRenderer.invoke('local-file-write', request),
+  manageLocalFile: (request: {
+    workspace: string
+    action: 'create-file' | 'create-folder' | 'rename' | 'delete'
+    path: string; nextPath?: string
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<{ action: string; path: string; nextPath?: string }> =>
+    ipcRenderer.invoke('local-file-manage', request),
   openLocalFileExternal: (workspace: string, path: string): Promise<void> =>
     ipcRenderer.invoke('local-file-open-external', { workspace, path }),
   listLocalExternalEditors: (): Promise<Array<{ id: 'vscode' | 'cursor' | 'zed'; name: string }>> =>
@@ -494,6 +501,13 @@ const api = {
     ipcRenderer.invoke('local-browser-clear-data', partition),
   openLocalXcode: (): Promise<void> =>
     ipcRenderer.invoke('local-open-xcode'),
+  gitLocalFileAction: (request: {
+    workspace: string
+    action: 'stage' | 'unstage' | 'discard'
+    path: string
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<{ action: string; path: string; status: string }> =>
+    ipcRenderer.invoke('local-git-file-action', request),
   getLocalPrStatus: (workspace: string): Promise<unknown> =>
     ipcRenderer.invoke('local-pr-status', workspace),
   createLocalPr: (request: {

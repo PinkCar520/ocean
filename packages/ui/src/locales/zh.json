@@ -258,7 +258,15 @@
       "draft_unbound_local": "先选择文件夹，选定后这里会出现文件、终端与浏览器等工作区工具。",
       "draft_unbound_cloud": "先选择仓库，选定后这里会出现文件与浏览器等工作区工具。",
       "fullscreen_enter": "全屏展开右侧栏",
-      "fullscreen_exit": "退出全屏"
+      "fullscreen_exit": "退出全屏",
+      "find_none": "无匹配",
+      "find_previous": "上一处",
+      "find_next": "下一处",
+      "find_position": "{{index}}/{{count}}",
+      "find_unavailable": "此页签不可查找。",
+      "running": "运行中",
+      "stop_side_chat": "停止侧边聊天 {{name}}",
+      "close_blocked_dirty": "关闭前须先保存或放弃未保存的文件改动。"
     },
     "changes": {
       "menu": "改动菜单",
@@ -296,7 +304,19 @@
       "comment_placeholder": "写下对这一行的评论",
       "comment_delete": "删除评论",
       "comment_send": "发到输入框",
-      "comment_local_note": "评论只保存在本会话本地，不会发送；可发到输入框交给 agent。"
+      "comment_local_note": "评论只保存在本会话本地，不会发送；可发到输入框交给 agent。",
+      "git_stage": "暂存",
+      "git_unstage": "取消暂存",
+      "git_discard": "丢弃工作区改动",
+      "git_discard_confirm": "丢弃 {{path}} 的工作区改动？此操作不可撤销。",
+      "git_confirm": "确认",
+      "git_cancel": "取消",
+      "git_manual_confirm": "手动档：请确认此 Git 操作。",
+      "git_done": "{{path}} 已完成{{action}}。",
+      "git_failed": "Git 操作失败：{{message}}",
+      "git_unavailable_cloud": "Git 操作需要绑定的本地 git 工作区；云端会话不能在此暂存或丢弃。",
+      "git_unavailable": "当前主机无法执行 Git 操作。",
+      "git_refresh_note": "Git 状态已刷新；diff 列表仍来自本会话的工具记录。"
     },
     "files": {
       "menu": "文件菜单",
@@ -382,7 +402,27 @@
       "reference_to_chat": "引用到对话",
       "reference_added": "已引用 {{reference}} 到对话输入框。",
       "reference_unavailable": "当前对话不可用，无法引用到输入框。",
-      "line_selection_clear": "清除选区"
+      "line_selection_clear": "清除选区",
+      "manage": "管理文件",
+      "new_file": "新建文件",
+      "new_folder": "新建文件夹",
+      "rename": "重命名",
+      "delete": "删除",
+      "manage_name_placeholder": "名称",
+      "manage_create_confirm": "创建 {{path}}？",
+      "manage_rename_confirm": "将 {{path}} 重命名为 {{next}}？",
+      "manage_delete_confirm": "删除 {{path}}？此操作不可撤销。",
+      "manage_manual_confirm": "手动档：请确认此文件操作。",
+      "manage_confirm": "确认",
+      "manage_cancel": "取消",
+      "manage_done": "已完成：{{path}}",
+      "manage_failed": "文件操作失败：{{message}}",
+      "manage_dirty_blocked": "删除前须先保存或放弃 {{path}} 下的未保存草稿。",
+      "manage_readonly": "此面为只读，不能在此新建、重命名或删除文件。",
+      "manage_unavailable": "当前主机无法管理文件。",
+      "external_changed": "{{path}} 已在磁盘上变更并重新加载。",
+      "external_conflict": "{{path}} 已在磁盘上变更；你的未保存草稿已保留。重新打开文件前保存会被拒绝。",
+      "external_reload": "从磁盘重新加载"
     },
     "activity": {
       "title": "活动面板",
@@ -431,7 +471,15 @@
       "sources_all": "查看全部",
       "sources_collapse": "收起",
       "context_row": "上下文 {{percent}}%",
-      "side_chats_empty": "还没有侧边聊天。新建后发送的问题会保存在这个主会话下。"
+      "side_chats_empty": "还没有侧边聊天。新建后发送的问题会保存在这个主会话下。",
+      "repository_unbound": "未绑定仓库",
+      "branch_none": "无分支",
+      "model_none": "未选择模型",
+      "source_attachment_note": "{{name}} 是附件，不是工作区文件。",
+      "source_outside_note": "{{name}} 在绑定工作区之外，无法在 Files 中打开。",
+      "source_outside": "工作区外",
+      "side_chat_running": "运行中",
+      "side_chat_stop": "停止"
     },
     "weekly_insight": {
       "title": "每周洞察",
@@ -786,7 +834,9 @@
       "delete": "删除侧边聊天 {{name}}",
       "delete_confirm": "确认删除",
       "delete_cancel": "取消",
-      "unavailable": "当前宿主不支持侧边聊天落盘，请更新 Desktop 后重试。"
+      "unavailable": "当前宿主不支持侧边聊天落盘，请更新 Desktop 后重试。",
+      "running": "运行中",
+      "stop": "停止"
     },
     "browser_tab": {
       "save_all": "保存全部",
@@ -879,7 +929,14 @@
       "setting_up": "Setting up preview",
       "dev_stopped_note": "开发服务器已停止。请重启开发服务器，或关闭浏览器窗格。",
       "picked_element": "已选元素：{{html}}",
-      "hide_logs": "隐藏开发服务器日志"
+      "hide_logs": "隐藏开发服务器日志",
+      "load_failed": "页面加载失败",
+      "load_failed_detail": "{{url}} 无法加载：{{message}}",
+      "retry": "重试",
+      "open_external_retry": "外部打开",
+      "iframe_blocked_note": "若持续空白，该站点可能拒绝嵌入。请改为外部打开。",
+      "iframe_nav_note": "允许站点名单作用于你在此打开的地址；当前面无法拦截嵌入框内的页内导航。",
+      "empty_url_hint": "在上方输入网址即可在此预览。"
     },
     "skill_preview": {
       "preview": "预览",
@@ -936,7 +993,10 @@
       "open_xcode": "Open Xcode",
       "install_title": "Install the simulator",
       "install_body": "When Xcode first opens, keep iOS selected and click Download & Install.",
-      "xcode_installed": "{{version}} installed"
+      "xcode_installed": "{{version}} installed",
+      "screenshot_meta": "{{device}} · {{time}}",
+      "screenshot_stale": "截图已过期——拍摄后设备状态已变化。",
+      "refresh_retake": "刷新设备并重新截图"
     },
     "tool_activity": {
       "edited": "已编辑 {{files}}",
