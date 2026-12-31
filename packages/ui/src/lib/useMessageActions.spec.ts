@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { resendParts, skillNameOf, skillPartsOf } from './useMessageActions';
+import {
+  editableTextOf, resendParts, retrySourceOf, skillNameOf, skillPartsOf,
+} from './useMessageActions';
 
 // Issue 12: regenerate / retry / edit-resend all rebuild the user
 // message through resendParts + skillNameOf, so the original skill
@@ -43,5 +45,36 @@ describe('skill resend parts', () => {
     };
     expect(skillPartsOf(malformed)).toEqual([]);
     expect(skillNameOf(malformed)).toBeUndefined();
+  });
+});
+
+// Edit/retry (docs/architecture/composer-message-flow.md): composer
+// messages carry parts, and a failed turn leaves an assistant
+// error last — both must still resolve to the user question.
+describe('edit and retry source resolution', () => {
+  it('editable text comes from text parts, not the skill pick', () => {
+    expect(editableTextOf({
+      role: 'user', content: 'stale',
+      parts: [
+        { type: 'skill', name: 'review', provider: 'ocean' },
+        { type: 'text', text: 'review this' },
+      ],
+    })).toBe('review this');
+    expect(editableTextOf({ role: 'user', content: 'plain' }))
+      .toBe('plain');
+    expect(editableTextOf({ role: 'user' })).toBe('');
+  });
+
+  it('retry finds the latest user message behind an assistant error', () => {
+    const messages = [
+      { id: 'u1', role: 'user', content: 'first' },
+      { id: 'a1', role: 'assistant', content: 'ok' },
+      { id: 'u2', role: 'user', content: 'second' },
+      { id: 'a2', role: 'assistant', content: 'boom', error: 'boom' },
+    ];
+    expect(retrySourceOf(messages)?.id).toBe('u2');
+    expect(retrySourceOf([])).toBeUndefined();
+    expect(retrySourceOf([{ role: 'assistant', content: 'x' }]))
+      .toBeUndefined();
   });
 });

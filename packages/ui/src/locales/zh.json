@@ -492,7 +492,10 @@
     "edit": {
       "save": "保存并发送",
       "hint": "⌘Enter 保存，Esc 取消",
-      "branch_hint": "编辑此消息将创建一个新的对话分支。您可以使用箭头导航按钮在不同分支之间切换。"
+      "branch_hint": "编辑此消息将创建一个新的对话分支。您可以使用箭头导航按钮在不同分支之间切换。",
+      "attachments_not_carried": "原消息的附件不会随编辑重发",
+      "failed": "编辑重发失败，请重试",
+      "empty": "编辑内容不能为空"
     },
     "branch": {
       "current": "当前分支",
@@ -680,13 +683,11 @@
       "unavailable": "本地会话不可用",
       "approval_once": "允许一次",
       "approval_session": "本会话内允许",
-      "slash_unavailable": "本地会话不支持知识库提及与 /clear、/prompt",
       "approval_always": "始终允许",
       "approval_rule_session": "本会话规则",
       "approval_rule_persistent": "持久规则（写入本地设置）",
       "approval_feedback": "拒绝理由（可选，会告知模型）",
       "approval_expired": "已自动拒绝（超时）",
-      "attachments_too_large": "附件超过上限（最多 10 个、单个 25MiB、合计 50MiB）",
       "attachments_only_prompt": "请查看附件",
       "attachments_notice": "本地附件不会上传到 Ocean 服务器，但内容会随本次模型请求发送给模型服务商。",
       "add_folder": "添加附加文件夹",
@@ -978,7 +979,47 @@
       "error_exit_code": "命令执行失败（非零退出）。",
       "error_server": "服务出错，未完成。",
       "error_generic": "操作失败，未完成。"
-    }
+    },
+    "send": "发送",
+    "stop": "停止",
+    "voice_chat": "开启实时语音对话",
+    "attachment_remove": "移除附件 {{name}}",
+    "attachment_failed": {
+      "too-many": "超过附件数量上限（最多 10 个）",
+      "file-too-large": "单个文件超过 25MiB 上限",
+      "message-too-large": "附件合计超过 50MiB 上限",
+      "upload": "上传失败",
+      "reference": "引用文件读取失败"
+    },
+    "attachment_uploading_notice": "附件还在上传，上传完成后再发送",
+    "attachment_failed_notice": "有附件失败，请先重试或移除失败的附件",
+    "queue": {
+      "waiting": "排队中",
+      "failed": "发送失败",
+      "enqueue": "加入发送队列",
+      "cancel": "取消排队消息：{{label}}",
+      "full": "发送队列已满，草稿保留在输入框"
+    },
+    "slash": {
+      "clear_desc": "清空当前对话上下文",
+      "prompt_desc": "插入提示词模板",
+      "prompt_template": "目标：\n背景：\n约束：\n期望输出：",
+      "clear_failed": "清空对话失败：{{message}}",
+      "cleared": "已清空当前对话"
+    },
+    "mention": {
+      "search": "联网搜索",
+      "search_desc": "搜索实时网络",
+      "knowledge": "知识库",
+      "truncated_matches": "仅显示前 {{shown}} 个匹配文件（共 {{total}} 个），继续输入缩小范围",
+      "truncated_source": "文件列表已截断，继续输入缩小范围",
+      "knowledge_desc": "工作区文档与知识库"
+    },
+    "retry_failed": "重试失败，请再试一次",
+    "reference_binary": "引用文件是二进制文件，无法随消息发送：{{path}}",
+    "reference_truncated": "引用文件过大已被截断，无法完整发送：{{path}}",
+    "reference_too_large": "引用文件超过附件上限：{{path}}",
+    "side_chat_edit_attachments": "原消息的附件不会随编辑重发"
   },
   "dashboard": {
     "title": "研发效能大盘",

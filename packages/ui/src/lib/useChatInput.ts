@@ -5,6 +5,13 @@ import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { api } from './api-client';
 import { wireModelId } from './model-selection';
+import {
+  isCloudFileMentionId, judgeAttachmentBatch,
+  MAX_MESSAGE_ATTACHMENT_BYTES, referenceFitsCap,
+  type AttachmentRejectReason,
+} from './composer';
+
+export type PendingAttachmentStatus = 'uploading' | 'ready' | 'failed';
 
 export interface PendingAttachment {
   id: string;
@@ -15,15 +22,46 @@ export interface PendingAttachment {
   name: string;
   contentType: string;
   url?: string;
+  /** Object URL for the card thumbnail, created the moment an image
+   *  is attached so the card shows the picture before (and while)
+   *  bytes upload; revoked when the card leaves the draft. */
+  previewUrl?: string;
   isUploading: boolean;
+  status: PendingAttachmentStatus;
+  /** Why the card failed: a cap reason, or 'upload' / 'reference'
+   *  for a transfer or bound-repository read failure. The card
+   *  stays visible with retry/remove until the user acts. */
+  errorReason?: AttachmentRejectReason | 'upload' | 'reference';
+  errorMessage?: string;
   /** Entry 7 local mode: bytes stay on this machine and ride the
    *  local model request; never uploaded to the Gateway. */
   localDataBase64?: string;
-  /** Entry 7 @ reference: "<rootIndex>:<relative path>" the host
-   *  reads confined to the session roots at send time. */
+  /** @ workspace-file reference: local "<rootIndex>:<relative path>"
+   *  the host reads confined to the session roots at send time, or
+   *  cloud "repo:<repository-relative path>" read from the bound
+   *  repository at send time. */
   referencePath?: string;
   sizeBytes?: number;
 }
+
+/** One composer draft, snapshotted for immediate or queued sending. */
+export interface ComposerSnapshot {
+  text: string;
+  attachments: PendingAttachment[];
+  skill: { name: string; provider: string; desc?: string; icon?: any } | null;
+  search: boolean;
+  knowledge: boolean;
+  /** Generative-UI context captured with the draft, so a queued
+   *  send carries the context that was current when it was queued. */
+  uiContext?: string | null;
+}
+
+/** Cloud @ reference resolution: read one bound-repository file.
+ *  Throws with a user-facing message when the file cannot ride the
+ *  message (missing, binary, truncated, over the cap). */
+export type CloudReferenceResolver = (
+  repositoryPath: string,
+) => Promise<{ name: string; contentType: string; file: File }>;
 
 interface UseChatInputProps {
   client?: typeof api;
@@ -51,6 +89,36 @@ interface UseChatInputProps {
   incognito?: boolean;
   /** Entry 7: local environment keeps attachment bytes on-device. */
   localAttachments?: boolean;
+  /** Cloud bound-repository @ file reader; absent when no
+   *  repository is bound (no cloud file mentions are offered). */
+  resolveCloudReference?: CloudReferenceResolver;
+  /** Visible notice for a refused submit (uploading/failed cards). */
+  onNotice?: (reason: 'uploading' | 'failed-attachments') => void;
+  /** Cards restored after a failed send: their @ mention nodes
+   *  are not in the restored text, so the host stops treating
+   *  the editor as their owner. */
+  onRestoreAttachments?: (restored: PendingAttachment[]) => void;
+}
+
+function imagePreviewUrl(file: File): string | undefined {
+  if (!file.type.startsWith('image/')
+      || typeof URL === 'undefined'
+      || typeof URL.createObjectURL !== 'function') {
+    return undefined;
+  }
+  try {
+    return URL.createObjectURL(file);
+  } catch {
+    return undefined;
+  }
+}
+
+function revokePreview(attachment: PendingAttachment) {
+  if (attachment.previewUrl?.startsWith('blob:')
+      && typeof URL !== 'undefined'
+      && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(attachment.previewUrl);
+  }
 }
 
 export function useChatInput({
@@ -68,11 +136,13 @@ export function useChatInput({
   setIsLocalThinking,
   userScrolledUpRef,
   isLoading, client = api, consumePendingUiContext, incognito,
-  localAttachments
+  localAttachments, resolveCloudReference, onNotice, onRestoreAttachments
 }: UseChatInputProps) {
   const [localInput, setLocalInput] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<{ name: string; provider: string; desc?: string; icon?: any } | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const attachmentsRef = useRef<PendingAttachment[]>([]);
+  attachmentsRef.current = attachments;
   const [ghostText, setGhostText] = useState<string>('');
   const [isPredicting, setIsPredicting] = useState<boolean>(false);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -174,62 +244,158 @@ export function useChatInput({
     };
   }, [client, sessionIdRef]);
 
-  const addFiles = useCallback((files: File[]) => {
-    const newAtts = files.map(f => ({
-      id: Math.random().toString(36).substring(7),
-      file: f,
-      name: f.name,
-      contentType: f.type || 'application/octet-stream',
-      isUploading: true,
-      sizeBytes: f.size,
-    }));
+  const patchAttachment = useCallback((
+    id: string, patch: Partial<PendingAttachment>,
+  ) => {
+    setAttachments(prev => prev.map(p =>
+      p.id === id ? { ...p, ...patch } : p));
+  }, []);
 
-    setAttachments(prev => [...prev, ...newAtts]);
-
-    newAtts.forEach(async (att) => {
-      try {
-        if (localAttachments) {
-          // Entry 7: read bytes locally; no Gateway upload. Image
-          // preview uses a data URL capped to inline-sized files.
-          const buffer = await att.file.arrayBuffer();
-          const bytes = new Uint8Array(buffer);
-          let binary = '';
-          for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-            binary += String.fromCharCode(
-              ...bytes.subarray(offset, offset + 0x8000));
-          }
-          const dataBase64 = btoa(binary);
-          setAttachments(prev => prev.map(p =>
-            p.id === att.id ? {
-              ...p, isUploading: false, localDataBase64: dataBase64,
-              url: p.contentType.startsWith('image/')
-                && att.file.size <= 10 * 1024 * 1024
-                ? `data:${p.contentType};base64,${dataBase64}` : undefined,
-            } : p
-          ));
-          return;
-        }
-        const result = await uploadFile(att.file);
-        setAttachments(prev => prev.map(p =>
-          p.id === att.id ? { ...p, isUploading: false, attachmentId: result.id, contentType: result.contentType, url: result.url } : p
-        ));
-      } catch (err) {
-        console.error('Upload failed for', att.name, err);
-        setAttachments(prev => prev.filter(p => p.id !== att.id));
-      }
+  /** Move one card's bytes to their destination (Gateway upload in
+   *  the cloud, in-memory base64 locally). Failure keeps the card,
+   *  marked failed with its reason — never a silent removal. */
+  const transferAttachment = useCallback(async (
+    att: PendingAttachment,
+  ) => {
+    if (!att.file) return;
+    patchAttachment(att.id, {
+      status: 'uploading', isUploading: true,
+      errorReason: undefined, errorMessage: undefined,
     });
-  }, [localAttachments, uploadFile]);
+    try {
+      if (localAttachments) {
+        // Entry 7: read bytes locally; no Gateway upload. Image
+        // preview uses a data URL capped to inline-sized files.
+        const buffer = await att.file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+          binary += String.fromCharCode(
+            ...bytes.subarray(offset, offset + 0x8000));
+        }
+        const dataBase64 = btoa(binary);
+        patchAttachment(att.id, {
+          status: 'ready', isUploading: false,
+          localDataBase64: dataBase64,
+          url: att.contentType.startsWith('image/')
+            && att.file.size <= 10 * 1024 * 1024
+            ? `data:${att.contentType};base64,${dataBase64}` : undefined,
+        });
+        return;
+      }
+      const result = await uploadFile(att.file);
+      patchAttachment(att.id, {
+        status: 'ready', isUploading: false,
+        attachmentId: result.id, contentType: result.contentType,
+        url: result.url,
+      });
+    } catch (err) {
+      patchAttachment(att.id, {
+        status: 'failed', isUploading: false, errorReason: 'upload',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }, [localAttachments, patchAttachment, uploadFile]);
 
-  /** Entry 7: @ workspace-file reference (host reads at send time). */
+  const addFiles = useCallback((files: File[]) => {
+    if (files.length === 0) return;
+    // One cap set in both environments (cloud included): over-limit
+    // files become failed cards with the reason on the card, the
+    // rest attach normally. Nothing uploads before this check.
+    const verdict = judgeAttachmentBatch(
+      attachmentsRef.current.filter(att => att.status !== 'failed'),
+      files.map(file => ({
+        file, name: file.name, sizeBytes: file.size,
+      })),
+    );
+    const accepted: PendingAttachment[] = verdict.accepted.map(
+      ({ file }) => ({
+        id: Math.random().toString(36).substring(7)
+          + Date.now().toString(36),
+        file,
+        name: file.name,
+        contentType: file.type || 'application/octet-stream',
+        isUploading: true,
+        status: 'uploading' as const,
+        sizeBytes: file.size,
+        previewUrl: imagePreviewUrl(file),
+      }));
+    const rejected: PendingAttachment[] = verdict.rejected.map(
+      ({ file: candidate, reason }) => {
+        const file = candidate.file;
+        return {
+        id: Math.random().toString(36).substring(7)
+          + Date.now().toString(36),
+        file,
+        name: file.name,
+        contentType: file.type || 'application/octet-stream',
+        isUploading: false,
+        status: 'failed' as const,
+        errorReason: reason,
+        sizeBytes: file.size,
+        previewUrl: imagePreviewUrl(file),
+        };
+      });
+    setAttachments(prev => [...prev, ...accepted, ...rejected]);
+    accepted.forEach(att => { void transferAttachment(att); });
+  }, [transferAttachment]);
+
+  /** Retry one failed card. Cap failures re-judge against the rest
+   *  of the draft (removing another card may make room); transfer
+   *  failures re-run the upload/read. */
+  const retryFile = useCallback((id: string) => {
+    const att = attachmentsRef.current.find(entry => entry.id === id);
+    if (!att || att.status !== 'failed') return;
+    if (att.referencePath) {
+      // A reference that failed the count cap only recovers when
+      // another card made room; a read failure retries the read
+      // at the next send.
+      const others = attachmentsRef.current.filter(
+        entry => entry.id !== id);
+      if (!referenceFitsCap(others)) {
+        patchAttachment(id, { errorReason: 'too-many' });
+        return;
+      }
+      patchAttachment(id, {
+        status: 'ready', errorReason: undefined, errorMessage: undefined,
+      });
+      return;
+    }
+    if (!att.file) return;
+    if (att.errorReason === 'upload') {
+      void transferAttachment(att);
+      return;
+    }
+    const others = attachmentsRef.current.filter(
+      entry => entry.id !== id && entry.status !== 'failed');
+    const verdict = judgeAttachmentBatch(others, [{
+      file: att.file, name: att.name, sizeBytes: att.file.size,
+    }]);
+    if (verdict.rejected.length > 0) {
+      patchAttachment(id, { errorReason: verdict.rejected[0].reason });
+      return;
+    }
+    void transferAttachment(att);
+  }, [patchAttachment, transferAttachment]);
+
+  /** @ workspace-file reference (read at send time, both
+   *  environments; see PendingAttachment.referencePath). */
   const addReference = useCallback((
     referencePath: string, name: string, contentType: string,
   ) => {
-    setAttachments(prev => prev.some(a => a.referencePath === referencePath)
-      ? prev
-      : [...prev, {
-          id: `ref-${referencePath}`,
-          name, contentType, referencePath, isUploading: false,
-        }]);
+    setAttachments(prev => {
+      if (prev.some(a => a.referencePath === referencePath)) return prev;
+      // References count toward the per-message cap like picked
+      // files: over the cap the card is failed with the reason,
+      // never silently admitted or silently dropped.
+      const fits = referenceFitsCap(prev);
+      return [...prev, {
+        id: `ref-${referencePath}`,
+        name, contentType, referencePath, isUploading: false,
+        status: fits ? 'ready' as const : 'failed' as const,
+        ...(fits ? {} : { errorReason: 'too-many' as const }),
+      }];
+    });
   }, []);
 
   const removeReference = useCallback((referencePath: string) => {
@@ -237,25 +403,135 @@ export function useChatInput({
       prev.filter(a => a.referencePath !== referencePath));
   }, []);
 
-  const clearAttachments = useCallback(() => setAttachments([]), []);
+  const clearAttachments = useCallback(() => {
+    attachmentsRef.current.forEach(revokePreview);
+    setAttachments([]);
+  }, []);
   /** Put back attachments a failed send had consumed (docs/architecture/session-reliability.md). */
   const restoreAttachments = useCallback(
     (restored: PendingAttachment[]) => {
+      onRestoreAttachments?.(restored);
       setAttachments((previous) => [
         ...restored.filter(
           (item) => !previous.some((entry) => entry.id === item.id)),
         ...previous,
       ]);
-    }, []);
+    }, [onRestoreAttachments]);
 
   const removeFile = useCallback((id: string) => {
+    const att = attachmentsRef.current.find(entry => entry.id === id);
+    if (att) revokePreview(att);
     setAttachments(prev => prev.filter(a => a.id !== id));
   }, []);
 
-  const onFormSubmit = useCallback(async (e?: any) => {
+  /** Snapshot the current draft and clear the composer, for a
+   *  queued send. Returns null when there is nothing to send or a
+   *  card still blocks sending (the notice says which). */
+  const takeSnapshot = useCallback((): ComposerSnapshot | null => {
+    const current = attachmentsRef.current;
+    if (current.some(a => a.status === 'uploading')) {
+      onNotice?.('uploading');
+      return null;
+    }
+    if (current.some(a => a.status === 'failed')) {
+      onNotice?.('failed-attachments');
+      return null;
+    }
+    if (!localInput.trim() && current.length === 0) return null;
+    const snapshot: ComposerSnapshot = {
+      text: localInput,
+      attachments: current,
+      skill: selectedSkill,
+      search: isSearchMode,
+      knowledge: isKnowledgeMode,
+      uiContext: consumePendingUiContext?.() ?? null,
+    };
+    setLocalInput('');
+    setSelectedSkill(null);
+    setAttachments([]);
+    return snapshot;
+  }, [consumePendingUiContext, isKnowledgeMode, isSearchMode, localInput, onNotice, selectedSkill]);
+
+  /**
+   * Cloud send. With no snapshot it sends the current draft (and
+   * restores it on failure); with a snapshot it sends that queued
+   * draft and reports success/failure to the queue, which keeps a
+   * failed entry visible instead of restoring over a newer draft.
+   */
+  const onFormSubmit = useCallback(async (
+    e?: any, snapshot?: ComposerSnapshot,
+  ): Promise<boolean> => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
-    if (attachments.some(a => a.isUploading)) return;
-    if ((!localInput.trim() && attachments.length === 0) || isLoading) return;
+    const draft: ComposerSnapshot = snapshot ?? {
+      text: localInput,
+      attachments,
+      skill: selectedSkill,
+      search: isSearchMode,
+      knowledge: isKnowledgeMode,
+    };
+    if (draft.attachments.some(a => a.status === 'uploading')) {
+      onNotice?.('uploading');
+      return false;
+    }
+    if (draft.attachments.some(a => a.status === 'failed'
+        && !(snapshot && a.errorReason === 'reference'))) {
+      onNotice?.('failed-attachments');
+      return false;
+    }
+    if ((!draft.text.trim() && draft.attachments.length === 0)
+        || (!snapshot && isLoading)) return false;
+
+    // Cloud @ references resolve before anything is consumed: read
+    // the bound-repository file and upload it through the same
+    // owner-bound attachment path as a picked file, so the message
+    // carries a normal attachment record. A read failure marks the
+    // card failed and keeps the whole draft.
+    const resolved = [...draft.attachments];
+    for (let index = 0; index < resolved.length; index += 1) {
+      const att = resolved[index];
+      if (!att.referencePath || !isCloudFileMentionId(att.referencePath)
+          || att.attachmentId) {
+        continue;
+      }
+      try {
+        if (!resolveCloudReference) {
+          throw new Error('No cloud repository is bound.');
+        }
+        const read = await resolveCloudReference(
+          att.referencePath.slice('repo:'.length));
+        const othersBytes = resolved.reduce(
+          (sum, entry, entryIndex) => entryIndex === index
+            ? sum : sum + (entry.sizeBytes ?? 0), 0);
+        if (othersBytes + read.file.size
+            > MAX_MESSAGE_ATTACHMENT_BYTES) {
+          throw new Error(
+            'Referenced file exceeds the per-message attachment limit.');
+        }
+        const uploaded = await uploadFile(read.file);
+        resolved[index] = {
+          ...att, attachmentId: uploaded.id, name: uploaded.name,
+          contentType: uploaded.contentType, url: uploaded.url,
+          sizeBytes: read.file.size,
+        };
+      } catch (err) {
+        const failed: PendingAttachment = {
+          ...att, status: 'failed', errorReason: 'reference',
+          errorMessage: err instanceof Error ? err.message : String(err),
+        };
+        if (snapshot) {
+          snapshot.attachments = resolved.map(
+            (entry, entryIndex) => entryIndex === index ? failed : entry);
+        } else {
+          patchAttachment(att.id, {
+            status: 'failed', errorReason: 'reference',
+            errorMessage: failed.errorMessage,
+          });
+        }
+        onNotice?.('failed-attachments');
+        return false;
+      }
+    }
+    if (snapshot) snapshot.attachments = resolved;
 
     let activeSessionId = sessionIdRef.current;
     if (!activeSessionId && !incognito) {
@@ -264,32 +540,34 @@ export function useChatInput({
       if (!newId) {
         setIsLocalThinking(false);
         console.error('[ChatSession] Failed to create session');
-        return;
+        return false;
       }
       activeSessionId = newId;
       sessionIdRef.current = newId;
       onSessionCreated?.(newId);
       navigate(`/chat/${newId}`, { state: { autoSubmit: true } });
-      return;
+      return true;
     }
 
     setIsLocalThinking(true);
     userScrolledUpRef.current = false;
-    const val = localInput;
-    const currentSkill = selectedSkill;
-    setLocalInput('');
-    setSelectedSkill(null);
-    const filesToUpload = [...attachments];
-    setAttachments([]);
+    const val = draft.text;
+    const currentSkill = draft.skill;
+    if (!snapshot) {
+      setLocalInput('');
+      setSelectedSkill(null);
+      setAttachments([]);
+    }
 
     try {
-      const preparedAttachments = filesToUpload.length > 0 ? filesToUpload.map(a => ({
-        id: a.attachmentId!,
-        name: a.name,
-        contentType: a.contentType,
-        url: a.url!
-      })) : undefined;
-      
+      const preparedAttachments = resolved.length > 0
+        ? resolved.map(a => ({
+          id: a.attachmentId!,
+          name: a.name,
+          contentType: a.contentType,
+          url: a.url!
+        })) : undefined;
+
       const parts: any[] = [];
       if (currentSkill) {
         parts.push({ type: 'skill', name: currentSkill.name, provider: currentSkill.provider });
@@ -297,16 +575,17 @@ export function useChatInput({
       if (val.trim()) {
         parts.push({ type: 'text', text: val.trim() });
       }
-      const pendingUiContext = consumePendingUiContext?.();
+      const pendingUiContext = snapshot
+        ? snapshot.uiContext : consumePendingUiContext?.();
       if (pendingUiContext) {
         parts.push({ type: 'text', text: pendingUiContext });
       }
-      
-      const userMessage = { 
-        role: 'user', 
+
+      const userMessage = {
+        role: 'user',
         content: val, // fallback for older rendering, but parts is truth
         parts: parts.length > 0 ? parts : undefined,
-        experimental_attachments: preparedAttachments 
+        experimental_attachments: preparedAttachments
       };
       const headers = token && token !== 'cookie'
         ? { Authorization: `Bearer ${token}` }
@@ -317,43 +596,54 @@ export function useChatInput({
           // Auto sends no modelId so the Gateway routes by peak/off-peak.
           modelId: wireModelId(selectedModelId),
           reasoningEffort,
-          search: isSearchMode,
-          knowledge: isKnowledgeMode,
+          search: draft.search,
+          knowledge: draft.knowledge,
           sessionId: incognito ? null : activeSessionId,
           ...(incognito && { incognito: true }),
         }
       });
+      resolved.forEach(revokePreview);
+      return true;
     } catch (err) {
       console.error(err);
       setIsLocalThinking(false);
-      setLocalInput(val);
-      setAttachments(filesToUpload);
-      // Issue 12: a failed send keeps the skill chip selection so
-      // resending does not require picking the skill again. A newer
-      // pick made while sending wins over the restored one.
-      if (currentSkill) {
-        setSelectedSkill((previous) => previous ?? currentSkill);
+      if (!snapshot) {
+        setLocalInput((previous) => previous || val);
+        restoreAttachments(resolved);
+        // Issue 12: a failed send keeps the skill chip selection so
+        // resending does not require picking the skill again. A newer
+        // pick made while sending wins over the restored one.
+        if (currentSkill) {
+          setSelectedSkill((previous) => previous ?? currentSkill);
+        }
       }
+      return false;
     }
   }, [
-    localInput, 
+    localInput,
     selectedSkill,
-    attachments, 
-    isLoading, 
-    sessionIdRef, 
-    setIsLocalThinking, 
+    attachments,
+    isLoading,
+    sessionIdRef,
+    setIsLocalThinking,
     createSession,
     onSessionCreated,
     workspacePath,
-    navigate, 
-    userScrolledUpRef, 
-    sendMessage, 
+    navigate,
+    userScrolledUpRef,
+    sendMessage,
     token,
     selectedModelId,
     reasoningEffort,
-    isSearchMode, 
+    isSearchMode,
     isKnowledgeMode,
-    incognito
+    incognito,
+    onNotice,
+    patchAttachment,
+    resolveCloudReference,
+    restoreAttachments,
+    uploadFile,
+    consumePendingUiContext,
   ]);
 
   // Handle auto-resize
@@ -371,11 +661,13 @@ export function useChatInput({
     setSelectedSkill,
     attachments,
     addFiles,
+    retryFile,
     addReference,
     removeReference,
     clearAttachments,
     restoreAttachments,
     removeFile,
+    takeSnapshot,
     textAreaRef,
     onFormSubmit,
     uploadFile,

@@ -503,6 +503,7 @@ describe('side chat sessions (DESIGN.md §5.2)', () => {
       ], {
         sideChat: { parentSessionId: main.id, additionalDirectories: [root] },
         title: 'side q',
+        turnSkills: ['review', null],
       });
       const other = store.createDraft(root, 'Side chat', 'side-2');
       await store.save(other.id, root, [{ role: 'user', content: 'other' }], {
@@ -515,6 +516,8 @@ describe('side chat sessions (DESIGN.md §5.2)', () => {
       expect(listed[0].title).toBe('side q');
       expect(listed[0].sideChat?.additionalDirectories).toEqual([root]);
       expect(listed[0].messages).toHaveLength(2);
+      // Skill pick survives reload for edit/retry resend.
+      expect(listed[0].turnSkills).toEqual(['review', null]);
 
       // Root-session surfaces refuse side chats.
       await expect(store.fork('side-1', root)).rejects.toThrow('child');
@@ -538,6 +541,7 @@ describe('side chat sessions (DESIGN.md §5.2)', () => {
       const cleared = await store.listSideChats(main.id);
       expect(cleared).toHaveLength(1);
       expect(cleared[0].messages).toEqual([]);
+      expect(cleared[0].turnSkills).toBeUndefined();
 
       expect(await store.deleteSideChat('side-1', main.id)).toBe(true);
       expect(await store.deleteSideChat('side-1', main.id)).toBe(false);
@@ -545,6 +549,53 @@ describe('side chat sessions (DESIGN.md §5.2)', () => {
       // The main session is untouched throughout.
       expect((await store.load(main.id, root)).messages)
         .toEqual([{ role: 'user', content: 'main q' }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('main /clear (docs/architecture/composer-message-flow.md)', () => {
+  it('clears messages and pending record, keeps session and workspace', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-clear-'));
+    try {
+      const store = new SessionStore(path.join(root, 'sessions'));
+      const main = await store.create(root);
+      await store.save(main.id, root, [
+        { role: 'user', content: 'q' },
+        { role: 'assistant', content: 'a' },
+      ]);
+      await store.writePendingHistory({
+        version: 1, sessionId: main.id, workspace: root,
+        workspaceBound: true,
+        turns: [{ role: 'user', content: 'unsaved' }],
+        message: 'save failed',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      expect(await store.clearLocalMain(main.id)).toBe(true);
+      const cleared = await new SessionStore(path.join(root, 'sessions'))
+        .load(main.id, root);
+      expect(cleared.messages).toEqual([]);
+      expect(cleared.workspace).toBe(root);
+      expect(await store.readPendingHistory(main.id)).toBeNull();
+
+      // The next turn saves into the same session identity.
+      await store.save(main.id, root, [
+        { role: 'user', content: 'fresh start' },
+      ]);
+      expect((await store.load(main.id, root)).messages)
+        .toEqual([{ role: 'user', content: 'fresh start' }]);
+
+      // Missing is already clear; a side chat target is refused.
+      expect(await store.clearLocalMain('missing-1')).toBe(false);
+      const side = store.createDraft(root, 'Side chat', 'side-clear');
+      await store.save(side.id, root, [{ role: 'user', content: 's' }], {
+        sideChat: { parentSessionId: main.id },
+      });
+      await expect(store.clearLocalMain('side-clear'))
+        .rejects.toThrow();
     } finally {
       await rm(root, { recursive: true, force: true });
     }

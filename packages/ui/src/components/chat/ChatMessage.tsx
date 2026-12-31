@@ -34,6 +34,7 @@ import {
 } from '../ui/dialog';
 import { api } from '../../lib/api-client';
 import { useInstalledSkills } from '../../lib/useInstalledSkills';
+import { editableTextOf } from '../../lib/useMessageActions';
 
 interface ChatMessageProps {
   client?: typeof api;
@@ -57,6 +58,14 @@ interface ChatMessageProps {
   setEditText: (val: string) => void;
   submitEdit: (id: string) => void;
   cancelEdit: () => void;
+  /** 'empty' | 'failed' for the open editor; shown in place. */
+  editError?: string | null;
+  /** Retry the last user turn after a failed assistant turn
+   *  (local error surface; cloud uses the error banner). */
+  handleRetry?: () => void;
+  /** Cloud edit-resend carries the original attachments; local
+   *  resend cannot (bytes are not retained), and says so. */
+  editCarriesAttachments?: boolean;
   setPreviewAttachment: (attachment: any) => void;
   previewAttachment: any;
   activeCapsule: any;
@@ -95,6 +104,9 @@ export const ChatMessage = React.memo(({
   setEditText,
   submitEdit,
   cancelEdit,
+  editError,
+  handleRetry,
+  editCarriesAttachments = true,
   setPreviewAttachment,
   previewAttachment,
   activeCapsule,
@@ -149,6 +161,48 @@ export const ChatMessage = React.memo(({
     );
   }
 
+  const attachmentCount = (m.experimental_attachments || m.attachments)?.length ?? 0;
+  // Edit editor renders for every user message shape — composer
+  // messages carry parts, and gating the editor on the no-parts
+  // branch made Edit a dead button on exactly those messages.
+  const editEditor = (
+    <div className="space-y-3" data-message-edit>
+      <textarea
+        value={editText}
+        onChange={(e) => setEditText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            submitEdit(m.id);
+          }
+          if (e.key === 'Escape') {
+            cancelEdit();
+          }
+        }}
+        autoFocus
+        rows={Math.min(6, editText.split('\n').length + 1)}
+        className="w-full bg-card border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:ring-2 focus:ring-primary/30 focus:border-primary/30 outline-none resize-none"
+      />
+      {attachmentCount > 0 && !editCarriesAttachments && (
+        <p role="note" className="text-[11px] text-status-warning">
+          {t('chat.edit.attachments_not_carried')}
+        </p>
+      )}
+      {editError && (
+        <p role="alert" className="text-[11px] font-medium text-status-danger">
+          {t(editError === 'empty' ? 'chat.edit.empty' : 'chat.edit.failed')}
+        </p>
+      )}
+      <div className="flex items-center gap-2 justify-end">
+        <span className="text-[10px] text-muted-foreground/60 mr-auto hidden sm:inline">
+          {t('chat.edit.hint', '⌘Enter to save, Esc to cancel')}
+        </span>
+        <button onClick={cancelEdit} className="px-4 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted transition-colors">{t('common.cancel')}</button>
+        <button onClick={() => submitEdit(m.id)} className="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-primary-foreground hover:bg-brand-primary-hover transition-colors">{t('chat.edit.save', 'Save & Send')}</button>
+      </div>
+    </div>
+  );
+
   return (
       <motion.div {...messageAnimation} data-conversation-turn={isUser ? idx : undefined} key={m.id || idx} className={cn("flex flex-col group group/message", isUser ? "items-end" : "items-start w-full")}>
         <div key="message-content" className={cn("flex w-full gap-4", isUser ? "justify-end" : "justify-start")}>
@@ -183,7 +237,8 @@ export const ChatMessage = React.memo(({
             </div>
           )}
 
-          {!hasContent && isAssistant && isLoading ? (
+          {editingMessageId === m.id ? editEditor
+          : !hasContent && isAssistant && isLoading ? (
             <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
           ) : Array.isArray(m.parts) ? (
             <div className="flex flex-col gap-1">
@@ -365,33 +420,6 @@ export const ChatMessage = React.memo(({
               })()}
             </div>
           ) : (
-            editingMessageId === m.id ? (
-              <div className="space-y-3">
-                <textarea
-                  value={editText}
-                  onChange={(e) => setEditText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      submitEdit(m.id);
-                    }
-                    if (e.key === 'Escape') {
-                      cancelEdit();
-                    }
-                  }}
-                  autoFocus
-                  rows={Math.min(6, editText.split('\n').length + 1)}
-                  className="w-full bg-card border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:ring-2 focus:ring-primary/30 focus:border-primary/30 outline-none resize-none"
-                />
-                <div className="flex items-center gap-2 justify-end">
-                  <span className="text-[10px] text-muted-foreground/60 mr-auto hidden sm:inline">
-                    {t('chat.edit.hint', '⌘Enter to save, Esc to cancel')}
-                  </span>
-                  <button onClick={cancelEdit} className="px-4 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted transition-colors">{t('common.cancel')}</button>
-                  <button onClick={() => submitEdit(m.id)} className="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-primary-foreground hover:bg-brand-primary-hover transition-colors">{t('chat.edit.save', 'Save & Send')}</button>
-                </div>
-              </div>
-            ) : (
               <div className="prose prose-slate prose-sm max-w-none relative">
                 {m.reasoning && (
                   <div className="mb-3">
@@ -408,7 +436,6 @@ export const ChatMessage = React.memo(({
                   </div>
                 )}
               </div>
-            )
           )}
         </div>
       </div>
@@ -458,11 +485,20 @@ export const ChatMessage = React.memo(({
             </Tooltip>
           )}
 
+          {/* Retry after a failed turn (local error surface) */}
+          {isAssistant && isLast && m.error && handleRetry && (
+            <button onClick={() => handleRetry()} data-message-retry
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-status-danger hover:bg-status-danger-tint/10 transition-colors">
+              <RotateCcw className="w-3.5 h-3.5" />
+              {t('common.retry')}
+            </button>
+          )}
+
           {/* Edit (User) */}
           {isUser && (
             <Tooltip delayDuration={0}>
               <TooltipTrigger asChild>
-                <button onClick={() => startEditing(m.id, m.content || '')} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.edit')}><Pencil className="w-3.5 h-3.5" /></button>
+                <button onClick={() => startEditing(m.id, editableTextOf(m))} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.edit')}><Pencil className="w-3.5 h-3.5" /></button>
               </TooltipTrigger>
               <TooltipContent side="bottom" variant="inverse" className="max-w-[200px] leading-relaxed">
                 {t('chat.edit.branch_hint', 'Editing this message will create a new conversation branch. You can switch between branches using the arrows.')}

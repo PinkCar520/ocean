@@ -92,6 +92,11 @@ export interface SideChatMessage {
   role: 'user' | 'assistant';
   content: string;
   attachmentNames?: string[];
+  /** Composer skill pick on this turn, so edit/retry resends in
+   *  the side chat carry it like the main chat does. */
+  skillName?: string;
+  /** Failed assistant turn: the flow offers retry on it. */
+  error?: string;
 }
 
 /**
@@ -168,10 +173,21 @@ export function sideChatMessagesFromStored(
       .map((entry) => (entry as { name?: unknown })?.name)
       .filter((name): name is string =>
         typeof name === 'string' && name.length > 0);
+    // The skill pick rides the stored parts; reload keeps it so
+    // edit/retry resends with the original skill.
+    const skillName = Array.isArray(row.parts)
+      ? row.parts.flatMap((part) => {
+          const entry = part as { type?: unknown; name?: unknown };
+          return entry?.type === 'skill'
+            && typeof entry.name === 'string' && entry.name
+            ? [entry.name] : [];
+        })[0]
+      : undefined;
     messages.push({
       role: row.role,
       content,
       ...(attachmentNames.length ? { attachmentNames } : {}),
+      ...(skillName ? { skillName } : {}),
     });
   }
   return messages;

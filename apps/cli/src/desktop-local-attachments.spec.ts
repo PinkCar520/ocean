@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   localAttachmentSummary,
+  ReferenceAttachmentError,
   resolveLocalAttachments,
   sniffLocalMediaType,
 } from './desktop-local-attachments.js';
@@ -91,16 +92,40 @@ describe('desktop local attachments (entry 7)', () => {
   test('@ references cannot escape via .., absolute paths, or symlinks', async () => {
     await symlink('/etc/hostname', path.join(root, 'escape.txt'))
       .catch(() => undefined);
-    const parts = await resolveLocalAttachments([
-      { name: 'x', mediaType: 'text/plain', referencePath: '0:../secret' },
-      { name: 'y', mediaType: 'text/plain', referencePath: '0:/etc/passwd' },
-      { name: 'z', mediaType: 'text/plain', referencePath: '9:src/a.ts' },
-      { name: 'escape.txt', mediaType: 'text/plain', referencePath: '0:escape.txt' },
-    ], [root]);
-    for (const part of parts) {
-      expect(part.type).toBe('text');
-      expect((part as { text: string }).text).toContain('unavailable');
+    // A reference that cannot be read aborts the send with its
+    // path attached, so the composer marks that card failed.
+    for (const referencePath of [
+      '0:../secret', '0:/etc/passwd', '9:src/a.ts', '0:escape.txt',
+      '0:missing.ts',
+    ]) {
+      await expect(resolveLocalAttachments([
+        { name: 'x', mediaType: 'text/plain', referencePath },
+      ], [root])).rejects.toMatchObject({
+        name: 'ReferenceAttachmentError', referencePath,
+      });
     }
+  });
+
+  test('binary, truncated and over-cap references abort the send', async () => {
+    await writeFile(path.join(root, 'blob.bin'), ZIP);
+    await writeFile(path.join(root, 'big.txt'),
+      Buffer.alloc(1024 * 1024 + 1, 'a'));
+    await expect(resolveLocalAttachments([
+      { name: 'blob.bin', mediaType: 'application/octet-stream',
+        referencePath: '0:blob.bin' },
+    ], [root])).rejects.toBeInstanceOf(ReferenceAttachmentError);
+    await expect(resolveLocalAttachments([
+      { name: 'big.txt', mediaType: 'application/octet-stream',
+        referencePath: '0:big.txt' },
+    ], [root])).rejects.toBeInstanceOf(ReferenceAttachmentError);
+    const many = [
+      ...Array.from({ length: 10 }, (_, index) =>
+        inline(`f${index}.txt`, 'text/plain', Buffer.from('x'))),
+      { name: 'a.ts', mediaType: 'application/octet-stream',
+        referencePath: '0:src/a.ts' },
+    ];
+    await expect(resolveLocalAttachments(many, [root]))
+      .rejects.toMatchObject({ referencePath: '0:src/a.ts' });
   });
 
   test('more than 10 attachments are noted, never silently dropped', async () => {

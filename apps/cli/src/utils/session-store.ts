@@ -159,6 +159,11 @@ export interface StoredSession {
     /** Extra folders added in the side chat; restored on reopen. */
     additionalDirectories?: string[];
   };
+  /** Composer skill pick per stored message index (null = none),
+   *  parallel to `messages`: edit/retry after a reload resends
+   *  with the original skill, main and side chat alike. Absent
+   *  on sessions saved before picks were recorded. */
+  turnSkills?: Array<string | null>;
 }
 
 /** Local main-session summary for the Desktop sidebar merge (docs/architecture/session-reliability.md). */
@@ -211,7 +216,7 @@ export interface PendingHistoryRecord {
     parentSessionId: string;
     additionalDirectories?: string[];
   };
-  turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+  turns: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
   message: string;
   title?: string;
   archivedAt?: string | null;
@@ -806,6 +811,31 @@ export class SessionStore {
     }
   }
 
+  /** Clear a main session's messages, keeping the session, its
+   *  workspace attribution and metadata (main /clear — the same
+   *  semantics as clearSideChat). The pending-save record goes too
+   *  so unsaved turns cannot resurrect, and the plan identity
+   *  rotates so the cleared conversation's plan cannot leak into
+   *  the next one. A missing file is already clear (false). */
+  async clearLocalMain(id: string): Promise<boolean> {
+    const session = await this.loadMainForUpdate(id, 'clear');
+    if (!session) return false;
+    session.messages = [];
+    delete session.turnSkills;
+    session.title = 'New session';
+    session.updatedAt = new Date().toISOString();
+    delete session.usage;
+    delete session.coreTurn;
+    delete session.compaction;
+    delete session.sessionMemory;
+    delete session.compactBoundary;
+    delete session.plan;
+    session.planGeneration = randomUUID();
+    await this.write(session);
+    await this.clearPendingHistory(id).catch(() => undefined);
+    return true;
+  }
+
   /** Clear a side chat's messages, keeping the session and its
    *  ownership (the side chat /clear). Same identity guards as
    *  deleteSideChat; a missing file is already clear. */
@@ -832,6 +862,7 @@ export class SessionStore {
       }
     }
     session.messages = [];
+    delete session.turnSkills;
     session.title = 'Side chat';
     session.updatedAt = new Date().toISOString();
     delete session.usage;
@@ -1270,6 +1301,8 @@ export class SessionStore {
      *  upgrades an unbound record; false only stamps a record that
      *  was never bound, so unbinding never rewrites the home workspace. */
     workspaceBound?: boolean;
+    /** Skill pick per message index, parallel to `messages`. */
+    turnSkills?: Array<string | null>;
   } = {}): Promise<StoredSession> {
     // Attribution upgrade (docs/architecture/session-reliability.md): a record first saved unbound
     // (workspace = host default root, workspaceBound false) adopts
@@ -1329,6 +1362,13 @@ export class SessionStore {
       delete session.coreTurn.promptCount;
     }
     session.messages = messages;
+    if (options.turnSkills !== undefined) {
+      session.turnSkills = messages.map(
+        (_, index) => options.turnSkills?.[index] ?? null);
+    } else if (session.turnSkills
+        && session.turnSkills.length > messages.length) {
+      session.turnSkills = session.turnSkills.slice(0, messages.length);
+    }
     if (session.usage && session.usage.messageCount > messages.length) session.usage = undefined;
     session.updatedAt = new Date().toISOString();
     if (session.title === 'New session') session.title = firstUserText(messages) || session.title;
@@ -1493,6 +1533,14 @@ export class SessionStore {
             || directory.length > 4096 || !path.isAbsolute(directory)))))) {
       throw new Error('Invalid side chat ownership.');
     }
+    if (session.turnSkills !== undefined
+      && (!Array.isArray(session.turnSkills)
+        || session.turnSkills.length > session.messages.length
+        || session.turnSkills.some((skill) => skill !== null
+          && (typeof skill !== 'string' || !skill
+            || skill.length > 128)))) {
+      throw new Error('Invalid turn skill record.');
+    }
     if (session.plan !== undefined && !isSessionTodoState(session.plan)) {
       throw new Error('Invalid session task plan.');
     }
@@ -1622,7 +1670,10 @@ function parsePendingHistory(
       || !Array.isArray(record.turns)
       || record.turns.some((turn) => !turn
         || (turn.role !== 'user' && turn.role !== 'assistant')
-        || typeof turn.content !== 'string')
+        || typeof turn.content !== 'string'
+        || (turn.skillName !== undefined
+          && (typeof turn.skillName !== 'string' || !turn.skillName
+            || turn.skillName.length > 128)))
       || (record.title !== undefined && typeof record.title !== 'string')
       || (record.pinned !== undefined
         && typeof record.pinned !== 'boolean')

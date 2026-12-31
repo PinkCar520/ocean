@@ -6,7 +6,14 @@ import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import type { ReasoningEffort, WorkspaceSnapshot } from '@ocean/contracts';
 import { useChatSession } from '../lib/useChatSession';
-import { useChatInput } from '../lib/useChatInput';
+import {
+  useChatInput, type ComposerSnapshot,
+} from '../lib/useChatInput';
+import { useSendQueue } from '../lib/useSendQueue';
+import {
+  mentionReferenceSync, parseSystemCommandText, queuedMessageLabel,
+  type MentionFileOption,
+} from '../lib/composer';
 import { ChatInput } from './chat/ChatInput';
 import type { EnvironmentOption } from './chat/EnvironmentSelector';
 import { InquiryWizardCard } from './InquiryWizardCard';
@@ -314,7 +321,8 @@ export function ChatSession({
   const {
     messages: cloudMessages, fullTree, sendMessage, status, error,
     isLoading: cloudIsLoading, isStopped, handleStop: handleCloudStop,
-    sessionIdRef, data, switchBranch, currentLeafId, setMessages: setCloudMessages
+    sessionIdRef, data, switchBranch, currentLeafId, setMessages: setCloudMessages,
+    clearConversation: clearCloudConversation
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId,
@@ -493,6 +501,126 @@ export function ChatSession({
     if (local.isLocal) local.cancel();
     else handleCloudStop();
   }, [handleCloudStop, local]);
+
+  // Cloud @ file mentions: the bound repository's files, same menu
+  // shape as local bound folders. Draft picks read the repository
+  // directly; a started session reads through its binding. No
+  // binding (or a failed list) simply offers no file entries —
+  // search, knowledge and skills still show.
+  const [cloudFileMentions, setCloudFileMentions] =
+    useState<MentionFileOption[]>([]);
+  const [cloudFileMentionsTruncated, setCloudFileMentionsTruncated] =
+    useState(false);
+  const cloudMentionKey = local.isLocal
+    ? ''
+    : sessionId ?? (draftRepository
+      ? `draft:${draftRepository.repositoryId}@${draftRepository.branch ?? ''}`
+      : '');
+  useEffect(() => {
+    if (!cloudMentionKey) {
+      setCloudFileMentions([]);
+      setCloudFileMentionsTruncated(false);
+      return;
+    }
+    let live = true;
+    const base = sessionId
+      ? `/api/code/sessions/${encodeURIComponent(sessionId)}`
+      : `/api/code/repositories/${encodeURIComponent(draftRepository!.repositoryId)}`;
+    const branchQuery = !sessionId && draftRepository?.branch
+      ? `&branch=${encodeURIComponent(draftRepository.branch)}` : '';
+    let truncated = false;
+    const walk = async (
+      dir: string, depth: number, out: MentionFileOption[],
+    ): Promise<void> => {
+      if (out.length >= 500) { truncated = true; return; }
+      if (depth > 3) { truncated = true; return; }
+      const payload = await host.transport.api.get<any>(
+        `${base}/files?path=${encodeURIComponent(dir)}${branchQuery}`)
+        .catch(() => null);
+      const entries = payload?.success ? payload.data?.entries : null;
+      if (!Array.isArray(entries)) return;
+      for (const entry of entries) {
+        if (out.length >= 500) { truncated = true; return; }
+        if (entry.kind === 'directory') {
+          if (!entry.name.startsWith('.')
+              && entry.name !== 'node_modules') {
+            await walk(entry.path, depth + 1, out);
+          }
+        } else {
+          out.push({
+            id: `repo:${entry.path}`,
+            label: entry.name,
+            desc: entry.path,
+          });
+        }
+      }
+    };
+    void (async () => {
+      const out: MentionFileOption[] = [];
+      await walk('', 0, out);
+      if (live) {
+        setCloudFileMentions(out);
+        setCloudFileMentionsTruncated(truncated);
+      }
+    })();
+    return () => { live = false; };
+    // cloudMentionKey captures session/repository/branch changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudMentionKey]);
+  // Read one bound-repository file for an @ reference at send time.
+  // Binary, truncated or over-cap files refuse visibly instead of
+  // riding the message partial or silent.
+  const resolveCloudReference = useCallback(async (
+    repositoryPath: string,
+  ) => {
+    const base = sessionId
+      ? `/api/code/sessions/${encodeURIComponent(sessionId)}`
+      : draftRepository
+        ? `/api/code/repositories/${encodeURIComponent(draftRepository.repositoryId)}`
+        : null;
+    if (!base) throw new Error(t('chat.local.panes.cloud_files_unavailable'));
+    const branchQuery = !sessionId && draftRepository?.branch
+      ? `&branch=${encodeURIComponent(draftRepository.branch)}` : '';
+    const payload = await host.transport.api.get<any>(
+      `${base}/file?path=${encodeURIComponent(repositoryPath)}${branchQuery}`);
+    const data = payload?.success ? payload.data : null;
+    if (!data) {
+      const error = payload?.error;
+      throw new Error(typeof error === 'string' ? error
+        : error?.message ?? t('chat.local.panes.cloud_files_unavailable'));
+    }
+    const name = repositoryPath.split('/').pop() ?? repositoryPath;
+    if (typeof data.sizeBytes === 'number'
+        && data.sizeBytes > 25 * 1024 * 1024) {
+      throw new Error(t('chat.reference_too_large', { path: repositoryPath }));
+    }
+    if (data.dataUrl && data.mediaType) {
+      const binary = atob(String(data.dataUrl).split(',')[1] ?? '');
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return {
+        name, contentType: data.mediaType as string,
+        file: new File([bytes], name, { type: data.mediaType }),
+      };
+    }
+    if (data.binary) {
+      throw new Error(t('chat.reference_binary', { path: repositoryPath }));
+    }
+    if (data.truncated) {
+      throw new Error(t('chat.reference_truncated', { path: repositoryPath }));
+    }
+    const extension = name.split('.').pop()?.toLowerCase() ?? '';
+    const contentType = extension === 'md' ? 'text/markdown'
+      : extension === 'json' ? 'application/json'
+      : 'text/plain';
+    return {
+      name, contentType,
+      file: new File([String(data.content ?? '')], name,
+        { type: contentType }),
+    };
+  }, [draftRepository, host, sessionId, t]);
 
   const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
     () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
@@ -735,6 +863,13 @@ export function ChatSession({
             knowledge={isKnowledgeMode}
             localSkills={local.isLocal ? localSkills : undefined}
             skillsError={local.isLocal ? localSkillsError : undefined}
+            fileMentions={local.isLocal ? localFileMentions : cloudFileMentions}
+            resolveCloudReference={local.isLocal
+              ? undefined : resolveCloudReference}
+            onPreviewAttachment={handlePreviewAttachment}
+            fileMentionsTruncated={local.isLocal
+              ? localFileMentionsTruncated
+              : cloudFileMentionsTruncated}
             localSandbox={local.isLocal ? local.sandboxStatus : undefined}
             onMainTabChange={onMainTabChange}
             onOpenProject={onOpenProject}
@@ -847,10 +982,11 @@ export function ChatSession({
     pendingUiContextRef.current = null;
     return value;
   }, []);
+  const seenMentionFilesRef = useRef<Set<string>>(new Set());
   const {
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments,
-    addFiles: addFilesRaw, addReference, removeReference, clearAttachments,
-    restoreAttachments,
+    addFiles, retryFile, addReference, removeReference, clearAttachments,
+    restoreAttachments, takeSnapshot,
     removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
@@ -865,28 +1001,25 @@ export function ChatSession({
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api, consumePendingUiContext,
     incognito: incognito && !sessionId && !local.isLocal,
     localAttachments: local.isLocal,
-  });
-  // Entry 7 attachment caps, same as the cloud policy: 10 files,
-  // 25MiB each, 50MiB per message. Enforced before bytes are read.
-  const addFiles = useCallback((files: File[]) => {
-    if (local.isLocal) {
-      const total = attachments.reduce(
-        (sum, attachment) => sum + (attachment.sizeBytes ?? 0), 0)
-        + files.reduce((sum, file) => sum + file.size, 0);
-      if (attachments.length + files.length > 10
-          || files.some((file) => file.size > 25 * 1024 * 1024)
-          || total > 50 * 1024 * 1024) {
-        globalToast(t('chat.local.attachments_too_large'));
-        return;
+    resolveCloudReference: local.isLocal ? undefined : resolveCloudReference,
+    onNotice: (reason) => globalToast(t(
+      reason === 'uploading'
+        ? 'chat.attachment_uploading_notice'
+        : 'chat.attachment_failed_notice')),
+    onRestoreAttachments: (restored) => {
+      for (const item of restored) {
+        if (item.referencePath) {
+          seenMentionFilesRef.current.delete(item.referencePath);
+        }
       }
-    }
-    addFilesRaw(files);
-  }, [addFilesRaw, attachments, local.isLocal, t]);
-
+    },
+  });
   // Entry 7 @ file mentions: list workspace files (primary root 0,
   // additional roots 1..n) through the bridge, depth/size capped.
   const [localFileMentions, setLocalFileMentions] = useState<
     Array<{ id: string; label: string; desc?: string }>>([]);
+  const [localFileMentionsTruncated, setLocalFileMentionsTruncated] =
+    useState(false);
   const mentionRootsKey = local.isLocal
     ? [effectiveLocalWorkspacePath ?? '', ...local.additionalDirectories].join('\n')
     : '';
@@ -894,20 +1027,22 @@ export function ChatSession({
     if (!local.isLocal || !localBridge?.listLocalFiles
         || !effectiveLocalWorkspacePath) {
       setLocalFileMentions([]);
+      setLocalFileMentionsTruncated(false);
       return;
     }
     let live = true;
+    let truncated = false;
     const roots = [effectiveLocalWorkspacePath, ...local.additionalDirectories];
     const walk = async (
       root: string, rootIndex: number, dir: string, depth: number,
       out: Array<{ id: string; label: string; desc?: string }>,
     ): Promise<void> => {
-      if (out.length >= 500 || depth > 3) return;
+      if (out.length >= 500 || depth > 3) { truncated = true; return; }
       const listing = await localBridge.listLocalFiles!(root, dir)
         .catch(() => null);
       if (!listing) return;
       for (const entry of listing.entries) {
-        if (out.length >= 500) return;
+        if (out.length >= 500) { truncated = true; return; }
         const rel = dir ? `${dir}/${entry.name}` : entry.name;
         if (entry.kind === 'directory') {
           if (!entry.name.startsWith('.')
@@ -928,7 +1063,10 @@ export function ChatSession({
       for (const [index, root] of roots.entries()) {
         await walk(root, index, '', 0, out);
       }
-      if (live) setLocalFileMentions(out);
+      if (live) {
+        setLocalFileMentions(out);
+        setLocalFileMentionsTruncated(truncated);
+      }
     })();
     return () => { live = false; };
     // mentionRootsKey captures root changes; bridge identity is unstable.
@@ -965,20 +1103,36 @@ export function ChatSession({
     // mentionRootsKey captures root changes; bridge identity is unstable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mentionRootsKey, local.isLocal]);
+  /** Restore cards a failed/queued send consumed: their mention
+   *  nodes are not in the restored text, so the editor must not
+   *  delete them on the next keystroke. */
+  const restoreDraftAttachments = useCallback((
+    restored: Parameters<typeof restoreAttachments>[0],
+  ) => {
+    for (const item of restored) {
+      if (item.referencePath) {
+        seenMentionFilesRef.current.delete(item.referencePath);
+      }
+    }
+    restoreAttachments(restored);
+  }, [restoreAttachments]);
   const handleMentionFilesChange = useCallback((
     referencePaths: string[],
   ) => {
-    const wanted = new Set(referencePaths);
-    for (const attachment of attachments) {
-      if (attachment.referencePath
-          && !wanted.has(attachment.referencePath)) {
-        removeReference(attachment.referencePath);
-      }
+    // Only a mention the editor previously reported deletes its
+    // card by disappearing; a card restored after a failed send
+    // (mention node gone from the restored text) is kept.
+    const { removed, nextSeen } = mentionReferenceSync(
+      seenMentionFilesRef.current, referencePaths);
+    seenMentionFilesRef.current = nextSeen;
+    for (const referencePath of removed) {
+      removeReference(referencePath);
     }
     for (const referencePath of referencePaths) {
       if (!attachments.some(
         (attachment) => attachment.referencePath === referencePath)) {
-        const mention = localFileMentions.find(
+        const mention = (local.isLocal
+          ? localFileMentions : cloudFileMentions).find(
           (entry) => entry.id === referencePath);
         addReference(
           referencePath,
@@ -986,7 +1140,7 @@ export function ChatSession({
           'application/octet-stream');
       }
     }
-  }, [addReference, attachments, localFileMentions, removeReference]);
+  }, [addReference, attachments, cloudFileMentions, local.isLocal, localFileMentions, removeReference]);
 
   // Entry 7 folder changes: picker -> trust check -> confirm dialog
   // (untrusted folders always confirm; switching the primary always
@@ -1055,64 +1209,213 @@ export function ChatSession({
   }, [folderChange, folderChangeBusy, host, local, localBridge,
     onWorkspacePathChange, sessionId, t]);
 
+  // Send queue (docs/architecture/composer-message-flow.md):
+  // submitting while a turn runs queues a draft snapshot behind
+  // it — visible above the composer, cancellable, drained in
+  // order. Edit/retry resends queue through the same list.
+  // The queue belongs to this conversation: switching away
+  // retains its entries under its scope (shown again on return)
+  // and never drains them into another conversation. The
+  // draft-to-first-send transition keeps the same scope.
+  const [queueScope, setQueueScope] = useState(
+    () => sessionId ?? 'draft');
+  const [queueMigrateFrom, setQueueMigrateFrom] =
+    useState<string | null>(null);
+  const queueScopeSessionRef = useRef(sessionId);
+  const queueScopeRef = useRef(queueScope);
+  queueScopeRef.current = queueScope;
+  useEffect(() => {
+    const previous = queueScopeSessionRef.current;
+    queueScopeSessionRef.current = sessionId;
+    if (shouldResetSessionScopedState(previous, sessionId)) {
+      setQueueMigrateFrom(null);
+      setQueueScope(sessionId ?? `draft-${Date.now()}`);
+    } else if (!previous && sessionId) {
+      // Draft became this session: same conversation, queue
+      // migrates under the session scope.
+      setQueueMigrateFrom(queueScopeRef.current);
+      setQueueScope(sessionId);
+    }
+  }, [sessionId]);
+  const sendQueue = useSendQueue(
+    isLoading, queueScope, queueMigrateFrom);
+  const handleSubmitRef = useRef<
+    (e?: any, snapshot?: ComposerSnapshot) => Promise<boolean>
+  >(async () => false);
+
+  // /clear, one semantics everywhere: clear this conversation's
+  // messages, keep the session, its binding and the draft text.
+  // While a turn runs it queues behind the turn like a send.
+  const executeClear = useCallback(async (): Promise<boolean> => {
+    try {
+      if (local.isLocal && sessionId) {
+        if (!await local.clearConversation()) {
+          throw new Error(t('chat.local.unavailable'));
+        }
+      } else if (sessionId) {
+        await host.transport.api.delete(
+          `/api/sessions/${encodeURIComponent(sessionId)}/messages`);
+        // SDK list, stored tree and leaf reset together: cleared
+        // history cannot resurface and the next send is a new root.
+        clearCloudConversation();
+        void onStreamFinished(sessionId).catch(() => undefined);
+      } else {
+        clearCloudConversation();
+      }
+      globalToast(t('chat.slash.cleared'));
+      return true;
+    } catch (error) {
+      globalToast(t('chat.slash.clear_failed', {
+        message: error instanceof Error ? error.message : String(error),
+      }));
+      return false;
+    }
+  }, [host, local, sessionId, clearCloudConversation, onStreamFinished, t]);
+  // Queued work runs through refs: a closure captured while a
+  // turn runs would see the stale running state and refuse.
+  const executeClearRef = useRef(executeClear);
+  executeClearRef.current = executeClear;
+  const requestClear = useCallback(() => {
+    if (isLoading) {
+      if (!sendQueue.enqueue(
+        '/clear', () => executeClearRef.current())) {
+        globalToast(t('chat.queue.full'));
+      }
+      return;
+    }
+    void executeClear();
+  }, [executeClear, isLoading, sendQueue, t]);
+
   // Composer routing by session environment: local sessions run on the
   // Desktop runtime, cloud sessions on the Gateway. A brand-new local
   // conversation still creates its session record first (identity and
   // sidebar entry), pins the environment to it, then auto-submits here.
-  const handleSubmit = useCallback(async (e?: any) => {
-    if (local.isLocal && sessionId) {
-      if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (attachments.some((attachment) => attachment.isUploading)) return;
-      const text = localInput.trim()
-        ? localInput : t('chat.local.attachments_only_prompt');
-      if ((!localInput.trim() && attachments.length === 0)
-          || local.running) return;
-      if (selectedSkill?.name === 'clear'
-          || selectedSkill?.name === 'prompt') {
-        // /clear//prompt have no local execution: never silently drop
-        // them, keep the chip and explain instead of sending. Skills,
-        // web search and knowledge (rag_search via Gateway) run
-        // locally for real.
-        globalToast(t('chat.local.slash_unavailable'));
-        return;
+  const handleSubmit = useCallback(async (
+    e?: any, snapshot?: ComposerSnapshot,
+  ): Promise<boolean> => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (!snapshot) {
+      // A draft that is exactly a system command executes it, in
+      // either environment — the literal text never sends.
+      // Handwritten commands take the menu path even with
+      // attachment cards on the draft; the cards stay as draft.
+      const command = parseSystemCommandText(localInput)
+        ?? (selectedSkill?.name === 'clear'
+          || selectedSkill?.name === 'prompt'
+          ? selectedSkill.name : null);
+      if (command === 'clear') {
+        setLocalInput('');
+        if (selectedSkill?.name === 'clear') setSelectedSkill(null);
+        requestClear();
+        return true;
       }
-      const submittedInput = localInput;
-      const submittedAttachments = attachments;
-      setLocalInput('');
-      const pendingAttachments = attachments.map((attachment) => ({
+      if (command === 'prompt') {
+        if (selectedSkill?.name === 'prompt') setSelectedSkill(null);
+        setLocalInput(t('chat.slash.prompt_template'));
+        return true;
+      }
+      if (isLoading) {
+        const queued = takeSnapshot();
+        if (!queued) return false;
+        const label = queuedMessageLabel({
+          text: queued.text,
+          attachmentNames: queued.attachments.map(a => a.name),
+        });
+        if (!sendQueue.enqueue(
+          label,
+          () => handleSubmitRef.current(undefined, queued),
+        )) {
+          // Queue full: the draft goes back, nothing is eaten.
+          setLocalInput((previous) => previous || queued.text);
+          restoreDraftAttachments(queued.attachments);
+          if (queued.skill) {
+            setSelectedSkill((previous) => previous ?? queued.skill);
+          }
+          globalToast(t('chat.queue.full'));
+          return false;
+        }
+        return true;
+      }
+    }
+    if (local.isLocal && sessionId) {
+      const draft: ComposerSnapshot = snapshot ?? {
+        text: localInput, attachments, skill: selectedSkill,
+        search: isSearchMode, knowledge: isKnowledgeMode,
+      };
+      if (draft.attachments.some(
+        (attachment) => attachment.status === 'uploading')) {
+        globalToast(t('chat.attachment_uploading_notice'));
+        return false;
+      }
+      if (draft.attachments.some(
+        (attachment) => attachment.status === 'failed'
+          && !(snapshot && attachment.errorReason === 'reference'))) {
+        globalToast(t('chat.attachment_failed_notice'));
+        return false;
+      }
+      const text = draft.text.trim()
+        ? draft.text : t('chat.local.attachments_only_prompt');
+      if ((!draft.text.trim() && draft.attachments.length === 0)
+          || local.running) return false;
+      const submittedInput = draft.text;
+      const submittedAttachments = draft.attachments;
+      if (!snapshot) {
+        setLocalInput('');
+        clearAttachments();
+        setSelectedSkill(null);
+      }
+      const pendingAttachments = draft.attachments.map((attachment) => ({
         name: attachment.name,
         mediaType: attachment.contentType,
         dataBase64: attachment.localDataBase64,
         referencePath: attachment.referencePath,
         previewUrl: attachment.url,
       }));
-      clearAttachments();
       userScrolledUpRef.current = false;
-      const pendingContext = consumePendingUiContext();
-      const pendingSkill = selectedSkill;
-      const skillName = pendingSkill?.name;
-      setSelectedSkill(null);
+      const pendingContext = snapshot
+        ? snapshot.uiContext : consumePendingUiContext();
+      const pendingSkill = draft.skill;
       const sent = await local.send(
         pendingContext ? `${text}\n\n${pendingContext}` : text,
         pendingAttachments.length ? pendingAttachments : undefined,
-        { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled });
+        { skillName: pendingSkill?.name, webSearch: draft.search, knowledge: draft.knowledge, memoryEnabled: localMemoryEnabled });
       // A failed local send eats nothing (docs/architecture/session-reliability.md): input, attachments
       // and the skill chip (issue 12) all come back for resend.
       // Anything typed or attached during the run wins / is kept.
-      if (!sent) {
+      // A queued snapshot instead reports failure to the queue,
+      // which keeps the entry visible for retry/cancel.
+      // An @ reference abort marks its card failed with the
+      // host's reason; the draft (or queued snapshot) keeps it
+      // visible for retry/remove instead of resending blind.
+      const referenceFailure = !sent
+        ? local.referenceFailureRef.current : null;
+      const markedAttachments = referenceFailure
+        ? submittedAttachments.map((attachment) =>
+          attachment.referencePath === referenceFailure.referencePath
+            ? { ...attachment, status: 'failed' as const,
+                errorReason: 'reference' as const,
+                errorMessage: referenceFailure.message }
+            : attachment)
+        : submittedAttachments;
+      if (!sent && snapshot && referenceFailure) {
+        snapshot.attachments = markedAttachments;
+      }
+      if (!sent && !snapshot) {
         setLocalInput((previous) => previous || submittedInput);
-        if (submittedAttachments.length) {
-          restoreAttachments(submittedAttachments);
+        if (markedAttachments.length) {
+          restoreDraftAttachments(markedAttachments);
         }
         if (pendingSkill) {
           setSelectedSkill((previous) => previous ?? pendingSkill);
         }
       }
-      return;
+      return sent;
     }
-    await onFormSubmit(e);
-  }, [attachments, clearAttachments, restoreAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
-    setLocalInput, setSelectedSkill, t, consumePendingUiContext]);
+    return onFormSubmit(e, snapshot);
+  }, [attachments, clearAttachments, restoreDraftAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
+    setLocalInput, setSelectedSkill, t, consumePendingUiContext,
+    isLoading, requestClear, sendQueue, takeSnapshot]);
+  handleSubmitRef.current = handleSubmit;
 
   // Prefill a new conversation from the public homepage without automatically sending it.
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
@@ -1243,6 +1546,21 @@ export function ChatSession({
     });
     setIsRightSidebarOpen(true);
   }, []);
+  // Attachment card preview: a reference card opens its file in
+  // the Files tab; any other ready card opens the attachment
+  // preview tab. No ready card is a dead control.
+  const handlePreviewAttachment = useCallback((entry: any) => {
+    if (!entry) { setPreviewAttachment(null); return; }
+    if (entry.referencePath) {
+      const path = String(entry.referencePath)
+        .replace(/^repo:/, '').replace(/^\d+:/, '');
+      fileOpenNonceRef.current += 1;
+      setFileOpenRequest({ path, nonce: fileOpenNonceRef.current });
+      openWorkspaceTabKind('files');
+      return;
+    }
+    setPreviewAttachment(entry);
+  }, [openWorkspaceTabKind]);
   // Picking an attachment preview opens the Files tab that hosts it.
   useEffect(() => {
     if (previewAttachment) openWorkspaceTabKind('files');
@@ -1789,13 +2107,30 @@ export function ChatSession({
   }, [textAreaRef]);
 
   // ── Actions ──
-  const { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry } = useMessageActions({
+  // Local resends queued behind a running turn must run the
+  // latest local.send, not the closure captured while running
+  // (its stale running flag would refuse the queued resend).
+  const localResendRef = useRef<
+    ((text: string, skillName?: string) => Promise<boolean>) | undefined
+  >(undefined);
+  localResendRef.current = local.isLocal
+    ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled })
+    : undefined;
+  const stableLocalSend = useCallback(
+    (text: string, skillName?: string) =>
+      localResendRef.current?.(text, skillName)
+        ?? Promise.resolve(false),
+    []);
+  const { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, editError, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry } = useMessageActions({
     host, messages, fullTree, sendMessage, isLoading,
+    enqueueResend: (label, run) => {
+      const queued = sendQueue.enqueue(label, run);
+      if (!queued) globalToast(t('chat.queue.full'));
+      return queued;
+    },
     // Issue 12: local regenerate/retry/edit resend on the Desktop
     // runtime carrying the original skillName (same form as cloud).
-    localSend: local.isLocal
-      ? (text, skillName) => local.send(text, undefined, { skillName, webSearch: isSearchMode, knowledge: isKnowledgeMode, memoryEnabled: localMemoryEnabled })
-      : undefined,
+    localSend: local.isLocal ? stableLocalSend : undefined,
   });
 
   const onExtractArtifact = useCallback((artifact: any) => {
@@ -2252,6 +2587,8 @@ export function ChatSession({
                     reducedMotion, t, getLocalizedName, copyToClipboard, copiedId,
                     messageFeedback, setMessageFeedback, handleRegenerate, startEditing,
                     editingMessageId, editText, setEditText, submitEdit, cancelEdit,
+                    editError, handleRetry,
+                    editCarriesAttachments: !local.isLocal,
                     setPreviewAttachment, previewAttachment, activeCapsule, setActiveCapsule,
                     sendMessage, branchIndex: branchMetadata.branchIndex,
                     totalBranches: branchMetadata.totalBranches, onBranchChange, isStopped,
@@ -2543,6 +2880,13 @@ export function ChatSession({
           attachments={attachments}
           addFiles={addFiles}
           removeFile={removeFile}
+          retryFile={retryFile}
+          onSystemCommand={(command) => {
+            if (command === 'clear') requestClear();
+          }}
+          queuedMessages={sendQueue.items}
+          onCancelQueued={sendQueue.cancel}
+          onRetryQueued={sendQueue.retry}
           isModelDropdownOpen={isModelDropdownOpen}
           setIsModelDropdownOpen={setIsModelDropdownOpen}
           isSearchMode={isSearchMode}
@@ -2560,7 +2904,7 @@ export function ChatSession({
           textAreaRef={textAreaRef}
           t={t}
           lastUserMessage={messages.filter(m => m.role === 'user').pop()?.content}
-          setPreviewAttachment={setPreviewAttachment}
+          setPreviewAttachment={handlePreviewAttachment}
           ghostText={ghostText}
           setGhostText={setGhostText}
           isPredicting={isPredicting}
@@ -2572,11 +2916,13 @@ export function ChatSession({
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder}
-          localFileMentions={local.isLocal ? localFileMentions : undefined}
+          fileMentions={local.isLocal ? localFileMentions : cloudFileMentions}
+          fileMentionsTruncated={local.isLocal
+            ? localFileMentionsTruncated
+            : cloudFileMentionsTruncated}
           localSkills={local.isLocal ? localSkills : undefined}
           skillsError={local.isLocal ? localSkillsError : undefined}
-          onMentionFilesChange={local.isLocal
-            ? handleMentionFilesChange : undefined}
+          onMentionFilesChange={handleMentionFilesChange}
           onAddFolder={local.isLocal && sessionId
             && localBridge?.pickLocalFolder
             ? () => void beginFolderChange('add') : undefined}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MessagesSquare } from 'lucide-react';
+import { MessagesSquare, Pencil, RotateCcw } from 'lucide-react';
 import type { ReasoningEffort } from '@ocean/contracts';
 import { ChatInput } from './ChatInput';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -21,6 +21,15 @@ import {
   type LocalInquiryResponse, type LocalSessionBridge,
 } from '../../lib/local-session';
 import type { ChatTransport } from '../../lib/chat-host';
+import {
+  judgeAttachmentBatch, MAX_MESSAGE_ATTACHMENT_BYTES,
+  mentionReferenceSync, parseSystemCommandText, queuedMessageLabel,
+  referenceFitsCap, type MentionFileOption,
+} from '../../lib/composer';
+import { useSendQueue } from '../../lib/useSendQueue';
+import type {
+  CloudReferenceResolver, PendingAttachment,
+} from '../../lib/useChatInput';
 
 type Translate = (key: string, options?: any) => string;
 
@@ -74,6 +83,16 @@ export interface SideChatPaneProps {
     reason?: string;
     warnings?: string[];
   };
+  /** @ workspace files, same source rule as the main composer:
+   *  local bound folders or the main session's bound cloud
+   *  repository. */
+  fileMentions?: MentionFileOption[];
+  fileMentionsTruncated?: boolean;
+  /** Attachment card preview, hosted by the main session's
+   *  Files tab exactly as the main composer's cards. */
+  onPreviewAttachment?: (attachment: any) => void;
+  /** Cloud bound-repository @ file reader (main session binding). */
+  resolveCloudReference?: CloudReferenceResolver;
   /** Skills-menu manage/add entries jump to the library, as in the
    *  main composer. */
   onMainTabChange?: (id: string) => void;
@@ -127,12 +146,17 @@ export function SideChatPane({
   permissionMode, onPermissionModeChange,
   selectedModelId, models, onModelChange,
   reasoningEffort, onReasoningEffortChange, token, transport, search,
-  knowledge, localSkills, skillsError, localSandbox,
+  knowledge, localSkills, skillsError, localSandbox, fileMentions,
+  fileMentionsTruncated, onPreviewAttachment, resolveCloudReference,
   onMainTabChange, onOpenProject, readOnly = false, t,
 }: SideChatPaneProps) {
   const [input, setInput] = useState('');
-  const [attachments, setAttachments] =
-    useState<Array<{ id: string; name: string; file: File }>>([]);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const attachmentsRef = useRef<PendingAttachment[]>([]);
+  attachmentsRef.current = attachments;
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [selectedSkill, setSelectedSkill] =
     useState<{ name: string; provider: string; desc?: string } | null>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
@@ -172,6 +196,153 @@ export function SideChatPane({
         : readOnly
           ? t('chat.side_chat.read_only')
           : undefined;
+
+  // Attachment cards: the same caps, thumbnails, uploading state
+  // and failed-card shape as the main composer (docs/architecture/
+  // composer-message-flow.md). Bytes move when the card is added
+  // (Gateway upload in the cloud, in-memory base64 locally), so
+  // uploading/ready/failed is visible before send, not discovered
+  // after a phantom user message.
+  const patchAttachment = (
+    id: string, patch: Partial<PendingAttachment>,
+  ) => setAttachments(prev => prev.map(entry =>
+    entry.id === id ? { ...entry, ...patch } : entry));
+  const transferAttachment = async (att: PendingAttachment) => {
+    if (!att.file) return;
+    patchAttachment(att.id, {
+      status: 'uploading', isUploading: true,
+      errorReason: undefined, errorMessage: undefined,
+    });
+    try {
+      if (isLocal) {
+        const dataBase64 = await fileToBase64(att.file);
+        patchAttachment(att.id, {
+          status: 'ready', isUploading: false, localDataBase64: dataBase64,
+          url: att.contentType.startsWith('image/')
+            && att.file.size <= 10 * 1024 * 1024
+            ? `data:${att.contentType};base64,${dataBase64}` : undefined,
+        });
+        return;
+      }
+      const formData = new FormData();
+      formData.append('file', att.file);
+      if (chat.sessionId) formData.append('sessionId', chat.sessionId);
+      const data = await transport.api.post<any>('/api/upload', formData);
+      patchAttachment(att.id, {
+        status: 'ready', isUploading: false,
+        attachmentId: data.id,
+        name: data.originalName || att.file.name,
+        contentType: data.mimetype || att.contentType,
+        url: data.url,
+      });
+    } catch (err) {
+      patchAttachment(att.id, {
+        status: 'failed', isUploading: false, errorReason: 'upload',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+  const addFiles = (files: File[]) => {
+    if (files.length === 0) return;
+    const verdict = judgeAttachmentBatch(
+      attachmentsRef.current.filter(att => att.status !== 'failed'),
+      files.map(file => ({ file, name: file.name, sizeBytes: file.size })),
+    );
+    const card = (
+      file: File, failed?: PendingAttachment['errorReason'],
+    ): PendingAttachment => ({
+      id: `side-${crypto.randomUUID()}`,
+      file, name: file.name,
+      contentType: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+      isUploading: !failed,
+      status: failed ? 'failed' : 'uploading',
+      errorReason: failed,
+      previewUrl: file.type.startsWith('image/')
+        && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file) : undefined,
+    });
+    const accepted = verdict.accepted.map(({ file }) => card(file));
+    setAttachments(prev => [
+      ...prev,
+      ...accepted,
+      ...verdict.rejected.map(({ file: candidate, reason }) =>
+        card(candidate.file, reason)),
+    ]);
+    accepted.forEach(att => { void transferAttachment(att); });
+  };
+  const removeFile = (id: string) => {
+    const att = attachmentsRef.current.find(entry => entry.id === id);
+    if (att?.previewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(att.previewUrl);
+    }
+    setAttachments(prev => prev.filter(entry => entry.id !== id));
+  };
+  const retryFile = (id: string) => {
+    const att = attachmentsRef.current.find(entry => entry.id === id);
+    if (!att || att.status !== 'failed') return;
+    if (att.referencePath) {
+      const others = attachmentsRef.current.filter(
+        entry => entry.id !== id);
+      if (!referenceFitsCap(others)) {
+        patchAttachment(id, { errorReason: 'too-many' });
+        return;
+      }
+      patchAttachment(id, {
+        status: 'ready', errorReason: undefined, errorMessage: undefined,
+      });
+      return;
+    }
+    if (!att.file) return;
+    if (att.errorReason === 'upload') {
+      void transferAttachment(att);
+      return;
+    }
+    const others = attachmentsRef.current.filter(
+      entry => entry.id !== id && entry.status !== 'failed');
+    const verdict = judgeAttachmentBatch(others, [{
+      file: att.file, name: att.name, sizeBytes: att.file.size,
+    }]);
+    if (verdict.rejected.length) {
+      patchAttachment(id, { errorReason: verdict.rejected[0].reason });
+      return;
+    }
+    void transferAttachment(att);
+  };
+  const seenMentionFilesRef = useRef<Set<string>>(new Set());
+  const handleMentionFilesChange = (referencePaths: string[]) => {
+    // Only a previously reported mention deletes its card by
+    // disappearing; a restored card survives later keystrokes.
+    const { removed, nextSeen } = mentionReferenceSync(
+      seenMentionFilesRef.current, referencePaths);
+    seenMentionFilesRef.current = nextSeen;
+    setAttachments(prev => {
+      const kept = prev.filter(att => !att.referencePath
+        || !removed.includes(att.referencePath));
+      const added: PendingAttachment[] = [];
+      for (const referencePath of referencePaths) {
+        if (kept.some(att => att.referencePath === referencePath)
+            || added.some(att => att.referencePath === referencePath)) {
+          continue;
+        }
+        const mention = (fileMentions ?? []).find(
+          entry => entry.id === referencePath);
+        // References count toward the cap: over it, a failed
+        // card with the reason, never a silent admit/drop.
+        const fits = referenceFitsCap([...kept, ...added]);
+        added.push({
+          id: `ref-${referencePath}`,
+          name: mention?.label
+            ?? referencePath.split('/').pop() ?? referencePath,
+          contentType: 'application/octet-stream',
+          referencePath, isUploading: false,
+          status: fits ? 'ready' : 'failed',
+          ...(fits ? {} : { errorReason: 'too-many' as const }),
+        });
+      }
+      return [...kept, ...added];
+    });
+  };
 
   useEffect(() => {
     const list = listRef.current;
@@ -227,25 +398,75 @@ export function SideChatPane({
     }
   };
 
-  const sendCloud = async (
-    sessionId: string, prompt: string, pendingFiles: File[],
-    pendingSkillName: string | undefined,
-  ) => {
+  /** Resolve/upload every attachment before the user message is
+   *  appended: a reference or upload failure aborts with the
+   *  draft intact and no phantom message in the flow. */
+  const prepareCloudAttachments = async (
+    pendingAttachments: PendingAttachment[],
+  ): Promise<Array<{
+    id: string; name: string; contentType: string; url: string;
+  }>> => {
     const attachments: Array<{
       id: string; name: string; contentType: string; url: string;
     }> = [];
-    for (const file of pendingFiles) {
-      const formData = new FormData();
-      formData.append('file', file);
-      const data = await transport.api.post<any>('/api/upload', formData);
-      attachments.push({
-        id: data.id,
-        name: data.originalName || file.name,
-        contentType: data.mimetype || file.type
-          || 'application/octet-stream',
-        url: data.url,
-      });
+    for (const att of pendingAttachments) {
+      if (att.attachmentId && att.url) {
+        attachments.push({
+          id: att.attachmentId, name: att.name,
+          contentType: att.contentType, url: att.url,
+        });
+        continue;
+      }
+      // Cloud @ references read the bound-repository file at send
+      // time and upload through the same owner-bound path as a
+      // picked file — identical to the main composer.
+      let file = att.file;
+      try {
+        if (att.referencePath?.startsWith('repo:')) {
+          if (!resolveCloudReference) {
+            throw new Error(t('chat.local.panes.cloud_files_unavailable'));
+          }
+          file = (await resolveCloudReference(
+            att.referencePath.slice('repo:'.length))).file;
+          const othersBytes = pendingAttachments.reduce(
+            (sum, entry) => entry.id === att.id
+              ? sum : sum + (entry.sizeBytes ?? 0), 0);
+          if (othersBytes + file.size > MAX_MESSAGE_ATTACHMENT_BYTES) {
+            throw new Error(
+              'Referenced file exceeds the per-message attachment limit.');
+          }
+        }
+        if (!file) throw new Error(att.name);
+        const formData = new FormData();
+        formData.append('file', file);
+        const data = await transport.api.post<any>('/api/upload', formData);
+        attachments.push({
+          id: data.id,
+          name: data.originalName || file.name,
+          contentType: data.mimetype || file.type
+            || 'application/octet-stream',
+          url: data.url,
+        });
+      } catch (err) {
+        if (att.referencePath) {
+          throw Object.assign(
+            err instanceof Error ? err : new Error(String(err)),
+            { referencePath: att.referencePath });
+        }
+        throw err;
+      }
     }
+    return attachments;
+  };
+
+  const sendCloud = async (
+    sessionId: string, prompt: string,
+    attachments: Array<{
+      id: string; name: string; contentType: string; url: string;
+    }>,
+    pendingSkillName: string | undefined,
+    searchMode: boolean, knowledgeMode: boolean,
+  ) => {
     const controller = new AbortController();
     abortRef.current = controller;
     const response = await transport.fetch('/api/chat', {
@@ -274,8 +495,8 @@ export function SideChatPane({
         modelId: wireModelId(selectedModelId),
         reasoningEffort,
         sessionId,
-        search: isSearchMode,
-        knowledge: isKnowledgeMode,
+        search: searchMode,
+        knowledge: knowledgeMode,
       }),
     });
     if (!response.ok || !response.body) {
@@ -310,16 +531,26 @@ export function SideChatPane({
   };
 
   const sendLocal = async (
-    history: SideChatMessage[], prompt: string, pendingFiles: File[],
+    history: SideChatMessage[], prompt: string,
+    pendingAttachments: PendingAttachment[],
     pendingSkillName: string | undefined,
+    searchMode: boolean, knowledgeMode: boolean,
   ) => {
     if (!bridge) throw new Error('Local bridge unavailable');
     if (!parentSessionId) throw new Error('No main session');
-    const attachments = await Promise.all(pendingFiles.map(async (file) => ({
-      name: file.name,
-      mediaType: file.type || 'application/octet-stream',
-      dataBase64: await fileToBase64(file),
-    })));
+    const attachments = await Promise.all(
+      pendingAttachments.map(async (att) => att.referencePath
+        ? {
+            name: att.name, mediaType: att.contentType,
+            referencePath: att.referencePath,
+          }
+        : {
+            name: att.name,
+            mediaType: att.contentType,
+            dataBase64: await fileToBase64(att.file!),
+          }));
+    let localError: string | null = null;
+    let localReferencePath: string | undefined;
     const requestId = `side-${crypto.randomUUID()}`;
     localRequestRef.current = requestId;
     const unsubscribe = bridge.onLocalChatEvent(({ requestId: id, event }) => {
@@ -352,14 +583,25 @@ export function SideChatPane({
             : [...previous, entry];
         });
       } else if (event.type === 'error') {
-        setError(t('chat.side_chat.failed', { message: event.message }));
+        localError = event.message;
+        localReferencePath = event.referencePath;
+        if (!event.referencePath) {
+          setError(t('chat.side_chat.failed', { message: event.message }));
+          onChatChange((prev) => ({
+            ...prev,
+            messages: [...prev.messages, {
+              role: 'assistant' as const, content: event.message,
+              error: event.message,
+            }],
+          }));
+        }
       }
     });
     try {
       await bridge.localChat({
         requestId,
         prompt,
-        history: history.map(({ role, content }) => ({ role, content })),
+        history: history.map(({ role, content, skillName }) => ({ role, content, ...(skillName ? { skillName } : {}) })),
         // The side chat's own persisted local session, owned by the
         // main session — never an orphan, never the main history.
         sessionId: chat.id,
@@ -373,8 +615,8 @@ export function SideChatPane({
         additionalDirectories: chat.additionalDirectories.length
           ? chat.additionalDirectories : undefined,
         skillName: pendingSkillName,
-        webSearch: isSearchMode,
-        knowledge: isKnowledgeMode,
+        webSearch: searchMode,
+        knowledge: knowledgeMode,
         // Side chats never read memory, documents only.
         memoryEnabled: false,
       });
@@ -383,30 +625,123 @@ export function SideChatPane({
       localRequestRef.current = null;
       setLocalApproval(null);
     }
+    // The bridge resolves on the terminal error event; surface it
+    // as a failure so the draft/queue handling sees the truth.
+    if (localError) {
+      throw Object.assign(new Error(localError),
+        localReferencePath ? { referencePath: localReferencePath } : {});
+    }
   };
 
-  const send = async () => {
-    if (running || composerDisabled) return;
-    const prompt = input.trim();
-    const pendingSkill = selectedSkill;
-    // Slash commands keep the side chat's semantics under the shared
-    // composer: /clear clears this side chat (session and ownership
-    // kept), never the main session. /prompt mirrors the main
-    // composer — executed by the Gateway on cloud, explained instead
-    // of silently dropped on local.
-    if (pendingSkill?.name === 'clear') {
-      setInput('');
-      setSelectedSkill(null);
-      await clearChat();
+  interface SideSnapshot {
+    text: string;
+    attachments: PendingAttachment[];
+    skill: { name: string; provider: string; desc?: string } | null;
+    search: boolean;
+    knowledge: boolean;
+  }
+  const sendQueue = useSendQueue(running);
+  const sendRef = useRef<
+    (snapshot?: SideSnapshot) => Promise<boolean>
+  >(async () => false);
+
+  const clearChat = async (): Promise<boolean> => {
+    try {
+      await onClearChat();
+      setError(null);
+      setEditingIndex(null);
+      setEditError(null);
+      return true;
+    } catch (err) {
+      setError(t('chat.side_chat.failed', {
+        message: err instanceof Error ? err.message : String(err),
+      }));
+      return false;
+    }
+  };
+  const clearChatRef = useRef(clearChat);
+  clearChatRef.current = clearChat;
+  const requestClear = () => {
+    if (running) {
+      if (!sendQueue.enqueue('/clear', () => clearChatRef.current())) {
+        setError(t('chat.queue.full'));
+      }
       return;
     }
-    if (pendingSkill?.name === 'prompt' && isLocal) {
-      setError(t('chat.local.slash_unavailable'));
-      return;
+    void clearChat();
+  };
+
+  const send = async (snapshot?: SideSnapshot): Promise<boolean> => {
+    if (composerDisabled) return false;
+    if (!snapshot) {
+      // System commands, one semantics with the main composer:
+      // /clear clears this side chat (session and ownership
+      // kept), never the main session; /prompt inserts the
+      // template. The literal text never sends.
+      // Handwritten commands take the menu path even with
+      // attachment cards on the draft; the cards stay as draft.
+      const command = parseSystemCommandText(input)
+        ?? (selectedSkill?.name === 'clear'
+          || selectedSkill?.name === 'prompt'
+          ? selectedSkill.name : null);
+      if (command === 'clear') {
+        setInput('');
+        if (selectedSkill?.name === 'clear') setSelectedSkill(null);
+        requestClear();
+        return true;
+      }
+      if (command === 'prompt') {
+        if (selectedSkill?.name === 'prompt') setSelectedSkill(null);
+        setInput(t('chat.slash.prompt_template'));
+        return true;
+      }
+      if (attachments.some(att => att.status === 'uploading')) {
+        setError(t('chat.attachment_uploading_notice'));
+        return false;
+      }
+      if (attachments.some(att => att.status === 'failed')) {
+        setError(t('chat.attachment_failed_notice'));
+        return false;
+      }
+      if (!input.trim() && attachments.length === 0) return false;
+      if (running) {
+        const queued: SideSnapshot = {
+          text: input, attachments, skill: selectedSkill,
+          search: isSearchMode, knowledge: isKnowledgeMode,
+        };
+        const label = queuedMessageLabel({
+          text: queued.text,
+          attachmentNames: queued.attachments.map(a => a.name),
+        });
+        if (!sendQueue.enqueue(
+          label, () => sendRef.current(queued),
+        )) {
+          setError(t('chat.queue.full'));
+          return false;
+        }
+        setInput('');
+        setAttachments([]);
+        setSelectedSkill(null);
+        return true;
+      }
     }
-    if (!prompt && attachments.length === 0) return;
+    const draft: SideSnapshot = snapshot ?? {
+      text: input, attachments, skill: selectedSkill,
+      search: isSearchMode, knowledge: isKnowledgeMode,
+    };
+    if (draft.attachments.some(att => att.status === 'uploading')) {
+      setError(t('chat.attachment_uploading_notice'));
+      return false;
+    }
+    if (draft.attachments.some(att => att.status === 'failed'
+        && !(snapshot && att.errorReason === 'reference'))) {
+      setError(t('chat.attachment_failed_notice'));
+      return false;
+    }
+    const prompt = draft.text.trim()
+      || t('chat.local.attachments_only_prompt');
+    const pendingSkill = draft.skill;
     const history = chat.messages;
-    const pendingFiles = attachments.map((entry) => entry.file);
     setError(null);
     setToolName(null);
     setRunning(true);
@@ -419,9 +754,15 @@ export function SideChatPane({
         sessionId = await onCreateSession(
           chat.title || sideChatTitle(prompt));
       }
-      setInput('');
-      setAttachments([]);
-      setSelectedSkill(null);
+      // Attachments resolve before the user message exists in
+      // the flow: failure here is an abort, not a phantom turn.
+      const prepared = isLocal
+        ? null : await prepareCloudAttachments(draft.attachments);
+      if (!snapshot) {
+        setInput('');
+        setAttachments([]);
+        setSelectedSkill(null);
+      }
       onChatChange((prev) => ({
         ...prev,
         sessionId: isLocal ? prev.id : sessionId,
@@ -431,26 +772,76 @@ export function SideChatPane({
         messages: [...prev.messages, {
           role: 'user',
           content: prompt,
-          attachmentNames: pendingFiles.map((file) => file.name),
+          attachmentNames: draft.attachments.map((att) => att.name),
+          skillName: pendingSkill?.name,
         }],
       }));
       if (isLocal) {
-        await sendLocal(history, prompt, pendingFiles, pendingSkill?.name);
+        await sendLocal(history, prompt, draft.attachments,
+          pendingSkill?.name, draft.search, draft.knowledge);
       } else {
-        await sendCloud(sessionId!, prompt, pendingFiles, pendingSkill?.name);
+        await sendCloud(sessionId!, prompt, prepared ?? [],
+          pendingSkill?.name, draft.search, draft.knowledge);
       }
+      draft.attachments.forEach(att => {
+        if (att.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(att.previewUrl);
+        }
+      });
+      return true;
     } catch (err) {
-      // A failed send keeps the skill chip selection (same as the
-      // main composer) so resending needs no re-pick; a newer pick
-      // made during the run wins.
-      if (pendingSkill) {
-        setSelectedSkill((previous) => previous ?? pendingSkill);
+      // An @ reference abort marks its card failed and removes
+      // the optimistic user message: the turn never happened.
+      const referencePath = (err as { referencePath?: string })
+        ?.referencePath;
+      const marked = referencePath
+        ? draft.attachments.map((att) =>
+          att.referencePath === referencePath
+            ? { ...att, status: 'failed' as const,
+                errorReason: 'reference' as const,
+                errorMessage: err instanceof Error
+                  ? err.message : String(err) }
+            : att)
+        : draft.attachments;
+      if (referencePath) {
+        if (snapshot) snapshot.attachments = marked;
+        onChatChange((prev) => {
+          const index = prev.messages.map((message, i) => i)
+            .reverse().find((i) =>
+              prev.messages[i].role === 'user'
+              && prev.messages[i].content === prompt);
+          return index === undefined ? prev : {
+            ...prev,
+            messages: prev.messages.filter((_, i) => i !== index),
+          };
+        });
+      }
+      // A failed send eats nothing: the draft, attachments and
+      // skill chip come back (a newer pick wins). A queued
+      // snapshot reports failure to the queue instead, which
+      // keeps the entry visible for retry/cancel.
+      if (!snapshot) {
+        setInput((previous) => previous || draft.text);
+        for (const att of marked) {
+          if (att.referencePath) {
+            seenMentionFilesRef.current.delete(att.referencePath);
+          }
+        }
+        setAttachments((previous) => [
+          ...marked.filter(
+            att => !previous.some(entry => entry.id === att.id)),
+          ...previous,
+        ]);
+        if (pendingSkill) {
+          setSelectedSkill((previous) => previous ?? pendingSkill);
+        }
       }
       if (!(err instanceof Error && err.name === 'AbortError')) {
         setError(t('chat.side_chat.failed', {
           message: err instanceof Error ? err.message : String(err),
         }));
       }
+      return false;
     } finally {
       setRunning(false);
       onChatChange((prev) => ({ ...prev, running: false }));
@@ -459,6 +850,51 @@ export function SideChatPane({
       setCloudInquiry(null);
       abortRef.current = null;
     }
+  };
+  sendRef.current = send;
+
+  /** Edit/retry resend: a new turn with the (edited) text and the
+   *  original skill pick, queued behind a running turn like a
+   *  composer send. Original attachments are not retained, and
+   *  the editor says so instead of dropping them silently. */
+  const resend = async (
+    text: string, skillName?: string,
+  ): Promise<boolean> => {
+    const snapshot: SideSnapshot = {
+      text, attachments: [],
+      skill: skillName ? { name: skillName, provider: 'ocean' } : null,
+      search: isSearchMode, knowledge: isKnowledgeMode,
+    };
+    if (running) {
+      const queued = sendQueue.enqueue(
+        queuedMessageLabel({ text }),
+        () => sendRef.current(snapshot),
+      );
+      if (!queued) setError(t('chat.queue.full'));
+      return queued;
+    }
+    return send(snapshot);
+  };
+  const retryLast = () => {
+    const source = [...chat.messages].reverse()
+      .find(message => message.role === 'user');
+    if (source) void resend(source.content, source.skillName);
+  };
+  const submitEdit = async (index: number) => {
+    const trimmed = editText.trim();
+    if (!trimmed) {
+      setEditError('empty');
+      return;
+    }
+    const source = chat.messages[index];
+    const sent = await resend(trimmed, source?.skillName);
+    if (!sent) {
+      setEditError('failed');
+      return;
+    }
+    setEditingIndex(null);
+    setEditText('');
+    setEditError(null);
   };
 
   const decideCloud = async (
@@ -515,18 +951,6 @@ export function SideChatPane({
     setLocalApproval(null);
   };
 
-  const clearChat = async () => {
-    if (running) return;
-    try {
-      await onClearChat();
-      setError(null);
-    } catch (err) {
-      setError(t('chat.side_chat.failed', {
-        message: err instanceof Error ? err.message : String(err),
-      }));
-    }
-  };
-
   const localInquiry = localApproval
     ? localInquirySteps(localApproval.toolName, localApproval.input)
     : undefined;
@@ -579,15 +1003,90 @@ export function SideChatPane({
         {chat.messages.map((message, index) => (
           <div key={index}
             className={message.role === 'user'
-              ? 'ml-8 rounded-2xl bg-muted px-3 py-2 text-sm'
+              ? 'group/message ml-8 rounded-2xl bg-muted px-3 py-2 text-sm'
               : 'mr-2 px-1 text-sm'}>
-            {message.role === 'assistant'
-              ? <ChatMarkdown text={message.content} />
-              : <p className="whitespace-pre-wrap">{message.content}</p>}
-            {message.attachmentNames && message.attachmentNames.length > 0 && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {message.attachmentNames.join(', ')}
-              </p>
+            {editingIndex === index ? (
+              <div className="space-y-2" data-side-chat-edit>
+                <textarea
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      void submitEdit(index);
+                    }
+                    if (e.key === 'Escape') {
+                      setEditingIndex(null);
+                      setEditError(null);
+                    }
+                  }}
+                  autoFocus
+                  rows={Math.min(6, editText.split('\n').length + 1)}
+                  className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
+                />
+                {message.attachmentNames
+                  && message.attachmentNames.length > 0 && (
+                  <p role="note" className="text-[11px] text-status-warning">
+                    {t('chat.edit.attachments_not_carried')}
+                  </p>
+                )}
+                {editError && (
+                  <p role="alert" className="text-[11px] font-medium text-status-danger">
+                    {t(editError === 'empty'
+                      ? 'chat.edit.empty' : 'chat.edit.failed')}
+                  </p>
+                )}
+                <div className="flex items-center justify-end gap-2">
+                  <button type="button"
+                    onClick={() => {
+                      setEditingIndex(null);
+                      setEditError(null);
+                    }}
+                    className="rounded-lg px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-card">
+                    {t('common.cancel')}
+                  </button>
+                  <button type="button"
+                    onClick={() => void submitEdit(index)}
+                    className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">
+                    {t('chat.edit.save')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {message.role === 'assistant'
+                  ? <ChatMarkdown text={message.content} />
+                  : <p className="whitespace-pre-wrap">{message.content}</p>}
+                {message.attachmentNames
+                  && message.attachmentNames.length > 0 && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {message.attachmentNames.join(', ')}
+                  </p>
+                )}
+                <div className="mt-1 flex items-center gap-1">
+                  {message.role === 'user' && !composerDisabled && (
+                    <button type="button" data-side-chat-edit-entry
+                      aria-label={t('common.edit')}
+                      onClick={() => {
+                        setEditingIndex(index);
+                        setEditText(message.content);
+                        setEditError(null);
+                      }}
+                      className="rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-card group-hover/message:opacity-100 focus-visible:opacity-100">
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {message.role === 'assistant' && message.error
+                    && index === chat.messages.length - 1 && (
+                    <button type="button" data-side-chat-retry
+                      onClick={retryLast}
+                      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-status-danger hover:bg-status-danger-tint/10">
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      {t('common.retry')}
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </div>
         ))}
@@ -714,9 +1213,20 @@ export function SideChatPane({
           </div>
         ))}
         {error && (
-          <p role="alert" className="px-1 text-xs text-status-warning">
-            {error}
-          </p>
+          <div role="alert" className="flex items-center gap-2 px-1">
+            <p className="min-w-0 flex-1 text-xs text-status-warning">
+              {error}
+            </p>
+            {chat.messages.some(
+              message => message.role === 'user') && (
+              <button type="button" data-side-chat-retry
+                onClick={retryLast}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-status-danger hover:bg-status-danger-tint/10">
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t('common.retry')}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -755,14 +1265,19 @@ export function SideChatPane({
           selectedSkill={selectedSkill}
           setSelectedSkill={setSelectedSkill}
           attachments={attachments}
-          addFiles={(added) => setAttachments((prev) => [
-            ...prev,
-            ...added.map((file) => ({
-              id: crypto.randomUUID(), name: file.name, file,
-            })),
-          ].slice(0, 10))}
-          removeFile={(id) => setAttachments((prev) =>
-            prev.filter((entry) => entry.id !== id))}
+          addFiles={addFiles}
+          removeFile={removeFile}
+          retryFile={retryFile}
+          onSystemCommand={(command) => {
+            if (command === 'clear') requestClear();
+          }}
+          queuedMessages={sendQueue.items}
+          onCancelQueued={sendQueue.cancel}
+          onRetryQueued={sendQueue.retry}
+          fileMentions={fileMentions}
+          fileMentionsTruncated={fileMentionsTruncated}
+          setPreviewAttachment={onPreviewAttachment}
+          onMentionFilesChange={handleMentionFilesChange}
           isModelDropdownOpen={isModelDropdownOpen}
           setIsModelDropdownOpen={setIsModelDropdownOpen}
           isSearchMode={isSearchMode}

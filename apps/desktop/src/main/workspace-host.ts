@@ -100,7 +100,7 @@ export type LocalChatEvent =
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
   | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: PriceTier }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; referencePath?: string }
 
 export interface LocalAttachment {
   name: string
@@ -553,6 +553,10 @@ export class WorkspaceHost {
     return this.sessionsRequest('delete', { id })
   }
 
+  clearLocalSession(id: string): Promise<boolean> {
+    return this.sessionsRequest('clear', { id })
+  }
+
   renameLocalSession(id: string, title: string): Promise<boolean> {
     return this.sessionsRequest('rename', { id, title })
   }
@@ -573,7 +577,7 @@ export class WorkspaceHost {
 
   private sessionsRequest<T>(
     action: 'list' | 'search' | 'archive' | 'delete' | 'rename'
-      | 'pin' | 'export' | 'retry-save',
+      | 'pin' | 'export' | 'retry-save' | 'clear',
     fields: {
       id?: string; query?: string; archived?: boolean
       pinned?: boolean; title?: string

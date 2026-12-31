@@ -211,6 +211,8 @@ function createWindow(): void {
           query.id as string, query.archived as boolean)
       case 'delete':
         return workspaceHost.deleteLocalSession(query.id as string)
+      case 'clear':
+        return workspaceHost.clearLocalSession(query.id as string)
       case 'rename':
         return workspaceHost.renameLocalSession(
           query.id as string, query.title as string)
