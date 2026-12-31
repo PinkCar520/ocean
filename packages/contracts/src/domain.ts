@@ -99,7 +99,13 @@ const deviceActionArgumentsSchema = z
   .record(z.string().min(1).max(128), z.string().max(2000))
   .refine((value) => Object.keys(value).length <= 32, {
     message: 'arguments has too many entries',
-  });
+  })
+  .refine(
+    (value) => Object.keys(value).every(
+      (key) => key !== '__proto__' && key !== 'constructor' && key !== 'prototype',
+    ),
+    { message: 'arguments contains a reserved key' },
+  );
 
 export const deviceActionSchema = z
   .object({

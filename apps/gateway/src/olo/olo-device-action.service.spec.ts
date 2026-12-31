@@ -251,6 +251,11 @@ describe('OloDeviceActionService receipts', () => {
       status: 'submitted', evidence: {}, summary: '',
       permissionDecision: 'allow',
     })).rejects.toThrow('Invalid device action receipt');
+    await expect(service.reportReceipt(device, action.id, {
+      status: 'submitted',
+      evidence: JSON.parse('{"__proto__":"polluted"}'), summary: '',
+    })).rejects.toThrow('Invalid device action receipt');
+    expect(({} as any).polluted).toBeUndefined();
   });
 
   it('sweeps expired prepared actions and accepts late verified facts', async () => {

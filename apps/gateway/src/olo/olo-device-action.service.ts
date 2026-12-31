@@ -29,6 +29,20 @@ export const OLO_DEVICE_ACTION_EXPIRED_ACTION = 'olo.device_action.expired';
  * instead of executing stale intent on a device that comes back. */
 export const DEVICE_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
 
+const RESERVED_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Reject reserved keys in device-supplied records before schema
+ * parsing (which may silently drop them), so evidence/arguments can
+ * never carry prototype-pollution keys into stored JSON. */
+function hasReservedRecordKey(body: unknown, fields: string[]): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  return fields.some((field) => {
+    const record = (body as Record<string, unknown>)[field];
+    return !!record && typeof record === 'object' && !Array.isArray(record)
+      && Object.keys(record).some(key => RESERVED_RECORD_KEYS.has(key));
+  });
+}
+
 type ActionRow = {
   id: string;
   userId: string;
@@ -288,6 +302,9 @@ export class OloDeviceActionService {
     actionId: string,
     body: unknown,
   ): Promise<DeviceActionContract> {
+    if (hasReservedRecordKey(body, ['evidence'])) {
+      throw new BadRequestException('Invalid device action receipt.');
+    }
     const parsed = deviceActionReceiptReportSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid device action receipt.');
     const report = parsed.data;
@@ -299,13 +316,14 @@ export class OloDeviceActionService {
       if (row.origin !== 'server') {
         throw new ConflictException('Local receipts are reported as local receipts.');
       }
-      const evidence = { ...stringRecord(row.evidence) };
+      const mergedEvidence = new Map(Object.entries(stringRecord(row.evidence)));
       for (const [key, value] of Object.entries(report.evidence)) {
-        if (evidence[key] !== undefined && evidence[key] !== value) {
+        if (mergedEvidence.has(key) && mergedEvidence.get(key) !== value) {
           throw new ConflictException('Receipt evidence conflicts with an earlier report.');
         }
-        evidence[key] = value;
+        mergedEvidence.set(key, value);
       }
+      const evidence = Object.fromEntries(mergedEvidence);
       const providerRef = report.providerRef ?? row.providerRef;
       if (row.providerRef && report.providerRef && row.providerRef !== report.providerRef) {
         throw new ConflictException('Receipt provider reference conflicts with an earlier report.');
@@ -374,6 +392,9 @@ export class OloDeviceActionService {
     device: AuthenticatedOloDevice,
     body: unknown,
   ): Promise<DeviceActionContract> {
+    if (hasReservedRecordKey(body, ['arguments', 'evidence'])) {
+      throw new BadRequestException('Invalid local device action receipt.');
+    }
     const parsed = localDeviceActionReceiptSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid local device action receipt.');
     const receipt = parsed.data;
