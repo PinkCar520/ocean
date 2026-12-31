@@ -22,6 +22,26 @@ describe('stdio tool approval', () => {
     await expect(second).resolves.toMatchObject({ permission: 'deny' });
   });
 
+  it('carries the classifier notice and its status line to the host', async () => {
+    const messages: any[] = [];
+    const host = new StdioApproval(event => messages.push(event));
+    const pending = host.request(
+      'file_write', { path: 'one' }, 'call-1', undefined, 'unavailable');
+    expect(messages[0].request).toMatchObject({
+      subtype: 'can_use_tool',
+      classifier_notice: 'unavailable',
+    });
+    expect(messages[0].request.classifier_notice_line)
+      .toMatch(/confirmation|确认/);
+    host.receive(response(messages[0].request_id, { behavior: 'allow' }));
+    await expect(pending).resolves.toMatchObject({ permission: 'allow' });
+    // No notice, no fields: a manual ask stays a bare ask.
+    const plain = host.request('file_write', { path: 'two' }, 'call-2');
+    expect(messages[1].request).not.toHaveProperty('classifier_notice');
+    host.receive(response(messages[1].request_id, { behavior: 'allow' }));
+    await expect(plain).resolves.toMatchObject({ permission: 'allow' });
+  });
+
   it('distinguishes an explicit denial from an invalid response', async () => {
     const messages: any[] = [];
     const host = new StdioApproval(event => messages.push(event));

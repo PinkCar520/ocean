@@ -9,6 +9,7 @@ import { bashRestrictionCandidates } from './shell/bash/restrictionCandidates.js
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 import { createHash } from 'node:crypto';
 import { canonicalPermissionInput } from './session-permission-grants.js';
+import { isProtectedLiteralPath } from './filesystem/protected-paths.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
@@ -322,6 +323,12 @@ export function uniquePermissionRuleIds(rules: NormalizedRule[]): NormalizedRule
   });
 }
 
+/** Why an Auto-mode ask reached the human without a classifier verdict
+ * (DESIGN.md §4.3). Structured so approval cards localize it; the
+ * decision reason stays the diagnostic text. */
+export type ClassifierNotice =
+  | 'timeout' | 'unparseable' | 'unavailable' | 'disabled' | 'shadow' | 'paused';
+
 export interface PermissionDecision {
   action: PermissionAction;
   reason: string;
@@ -329,6 +336,8 @@ export interface PermissionDecision {
   managedRulesOnly?: boolean;
   policyVersion: string;
   source: 'invalid' | 'deny-rule' | 'plan' | 'mcp-server' | 'session' | 'rule' | 'mode' | 'read-only' | 'default' | 'classifier';
+  /** Present only on an Auto ask the classifier did not decide. */
+  classifierNotice?: ClassifierNotice;
 }
 
 /** Stable policy fingerprint so approvals/audit can pin the exact rules used. */
@@ -479,7 +488,7 @@ export function evaluatePermissionDecision(
   rules: NormalizedRule[],
   args?: unknown,
   mcpServer?: string,
-  options: { nativeWorkspace?: string; sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
+  options: { nativeWorkspace?: string; workingRoots?: readonly string[]; sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
   if (!parsePermissionSettings(settings) || retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
     return decision('deny', 'Invalid permission settings or retired notebook identity; denying by default.', 'invalid', 'invalid');
@@ -498,6 +507,29 @@ export function evaluatePermissionDecision(
   const server = serverName && servers && Object.hasOwn(servers, serverName) ? servers[serverName] : undefined;
   if (server?.enabled === false || server?.permissions === 'deny') {
     return decision('deny', `MCP server ${serverName} is disabled or denied.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
+  }
+
+  // Protected write targets deny at evaluate time in every mode
+  // (DESIGN.md §4.3): no card and no allow entry, and neither an
+  // allow rule nor a session grant overrides it. Host-certified
+  // internal resources keep their existing carve-out below.
+  const writeTool = ['file_write', 'file_edit', 'file_patch', 'NotebookEdit',
+    'local_file_edit', 'Edit', 'Write'].includes(toolName);
+  const writeTarget = writeTool && args && typeof args === 'object'
+    ? (args as Record<string, unknown>).path
+      ?? (args as Record<string, unknown>).file_path
+      ?? (args as Record<string, unknown>).notebook_path
+    : undefined;
+  if (typeof writeTarget === 'string' && isProtectedLiteralPath(writeTarget,
+        options.workingRoots?.length ? options.workingRoots
+          : options.nativeWorkspace ? [options.nativeWorkspace] : undefined)
+      && !(options.internalResources
+        && internalResourceToolGrant(toolName, args))) {
+    return decision('deny',
+      'Protected configuration cannot be written through file tools. '
+      + 'Use the settings interface; only a working root\'s '
+      + '.ocean/launch.json is writable.',
+      policyVersion, 'deny-rule', 'protected-path');
   }
 
   const mode = settings.mode ?? 'auto';

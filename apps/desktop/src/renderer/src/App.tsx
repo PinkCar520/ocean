@@ -96,6 +96,8 @@ type LocalChatEvent =
       planReview?: { text: string; digest: string };
       workspacePath?: string;
       rulePattern?: string;
+      classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
+        | 'disabled' | 'shadow' | 'paused';
     }
   | {
       type: 'classifier';
@@ -216,15 +218,18 @@ function getWorkspaceHostBridge() {
       switchLocalBranch?: LocalSessionBridge['switchLocalBranch'];
       getLocalSessionWorktree?: LocalSessionBridge['getLocalSessionWorktree'];
       listLocalRewind?: (
-        sessionId: string, workspace: string
+        sessionId: string, workspace: string,
+        additionalDirectories?: readonly string[]
       ) => Promise<LocalRewindList>;
       previewLocalRewind?: (
         sessionId: string, workspace: string,
-        target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
+        target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string },
+        additionalDirectories?: readonly string[]
       ) => Promise<LocalRewindPreview>;
       applyLocalRewind?: (
         sessionId: string, workspace: string,
-        target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
+        target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string },
+        additionalDirectories?: readonly string[]
       ) => Promise<LocalRewindPreview>;
       onLocalChatEvent?: (
         listener: (payload: { requestId: string; event: LocalChatEvent }) => void

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { LocalTool, LocalToolResponse } from '../base.js';
 import { SecurityEngine } from '../../utils/security.js';
-import { Checkpoints } from '../../utils/checkpoints.js';
+import { changeWithCheckpoint } from '../../utils/checkpoints.js';
 import type { ToolContext } from '../../host.js';
 
 interface FileEditParams {
@@ -50,7 +50,7 @@ export class FileEditTool extends LocalTool<FileEditParams, string> {
 
       // 3. Apply Edit
       const newContent = content.replace(oldString, newString);
-      await new Checkpoints(context).change([{ path: safePath, content: newContent, expectedBefore: content }]);
+      await changeWithCheckpoint(context, [{ path: safePath, content: newContent, expectedBefore: content }]);
 
       return {
         success: true,

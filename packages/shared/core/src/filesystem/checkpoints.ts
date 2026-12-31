@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { SecurityEngine } from './security.js';
+import { isProtectedWriteTarget } from './protected-paths.js';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { NotebookSnapshots } from './notebook-snapshots.js';
 export interface ToolContext {
@@ -90,8 +91,10 @@ export class Checkpoints {
     });
     // External rule access is an exact file grant, never a parent-root grant.
     const root = matchedRoot ?? (this.context.authorizeExternalEdit?.(lexical, file) && lexical === file ? path.dirname(file) : undefined);
-    if (!root || file === root || path.relative(root, file).split(path.sep).some(segment => ['.ocean', '.git'].includes(segment.toLowerCase())) ||
-        (root !== workspace && file.split(path.sep).some(segment => ['.ocean', '.git'].includes(segment.toLowerCase()))))
+    // Protected segments block every checkpoint write except the explicit
+    // exemption list (root `.ocean/launch.json`, DESIGN.md §4.3), which
+    // journals and rolls back like an ordinary file.
+    if (!root || file === root || isProtectedWriteTarget(file, roots))
       throw new Error('Checkpoint target is protected');
     let ancestor = lexical;
     const lexicalRoot = matchedRoot ?? path.parse(file).root;

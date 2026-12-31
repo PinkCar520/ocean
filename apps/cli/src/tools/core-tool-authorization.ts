@@ -20,6 +20,10 @@ export interface CliToolGate {
   permissionServer?: string;
   permissionSuggestions?: (input: unknown) => Promise<readonly import('@ocean/core').FilesystemPermissionSuggestion[]>;
   additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
+  /** The ask is a plain default ask (exempt launch configuration):
+   * Auto classifies it, bypass passes it, Manual still cards it —
+   * the same tiers as an ordinary file write (DESIGN.md §4.3). */
+  classifierEligibleAsk?: (input: unknown) => Promise<boolean>;
   /** Host-certified scoped internal resource; only default asks are exempt. */
   internalResourcePermission?: (input: unknown) => Promise<boolean>;
   /** Host-only recall from a discovered subagent definition, not model input. */
@@ -40,6 +44,27 @@ export function createCliToolAuthorization(
   onDenied?: (event: DenialEvent) => void,
   classifier?: { classify?: ClassifyFn; userRequest?: () => string | undefined },
 ): ToolAuthorization {
+  // Classifier fallback state per invocation, handed to the approval
+  // card through approve(); never part of model input.
+  const classifierNotices = new Map<string, {
+    notice: NonNullable<import('@ocean/core').ClassifierNotice>;
+    at: number;
+  }>();
+  const rememberNotice = (
+    invocationId: string,
+    notice: NonNullable<import('@ocean/core').ClassifierNotice>,
+  ): void => {
+    const now = Date.now();
+    for (const [key, entry] of classifierNotices) {
+      if (now - entry.at > 5 * 60_000) classifierNotices.delete(key);
+    }
+    classifierNotices.delete(invocationId);
+    classifierNotices.set(invocationId, { notice, at: now });
+    while (classifierNotices.size > 128) {
+      classifierNotices.delete(
+        classifierNotices.keys().next().value as string);
+    }
+  };
   return {
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
@@ -58,15 +83,26 @@ export function createCliToolAuthorization(
       // Auto classifier reviews only a plain default ask; tool-specific
       // guards (beforeApproval/additional/requiresApproval) still win below.
       const classifyAsk = async (): Promise<'allow' | 'ask' | 'deny'> => {
-        if (!classifier?.classify) return 'ask';
+        // Adapters without the Auto resolver keep the plain ask; a
+        // synchronous throw must not escape evaluate().
+        if (typeof policy.resolveAutoDecision !== 'function') return 'ask';
         const resolved = await policy.resolveAutoDecision(context.toolName, input, tool?.permissionServer, undefined, {
-          classify: classifier.classify,
-          userRequest: classifier.userRequest?.(),
+          classify: classifier?.classify,
+          userRequest: classifier?.userRequest?.(),
         }).catch(() => undefined);
-        if (!resolved || resolved.action === 'ask') return 'ask';
-        return resolved.action === 'deny'
-          ? denied(resolved.reason, 'policy')
-          : 'allow';
+        if (!resolved || resolved.action === 'ask') {
+          if (resolved?.classifierNotice) {
+            rememberNotice(context.invocationId, resolved.classifierNotice);
+          }
+          return 'ask';
+        }
+        classifierNotices.delete(context.invocationId);
+        if (resolved.action === 'deny') return denied(resolved.reason, 'policy');
+        // Only a classifier verdict may lift the host ask. The policy
+        // re-evaluation alone (e.g. a read-only segment allow) must not
+        // override host evidence: explicit Git asks, unverified cwd and
+        // planning restrictions already produced this ask.
+        return resolved.source === 'classifier' ? 'allow' : 'ask';
       };
       const planFileDecision=tool?.planFilePermission?.(input);
       if(planFileDecision!==undefined){
@@ -79,10 +115,47 @@ export function createCliToolAuthorization(
       const blocked = await tool?.beforeApproval?.(input);
       if (blocked) return denied(blocked,blocked.startsWith('Plan mode ') ? 'plan_guard':'tool_guard');
       const additional = await tool?.additionalPermission?.(input);
-      if (additional === 'deny') return denied('Denied by tool-specific permission checks','additional_permission');
-      if (additional === 'ask') return 'ask';
+      if (additional === 'deny') {
+        // The PowerShell path-evidence layer denies creating the
+        // launch parent directory as a protected write; the host's
+        // classifier-eligible check has already proven the command
+        // is exactly the exempt launch form (audit-clean, plain
+        // default ask per statement, no path restriction), so it
+        // follows the ordinary three tiers instead. No other tool's
+        // additional deny is ever overridden this way.
+        if (context.toolName === 'powershell'
+          && await tool?.classifierEligibleAsk?.(input).catch(() => false)) {
+          const mode = (() => {
+            try { return policy.getSelectedMode(); } catch { return undefined; }
+          })();
+          if (mode === 'bypass') return 'allow';
+          if (mode === 'auto') return classifyAsk();
+          return 'ask';
+        }
+        return denied('Denied by tool-specific permission checks','additional_permission');
+      }
+      if (additional === 'ask') {
+        if (await tool?.classifierEligibleAsk?.(input).catch(() => false)) {
+          const mode = (() => {
+            try { return policy.getSelectedMode(); } catch { return undefined; }
+          })();
+          if (mode === 'bypass') return 'allow';
+          if (mode === 'auto') return classifyAsk();
+        }
+        return 'ask';
+      }
       if (context.toolName === 'bash' && typeof policy.evaluateDecision === 'function') {
-        return policyDecision === 'ask' ? classifyAsk() : policyDecision;
+        if (policyDecision !== 'ask') return policyDecision;
+        // The exempt launch shell write is a plain default ask:
+        // bypass passes it and manual cards it, like a file write.
+        if (await tool?.classifierEligibleAsk?.(input).catch(() => false)) {
+          const mode = (() => {
+            try { return policy.getSelectedMode(); } catch { return undefined; }
+          })();
+          if (mode === 'bypass') return 'allow';
+          if (mode === 'manual') return 'ask';
+        }
+        return classifyAsk();
       }
       if (tool?.internalResourcePermission) {
         const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
@@ -99,6 +172,17 @@ export function createCliToolAuthorization(
         requiresApproval = true;
       }
       if (policyDecision === 'ask' && !requiresApproval) return classifyAsk();
+      if (requiresApproval
+          && await tool?.classifierEligibleAsk?.(input).catch(() => false)) {
+        // The exempt launch write is a plain default ask even when
+        // the tool itself always asks (PowerShell): bypass passes
+        // it, Auto classifies it, Manual still cards it.
+        const mode = (() => {
+          try { return policy.getSelectedMode(); } catch { return undefined; }
+        })();
+        if (mode === 'bypass') return 'allow';
+        if (mode === 'auto') return classifyAsk();
+      }
       return policyDecision === 'ask' || requiresApproval ? 'ask' : 'allow';
     },
     canReuseCommandGrant: async context => {
@@ -135,7 +219,10 @@ export function createCliToolAuthorization(
       let permissionSuggestions: readonly import('@ocean/core').FilesystemPermissionSuggestion[] = [];
       try { permissionSuggestions = await tools[context.toolName]?.permissionSuggestions?.(context.input) ?? []; }
       catch { /* Suggestions are advisory; an error cannot grant permission. */ }
-      const result = await approve({ ...context, permissionSuggestions });
+      const classifierNotice = classifierNotices.get(context.invocationId)?.notice;
+      classifierNotices.delete(context.invocationId);
+      const result = await approve({ ...context, permissionSuggestions,
+        ...(classifierNotice ? { classifierNotice } : {}) });
       // Approving the action the paused Auto classifier popped resumes
       // Auto (issue 6); resume() is a no-op when not paused, and an
       // explicit denial never resumes.

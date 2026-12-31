@@ -2,7 +2,7 @@ import { debugCaptureToken, recordShellSettlement } from '../host.js';
 import { hardenedBashCommand } from './bash-approval.js';
 import { beginGitObservation } from './gitOperationTracking.js';
 import { getBashTimeouts } from '../utils/timeouts.js';
-import { Checkpoints } from '../utils/checkpoints.js';
+import { changeWithCheckpoint } from '../utils/checkpoints.js';
 // Core tool implementations
 
 import { z } from 'zod';
@@ -172,7 +172,7 @@ export function createFileWriteTool(stateFor: ReadFileStateFor = createReadFileS
         throwIfAborted(ctx);
         const state = stateFor(ctx);
         const expectedBefore = await observedWriteBaseline(state, filePath);
-        const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: input.content, expectedBefore }]);
+        const checkpointId = await changeWithCheckpoint(ctx, [{ path: filePath, content: input.content, expectedBefore }]);
         await refreshWrittenFileState(state, filePath, input.content);
         
         return {
@@ -262,7 +262,7 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
 
         throwIfAborted(ctx);
         await assertObservedFileUnchanged(state, filePath);
-        const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: newContent, expectedBefore: content }]);
+        const checkpointId = await changeWithCheckpoint(ctx, [{ path: filePath, content: newContent, expectedBefore: content }]);
         await refreshWrittenFileState(state, filePath, newContent);
 
         return {
@@ -350,7 +350,7 @@ export function createFilePatchTool(stateFor: ReadFileStateFor = createReadFileS
         }
         throwIfAborted(ctx);
         await assertObservedFileUnchanged(state, filePath);
-        const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: updated, expectedBefore: original }]);
+        const checkpointId = await changeWithCheckpoint(ctx, [{ path: filePath, content: updated, expectedBefore: original }]);
         await refreshWrittenFileState(state, filePath, updated);
         return {
           data: { checkpointId, path: filePath, appliedEdits: matches.length },

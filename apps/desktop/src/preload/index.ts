@@ -60,6 +60,8 @@ export type LocalChatEvent =
       planReview?: { text: string; digest: string }
       workspacePath?: string
       rulePattern?: string
+      classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
+        | 'disabled' | 'shadow' | 'paused'
     }
   | {
       type: 'classifier';
@@ -295,18 +297,26 @@ const api = {
     }),
   // Turn checkpoint rewind (#5): preview lists restore/remove/conflicts
   // before apply touches any file.
-  listLocalRewind: (sessionId: string, workspace: string): Promise<LocalRewindList> =>
-    ipcRenderer.invoke('workspace-host-local-rewind-list', { sessionId, workspace }),
+  listLocalRewind: (
+    sessionId: string, workspace: string,
+    additionalDirectories?: readonly string[]
+  ): Promise<LocalRewindList> =>
+    ipcRenderer.invoke('workspace-host-local-rewind-list',
+      { sessionId, workspace, additionalDirectories }),
   previewLocalRewind: (
     sessionId: string, workspace: string,
-    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
+    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string },
+    additionalDirectories?: readonly string[]
   ): Promise<LocalRewindPreview> =>
-    ipcRenderer.invoke('workspace-host-local-rewind-preview', { sessionId, workspace, ...target }),
+    ipcRenderer.invoke('workspace-host-local-rewind-preview',
+      { sessionId, workspace, ...target, additionalDirectories }),
   applyLocalRewind: (
     sessionId: string, workspace: string,
-    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string }
+    target: { turnIndex: number; mode?: 'both' | 'code' | 'conversation' } | { checkpointId: string },
+    additionalDirectories?: readonly string[]
   ): Promise<LocalRewindPreview> =>
-    ipcRenderer.invoke('workspace-host-local-rewind-apply', { sessionId, workspace, ...target }),
+    ipcRenderer.invoke('workspace-host-local-rewind-apply',
+      { sessionId, workspace, ...target, additionalDirectories }),
   getLocalBranch: (workspacePath: string): Promise<LocalBranchResult> =>
     ipcRenderer.invoke('workspace-host-local-branch', workspacePath),
   listLocalWorktrees: (workspacePath: string): Promise<LocalWorktreeEntry[]> =>

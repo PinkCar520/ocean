@@ -10,7 +10,7 @@ beforeEach(async () => {
   vi.stubEnv('USERPROFILE', checkpointHome);
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(checkpointHome, { recursive: true, force: true }); });
-import { Checkpoints } from '@ocean/local-tools/utils/checkpoints.js';
+import { Checkpoints, isCheckpointExempt } from '@ocean/local-tools/utils/checkpoints.js';
 describe('file checkpoints', () => {
   it('rolls back create/modify/delete and protects subsequent user edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ocean-cp-'));
@@ -252,4 +252,56 @@ it('upgrades former checkpoint stores offline without runtime fallback or overwr
     // The upgrade never deletes either source; retire them after verification.
     expect(await readFile(source, 'utf8')).toBe(JSON.stringify(changed));
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('scratchpad and temp files write without a checkpoint; workspace files still journal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cp-ws-'));
+  const scratch = await mkdtemp(join(tmpdir(), 'ocean-scratchpad-'));
+  try {
+    const ctx = {
+      cwd: root, userId: 'u', sessionId: 's',
+      authorizeExternalEdit: (lexical: string, resolved: string) =>
+        lexical === resolved && resolved.startsWith(scratch),
+      isCheckpointExemptPath: (resolved: string) => resolved.startsWith(scratch),
+    };
+    const tempResult = await createFileWriteTool().execute(
+      { path: join(scratch, 'note.txt'), content: 'temp' }, ctx);
+    expect(tempResult.error).toBeUndefined();
+    expect((tempResult.data as any).checkpointId).toBeUndefined();
+    expect(await readFile(join(scratch, 'note.txt'), 'utf8')).toBe('temp');
+    // A plain temp-dir file outside the workspace is exempt by
+    // position; an exact grant removes that exemption, while the
+    // host-certified scratchpad exemption above still wins.
+    const plainTemp = join(scratch, 'plain.txt');
+    expect(await isCheckpointExempt(
+      { cwd: root, userId: 'u', sessionId: 's' }, plainTemp)).toBe(true);
+    expect(await isCheckpointExempt(
+      { ...ctx, isCheckpointExemptPath: undefined }, plainTemp)).toBe(false);
+    expect(await isCheckpointExempt(ctx, plainTemp)).toBe(true);
+    // Exact authorization takes precedence over the temp-position
+    // exemption: a granted temp file journals like a workspace write.
+    const grantedTemp = join(scratch, 'granted.txt');
+    const grantedResult = await createFileWriteTool().execute(
+      { path: grantedTemp, content: 'granted' },
+      { ...ctx, isCheckpointExemptPath: undefined });
+    expect(grantedResult.error).toBeUndefined();
+    expect((grantedResult.data as any).checkpointId)
+      .toMatch(/^[a-f0-9-]{36}$/);
+    // Workspace files journal even when the workspace sits under tmpdir,
+    // and the exempt launch configuration journals like an ordinary file.
+    const wsResult = await createFileWriteTool().execute(
+      { path: '.ocean/launch.json', content: '{"port":3000}' },
+      { cwd: root, userId: 'u', sessionId: 's' });
+    expect(wsResult.error).toBeUndefined();
+    expect((wsResult.data as any).checkpointId)
+      .toMatch(/^[a-f0-9-]{36}$/);
+    const protectedResult = await createFileWriteTool().execute(
+      { path: '.ocean/settings.json', content: '{}' },
+      { cwd: root, userId: 'u', sessionId: 's' });
+    expect(protectedResult.error).toContain('protected');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
+  }
 });

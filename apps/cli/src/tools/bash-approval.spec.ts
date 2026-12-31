@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { referenceFiniteReadOperands, resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { referenceFiniteReadOperands, resolveHostedBashPermission, collectBashHostAuthorizationEvidence, bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, intersectReferenceBashSuggestions, scopedBashRead } from '@ocean/local-tools/tools/bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
@@ -433,4 +433,55 @@ it('provides finite reference-read operand evidence without authorizing indirect
  for(const argv of [['sha256sum','--check','list.txt'],['sha256sum','-c','list.txt'],['base64','-o','out','data.txt'],['uniq','data.txt','out'],['od','-j','2','data.txt'],['rev','../private']])
    expect(referenceFiniteReadOperands(argv),argv.join(' ')).toBeUndefined();
  expect(analyzeReferenceBash('rev protected.txt')).toMatchObject({kind:'simple',commands:[{paths:[{path:'protected.txt',operation:'read'}]}]});
+});
+
+
+it('deterministic read-only compounds allow without classifier or card; write forms do not', () => {
+  const policy = {
+    evaluateDecision: () => ({ action: 'ask', source: 'default' }),
+    getMode: () => 'auto', getSelectedMode: () => 'auto',
+    getAutoPolicies: () => ({}), isPlanning: () => false,
+  } as never;
+  const evidence = (command: string, verifiedScopedRead: boolean) =>
+    collectBashHostAuthorizationEvidence(
+      { command }, inspectBashCommand({ command }).parsed, policy, {
+        verifiedDefaultCwd: true,
+        verifiedScopedRead,
+        isScopedRead: () => !!scopedBashRead({ command }),
+        isPlanRead: () => false,
+        restrictionCandidates: [],
+        additionalRestrictions: () => [],
+      });
+  // Host-verified scoped reads (cd/sed-print/stat/pipeline) and plain
+  // literal read-only compounds are deterministic: a reference-engine
+  // ask must not pop a card or reach the classifier.
+  for (const command of [
+    "cd src && sed -n '1,40p' index.ts && ls -la",
+    "sed -n '1,40p' README.md | head -20",
+    'ls -la && grep -n needle README.md | wc -l',
+    'cat README.md && stat README.md',
+    'head -5 README.md && tail -5 README.md',
+  ]) {
+    const result = evidence(command, true);
+    expect(result.deterministicReadOnly, command).toBe(true);
+    expect(resolveHostedBashPermission({ behavior: 'ask' }, result), command)
+      .toBe('allow');
+    expect(resolveHostedBashPermission({ behavior: 'deny' }, result), command)
+      .toBe('deny');
+  }
+  // Unverified scoped candidates and every write form stay interactive.
+  expect(evidence("cd src && sed -n '1,5p' index.ts", false)
+    .deterministicReadOnly).toBeUndefined();
+  for (const command of [
+    "sed -i 's/a/b/' README.md",
+    'ls > out.txt',
+    'cat README.md | tee out.txt',
+    'ls && rm README.md',
+    'grep needle README.md > out.txt',
+  ]) {
+    const result = evidence(command, true);
+    expect(result.deterministicReadOnly, command).toBeUndefined();
+    expect(resolveHostedBashPermission({ behavior: 'ask' }, result), command)
+      .toBe('ask');
+  }
 });

@@ -404,7 +404,11 @@ describe('CLI file_read tool', () => {
       expect(tools.file_write.description).toContain(root);
       expect(await decision()).toBe('allow');
       expect(await tools.file_write.additionalPermission?.(input)).toBeUndefined();
-      await expect(applyApprovalGate(tools).file_write.execute(input, {})).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+      // Scratchpad writes are checkpoint-exempt (DESIGN.md §4.3):
+      // they execute without a snapshot or checkpoint id.
+      const scratchpadWrite = await applyApprovalGate(tools).file_write.execute(input, {});
+      expect(scratchpadWrite.error).toBeUndefined();
+      expect(scratchpadWrite.data?.checkpointId).toBeUndefined();
       await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ data: { content: 'temporary task note' } });
       expect(policy.getAdditionalWorkingDirectories().size).toBe(0);
       await expect(other.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });

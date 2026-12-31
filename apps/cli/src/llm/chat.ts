@@ -83,9 +83,9 @@ export function normalizeApprovalHandler(handler: AnyApprovalHandler): ApprovalH
     if (isNewForm) {
       result = await handler(request);
     } else {
-      const hasContext = request.toolCallId !== undefined || request.signal !== undefined || request.skillApprovalContext !== undefined || request.skillActivationApproval !== undefined;
+      const hasContext = request.toolCallId !== undefined || request.signal !== undefined || request.skillApprovalContext !== undefined || request.skillActivationApproval !== undefined || request.classifierNotice !== undefined;
       result = hasContext
-        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal, ...(request.skillApprovalContext ? { skillApprovalContext: request.skillApprovalContext } : {}), ...(request.skillActivationApproval ? { skillActivationApproval: request.skillActivationApproval } : {}) })
+        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal, ...(request.skillApprovalContext ? { skillApprovalContext: request.skillApprovalContext } : {}), ...(request.skillActivationApproval ? { skillActivationApproval: request.skillActivationApproval } : {}), ...(request.classifierNotice ? { classifierNotice: request.classifierNotice } : {}) })
         : await handler(request.toolName, request.args);
     }
     if (typeof result === 'string') return stringDecisionToApproval(result as 'approved' | 'rejected' | 'expired' | 'cancelled');
@@ -237,10 +237,12 @@ const gatewayApprovalSchema = z.object({
   toolName: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
   toolCallId: z.string().min(1),
+  classifierNotice: z.enum(['timeout', 'unparseable', 'unavailable',
+    'disabled', 'shadow', 'paused']).optional(),
 });
 
 export interface GatewayPromptOptions {
-  approvalHost?: (name: string, input: Record<string, unknown>, toolCallId: string, signal?: AbortSignal) => Promise<PermissionHookOutcome>;
+  approvalHost?: (name: string, input: Record<string, unknown>, toolCallId: string, signal?: AbortSignal, classifierNotice?: import('@ocean/core').ClassifierNotice) => Promise<PermissionHookOutcome>;
   gatewayUrl: string;
   apiKey: string;
   input: string;
@@ -326,7 +328,7 @@ export async function runChatLoopViaGateway(options: GatewayPromptOptions): Prom
             const approval = gatewayApprovalSchema.parse(chunk.data);
             if (!seenApprovals.has(approval.id)) {
               seenApprovals.add(approval.id);
-              const verdict = await options.approvalHost(approval.toolName, approval.args, approval.toolCallId, options.signal);
+              const verdict = await options.approvalHost(approval.toolName, approval.args, approval.toolCallId, options.signal, approval.classifierNotice);
               options.signal?.throwIfAborted();
               const allowed = verdict.permission === 'allow' && !verdict.updatedPermissions?.length;
               const decision = await fetch(`${base}/api/runs/${encodeURIComponent(approval.runId)}/approvals/${encodeURIComponent(approval.id)}/decide`, {

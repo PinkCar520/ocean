@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import type { ClassifierNotice } from '@ocean/core';
+import { classifierNoticeLine } from './classifier-notice.js';
 import type { HookApproval } from './types.js';
 
 const responseSchema = z.object({
@@ -35,7 +37,7 @@ export class StdioApproval {
 
   constructor(private readonly write: (event: object) => void, private readonly timeoutMs = 5 * 60_000) {}
 
-  request(name: string, input: Record<string, unknown>, toolCallId: string | undefined, signal?: AbortSignal): Promise<HookApproval> {
+  request(name: string, input: Record<string, unknown>, toolCallId: string | undefined, signal?: AbortSignal, classifierNotice?: ClassifierNotice): Promise<HookApproval> {
     if (this.closed || signal?.aborted) return Promise.resolve(deny('Permission request cancelled.'));
     const requestId = randomUUID();
     const toolUseId = toolCallId ?? requestId;
@@ -63,7 +65,18 @@ export class StdioApproval {
       this.write({
         type: 'control_request',
         request_id: requestId,
-        request: { subtype: 'can_use_tool', tool_name: name, input, tool_use_id: toolUseId },
+        request: {
+          subtype: 'can_use_tool', tool_name: name, input,
+          tool_use_id: toolUseId,
+          // Auto fallback state for the host's approval surface:
+          // the machine-readable notice plus the localized status
+          // line, so the host shows why this needs confirmation
+          // instead of a bare ask (DESIGN.md §4.3).
+          ...(classifierNotice ? {
+            classifier_notice: classifierNotice,
+            classifier_notice_line: classifierNoticeLine(classifierNotice),
+          } : {}),
+        },
       });
     });
   }

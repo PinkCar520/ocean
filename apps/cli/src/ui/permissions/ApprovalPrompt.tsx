@@ -12,6 +12,7 @@ import { CursorText } from '../terminal/CursorText.js';
 import type { ApprovalRequest } from '../../approval/types.js';
 import type { ApprovalDecision } from '../../approval/types.js';
 import type { PendingApproval } from '../../approval/ink-approval.js';
+import { classifierNoticeLine } from '../../approval/classifier-notice.js';
 
 export type ApprovalPromptInput = Parameters<typeof useInput>[0];
 
@@ -112,6 +113,7 @@ function StandardApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalProm
       <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
     </Box>}
     {request.approvalReason && <Text dimColor>{request.approvalReason}</Text>}
+    {request.classifierNotice && <Text dimColor>{classifierNoticeLine(request.classifierNotice)}</Text>}
     <Text>Do you want to proceed?</Text>
     {options.map((option, index) => <Box key={option.label}>
       <Text color={index === selected ? cliColors.permission : undefined}>{index === selected ? cliSymbols.selection : ' '} {index + 1}. </Text>

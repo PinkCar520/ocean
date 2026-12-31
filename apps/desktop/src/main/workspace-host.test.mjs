@@ -334,13 +334,15 @@ test('local approval asks forward to the chat listener and answers return to the
       requestId: 'r1',
       approvalId: 'a1',
       toolName: 'file_write',
-      input: { path: 'a.txt', content: 'x' }
+      input: { path: 'a.txt', content: 'x' },
+      classifierNotice: 'timeout'
     })
     assert.deepEqual(events, [{
       type: 'approval-request',
       approvalId: 'a1',
       toolName: 'file_write',
-      input: { path: 'a.txt', content: 'x' }
+      input: { path: 'a.txt', content: 'x' },
+      classifierNotice: 'timeout'
     }])
     assert.equal(host.respondLocalApproval('r1', 'a1', true), true)
     assert.deepEqual(child.messages.at(-1), {

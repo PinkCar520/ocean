@@ -66,6 +66,13 @@ describe('local session state', () => {
       turnIndex: 2, status: 'failed',
       message: 'Checkpoint record could not be written: EACCES',
     }]);
+    // Same turn again: one banner, status updated in place.
+    state = applyLocalEvent(state, {
+      type: 'rewind-warning', turnIndex: 2, status: 'partial',
+      message: 'again',
+    });
+    expect(state.rewindWarnings).toHaveLength(1);
+    expect(state.rewindWarnings[0].status).toBe('partial');
     // A new run starts clean.
     state = applyLocalEvent(state, started);
     expect(state.rewindWarnings).toEqual([]);

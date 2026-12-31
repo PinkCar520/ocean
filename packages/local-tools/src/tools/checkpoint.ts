@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Checkpoints } from '../utils/checkpoints.js';
+import { Checkpoints, changeWithCheckpoint } from '../utils/checkpoints.js';
 import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import type { ToolContext } from '../host.js';
@@ -21,7 +21,7 @@ export function createCheckpointTool() {
       if (input.action === 'delete' && input.path) {
         const target = await security.resolveWorkspacePath(input.path);
         if ([input.path, target].some(file => action('file_write', file) === 'deny')) throw new Error('Permission policy denied file deletion');
-        return { data: { checkpointId: await store.change([{ path: input.path, content: null }]) } };
+        return { data: { checkpointId: await changeWithCheckpoint(context, [{ path: target, content: null }]) } };
       }
       if (!input.id) throw new Error('Checkpoint id required');
       const checkpoint = await store.get(input.id);

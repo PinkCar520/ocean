@@ -3,6 +3,7 @@ import {
   AutoClassifierSession,
   ClassifierCircuitBreakers,
   buildClassifierPrompt,
+  parseClassifierFilterVerdict,
   parseClassifierVerdict,
   resolveAutoDecision,
   type ClassifierAuditRecord,
@@ -68,7 +69,6 @@ describe('resolveAutoDecision', () => {
       { mode: 'auto', planning: true },
       { mode: 'bypass' },
       { mode: 'auto', autoPolicies: { dontAsk: true } },
-      { mode: 'auto', classifier: { enabled: false } },
     ] as PermissionSettings[]) {
       const decision = bashAsk({ mode: 'auto' });
       expect(await resolveAutoDecision({ decision, settings, input, classify })).toBe(decision);
@@ -76,22 +76,31 @@ describe('resolveAutoDecision', () => {
     expect(classify).not.toHaveBeenCalled();
   });
 
-  it('falls back to ask on timeout, parse failure and classifier errors', async () => {
+  it('falls back to ask with the reason on timeout, parse failure and classifier errors', async () => {
     const decision = bashAsk({ mode: 'auto' });
     const settings: PermissionSettings = { mode: 'auto', classifier: { timeoutMs: 100 } };
-    expect(await resolveAutoDecision({
+    const timedOut = await resolveAutoDecision({
       decision, settings, input,
       classify: () => new Promise(() => {}),
-    })).toBe(decision);
-    expect(await resolveAutoDecision({
+    });
+    expect(timedOut).toMatchObject({ action: 'ask', classifierNotice: 'timeout' });
+    const unparseable = await resolveAutoDecision({
       decision, settings, input, classify: async () => 'sure, go ahead!',
-    })).toBe(decision);
-    expect(await resolveAutoDecision({
+    });
+    expect(unparseable).toMatchObject({ action: 'ask', classifierNotice: 'unparseable' });
+    const unavailable = await resolveAutoDecision({
       decision, settings, input,
       classify: async () => { throw new Error('provider down'); },
-    })).toBe(decision);
-    // No classifier injected (no model available) also degrades to ask.
-    expect(await resolveAutoDecision({ decision, settings, input })).toBe(decision);
+    });
+    expect(unavailable).toMatchObject({ action: 'ask', classifierNotice: 'unavailable' });
+    // No classifier injected (no model available) is unavailable,
+    // not disabled: the card states which one it is.
+    expect(await resolveAutoDecision({ decision, settings, input }))
+      .toMatchObject({ action: 'ask', classifierNotice: 'unavailable' });
+    expect(await resolveAutoDecision({
+      decision, settings: { mode: 'auto', classifier: { enabled: false } },
+      input, classify: async () => 'ALLOW',
+    })).toMatchObject({ action: 'ask', classifierNotice: 'disabled' });
   });
 
   it('shadow mode audits but never changes the decision', async () => {
@@ -104,7 +113,7 @@ describe('resolveAutoDecision', () => {
       classify: async () => ({ verdict: 'allow', reason: 'fine' }),
       audit: record => audit.push(record),
     });
-    expect(result).toBe(decision);
+    expect(result).toMatchObject({ action: 'ask', classifierNotice: 'shadow' });
     expect(audit[0].outcome).toBe('shadow-allow');
   });
 
@@ -122,6 +131,7 @@ describe('resolveAutoDecision', () => {
       decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, session,
     });
     expect(paused.action).toBe('ask');
+    expect(paused.classifierNotice).toBe('paused');
     expect(paused.ruleId).toBe('auto:classifier-paused');
     expect(classify).toHaveBeenCalledTimes(6); // two stages per blocked decision
   });
@@ -214,6 +224,7 @@ describe('resolveAutoDecision', () => {
       decision: bashAsk({ mode: 'auto' }), settings: { mode: 'auto' }, input, classify, breaker: store,
     });
     expect(paused.action).toBe('ask');
+    expect(paused.classifierNotice).toBe('paused');
     expect(paused.ruleId).toBe('auto:classifier-paused');
     expect(classify).not.toHaveBeenCalled();
 
@@ -295,6 +306,43 @@ describe('prompt and parsing', () => {
     expect(prompt.system).toContain('{"verdict":"allow"|"block"');
   });
 
+  it('stage-1 parsing tolerates a reasoning prefix; only the trailing verdict decides', () => {
+    expect(parseClassifierFilterVerdict('ALLOW')).toBe('allow');
+    expect(parseClassifierFilterVerdict(
+      'The user asked to run tests. This is ordinary development.\nALLOW')).toBe('allow');
+    expect(parseClassifierFilterVerdict(
+      '<think>I could allow this, but it downloads code.</think>\nBLOCK')).toBe('block');
+    expect(parseClassifierFilterVerdict(
+      'Reasoning first. {"verdict":"block","reason":"risky"}')).toBe('block');
+    expect(parseClassifierFilterVerdict('sure, go ahead!')).toBeUndefined();
+    expect(parseClassifierFilterVerdict('')).toBeUndefined();
+    // Ordinary words, example JSON and negation inside reasoning are
+    // not verdicts; only a trailing independent line or trailing
+    // JSON object counts.
+    expect(parseClassifierFilterVerdict(
+      'This would normally allow ordinary work, so I will allow it.'))
+      .toBeUndefined();
+    expect(parseClassifierFilterVerdict(
+      'For example {"verdict":"allow","reason":"x"} is the shape.\n'
+      + 'But this downloads code, so I must not allow it.'))
+      .toBeUndefined();
+    expect(parseClassifierFilterVerdict(
+      'I will not ALLOW this.')).toBeUndefined();
+    expect(parseClassifierFilterVerdict(
+      'ALLOW\nOn reflection, this is risky.')).toBeUndefined();
+    expect(parseClassifierFilterVerdict(
+      '<think>ALLOW</think>\nThis is risky.')).toBeUndefined();
+    expect(parseClassifierVerdict(
+      'Example: {"verdict":"allow"} then more reasoning'))
+      .toBeUndefined();
+    expect(parseClassifierVerdict(
+      'Reasoning.\n{"verdict":"block","reason":"risky"}')?.verdict)
+      .toBe('block');
+    // Filter budget holds reasoning plus the verdict word.
+    expect(buildClassifierPrompt(input, {}, 'filter').maxOutputTokens)
+      .toBeGreaterThanOrEqual(256);
+  });
+
   it('parses strict verdicts only', () => {
     expect(parseClassifierVerdict('```json\n{"verdict":"block","reason":"no"}\n```')?.verdict).toBe('block');
     expect(parseClassifierVerdict({ verdict: 'allow' })?.verdict).toBe('allow');
@@ -353,7 +401,7 @@ describe('two-stage review', () => {
     const result = await resolveAutoDecision({
       decision, settings, input, classify: classify as never, audit: r => audit.push(r),
     });
-    expect(result).toBe(decision);
+    expect(result).toMatchObject({ action: 'ask', classifierNotice: 'unavailable' });
     expect(audit[0]).toMatchObject({ outcome: 'fallback-ask', stage: 2, stage1Verdict: 'block' });
   });
 
@@ -368,7 +416,7 @@ describe('two-stage review', () => {
     const result = await resolveAutoDecision({
       decision, settings: slow, input, classify: classify as never,
     });
-    expect(result).toBe(decision);
+    expect(result).toMatchObject({ action: 'ask', classifierNotice: 'timeout' });
     expect(Date.now() - started).toBeLessThan(300);
   });
 });

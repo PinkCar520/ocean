@@ -54,3 +54,33 @@ it('recognizes platforms and reports unavailable reasons', () => {
   expect(getSandboxUnavailableReason({ platform: 'linux' }, [])).toContain('enabledPlatforms');
   expect(getSandboxUnavailableReason({ platform: 'linux' })).toBeUndefined();
 });
+
+it('carves exact exempt files out of directory denies', () => {
+  const exempt: SandboxConfig = {
+    ...config,
+    filesystem: {
+      ...config.filesystem,
+      denyWrite: ['/workspace/.ocean'],
+      denyRead: ['/workspace/.ocean'],
+      exemptFiles: ['/workspace/.ocean/launch.json'],
+    },
+  };
+  const linux = buildSandboxInvocation('linux', exempt, 'echo hi', {
+    helperPath: '/opt/ocean-helper', writableTmp: '/tmp/ocean-tmp',
+  });
+  expect(linux.argv).toContain('--allow-file');
+  expect(linux.argv).toContain('/workspace/.ocean/launch.json');
+  expect(linux.argv).toContain('--allow-create-dir');
+  expect(linux.argv).toContain('/workspace/.ocean');
+  const profile = buildSeatbeltProfile(exempt, '/tmp/ocean-tmp');
+  const denyAt = profile.indexOf(
+    '(deny file-write* (subpath "/workspace/.ocean"))');
+  const allowAt = profile.indexOf(
+    '(allow file-write* (literal "/workspace/.ocean/launch.json"))');
+  expect(denyAt).toBeGreaterThanOrEqual(0);
+  expect(allowAt).toBeGreaterThan(denyAt);
+  expect(profile).toContain(
+    '(allow file-write-create (literal "/workspace/.ocean"))');
+  expect(profile).not.toContain(
+    '(allow file-write* (subpath "/workspace/.ocean"))');
+});

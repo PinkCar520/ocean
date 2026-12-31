@@ -142,6 +142,7 @@ export type LocalChatEvent =
       planReview?: { text: string; digest: string };
       workspacePath?: string;
       rulePattern?: string;
+      classifierNotice?: LocalClassifierNotice;
     }
   | {
       type: 'classifier';
@@ -419,12 +420,15 @@ export interface LocalSessionBridge {
   /** Turn checkpoint rewind (#5); absent on hosts without rewind. */
   listLocalRewind?: (
     sessionId: string, workspace: string,
+    additionalDirectories?: readonly string[],
   ) => Promise<LocalRewindList>;
   previewLocalRewind?: (
     sessionId: string, workspace: string, target: LocalRewindTarget,
+    additionalDirectories?: readonly string[],
   ) => Promise<LocalRewindPreview>;
   applyLocalRewind?: (
     sessionId: string, workspace: string, target: LocalRewindTarget,
+    additionalDirectories?: readonly string[],
   ) => Promise<LocalRewindPreview>;
   /** User terminal (real PTY in the bound workspace) and workspace
    *  files; absent on hosts without a local terminal (Web/cloud).
@@ -660,6 +664,9 @@ export interface LocalRewindPreview {
   retainedTurns?: number;
 }
 
+export type LocalClassifierNotice =
+  | 'timeout' | 'unparseable' | 'unavailable' | 'disabled' | 'shadow' | 'paused';
+
 export interface LocalApprovalAsk {
   approvalId: string;
   toolName: string;
@@ -668,6 +675,7 @@ export interface LocalApprovalAsk {
   planReview?: { text: string; digest: string };
   workspacePath?: string;
   rulePattern?: string;
+  classifierNotice?: LocalClassifierNotice;
 }
 
 /** Host approval budget; mirrors DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS. */
@@ -747,16 +755,26 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         approvalId: event.approvalId, toolName: event.toolName, input: event.input,
         expiresAt: event.expiresAt, planReview: event.planReview,
         workspacePath: event.workspacePath, rulePattern: event.rulePattern,
+        classifierNotice: event.classifierNotice,
       }] };
     case 'classifier':
       return { ...state, classifierOutcomes: [...state.classifierOutcomes, {
         toolName: event.record.toolName, outcome: event.record.outcome,
       }] };
-    case 'rewind-warning':
-      return { ...state, rewindWarnings: [...state.rewindWarnings, {
+    case 'rewind-warning': {
+      // One banner per turn: a later warning for the same turn updates
+      // its status in place instead of stacking another banner.
+      const existing = state.rewindWarnings
+        .findIndex(warning => warning.turnIndex === event.turnIndex);
+      const entry = {
         turnIndex: event.turnIndex, status: event.status,
         message: event.message,
-      }] };
+      };
+      return { ...state, rewindWarnings: existing >= 0
+        ? state.rewindWarnings.map((warning, index) =>
+          index === existing ? entry : warning)
+        : [...state.rewindWarnings, entry] };
+    }
     case 'warning':
       return { ...state, warnings: [...state.warnings, event.message] };
     case 'completed':

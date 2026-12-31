@@ -4,7 +4,16 @@
  * level and fails closed on any setup error. */
 export interface SandboxConfig {
   network: { allowedDomains: string[]; deniedDomains: string[]; allowLocalBinding: false };
-  filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
+  filesystem: {
+    denyRead: string[];
+    allowWrite: string[];
+    denyWrite: string[];
+    /** Exact files carved out of the deny lists (a working root's
+     * `.ocean/launch.json`): read/write of that file and creation of
+     * its parent directory are allowed; nothing else under the
+     * denied directory is. */
+    exemptFiles?: string[];
+  };
   /** Environment policy: built from empty (see env.ts). `passthrough`
    * names the only host variables authorized to enter, projected by
    * the host from user/managed settings only. Optional at the library

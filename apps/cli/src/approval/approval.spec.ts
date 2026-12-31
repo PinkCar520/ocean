@@ -354,6 +354,19 @@ describe('normalizeApprovalHandler', () => {
     expect(await h(makeRequest())).toMatchObject({ kind: 'rejected', reason: 'nope' });
   });
 
+  it('passes the classifier notice to legacy handlers', async () => {
+    let seen: any;
+    const h = normalizeApprovalHandler(
+      async (_toolName: string, _args: unknown, context: any) => {
+        seen = context;
+        return 'approved';
+      });
+    await h(makeRequest({ classifierNotice: 'paused' }));
+    expect(seen).toMatchObject({
+      toolCallId: 'call-1', classifierNotice: 'paused',
+    });
+  });
+
   it('passes through unified ApprovalDecision objects', async () => {
     const h = normalizeApprovalHandler(async (req: ApprovalRequest) => ({ kind: 'approved', scope: 'once' }));
     expect(await h(makeRequest())).toMatchObject({ kind: 'approved' });

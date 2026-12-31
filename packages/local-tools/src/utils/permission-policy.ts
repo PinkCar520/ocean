@@ -137,6 +137,8 @@ export class PermissionPolicy {
       policyVersion: policy.policyVersion,
       internalResources: true,
       nativeWorkspace: this.workspacePath,
+      workingRoots: [this.workspacePath,
+        ...(policy.additionalWorkingDirectories?.keys() ?? [])],
     });
     if (toolName === 'project_memory' && args && result.action !== 'deny') {
       const restriction = this.internalMemoryRestriction(args);

@@ -42,6 +42,13 @@ export function buildSeatbeltProfile(config: SandboxConfig, writableTmp: string,
     '(allow file-write* (subpath "/dev/pts"))',
     ...config.filesystem.denyWrite.map(p => `(deny file-write* (subpath ${seatbeltString(p)}))`),
     ...config.filesystem.denyRead.map(p => `(deny file-write* (subpath ${seatbeltString(p)}))`),
+    // Exact exempt files win over the directory denies above; the
+    // parent directory may be created, never written through.
+    ...(config.filesystem.exemptFiles ?? []).flatMap(p => [
+      `(allow file-read* (literal ${seatbeltString(p)}))`,
+      `(allow file-write* (literal ${seatbeltString(p)}))`,
+      `(allow file-write-create (literal ${seatbeltString(p.slice(0, p.lastIndexOf('/')))}))`,
+    ]),
   ];
   if (proxyPort !== undefined) {
     lines.push(`(allow network-outbound (remote ip "localhost:${proxyPort}"))`);
@@ -83,6 +90,10 @@ export function buildSandboxInvocation(
     for (const root of [...config.filesystem.allowWrite, options.writableTmp]) argv.push('--rw', root);
     for (const p of config.filesystem.denyRead) argv.push('--deny-read', p);
     for (const p of config.filesystem.denyWrite) argv.push('--deny-write', p);
+    for (const p of config.filesystem.exemptFiles ?? []) {
+      argv.push('--allow-file', p);
+      argv.push('--allow-create-dir', p.slice(0, p.lastIndexOf('/')));
+    }
     if (options.proxyPort !== undefined) argv.push('--proxy-port', String(options.proxyPort));
     argv.push('--', '/bin/sh', '-c', command);
     return { argv, env };

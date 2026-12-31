@@ -26,6 +26,9 @@ export interface ToolPolicyContext {
   commandGrantEligible?: boolean;
   /** Host-derived consent target, not part of model input. */
   skillActivationApproval?: SkillActivationApproval;
+  /** Host-derived Auto classifier fallback state for the approval
+   * card; never provided by model input. */
+  classifierNotice?: import('./permission-policy.js').ClassifierNotice;
 }
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
