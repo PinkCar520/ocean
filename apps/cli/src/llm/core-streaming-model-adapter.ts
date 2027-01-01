@@ -15,6 +15,9 @@ export function createAiSdkStreamingModelPort(options: {
   /** Actual successful response usage and the normalized messages it saw. */
   onUsage?: (usage: unknown, messages: readonly ModelMessage[]) => void;
   onText?: (delta: string) => void;
+  /** Reasoning deltas, kept off ContentStreamEvent so reasoning text never
+   *  reaches general stream observers or their logs. */
+  onReasoning?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
 }): AgentModelPort<ModelMessage> {
   const { definitions, hostName, validateModelCall } = modelToolDefinitions(options.tools);
@@ -51,6 +54,7 @@ export function createAiSdkStreamingModelPort(options: {
         if (kind !== 'tool-input') block.text += value;
         emit({ type: 'block-delta', id: k, kind, length: value.length, ...(kind === 'text' && { text: value }) });
         if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }
+        if (kind === 'thinking') { try { options.onReasoning?.(value); } catch { /* observer only */ } }
       };
       const stop = (kind: ContentBlockKind, id: string) => {
         const k = key(kind, id);

@@ -92,6 +92,8 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
+  /** Reasoning deltas; forwarded only to hosts that render thinking. */
+  onReasoning?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
   onAssistantMessage?: (message: ModelMessage) => void;
   onTranscript?: (messages: readonly ModelMessage[]) => void;
@@ -623,6 +625,7 @@ async function executeCoreLocal(
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage,
               onText: delta => { if (delta) contentStarted = true; options.onText?.(delta); },
+              onReasoning: delta => options.onReasoning?.(delta),
               onStreamEvent: event => { if (event.type.startsWith('block-')) contentStarted = true; options.onStreamEvent?.(event); } })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage });
         const invoke = async (request: readonly ModelMessage[]) => {
