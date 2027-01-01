@@ -254,6 +254,8 @@ function getWorkspaceHostBridge() {
       snapshotLocalTerminal?: LocalSessionBridge['snapshotLocalTerminal'];
       onLocalTerminalEvent?: LocalSessionBridge['onLocalTerminalEvent'];
       listLocalFiles?: LocalSessionBridge['listLocalFiles'];
+      getLocalGitChanges?: LocalSessionBridge['getLocalGitChanges'];
+      revertLocalGitChange?: LocalSessionBridge['revertLocalGitChange'];
       searchLocalFiles?: LocalSessionBridge['searchLocalFiles'];
       cancelLocalFileSearch?: LocalSessionBridge['cancelLocalFileSearch'];
       readLocalFile?: LocalSessionBridge['readLocalFile'];
@@ -624,6 +626,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           snapshotLocalTerminal: bridge.snapshotLocalTerminal,
           onLocalTerminalEvent: bridge.onLocalTerminalEvent,
           listLocalFiles: bridge.listLocalFiles,
+          getLocalGitChanges: bridge.getLocalGitChanges,
+          revertLocalGitChange: bridge.revertLocalGitChange,
           searchLocalFiles: bridge.searchLocalFiles,
           cancelLocalFileSearch: bridge.cancelLocalFileSearch,
           readLocalFile: bridge.readLocalFile,

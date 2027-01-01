@@ -156,18 +156,18 @@ describe('draft workspace entry set (§5.2)', () => {
   it('bound local draft: workspace tools only, iOS on detection', () => {
     expect(workspaceEntryKinds({
       started: false, environment: 'local', bound: true,
-    })).toEqual(['browser', 'files', 'terminal']);
+    })).toEqual(['changes', 'browser', 'files', 'terminal']);
     expect(workspaceEntryKinds({
       started: false, environment: 'local', bound: true,
       iosDetected: true,
-    })).toEqual(['browser', 'files', 'terminal', 'ios-simulator']);
+    })).toEqual(['changes', 'browser', 'files', 'terminal', 'ios-simulator']);
   });
 
-  it('bound cloud draft: read-only Files + Browser, no Terminal/Simulator', () => {
+  it('bound cloud draft: Changes + read-only Files + Browser, no Terminal/Simulator', () => {
     expect(workspaceEntryKinds({
       started: false, environment: 'cloud', bound: true,
       iosDetected: true,
-    })).toEqual(['browser', 'files']);
+    })).toEqual(['changes', 'browser', 'files']);
   });
 
   it('unbound draft lists nothing; started completes the full set', () => {
@@ -196,7 +196,7 @@ describe('draft workspace entry set (§5.2)', () => {
       .toEqual({ kinds: [], separatorKind: null });
   });
 
-  it('draft shortcuts: ⇧⌘D / ⌘; never, cloud ⌘J never, tools yes', () => {
+  it('draft shortcuts: ⇧⌘D yes when bound, ⌘; never, cloud ⌘J never', () => {
     const localDraft = workspaceEntryKinds({
       started: false, environment: 'local', bound: true,
     });
@@ -206,7 +206,9 @@ describe('draft workspace entry set (§5.2)', () => {
     const gate = (kind: Parameters<typeof workspaceShortcutAllowed>[0],
       availableKinds: typeof localDraft) => workspaceShortcutAllowed(
       kind, { activityAvailable: false, availableKinds });
-    expect(gate({ type: 'open-tab', kind: 'changes' }, localDraft)).toBe(false);
+    expect(gate({ type: 'open-tab', kind: 'changes' }, localDraft)).toBe(true);
+    expect(gate({ type: 'open-tab', kind: 'changes' }, cloudDraft)).toBe(true);
+    expect(gate({ type: 'open-tab', kind: 'changes' }, [])).toBe(false);
     expect(gate({ type: 'open-tab', kind: 'side-chat' }, localDraft)).toBe(false);
     expect(gate({ type: 'open-tab', kind: 'terminal' }, localDraft)).toBe(true);
     expect(gate({ type: 'open-tab', kind: 'terminal' }, cloudDraft)).toBe(false);

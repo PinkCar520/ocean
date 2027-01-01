@@ -239,6 +239,59 @@ export class CodeController {
     return { success: true, data };
   }
 
+  /** Changes 页签云端面：working-tree 明示共享 checkout 不可用，
+   *  branch 为绑定分支对 base branch 对比。 */
+  @Get('sessions/:sessionId/changes')
+  async listBoundChanges(
+    @Param('sessionId') sessionId: string,
+    @Query('scope') scope: string | undefined,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    if (scope !== 'working-tree' && scope !== 'branch') {
+      return { success: false, error: { code: 'INVALID_SCOPE', message: 'scope must be working-tree or branch' } };
+    }
+    const data = await this.codeService.listBoundChanges(
+      userId, sessionId, scope,
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
+  @Get('repositories/:id/changes')
+  async listDraftRepositoryChanges(
+    @Param('id') id: string,
+    @Query('scope') scope: string | undefined,
+    @Query('branch') branch: string | undefined,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    if (scope !== 'working-tree' && scope !== 'branch') {
+      return { success: false, error: { code: 'INVALID_SCOPE', message: 'scope must be working-tree or branch' } };
+    }
+    const data = await this.codeService.listDraftRepositoryChanges(
+      userId, id,
+      typeof branch === 'string' && branch ? branch : undefined,
+      scope,
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
+  /** 云端撤销单文件：共享只读 checkout，明示不可用。 */
+  @Post('sessions/:sessionId/changes/revert')
+  async revertBoundChange(
+    @Param('sessionId') sessionId: string,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    const data = await this.codeService.revertBoundChange(userId, sessionId);
+    return { success: false, error: data.error };
+  }
+
   @Post('diffs/:id/reviews')
   async decideReview(
     @Param('id') id: string,

@@ -1,5 +1,6 @@
 import type {
-  FileSearchRequest, FileSearchResult, ReasoningEffort,
+  FileSearchRequest, FileSearchResult, GitChangeGroup,
+  GitChangesScope, GitChangesSnapshot, ReasoningEffort,
 } from '@ocean/contracts';
 import type { DiffCardData } from './diff-card';
 import type { UIInquiryStep } from '../types/ui-protocol';
@@ -529,6 +530,18 @@ export interface LocalSessionBridge {
     listener: (payload: { id: string; event: LocalTerminalEvent }) => void,
   ) => () => void;
   listLocalFiles?: (workspace: string, path: string) => Promise<LocalWorkspaceDirListing>;
+  /** Live git changes (Working tree / branch) for the bound local
+   *  workspace; absent on Web/cloud, where the cloud endpoint with
+   *  the same snapshot shape serves the pane. */
+  getLocalGitChanges?: (
+    workspace: string, scope: GitChangesScope,
+  ) => Promise<GitChangesSnapshot>;
+  /** Revert one file in one group after UI confirmation. */
+  revertLocalGitChange?: (request: {
+    workspace: string; path: string; previousPath?: string;
+    group: GitChangeGroup;
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean;
+  }) => Promise<{ path: string; group: GitChangeGroup }>;
   /** Host-side full-workspace Files search: only matches return,
    *  never capped by tree listing limits. Cancel by request id. */
   searchLocalFiles?: (request: {

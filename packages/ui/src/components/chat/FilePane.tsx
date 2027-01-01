@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import {
-  baseName, numberDiffLines, type ChangesFileEntry,
+  baseName, numberDiffLines, workspaceRelativePath,
+  type ChangesFileEntry,
 } from '../../lib/changes-pane';
 import {
   ancestorDirs, breadcrumbSegments, classifyFilesError,
@@ -1734,9 +1735,15 @@ export function FilePane({
     const selection = lineSelections[file.path] ?? null;
     const selectionRange = selection
       ? normalizeLineRange(selection.anchor, selection.focus) : null;
+    // Local tool records carry absolute paths; file tabs are
+    // workspace-relative. Normalize before matching (54), cloud
+    // records are already relative and pass through unchanged.
     const sessionChange = (fileChanges ?? []).find(
-      (entry) => entry.path === file.path
-        || entry.previousPath === file.path,
+      (entry) => workspaceRelativePath(entry.path, workspacePath)
+          === file.path
+        || (entry.previousPath
+          && workspaceRelativePath(entry.previousPath, workspacePath)
+            === file.path),
     ) ?? null;
 
     return (

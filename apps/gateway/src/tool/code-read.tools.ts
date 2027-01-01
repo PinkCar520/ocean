@@ -24,10 +24,13 @@ import { execFile } from 'node:child_process';
 import {
   assembleFileSearchResult,
   diffCardSchema,
+  gitChangesSnapshot,
   GitignoreMatcher,
   isSearchPackageDirName,
   workspaceBindingBranchSchema,
   type DiffCard,
+  type GitChangesScope,
+  type GitChangesSnapshot,
   type DiffFile,
   type DiffHunk,
   type DiffLine,
@@ -86,6 +89,8 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   'ls-tree',
   'diff',
   'rev-parse',
+  'merge-base',
+  'symbolic-ref',
 ]);
 
 export interface CodeToolError {
@@ -236,7 +241,7 @@ const defaultGitRunner: GitRunner = (repoPath, subcommand, args, signal) =>
   new Promise((resolve) => {
     execFile(
       'git',
-      ['-C', repoPath, '-c', 'core.quotepath=false', subcommand, ...args],
+      ['-C', repoPath, '-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', subcommand, ...args],
       {
         encoding: 'buffer',
         maxBuffer: 32 * 1024 * 1024,
@@ -1029,6 +1034,75 @@ function createCodeReadCore(
     },
   };
 
+  /**
+   * Changes 页签云端面（docs/specs/workspace-panels.md）：分支范围
+   * 是绑定分支对 base branch 的真实对比；Working tree 无会话级
+   * 工作树（共享只读 checkout），明示不可用，不读共享目录脏状态。
+   */
+  async function boundChanges(
+    repo: BoundRepository,
+    scope: GitChangesScope,
+  ): Promise<GitChangesSnapshot | CodeToolError> {
+    if (scope === 'working-tree') {
+      return {
+        git: true, reason: 'shared-checkout', branch: repo.branch,
+        defaultBranch: repo.defaultBranch, scope, files: [],
+        totalFiles: 0, truncated: false, fetchedAt: Date.now(),
+      };
+    }
+    const missing = await verifyBranch(repo, repo.branch);
+    if (missing) return missing;
+    try {
+      return await gitChangesSnapshot(
+        async (args) => {
+          const [subcommand, ...rest] = args;
+          const result = await runGit(repo, subcommand, rest);
+          return {
+            code: result.code,
+            stdout: result.stdout.toString('utf8'),
+            stderr: result.stderr,
+          };
+        },
+        {
+          scope, expectedBranch: repo.branch,
+          baseBranch: repo.defaultBranch,
+        },
+      );
+    } catch (error) {
+      return toolError(
+        'GIT_FAILED',
+        error instanceof Error ? error.message : 'git diff failed');
+    }
+  }
+
+  async function listBoundChanges(
+    userId: string, sessionId: string, scope: GitChangesScope,
+  ): Promise<GitChangesSnapshot | CodeToolError> {
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    return boundChanges(repo, scope);
+  }
+
+  async function listDraftRepositoryChanges(
+    userId: string, repositoryId: string,
+    branch: string | undefined, scope: GitChangesScope,
+  ): Promise<GitChangesSnapshot | CodeToolError> {
+    const repo = await resolveRepositoryForUser(userId, repositoryId, branch);
+    if ('error' in repo) return repo;
+    return boundChanges(repo, scope);
+  }
+
+  /** 云端撤销：共享 checkout 无会话级改动可撤销，明示不可用。 */
+  async function revertBoundChange(
+    userId: string, sessionId: string,
+  ): Promise<CodeToolError> {
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    return toolError(
+      'REVERT_UNAVAILABLE',
+      'Cloud repositories are shared and read-only; there is no session working tree to revert.');
+  }
+
   return {
     tools: [readTool, grepTool, globTool, diffTool, editTool],
     listBoundFiles,
@@ -1037,6 +1111,9 @@ function createCodeReadCore(
     readDraftRepositoryFile,
     searchBoundFiles,
     searchDraftRepositoryFiles,
+    listBoundChanges,
+    listDraftRepositoryChanges,
+    revertBoundChange,
   };
 }
 
@@ -1087,6 +1164,9 @@ export function createBoundWorkspaceReader(
     readDraftRepositoryFile: core.readDraftRepositoryFile,
     searchBoundFiles: core.searchBoundFiles,
     searchDraftRepositoryFiles: core.searchDraftRepositoryFiles,
+    listBoundChanges: core.listBoundChanges,
+    listDraftRepositoryChanges: core.listDraftRepositoryChanges,
+    revertBoundChange: core.revertBoundChange,
   };
 }
 

@@ -1,12 +1,15 @@
+import type {
+  GitChangeFile, GitChangesSnapshot,
+} from '@ocean/contracts';
 import {
   diffCardFromToolResult,
   type DiffCardData, type DiffFile, type DiffLine,
 } from './diff-card';
 
 /**
- * Changes 页签纯逻辑。数据只有会话内的 diff 卡（本地写工具 /
- * 云端 code.diff 结果）；没有 working-tree 实时 git 数据，
- * 范围选择只列数据能支撑的范围：全部会话改动 / 单张卡。
+ * Changes 页签纯逻辑：会话内 diff 卡（本会话范围）与 git 现场
+ * 快照（Working tree / 分支范围，contracts git-changes）统一成
+ * 同一文件行形态渲染。
  */
 
 export interface ChangesCardEntry {
@@ -373,4 +376,108 @@ export function changesTotals(
     additions: files.reduce((sum, file) => sum + file.additions, 0),
     deletions: files.reduce((sum, file) => sum + file.deletions, 0),
   };
+}
+
+
+/** Git 现场文件 → Changes 页签统一文件行（分组/类型/大小保留）。 */
+export interface GitChangesFileEntry extends ChangesFileEntry {
+  group: GitChangeFile['group'];
+  kind: GitChangeFile['kind'];
+  sizeBytes?: number;
+}
+
+export function gitSnapshotFiles(
+  snapshot: GitChangesSnapshot | null | undefined,
+): GitChangesFileEntry[] {
+  if (!snapshot) return [];
+  return snapshot.files.map((file) => ({
+    key: `${file.group}:${file.path}`,
+    path: file.path,
+    previousPath: file.previousPath,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+    binary: file.binary === true,
+    truncated: file.truncated,
+    file,
+    occurrences: 1,
+    group: file.group,
+    kind: file.kind,
+    sizeBytes: file.sizeBytes,
+  }));
+}
+
+export function gitSnapshotTotals(
+  snapshot: GitChangesSnapshot | null | undefined,
+): ChangesTotals | null {
+  if (!snapshot || !snapshot.git || snapshot.reason) return null;
+  const paths = new Set(snapshot.files.map((file) => file.path));
+  return {
+    count: paths.size,
+    additions: snapshot.files.reduce((sum, f) => sum + f.additions, 0),
+    deletions: snapshot.files.reduce((sum, f) => sum + f.deletions, 0),
+  };
+}
+
+/** 评论锚点：路径+行号+该行内容，内容变了即失效不静默错挂。 */
+export interface ChangesComment {
+  id: string;
+  path: string;
+  oldLine: number | null;
+  newLine: number | null;
+  lineContent: string;
+  text: string;
+  createdAt: number;
+}
+
+export function commentAnchorKey(comment: {
+  path: string; oldLine: number | null; newLine: number | null;
+  lineContent: string;
+}): string {
+  return [comment.path, comment.oldLine ?? '', comment.newLine ?? '',
+    comment.lineContent].join('|');
+}
+
+export function loadChangesComments(
+  storage: Pick<Storage, 'getItem'> | undefined,
+  scopeKey: string,
+): { comments: ChangesComment[]; draft: { key: string; text: string } | null } {
+  try {
+    const raw = storage?.getItem(`ocean.changes-comments.${scopeKey}`);
+    if (!raw) return { comments: [], draft: null };
+    const parsed = JSON.parse(raw) as {
+      comments?: unknown; draft?: unknown;
+    };
+    const comments = Array.isArray(parsed.comments)
+      ? parsed.comments.filter((item): item is ChangesComment =>
+        Boolean(item) && typeof item === 'object'
+        && typeof (item as ChangesComment).id === 'string'
+        && typeof (item as ChangesComment).path === 'string'
+        && typeof (item as ChangesComment).text === 'string'
+        && typeof (item as ChangesComment).lineContent === 'string')
+      : [];
+    const draft = parsed.draft && typeof parsed.draft === 'object'
+      && typeof (parsed.draft as { key?: unknown }).key === 'string'
+      && typeof (parsed.draft as { text?: unknown }).text === 'string'
+      ? parsed.draft as { key: string; text: string } : null;
+    return { comments, draft };
+  } catch {
+    return { comments: [], draft: null };
+  }
+}
+
+export function saveChangesComments(
+  storage: Pick<Storage, 'setItem'> | undefined,
+  scopeKey: string,
+  state: {
+    comments: ChangesComment[];
+    draft: { key: string; text: string } | null;
+  },
+): void {
+  try {
+    storage?.setItem(
+      `ocean.changes-comments.${scopeKey}`, JSON.stringify(state));
+  } catch {
+    // Storage unavailable: comments still hold in component state.
+  }
 }

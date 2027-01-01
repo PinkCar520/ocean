@@ -187,7 +187,7 @@ describe('Files absorb batch', () => {
     }
     expect(zh.chat.files.show_changes).toBe('显示更改');
     expect(zh.chat.files.open_external).toContain('外部编辑器');
-    expect(zh.chat.files.changes_none).toContain('不含工作区实时对比');
+    expect(zh.chat.files.changes_none).toContain('Working tree');
   });
 });
 

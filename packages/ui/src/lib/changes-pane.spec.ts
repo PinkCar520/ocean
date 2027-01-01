@@ -194,3 +194,56 @@ describe('cloud diff cards and count口径', () => {
     });
   });
 });
+
+import {
+  commentAnchorKey, gitSnapshotFiles, gitSnapshotTotals,
+  loadChangesComments, saveChangesComments,
+} from './changes-pane';
+import type { GitChangesSnapshot } from '@ocean/contracts';
+
+describe('git snapshot + comment persistence', () => {
+  const snapshot: GitChangesSnapshot = {
+    git: true, branch: 'feature', defaultBranch: 'main',
+    scope: 'working-tree', totalFiles: 2, truncated: false, fetchedAt: 1,
+    files: [
+      {
+        path: 'a.ts', status: 'modified', additions: 1, deletions: 0,
+        hunks: [], truncated: false, group: 'staged', kind: 'file',
+      },
+      {
+        path: 'a.ts', status: 'modified', additions: 2, deletions: 1,
+        hunks: [], truncated: false, group: 'unstaged', kind: 'file',
+      },
+    ],
+  };
+
+  it('groups keep separate rows, totals dedupe paths', () => {
+    expect(gitSnapshotFiles(snapshot).map((f) => f.key))
+      .toEqual(['staged:a.ts', 'unstaged:a.ts']);
+    expect(gitSnapshotTotals(snapshot))
+      .toEqual({ count: 1, additions: 3, deletions: 1 });
+    expect(gitSnapshotTotals({ ...snapshot, reason: 'shared-checkout' }))
+      .toBeNull();
+  });
+
+  it('comments and draft survive a storage round trip', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    };
+    const comment = {
+      id: 'c1', path: 'a.ts', oldLine: null, newLine: 3,
+      lineContent: 'x', text: '看看这里', createdAt: 1,
+    };
+    saveChangesComments(storage, 's1', {
+      comments: [comment], draft: { key: 'k', text: '草稿' },
+    });
+    expect(loadChangesComments(storage, 's1')).toEqual({
+      comments: [comment], draft: { key: 'k', text: '草稿' },
+    });
+    expect(loadChangesComments(storage, 'other'))
+      .toEqual({ comments: [], draft: null });
+    expect(commentAnchorKey(comment)).toBe('a.ts||3|x');
+  });
+});
