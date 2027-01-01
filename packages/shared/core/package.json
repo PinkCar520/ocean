@@ -53,7 +53,7 @@
     }
   },
   "dependencies": {
-    "ai": "^7.1.17",
+    "ai": "^7.1.20",
     "@ocean/contracts": "workspace:*",
     "bash-parser": "^0.5.0",
     "ignore": "7.0.18",
