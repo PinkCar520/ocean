@@ -115,10 +115,12 @@ export interface LocalChatRequest {
 }
 
 export interface LocalHistoryResult {
-  turns: Array<{ role: 'user' | 'assistant'; content: string }>
+  turns: Array<{
+    role: 'user' | 'assistant'; content: string;
+    skillName?: string; parts?: unknown[]
+  }>
   workspacePath: string | null
   exists: boolean
-  richTranscript?: boolean
   unreadable?: boolean
   error?: string
   saveError?: string
@@ -143,8 +145,10 @@ export interface LocalSessionSearchHit extends LocalSessionSummary {
 export interface LocalSideChat {
   id: string
   title: string
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>
-  richTranscript?: boolean
+  messages: Array<{
+    role: 'user' | 'assistant'; content: string;
+    skillName?: string; parts?: unknown[]
+  }>
   saveError?: string
   additionalDirectories: string[]
   createdAt: string

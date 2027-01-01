@@ -232,12 +232,36 @@ export type DesktopLocalChatEvent =
   | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
   | { type: 'error'; message: string; referencePath?: string };
 
+/** One display part of a stored turn (docs/specs/session-reliability.md §5):
+ * text, reasoning and tool activity in record order. Tool fields
+ * are the same bounded display shape the live run emits, so the
+ * renderer folds history and live activity through one path. */
+export type DesktopLocalTurnPart =
+  | { type: 'text'; text: string }
+  | { type: 'reasoning'; text: string }
+  | {
+      type: 'tool';
+      toolCallId: string;
+      name: string;
+      /** Absent when the record holds the call but no result yet
+       *  (interrupted turn): shown unfinished, never as success. */
+      ok?: boolean;
+      input?: Record<string, string>;
+      error?: string;
+      structuredDiff?: unknown;
+      checkpointId?: string;
+    };
+
 export interface DesktopLocalChatMessage {
   role: 'user' | 'assistant';
   content: string;
   /** Composer skill pick on this user turn; recorded with the
    *  history so edit/retry after a reload resends with it. */
   skillName?: string;
+  /** Ordered display parts when the stored turn is richer than
+   *  plain text (tool activity etc.); absent on plain turns,
+   *  where content alone is the whole turn. */
+  parts?: DesktopLocalTurnPart[];
 }
 
 export interface DesktopLocalChatInput {
@@ -333,9 +357,6 @@ export interface DesktopLocalSideChat {
   id: string;
   title: string;
   messages: DesktopLocalChatMessage[];
-  /** Stored transcript is richer than plain text; messages stay
-   * empty and the surface says so instead of hiding the row. */
-  richTranscript?: boolean;
   /** Latest turns could not be saved to this machine (docs/specs/session-reliability.md);
    * messages carry the pending sequence and retry stays open. */
   saveError?: string;
@@ -357,9 +378,6 @@ export interface DesktopLocalHistoryResult {
    * the session was never folder-bound or does not exist yet. */
   workspacePath: string | null;
   exists: boolean;
-  /** Stored transcript has tool/rich turns the plain-text surface
-   * cannot show; turns is empty and must not be overwritten. */
-  richTranscript?: boolean;
   /** A session file exists but could not be read (corrupt or
    * unsupported): explicit failure, never an empty history. The
    * file's presence is local-session evidence even when the row
@@ -568,17 +586,168 @@ const denyAllAuthorization: ToolAuthorization = {
   evaluate: async () => 'deny',
 };
 
-/** Project stored messages to plain user/assistant text turns. Returns
- * undefined when the stored transcript is richer (tool calls etc., e.g.
- * a CLI-owned session): Desktop must never clobber that transcript. */
-function textTurns(messages: readonly ModelMessage[]): DesktopLocalChatMessage[] | undefined {
+/** Display fields of a tool input, same bounded shape the live
+ * run emits on tool call events. */
+function toolDisplayInput(input: unknown): Record<string, string> | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const display: Record<string, string> = {};
+  for (const field of ['command', 'description', 'path', 'file_path', 'cwd', 'url',
+    'query', 'pattern', 'action', 'skill_name'] as const) {
+    const value = (input as Record<string, unknown>)[field];
+    if (typeof value === 'string' && value) {
+      display[field] = value.slice(0, 500);
+    }
+  }
+  return Object.keys(display).length ? display : undefined;
+}
+
+type ToolTurnPart = Extract<DesktopLocalTurnPart, { type: 'tool' }>;
+
+/** Fold one stored tool result into its call part (docs/specs/session-reliability.md §5). */
+function applyToolResult(part: ToolTurnPart, output: unknown): void {
+  const record = (output && typeof output === 'object'
+    ? output as { type?: unknown; value?: unknown } : {});
+  const value = 'value' in record ? record.value : output;
+  const valueRecord = value && typeof value === 'object'
+    ? value as Record<string, unknown> : undefined;
+  const errorText = typeof valueRecord?.error === 'string' && valueRecord.error
+    ? valueRecord.error
+    : typeof record.type === 'string' && record.type.startsWith('error')
+      ? (typeof value === 'string' ? value : 'Tool failed.')
+      : undefined;
+  part.ok = !errorText && valueRecord?.success !== false;
+  if (errorText) part.error = errorText.slice(0, 1000);
+  const diff = structuredDiffOf(value);
+  if (diff !== undefined) part.structuredDiff = diff;
+  const rawCheckpointId = (valueRecord?.data as
+    { checkpointId?: unknown } | undefined)?.checkpointId;
+  if (typeof rawCheckpointId === 'string'
+      && /^[a-f0-9-]{36}$/.test(rawCheckpointId)) {
+    part.checkpointId = rawCheckpointId;
+  }
+}
+
+/**
+ * Project the stored transcript to display turns (docs/specs/session-reliability.md §5):
+ * one record, grouped by user turn; the assistant messages and
+ * tool results after a user message fold into one assistant turn
+ * keeping record order. Plain turns carry content only; richer
+ * turns also carry ordered parts. Skill picks map by stored
+ * message index, not turn index.
+ */
+function projectTurns(
+  messages: readonly ModelMessage[],
+  turnSkills?: ReadonlyArray<string | null>,
+): DesktopLocalChatMessage[] {
   const turns: DesktopLocalChatMessage[] = [];
-  for (const message of messages) {
-    if (message.role !== 'user' && message.role !== 'assistant') return undefined;
-    if (typeof message.content !== 'string') return undefined;
-    turns.push({ role: message.role, content: message.content });
+  const calls = new Map<string, ToolTurnPart>();
+  let assistant: DesktopLocalChatMessage | undefined;
+  const ensureAssistant = (): DesktopLocalChatMessage => {
+    if (!assistant) {
+      assistant = { role: 'assistant', content: '', parts: [] };
+      turns.push(assistant);
+    }
+    return assistant;
+  };
+  messages.forEach((message, index) => {
+    if (message.role === 'system') return;
+    if (message.role === 'user') {
+      assistant = undefined;
+      const names: string[] = [];
+      if (Array.isArray(message.content)) {
+        for (const part of message.content) {
+          if (part.type === 'file' || part.type === 'image') {
+            const filename = (part as { filename?: unknown }).filename;
+            names.push(typeof filename === 'string' && filename
+              ? filename : 'attachment');
+          }
+        }
+      }
+      const text = sessionMessageText(message);
+      const skillName = turnSkills?.[index] ?? undefined;
+      turns.push({
+        role: 'user',
+        content: text + (names.length
+          ? `${text ? '\n\n' : ''}[Attached: ${names.join(', ')}]` : ''),
+        ...(skillName ? { skillName } : {}),
+      });
+      return;
+    }
+    const turn = ensureAssistant();
+    const parts = turn.parts!;
+    if (typeof message.content === 'string') {
+      if (message.content) parts.push({ type: 'text', text: message.content });
+      return;
+    }
+    if (!Array.isArray(message.content)) return;
+    for (const part of message.content) {
+      if (part.type === 'text' && part.text) {
+        parts.push({ type: 'text', text: part.text });
+      } else if (part.type === 'reasoning' && part.text) {
+        parts.push({ type: 'reasoning', text: part.text });
+      } else if (part.type === 'tool-call') {
+        const tool: ToolTurnPart = {
+          type: 'tool',
+          toolCallId: part.toolCallId,
+          name: part.toolName,
+          ...(toolDisplayInput(part.input)
+            ? { input: toolDisplayInput(part.input) } : {}),
+        };
+        calls.set(part.toolCallId, tool);
+        parts.push(tool);
+      } else if (part.type === 'tool-result') {
+        const existing = calls.get(part.toolCallId);
+        if (existing) {
+          applyToolResult(existing, part.output);
+        } else {
+          // A result whose call is not in the record still shows;
+          // silently dropping it would hide part of the turn.
+          const tool: ToolTurnPart = {
+            type: 'tool', toolCallId: part.toolCallId, name: part.toolName,
+          };
+          applyToolResult(tool, part.output);
+          calls.set(part.toolCallId, tool);
+          parts.push(tool);
+        }
+      }
+    }
+  });
+  for (const turn of turns) {
+    if (turn.role !== 'assistant' || !turn.parts) continue;
+    turn.content = turn.parts
+      .filter((part): part is Extract<DesktopLocalTurnPart, { type: 'text' }> =>
+        part.type === 'text')
+      .map(part => part.text).join('\n\n');
+    // A single plain text part is the plain form: content alone.
+    if (turn.parts.length === 1 && turn.parts[0].type === 'text') {
+      delete turn.parts;
+    } else if (turn.parts.length === 0) {
+      delete turn.parts;
+    }
   }
   return turns;
+}
+
+/** Export rows for a transcript or plain turns: text plus tool
+ * call/result lines (docs/specs/session-reliability.md §5). */
+function exportMessages(
+  source: ReadonlyArray<ModelMessage | DesktopLocalChatMessage>,
+): Array<{ role: string; content: string }> {
+  return source.map((message) => {
+    if (typeof message.content === 'string') {
+      return { role: message.role, content: message.content };
+    }
+    const text = sessionMessageText(message as ModelMessage);
+    const rich = (message.content as Array<{ type: string; toolName?: string }>)
+      .flatMap((part) => part.type === 'tool-call'
+        ? [`[Tool call: ${part.toolName}]`]
+        : part.type === 'tool-result'
+          ? [`[Tool result: ${part.toolName}]`] : []);
+    return {
+      role: message.role,
+      content: [text, ...rich].filter(Boolean).join('\n\n'),
+    };
+  });
 }
 
 /**
@@ -590,22 +759,20 @@ function textTurns(messages: readonly ModelMessage[]): DesktopLocalChatMessage[]
  * Identity is the session id alone (docs/specs/session-reliability.md): reads never filter by a
  * guessed workspace, the stored workspace is returned with the
  * turns, and saves keep the stored home workspace even when the
- * tool root moved mid-session. A missing file is empty history;
- * corrupt/rich transcripts and save failures surface, never
- * masquerade as empty.
+ * tool root moved mid-session. One record serves both surfaces
+ * (§5): the full transcript is projected for display and carried
+ * whole through continuation and save, never downgraded. A
+ * missing file is empty history; corrupt files and save failures
+ * surface, never masquerade as empty.
  */
 async function readLocalHistory(
   store: SessionStore, sessionId: string,
-): Promise<{ session: StoredSession; turns: DesktopLocalChatMessage[] | undefined }> {
+): Promise<{ session: StoredSession; turns: DesktopLocalChatMessage[] }> {
   const session = await store.loadById(sessionId);
-  const turns = textTurns(session.messages);
-  if (turns && session.turnSkills) {
-    turns.forEach((turn, index) => {
-      const skillName = session.turnSkills?.[index];
-      if (skillName) turn.skillName = skillName;
-    });
-  }
-  return { session, turns };
+  return {
+    session,
+    turns: projectTurns(session.messages, session.turnSkills),
+  };
 }
 
 async function saveLocalHistory(
@@ -614,8 +781,12 @@ async function saveLocalHistory(
   sideChat?: { parentSessionId: string; additionalDirectories?: string[] },
   workspaceBound = true,
   title?: string,
+  /** Full transcript to store (docs/specs/session-reliability.md §5); absent only
+   *  for plain sequences reconstructed from turns. */
+  messages?: readonly ModelMessage[],
+  messageSkills?: ReadonlyArray<string | null>,
 ): Promise<void> {
-  if (turns.length === 0) return;
+  if (turns.length === 0 && !messages?.length) return;
   let homeWorkspace = workspace;
   try {
     const existing = await store.loadById(sessionId);
@@ -626,11 +797,6 @@ async function saveLocalHistory(
     homeWorkspace = existing.workspaceBound === false && workspaceBound
       ? workspace
       : existing.workspace;
-    if (textTurns(existing.messages) === undefined) {
-      throw new Error(
-        'Local history contains tool or rich turns and cannot be '
-        + 'overwritten from the plain-text surface.');
-    }
     if (sideChat && existing.sideChat
         && existing.sideChat.parentSessionId !== sideChat.parentSessionId) {
       throw new Error('Side chat belongs to a different main session.');
@@ -644,10 +810,14 @@ async function saveLocalHistory(
       sideChat ? 'Side chat' : 'New session', sessionId);
   }
   const firstUser = turns.find(turn => turn.role === 'user')?.content;
-  await store.save(sessionId, homeWorkspace,
-    turns.map(turn => ({ role: turn.role, content: turn.content })),
+  const stored = messages
+    ? structuredClone([...messages])
+    : turns.map(turn => ({ role: turn.role, content: turn.content }));
+  await store.save(sessionId, homeWorkspace, stored,
     {
-      turnSkills: turns.map(turn => turn.skillName ?? null),
+      turnSkills: messageSkills
+        ? [...messageSkills]
+        : turns.map(turn => turn.skillName ?? null),
       workspaceBound,
       ...(sideChat ? {
         sideChat,
@@ -657,20 +827,26 @@ async function saveLocalHistory(
     });
 }
 
-/** Rewind truncation: same store and plain-text guard as save, but a
- * failure surfaces instead of silently keeping the truncated turns. */
+/** Rewind truncation by user-turn ordinal over the full record
+ * (docs/specs/session-reliability.md §5): retained messages keep their tool
+ * activity; a failure surfaces instead of silently keeping the
+ * truncated sequence. */
 async function truncateLocalHistory(
   store: SessionStore | undefined, sessionId: string,
-  turns: readonly DesktopLocalChatMessage[],
+  retainedUserTurns: number,
 ): Promise<void> {
   if (!store) return;
-  const { session, turns: stored } = await readLocalHistory(store, sessionId);
-  if (stored === undefined) {
-    throw new Error('Local history is not plain text; rewind cannot truncate it.');
+  const { session } = await readLocalHistory(store, sessionId);
+  let userTurns = 0;
+  let cut = session.messages.length;
+  for (let i = 0; i < session.messages.length; i++) {
+    if (session.messages[i].role !== 'user') continue;
+    if (userTurns === retainedUserTurns) { cut = i; break; }
+    userTurns++;
   }
   await store.save(sessionId, session.workspace,
-    turns.map(turn => ({ role: turn.role, content: turn.content })),
-    { turnSkills: turns.map(turn => turn.skillName ?? null) });
+    session.messages.slice(0, cut),
+    { turnSkills: session.turnSkills?.slice(0, cut) });
 }
 
 export async function createDesktopLocalRuntime(
@@ -713,6 +889,10 @@ export async function createDesktopLocalRuntime(
   interface PendingHistorySave {
     workspace: string;
     turns: DesktopLocalChatMessage[];
+    /** Full transcript behind turns (docs/specs/session-reliability.md §5): a retry
+     *  stores this whole, never the plain projection. */
+    messages?: ModelMessage[];
+    messageSkills?: Array<string | null>;
     sideChat?: { parentSessionId: string; additionalDirectories?: string[] };
     workspaceBound: boolean;
     title?: string;
@@ -784,7 +964,8 @@ export async function createDesktopLocalRuntime(
     try {
       await saveLocalHistory(
         sessionStore, sessionId, pending.workspace, pending.turns,
-        pending.sideChat, pending.workspaceBound, pending.title);
+        pending.sideChat, pending.workspaceBound, pending.title,
+        pending.messages, pending.messageSkills);
       // Metadata applied while only the pending record existed
       // lands on the file now (docs/specs/session-reliability.md pending-only archive/pin).
       if (!pending.sideChat) {
@@ -815,6 +996,9 @@ export async function createDesktopLocalRuntime(
         workspaceBound: pending.workspaceBound,
         ...(pending.sideChat ? { sideChat: pending.sideChat } : {}),
         turns: pending.turns,
+        ...(pending.messages ? { messages: pending.messages } : {}),
+        ...(pending.messageSkills
+          ? { messageSkills: pending.messageSkills } : {}),
         message,
         ...(pending.title ? { title: pending.title } : {}),
         ...(pending.archivedAt !== undefined
@@ -1067,19 +1251,17 @@ export async function createDesktopLocalRuntime(
         const { session, turns } = await readLocalHistory(
           sessionStore, sessionId);
         return {
-          turns: pending?.turns ?? turns ?? [],
+          turns: (pending?.turns as DesktopLocalChatMessage[] | undefined) ?? turns,
           workspacePath: session.workspaceBound === false
             ? (pending?.workspaceBound ? pending.workspace : null)
             : session.workspace,
           exists: true,
-          ...(turns === undefined && !pending
-            ? { richTranscript: true } : {}),
           ...saveError,
         };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
           return {
-            turns: pending?.turns ?? [],
+            turns: (pending?.turns as DesktopLocalChatMessage[] | undefined) ?? [],
             workspacePath: pending?.workspaceBound
               ? pending.workspace : null,
             // A pending-only session is a real local session.
@@ -1092,7 +1274,7 @@ export async function createDesktopLocalRuntime(
         // empty history and never a silent throw the UI could
         // mistake for a cloud session (docs/specs/session-reliability.md).
         return {
-          turns: pending?.turns ?? [],
+          turns: (pending?.turns as DesktopLocalChatMessage[] | undefined) ?? [],
           workspacePath: pending?.workspaceBound
             ? pending.workspace : null,
           exists: true,
@@ -1248,7 +1430,8 @@ export async function createDesktopLocalRuntime(
               title,
               createdAt: pending.createdAt,
               updatedAt: pending.updatedAt,
-              messages: pending.turns,
+              messages: exportMessages(
+                pending.messages ?? (pending.turns as DesktopLocalChatMessage[])),
             }),
           };
         }
@@ -1257,47 +1440,19 @@ export async function createDesktopLocalRuntime(
       if (session.sideChat || session.subagent) {
         throw new Error('Only a main session can be exported here.');
       }
-      // Pending turns are newer than the file; export those, not
-      // the stale saved sequence. A rich file still exports rich.
-      if (pending && !pending.sideChat
-          && textTurns(session.messages) !== undefined) {
-        const title = pending.title ?? session.title;
-        return {
-          filename: sessionExportFilename(title, id),
-          markdown: sessionExportMarkdown({
-            id,
-            title,
-            createdAt: session.createdAt,
-            updatedAt: pending.updatedAt,
-            messages: pending.turns,
-          }),
-        };
-      }
-      const messages = session.messages.map((message) => {
-        const text = sessionMessageText(message);
-        const rich = Array.isArray(message.content)
-          ? message.content.flatMap((part) => {
-              if (part.type === 'tool-call') {
-                return [`[Tool call: ${part.toolName}]`];
-              }
-              if (part.type === 'tool-result') {
-                return [`[Tool result: ${part.toolName}]`];
-              }
-              return [];
-            })
-          : [];
-        return {
-          role: message.role,
-          content: [text, ...rich].filter(Boolean).join('\n\n'),
-        };
-      });
+      // Pending transcript is newer than the file; export that
+      // whole (docs/specs/session-reliability.md §5), not the stale saved sequence.
+      const exportSource = pending && !pending.sideChat
+        ? pending.messages ?? (pending.turns as DesktopLocalChatMessage[]) : session.messages;
+      const messages = exportMessages(exportSource);
       return {
-        filename: sessionExportFilename(session.title, session.id),
+        filename: sessionExportFilename(
+          pending?.title ?? session.title, session.id),
         markdown: sessionExportMarkdown({
           id: session.id,
-          title: session.title,
+          title: pending?.title ?? session.title,
           createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
+          updatedAt: pending?.updatedAt ?? session.updatedAt,
           messages,
         }),
       };
@@ -1305,7 +1460,8 @@ export async function createDesktopLocalRuntime(
     async retryHistorySave(sessionId) {
       const pending = pendingHistorySaves.get(sessionId);
       if (!pending) return true;
-      const saved = await attemptHistorySave(sessionId, pending);
+      const saved = await attemptHistorySave(sessionId,
+        pending as PendingHistorySave);
       if (!saved) {
         throw new Error('Local history still could not be saved.');
       }
@@ -1316,20 +1472,12 @@ export async function createDesktopLocalRuntime(
       const rows = await sessionStore.listSideChats(parentSessionId);
       const byId = new Map<string, DesktopLocalSideChat>();
       for (const row of rows) {
-        const messages = textTurns(row.messages);
-        if (messages && row.turnSkills) {
-          messages.forEach((turn, index) => {
-            const skillName = row.turnSkills?.[index];
-            if (skillName) turn.skillName = skillName;
-          });
-        }
+        const messages = projectTurns(row.messages, row.turnSkills);
         const pending = pendingHistorySaves.get(row.id);
         byId.set(row.id, {
           id: row.id,
           title: row.title === 'Side chat' ? '' : row.title,
-          messages: pending?.turns ?? messages ?? [],
-          ...(messages === undefined && !pending
-            ? { richTranscript: true } : {}),
+          messages: (pending?.turns as DesktopLocalChatMessage[] | undefined) ?? messages,
           ...(pending ? { saveError: pending.message } : {}),
           additionalDirectories:
             row.sideChat?.additionalDirectories ?? [],
@@ -1345,7 +1493,7 @@ export async function createDesktopLocalRuntime(
         byId.set(record.sessionId, {
           id: record.sessionId,
           title: record.title ?? '',
-          messages: record.turns,
+          messages: record.turns as DesktopLocalChatMessage[],
           saveError: record.message,
           additionalDirectories:
             record.sideChat.additionalDirectories ?? [],
@@ -1414,7 +1562,7 @@ export async function createDesktopLocalRuntime(
       // nor history; history truncation happens only after it returns.
       const mode = target.mode ?? 'both';
       const turns = sessionStore
-        ? (await readLocalHistory(sessionStore, sessionId)).turns ?? []
+        ? (await readLocalHistory(sessionStore, sessionId)).turns
         : [];
       let userTurns = 0;
       let retained = turns.length;
@@ -1429,7 +1577,12 @@ export async function createDesktopLocalRuntime(
       });
       if (result.conversationTruncated) {
         await truncateLocalHistory(
-          sessionStore, sessionId, turns.slice(0, retained));
+          sessionStore, sessionId, target.turnIndex);
+        // A pending unsaved sequence would resurrect the truncated
+        // turns on reopen; the truncation is the newer fact.
+        if (pendingHistorySaves.has(sessionId)) {
+          await clearPending(sessionId);
+        }
         return { ...result, retainedTurns: retained };
       }
       return result;
@@ -1954,42 +2107,42 @@ export async function createDesktopLocalRuntime(
             ? { delegationError: delegation.error } : {}),
         });
         const toolPaths = new Map<string, string>();
-        // History by id alone (docs/specs/session-reliability.md): a corrupt or rich transcript
+        // History by id alone (docs/specs/session-reliability.md): a corrupt transcript
         // refuses the turn explicitly instead of running on a
         // guessed empty history and overwriting it afterwards.
-        let storedTurns: DesktopLocalChatMessage[] | undefined;
+        // A rich transcript continues whole (§5): the full stored
+        // record is the model context, never a text downgrade.
+        let stored: Awaited<ReturnType<typeof readLocalHistory>> | undefined;
         if (sessionStore) {
           try {
-            const stored = await readLocalHistory(sessionStore, sessionId);
-            if (stored.turns === undefined
-                && !pendingHistorySaves.has(sessionId)) {
-              throw new Error(
-                'Local history contains tool or rich turns that the '
-                + 'plain-text surface cannot continue; nothing was sent '
-                + 'and the stored history is unchanged.');
-            }
-            storedTurns = stored.turns;
+            stored = await readLocalHistory(sessionStore, sessionId);
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-              throw error instanceof Error
-                && error.message.startsWith('Local history contains')
-                ? error
-                : new Error(
-                    'Local history could not be read: '
-                    + (error instanceof Error ? error.message : String(error))
-                    + ' Nothing was sent.');
+              throw new Error(
+                'Local history could not be read: '
+                + (error instanceof Error ? error.message : String(error))
+                + ' Nothing was sent.');
             }
           }
         }
-        const pendingTurns = pendingHistorySaves.get(sessionId)?.turns;
-        const priorTurns: DesktopLocalChatMessage[] = pendingTurns?.length
-          ? pendingTurns
-          : storedTurns?.length
-            ? storedTurns : [...(input.history ?? [])];
-        const history: ModelMessage[] = priorTurns.map(message => ({
-          role: message.role,
-          content: message.content,
-        }));
+        const pendingRecord = pendingHistorySaves.get(sessionId);
+        const priorMessages: ModelMessage[] = pendingRecord?.messages?.length
+          ? structuredClone(pendingRecord.messages)
+          : stored?.session.messages.length
+            ? structuredClone(stored.session.messages)
+            : pendingRecord?.turns.length
+              ? pendingRecord.turns.map(turn => ({
+                  role: turn.role, content: turn.content }))
+              : (input.history ?? []).map(turn => ({
+                  role: turn.role, content: turn.content }));
+        const priorSkills: Array<string | null> =
+          pendingRecord?.messageSkills
+          ?? stored?.session.turnSkills
+          ?? priorMessages.map((_, index) =>
+            (pendingRecord?.turns ?? input.history ?? [])[index]
+              ?.skillName ?? null);
+        const priorTurns = projectTurns(priorMessages, priorSkills);
+        const history: ModelMessage[] = priorMessages;
         // Open this turn's checkpoint record before the run (issue 4);
         // the write tools snapshot each file's pre-turn content as they
         // first touch it, and recordCheckpoint links those journals.
@@ -2043,6 +2196,10 @@ export async function createDesktopLocalRuntime(
           : effectivePrompt;
         const historyPrompt = input.prompt
           + localAttachmentSummary(input.attachments);
+        // The engine publishes the whole transcript as it grows;
+        // the last publication is what lands back in the record
+        // (docs/specs/session-reliability.md §5), tool activity included.
+        let capturedTranscript: ModelMessage[] | undefined;
         let result;
         try {
           result = await runEphemeral({
@@ -2081,6 +2238,9 @@ export async function createDesktopLocalRuntime(
             }),
           },
           streaming: true,
+          onTranscript: (messages) => {
+            capturedTranscript = structuredClone([...messages]);
+          },
           maxSteps: toolWorkspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
           onToolCall: (name, toolInput, toolCallId) => {
@@ -2171,22 +2331,40 @@ export async function createDesktopLocalRuntime(
           });
         } catch (error) {
           await Promise.all(checkpointRecords);
+          // Failed/cancelled turn: keep the user prompt only, no
+          // unpaired tool calls in the record (§5).
+          const failedMessages: ModelMessage[] = [...priorMessages,
+            { role: 'user', content: historyPrompt }];
+          const failedSkills = [...priorSkills, input.skillName ?? null];
           await attemptHistorySave(sessionId, {
             workspace: sessionWorkspace,
-            turns: [...priorTurns, { role: 'user', content: historyPrompt,
-              ...(input.skillName ? { skillName: input.skillName } : {}) }],
+            turns: projectTurns(failedMessages, failedSkills),
+            messages: failedMessages,
+            messageSkills: failedSkills,
             sideChat,
             workspaceBound: input.workspace !== undefined,
           }, emit);
           throw error;
         }
         await Promise.all(checkpointRecords);
+        const finalMessages: ModelMessage[] =
+          capturedTranscript && capturedTranscript.length > history.length
+            ? capturedTranscript.map((message, index) =>
+                index === history.length
+                  ? { role: 'user' as const, content: historyPrompt }
+                  : message)
+            : [...priorMessages,
+                { role: 'user', content: historyPrompt },
+                { role: 'assistant', content: result.text }];
+        const finalSkills = finalMessages.map((_, index) =>
+          index === history.length
+            ? input.skillName ?? null
+            : priorSkills[index] ?? null);
         await attemptHistorySave(sessionId, {
           workspace: sessionWorkspace,
-          turns: [...priorTurns,
-            { role: 'user', content: historyPrompt,
-              ...(input.skillName ? { skillName: input.skillName } : {}) },
-            { role: 'assistant', content: result.text }],
+          turns: projectTurns(finalMessages, finalSkills),
+          messages: finalMessages,
+          messageSkills: finalSkills,
           sideChat,
           workspaceBound: input.workspace !== undefined,
         }, emit);

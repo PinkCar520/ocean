@@ -940,6 +940,7 @@
       "running_generic": "Working",
       "status_running": "Running",
       "status_done": "Done",
+      "status_unfinished": "Unfinished",
       "status_failed": "Failed",
       "expand": "Expand tool activity",
       "collapse": "Collapse tool activity",
@@ -1903,7 +1904,6 @@
   },
   "session": {
     "history_load_failed": "Local history could not be read, so messages are not loaded. You can retry; anything already shown stays.",
-    "history_rich_transcript": "This session is stored as a full transcript with tool calls. The plain-text view cannot show it and will not overwrite it.",
     "history_save_failed": "This turn could not be saved locally. You can retry saving; sending more will not lose the turns in between.",
     "cloud_history_load_failed": "Session history could not be read, so messages are not loaded. You can retry."
   }

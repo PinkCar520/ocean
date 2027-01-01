@@ -71,7 +71,6 @@ export function useLocalSession({
   const [historyWorkspacePath, setHistoryWorkspacePath] =
     useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyRichTranscript, setHistoryRichTranscript] = useState(false);
   const [historySaveError, setHistorySaveError] =
     useState<string | null>(null);
   const [historyExists, setHistoryExists] = useState(false);
@@ -160,13 +159,11 @@ export function useLocalSession({
       ? resolveSessionEnvironment({
           serverEnvironment,
           storedEnvironment,
-          // A stored file (plain, rich, corrupt or pending-only)
-          // is local evidence even without an environment stamp:
-          // rich/corrupt turns read as zero plain turns, and
-          // resolving cloud would hide their banners (docs/specs/session-reliability.md).
+          // A stored file (corrupt or pending-only included) is
+          // local evidence even without an environment stamp;
+          // resolving cloud would hide its banner (docs/specs/session-reliability.md).
           hasLocalHistory: historyLoadedFor === sessionId
-            && (historyExists || historyTurns.length > 0
-              || historyRichTranscript),
+            && (historyExists || historyTurns.length > 0),
         })
       : draftEnvironment;
   const isLocal = environment === 'local';
@@ -374,11 +371,12 @@ export function useLocalSession({
         .map((turn) => ({
           role: turn.role, content: turn.content,
           ...(turn.skillName ? { skillName: turn.skillName } : {}),
+          ...(Array.isArray(turn.parts) && turn.parts.length
+            ? { parts: turn.parts } : {}),
         }));
       setHistoryTurns(clean);
       turnsRef.current = clean;
       setHistoryWorkspacePath(result.workspacePath ?? null);
-      setHistoryRichTranscript(Boolean(result.richTranscript));
       setHistoryExists(Boolean(result.exists));
       // Corrupt file and pending save failure re-surface on
       // every reopen, including after switching away and back.
@@ -388,7 +386,6 @@ export function useLocalSession({
       setHistorySaveError(result.saveError ?? null);
       branchAppliedRef.current =
         clean.some((turn) => turn.role === 'user')
-        || Boolean(result.richTranscript)
         || Boolean(result.unreadable);
       setHistoryLoadedFor(id);
       return true;
@@ -446,7 +443,6 @@ export function useLocalSession({
     setHistoryLoadedFor(null);
     setHistoryWorkspacePath(null);
     setHistoryError(null);
-    setHistoryRichTranscript(false);
     setHistorySaveError(null);
     setHistoryExists(false);
     turnsRef.current = [];
@@ -629,10 +625,11 @@ export function useLocalSession({
   ): Promise<boolean> => {
     const prompt = text.trim();
     if (!bridge || !sessionId || !prompt || running) return false;
-    // A rich transcript or an unreadable history must not be
-    // continued (and overwritten) from the plain-text surface; the
-    // banner above the flow explains and offers retry (docs/specs/session-reliability.md).
-    if (historyRichTranscript || historyError) return false;
+    // An unreadable history must not be continued (and
+    // overwritten) blind; the banner above the flow explains
+    // and offers retry (docs/specs/session-reliability.md). Rich transcripts
+    // display and continue whole (§5).
+    if (historyError) return false;
     // Tool root: the explicit binding wins; before it lands, the
     // stored attribution is the session's folder.
     const effectiveWorkspace = workspacePath ?? historyWorkspacePath ?? undefined;
@@ -681,7 +678,16 @@ export function useLocalSession({
       await bridge.localChat({
         requestId,
         prompt,
-        history: priorTurns,
+        // The stored record is the history when one exists (host
+        // reads it whole, docs/specs/session-reliability.md §5); the wire copy
+        // only seeds a session with no record yet, bounded to the
+        // host request limits so long rich sessions still send.
+        history: historyExists || historySaveError ? undefined
+          : priorTurns.slice(-200).map((turn) => ({
+              role: turn.role,
+              content: turn.content.slice(0, 200_000),
+              ...(turn.skillName ? { skillName: turn.skillName } : {}),
+            })),
         sessionId,
         workspace: effectiveWorkspace,
         permissionMode,
@@ -720,6 +726,9 @@ export function useLocalSession({
         turnsRef.current = priorTurns;
       }
       if (sent) {
+        // The host now holds the record (saved or pending); later
+        // turns send no wire history copy.
+        setHistoryExists(true);
         branchAppliedRef.current = true;
         if (pendingBranch) pendingBranchRef.current = null;
       }
@@ -731,7 +740,8 @@ export function useLocalSession({
         : previous);
       return false;
     }
-  }, [additionalDirectories, bridge, historyError, historyRichTranscript,
+  }, [additionalDirectories, bridge, historyError, historyExists,
+    historySaveError,
     historyWorkspacePath, permissionMode, reasoningEffort, running,
     selectedBranch, selectedModelId, sessionId, workspacePath, worktree]);
 
@@ -764,7 +774,6 @@ export function useLocalSession({
     setTurnMessages([]);
     setRunState(initialLocalRunState);
     setHistoryError(null);
-    setHistoryRichTranscript(false);
     setHistorySaveError(null);
     runMessageIdRef.current = null;
     settledRef.current = null;
@@ -901,7 +910,6 @@ export function useLocalSession({
     messages,
     historyWorkspacePath,
     historyError,
-    historyRichTranscript,
     historySaveError,
     retryHistory,
     retryHistorySave,
