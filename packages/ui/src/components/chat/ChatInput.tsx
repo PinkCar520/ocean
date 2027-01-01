@@ -1240,11 +1240,11 @@ export const ChatInput = React.memo(({
                           </DropdownMenuItem>
                         ))}
                         {installedSkills.length > 0 && <DropdownMenuSeparator className="bg-border my-1" />}
-                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
+                        <DropdownMenuItem onClick={() => onMainTabChange?.('explore')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
                           <Archive className="w-4 h-4 text-muted-foreground shrink-0" />
                           <span className="text-sm font-medium text-foreground">{t('chat.menu_manage_skills')}</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
+                        <DropdownMenuItem onClick={() => onMainTabChange?.('explore')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
                           <Plus className="w-4 h-4 text-muted-foreground shrink-0" />
                           <span className="text-sm font-medium text-foreground">{t('chat.menu_add_skill')}</span>
                         </DropdownMenuItem>

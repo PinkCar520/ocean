@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Brain, ChevronRight, CircleUserRound, CreditCard,
-  MonitorSmartphone, PlugZap, ServerCog, Shield, Sparkles, X, Search,
+  MonitorSmartphone, ServerCog, Shield, Sparkles, X, Search,
   ShieldCheck, RefreshCw
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +21,6 @@ import { AccountTab } from './tabs/AccountTab';
 import { BillingTab } from './tabs/BillingTab';
 import { Skeleton } from '../ui/skeleton';
 import { ProvidersTab } from './tabs/ProvidersTab';
-import { ConnectorsTab } from './tabs/ConnectorsTab';
 import {
   SETTINGS_TAB_KEYWORDS,
   filterSettingsTabs,
@@ -39,7 +38,6 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
     { id: 'instructions', label: t('user_center.tabs.instructions', 'Custom Instructions'), icon: Sparkles },
     { id: 'permissions', label: t('user_center.tabs.permissions', 'Permissions'), icon: Shield },
     { id: 'providers', label: t('user_center.tabs.providers', 'Model Providers'), icon: ServerCog },
-    { id: 'connectors', label: t('user_center.tabs.connectors', 'Connectors'), icon: PlugZap },
     { id: 'memory', label: t('user_center.tabs.memory', 'Memory'), icon: Brain },
     { id: 'billing', label: t('user_center.tabs.billing'), icon: CreditCard },
   ].map(tab => ({ ...tab, keywords: SETTINGS_TAB_KEYWORDS[tab.id] ?? [] }));
@@ -153,7 +151,6 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
                 {activeTab === 'instructions' && <InstructionsTab />}
                 {activeTab === 'permissions' && <PermissionsTab onPermissionModeSaved={onPermissionModeSaved} />}
                 {activeTab === 'providers' && <ProvidersTab />}
-                {activeTab === 'connectors' && <ConnectorsTab />}
                 {activeTab === 'memory' && <MemoryTab localMemorySettings={localMemorySettings} />}
                 {activeTab === 'billing' && <BillingTab onConversationsCleared={onConversationsCleared} />}
               </motion.div>

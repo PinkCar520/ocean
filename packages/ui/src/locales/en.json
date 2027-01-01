@@ -1274,7 +1274,8 @@
     },
     "attention_approval": "Waiting for approval",
     "attention_running": "Running",
-    "attention_unread": "Unread reply"
+    "attention_unread": "Unread reply",
+    "explore": "Explore"
   },
   "projects": {
     "title": "Projects",
@@ -1992,5 +1993,18 @@
     "history_load_failed": "Local history could not be read, so messages are not loaded. You can retry; anything already shown stays.",
     "history_save_failed": "This turn could not be saved locally. You can retry saving; sending more will not lose the turns in between.",
     "cloud_history_load_failed": "Session history could not be read, so messages are not loaded. You can retry."
+  },
+  "library_page": {
+    "title": "Library",
+    "desc": "Files and knowledge documents in one place.",
+    "search": "Search documents...",
+    "empty": "No documents yet",
+    "import": "Import from a project",
+    "unfiled": "Unfiled",
+    "load_failed": "Failed to load library"
+  },
+  "explore": {
+    "local_skills": "Local skills",
+    "load_failed": "Failed to load skills"
   }
 }

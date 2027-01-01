@@ -219,8 +219,8 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
       setOriginalSkill(newSkill);
       setIsEditing(true);
       setIsFormEditable(true);
-    } else if (pendingNavigation === 'library') {
-      onMainTabChange?.('library');
+    } else if (pendingNavigation === 'explore') {
+      onMainTabChange?.('explore');
     } else if (pendingNavigation) {
       setActiveSkill(pendingNavigation);
       setOriginalSkill(pendingNavigation);
@@ -366,9 +366,9 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             <button
               onClick={() => {
                 if (hasUnsavedChanges) {
-                  setPendingNavigation('library');
+                  setPendingNavigation('explore');
                 } else {
-                  onMainTabChange?.('library');
+                  onMainTabChange?.('explore');
                 }
               }}
               className="relative z-10 -ml-1 mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"

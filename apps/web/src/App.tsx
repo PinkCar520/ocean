@@ -35,7 +35,8 @@ const WEB_SKILL_ACTIONS = { install: installSkill, uninstall: uninstallSkill };
 const AllChatsManager = dynamic(() => import('@ocean/ui/components/AllChatsManager').then(module => module.AllChatsManager));
 const KnowledgeBase = dynamic(() => import('@ocean/ui/components/KnowledgeBase').then(module => module.KnowledgeBase));
 const Projects = dynamic(() => import('@ocean/ui/components/Projects').then(module => module.Projects));
-const SkillLibrary = dynamic(() => import('@ocean/ui/components/SkillLibrary').then(module => module.SkillLibrary));
+const ExploreExtensions = dynamic(() => import('@ocean/ui/components/SkillLibrary').then(module => module.ExploreExtensions));
+const ResourceLibrary = dynamic(() => import('@ocean/ui/components/ResourceLibrary').then(module => module.ResourceLibrary));
 const SkillManager = dynamic(() => import('@ocean/ui/components/SkillManager').then(module => module.SkillManager));
 const SettingsDialog = dynamic(() => import('@ocean/ui/components/Settings/SettingsDialog').then(module => module.SettingsDialog));
 const SettingsModal = dynamic(() => import('@ocean/ui/components/SettingsModal').then(module => module.SettingsModal));
@@ -395,7 +396,9 @@ function AppInternal({
               onRetryAction={() => { void retryAction(); }}
             />
           ) : activeTab === 'library' ? (
-            <SkillLibrary
+            <ResourceLibrary resourceClient={webChatHost.transport.api} onMainTabChange={handleMainTabChange} />
+          ) : activeTab === 'explore' ? (
+            <ExploreExtensions
               resourceClient={webChatHost.transport.api}
               token={token}
               onMainTabChange={handleMainTabChange}

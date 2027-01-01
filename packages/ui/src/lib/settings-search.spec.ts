@@ -8,13 +8,12 @@ import { providerConfigPayload } from './provider-config';
 const tabs = [
   { id: 'general', label: '通用设置' },
   { id: 'providers', label: '模型供应商' },
-  { id: 'connectors', label: '连接器' },
   { id: 'memory', label: '记忆' },
 ].map((tab) => ({ ...tab, keywords: SETTINGS_TAB_KEYWORDS[tab.id] ?? [] }));
 
 describe('filterSettingsTabs', () => {
   it('returns every tab for an empty query', () => {
-    expect(filterSettingsTabs(tabs, '  ')).toHaveLength(4);
+    expect(filterSettingsTabs(tabs, '  ')).toHaveLength(3);
   });
 
   it('matches labels and bilingual keywords', () => {
@@ -24,12 +23,7 @@ describe('filterSettingsTabs', () => {
     expect(filterSettingsTabs(tabs, 'api key').map((t) => t.id)).toEqual([
       'providers',
     ]);
-    expect(filterSettingsTabs(tabs, 'MCP').map((t) => t.id)).toEqual([
-      'connectors',
-    ]);
-    expect(filterSettingsTabs(tabs, 'oauth').map((t) => t.id)).toEqual([
-      'connectors',
-    ]);
+    expect(filterSettingsTabs(tabs, 'MCP')).toEqual([]);
     expect(filterSettingsTabs(tabs, '不存在')).toEqual([]);
     expect(
       filterSettingsTabs(tabs, 'provider api key').map((t) => t.id),

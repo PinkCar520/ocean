@@ -23,7 +23,8 @@ import {
   validateModelSelection,
 } from '@ocean/ui/lib/model-selection';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
-import { SkillLibrary } from '@ocean/ui/components/SkillLibrary';
+import { ExploreExtensions } from '@ocean/ui/components/SkillLibrary';
+import { ResourceLibrary } from '@ocean/ui/components/ResourceLibrary';
 import { KnowledgeBase } from '@ocean/ui/components/KnowledgeBase';
 import { Projects } from '@ocean/ui/components/Projects';
 import { AllChatsManager } from '@ocean/ui/components/AllChatsManager';
@@ -292,6 +293,15 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     if (saved === 'code') return 'workflows';
     return saved || 'chat';
   });
+  const [exploreLocalSkills, setExploreLocalSkills] = useState<Array<{ name: string; description: string; source?: string }>>([]);
+  useEffect(() => {
+    if (activeTab !== 'explore') return;
+    const bridge = getWorkspaceHostBridge();
+    if (!bridge?.listLocalSkills) return;
+    let active = true;
+    void bridge.listLocalSkills().then(skills => { if (active) setExploreLocalSkills(skills); }).catch(() => { if (active) setExploreLocalSkills([]); });
+    return () => { active = false; };
+  }, [activeTab]);
   const handleMainTabChange = useCallback((id: string) => {
     if (id === 'projects') setActiveProjectId(null);
     setActiveTab(id);
@@ -914,7 +924,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           ) : activeTab === 'workflows' ? (
             <WorkProjection token={token} />
           ) : activeTab === 'library' ? (
-            <SkillLibrary resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} />
+            <ResourceLibrary resourceClient={desktopChatHost.transport.api} onMainTabChange={setActiveTab} />
+          ) : activeTab === 'explore' ? (
+            <ExploreExtensions resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} localSkills={exploreLocalSkills} />
           ) : activeTab === 'skill_studio' ? (
             <SkillManager token={token} onMainTabChange={setActiveTab} user={user} />
           ) : activeTab === 'projects' ? (

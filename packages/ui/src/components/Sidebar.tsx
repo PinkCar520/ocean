@@ -12,6 +12,7 @@ import { Input } from './ui/input';
 import {
   Plus,
   FolderOpen,
+  Compass,
   FolderRoot,
   GitBranch,
   GitMerge,
@@ -975,6 +976,7 @@ export function Sidebar({
 
   const navItems = [
     { id: 'library', icon: FolderOpen, label: t('sidebar.library') },
+    { id: 'explore', icon: Compass, label: t('sidebar.explore', 'Explore') },
     { id: 'workflows', icon: GitMerge, label: t('sidebar.workflows') },
     { id: 'projects', icon: FolderRoot, label: t('sidebar.projects') || 'Projects' },
   ];

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  CheckCircle2, Star, Loader2, LayoutGrid, Server, Search, AppWindow
+  CheckCircle2, Loader2, LayoutGrid, Server, Search
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -16,7 +16,7 @@ import { SegmentedControl } from './ui/segmented-control';
 import { EmptyState } from './ui/empty-state';
 
 type Category = 'all' | 'pm' | 'cicd' | 'vc' | 'communication' | 'data_science';
-type SubTab = 'apps' | 'marketplace' | 'mcp';
+type SubTab = 'marketplace' | 'mcp';
 
 interface SkillCard {
   id: string;
@@ -53,19 +53,21 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
   'internal': 'library.source_labels.internal',
 };
 
-export function SkillLibrary({
+export function ExploreExtensions({
   resourceClient = api,
   token,
   onMainTabChange,
   initialSkills,
   initialStats,
   skillActions,
+  localSkills,
 }: {
   resourceClient?: typeof api;
   token?: string | null;
   onMainTabChange?: (tab: string) => void;
   initialSkills?: SkillCard[];
   initialStats?: { total: number; newThisWeek: number };
+  localSkills?: Array<{ name: string; description: string; source?: string }>;
   skillActions?: {
     install: (id: string) => Promise<any>;
     uninstall: (id: string) => Promise<any>;
@@ -78,6 +80,8 @@ export function SkillLibrary({
   const [skills, setSkills] = useState<SkillCard[]>(initialSkills ?? []);
   const [stats, setStats] = useState(initialStats ?? { total: 0, newThisWeek: 0 });
   const [loading, setLoading] = useState(initialSkills === undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const initialFetchRef = React.useRef(true);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
@@ -107,6 +111,7 @@ export function SkillLibrary({
             ]);
         
         if (!active) return;
+        setLoadError(null);
         setSkills(skillsData.data || []);
         setStats(statsData.data || { total: 0, newThisWeek: 0 });
 
@@ -125,7 +130,7 @@ export function SkillLibrary({
         const installed = new Set(statusResults.filter((r: any) => r.installed).map((r: any) => r.id));
         if (active) setInstalledIds(installed);
       } catch (err) {
-        if (active) console.error('Failed to fetch skills:', err);
+        if (active) setLoadError(err instanceof Error ? err.message : String(err));
       } finally {
         // 保证骨架屏至少显示 300ms
         const elapsed = Date.now() - start;
@@ -136,7 +141,7 @@ export function SkillLibrary({
     };
     fetchData();
     return () => { active = false; controller.abort(); };
-  }, [activeFilter, token, activeSubTab, initialSkills, initialStats, resourceClient]);
+  }, [activeFilter, token, activeSubTab, initialSkills, initialStats, resourceClient, reloadKey]);
 
   const handleInstall = async (skillId: string) => {
     if (installingRef.current) return;
@@ -194,7 +199,6 @@ export function SkillLibrary({
   ];
 
   const subTabs = [
-    { id: 'apps', label: t('library.common.apps', 'Apps'), icon: AppWindow },
     { id: 'marketplace', label: t('library.common.skillset'), icon: LayoutGrid },
     { id: 'mcp', label: t('library.common.mcp_servers', 'MCP Servers'), icon: Server },
   ];
@@ -215,7 +219,7 @@ export function SkillLibrary({
         <section className="mb-6">
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
             <h2 className="text-2xl font-medium tracking-tight leading-tight text-foreground">
-              {activeSubTab === 'marketplace' ? t('library.common.skillset') : activeSubTab === 'mcp' ? t('library.common.mcp_servers', 'MCP Servers') : t('library.common.apps', 'Apps')}
+              {activeSubTab === 'marketplace' ? t('library.common.skillset') : t('library.common.mcp_servers', 'MCP Servers')}
             </h2>
             <SegmentedControl<SubTab> variant="content" aria-label={t('library.common.navigation', 'Library navigation')}
               value={activeSubTab}
@@ -225,9 +229,7 @@ export function SkillLibrary({
           <p className="mt-1.5 text-sm font-normal leading-relaxed text-muted-foreground">
             {activeSubTab === 'marketplace'
               ? t('library.common.skillset_desc', 'Browse, search and manage Ocean agent skills.')
-              : activeSubTab === 'mcp'
-                ? t('library.common.mcp_desc', 'Configure and manage MCP connectors.')
-                : t('library.common.apps_desc', 'Explore intelligent applications.')}
+              : t('library.common.mcp_desc', 'Configure and manage MCP connectors.')} 
           </p>
           {activeSubTab === 'marketplace' && (
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -271,6 +273,26 @@ export function SkillLibrary({
               ))}
             </div>
 
+            {loadError && !loading && (
+              <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+                <span>{t('explore.load_failed', 'Failed to load skills')}: {loadError}</span>
+                <button type="button" className="shrink-0 underline" onClick={() => { setLoadError(null); setReloadKey(k => k + 1); }}>{t('app_status.retry', 'Retry')}</button>
+              </div>
+            )}
+            {(localSkills?.length ?? 0) > 0 && (
+              <section className="mb-5">
+                <h3 className="mb-3 text-sm font-medium text-muted-foreground">{t('explore.local_skills', 'Local skills')}</h3>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-4">
+                  {localSkills!.map(skill => (
+                    <Card key={skill.name} className="p-4">
+                      <h4 className="truncate text-base font-medium">{skill.name}</h4>
+                      <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{skill.description}</p>
+                      <span className="mt-3 inline-block text-xs text-muted-foreground">{t('library.source_labels.local', 'Local')}{skill.source ? ` · ${skill.source}` : ''}</span>
+                    </Card>
+                  ))}
+                </div>
+              </section>
+            )}
             <AnimatePresence mode="wait">
               {loading ? (
                 <motion.div
@@ -370,18 +392,6 @@ export function SkillLibrary({
                       <EmptyState className="col-span-full" icon={<Search />} title={t('library.common.no_results', 'No skills found')} />
                     )}
                   </div>
-                  {activeFilter === 'all' && !searchQuery.trim() && (
-                    <section className="mt-8 border-t border-border/50 pt-5">
-                      <h3 className="mb-3 text-sm font-medium text-muted-foreground">{t('library.common.discover', 'Discover')}</h3>
-                      <Card className="flex items-start gap-3 p-4">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Star className="size-4" /></div>
-                        <div className="min-w-0">
-                          <h4 className="text-sm font-medium text-foreground">{t('library.featured.title')}</h4>
-                          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('library.featured.desc')}</p>
-                        </div>
-                      </Card>
-                    </section>
-                  )}
                 </motion.div>
               )}
             </AnimatePresence>

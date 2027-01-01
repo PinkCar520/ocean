@@ -1220,7 +1220,7 @@
     "mcp_active": "活跃 MCP 技能",
     "knowledge_base": "项目上下文",
     "add_knowledge": "添加知识",
-    "library": "库",
+    "library": "资料库",
     "workflows": "工作流",
     "projects": "项目",
     "console": "控制台",
@@ -1289,7 +1289,8 @@
     },
     "attention_approval": "等待审批",
     "attention_running": "运行中",
-    "attention_unread": "有未读回复"
+    "attention_unread": "有未读回复",
+    "explore": "探索"
   },
   "projects": {
     "title": "项目",
@@ -2007,5 +2008,18 @@
     "history_load_failed": "本机历史读取失败，消息未加载。可以重试；已显示的内容不会被清空。",
     "history_save_failed": "本轮对话未能保存到本机。可以重试保存；继续发送不会丢失中间回合。",
     "cloud_history_load_failed": "会话历史读取失败，消息未加载。可以重试。"
+  },
+  "library_page": {
+    "title": "资料库",
+    "desc": "文件与知识文档在一处查看。",
+    "search": "搜索文档...",
+    "empty": "暂无文档",
+    "import": "从项目导入",
+    "unfiled": "未归档",
+    "load_failed": "资料库加载失败"
+  },
+  "explore": {
+    "local_skills": "本地技能",
+    "load_failed": "技能加载失败"
   }
 }
