@@ -1737,11 +1737,8 @@ export function ChatSession({
           sessionId: row.id,
           title: row.title,
           messages: row.messages,
-          // Rich transcript: explicit form, never an empty chat.
-          loadError: row.richTranscript
-            ? t('session.history_rich_transcript')
-            : row.saveError
-              ? t('session.history_save_failed') : undefined,
+          loadError: row.saveError
+            ? t('session.history_save_failed') : undefined,
           additionalDirectories: row.additionalDirectories,
           persisted: true,
           messagesLoaded: true,
@@ -2421,11 +2418,6 @@ export function ChatSession({
     ...(local.isLocal && local.historyError ? [{
       key: 'local-history',
       text: t('session.history_load_failed'),
-      retry: local.retryHistory,
-    }] : []),
-    ...(local.isLocal && local.historyRichTranscript ? [{
-      key: 'rich-history',
-      text: t('session.history_rich_transcript'),
       retry: local.retryHistory,
     }] : []),
     ...(local.isLocal && local.historySaveError ? [{

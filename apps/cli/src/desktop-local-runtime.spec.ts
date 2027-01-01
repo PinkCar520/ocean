@@ -2180,12 +2180,123 @@ describe('desktop session reliability (docs/specs/session-reliability.md)', () =
     }
   });
 
-  test('rich transcript is explicit and never overwritten', async () => {
+  test('rich transcript displays whole and continues in the same record', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
     try {
       const store = new SessionStore(join(home, '.ocean', 'sessions'));
       const draft = store.createDraft(workspace, 'Rich', 'rich-1');
+      const seeded = [
+        { role: 'user', content: 'read it' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'reading' },
+            {
+              type: 'tool-call', toolCallId: 'c1',
+              toolName: 'file_read', input: { path: 'a.txt' },
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          content: [{
+            type: 'tool-result', toolCallId: 'c1', toolName: 'file_read',
+            output: { type: 'json', value: { content: 'hello' } },
+          }],
+        },
+        { role: 'assistant', content: 'it says hello' },
+      ];
+      await store.save(draft.id, workspace, seeded as never,
+        { title: 'Rich' });
+      const seen: { history?: unknown[] } = {};
+      const runEphemeral = vi.fn(async (options: {
+        history?: unknown[];
+        prompt: unknown;
+        onTranscript?: (messages: never[]) => void;
+        onText?: (delta: string) => void;
+      }) => {
+        seen.history = options.history;
+        options.onTranscript?.([
+          ...(options.history ?? []),
+          { role: 'user', content: options.prompt },
+          {
+            role: 'assistant',
+            content: [{
+              type: 'tool-call', toolCallId: 'c2',
+              toolName: 'bash', input: { command: 'ls', description: '列目录' },
+            }],
+          },
+          {
+            role: 'tool',
+            content: [{
+              type: 'tool-result', toolCallId: 'c2', toolName: 'bash',
+              output: { type: 'json', value: { success: true } },
+            }],
+          },
+          { role: 'assistant', content: 'done' },
+        ] as never[]);
+        options.onText?.('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await createDesktopLocalRuntime({
+        env: {}, router: fakeRouter(),
+        classify: vi.fn(async () => 'allow'),
+        runEphemeral: runEphemeral as never,
+        sessionStore: store, workspace, now: () => OFF_PEAK,
+      });
+      // Display: text and tool activity grouped in record order,
+      // no banner form (docs/specs/session-reliability.md §5).
+      const loaded = await runtime.loadHistory('rich-1', workspace);
+      expect(loaded).toMatchObject({ workspacePath: workspace, exists: true });
+      expect(loaded.turns).toEqual([
+        { role: 'user', content: 'read it' },
+        {
+          role: 'assistant',
+          content: 'reading\n\nit says hello',
+          parts: [
+            { type: 'text', text: 'reading' },
+            {
+              type: 'tool', toolCallId: 'c1', name: 'file_read',
+              ok: true, input: { path: 'a.txt' },
+            },
+            { type: 'text', text: 'it says hello' },
+          ],
+        },
+      ]);
+      // Continue: full record is the model context, and the whole
+      // transcript lands back in the same file for the CLI.
+      const result = await runtime.runChat(
+        { prompt: 'continue', sessionId: 'rich-1', workspace },
+        () => undefined,
+      );
+      expect(result.text).toBe('done');
+      expect(seen.history).toEqual(seeded);
+      const stored = await store.loadById('rich-1');
+      expect(stored.messages).toHaveLength(8);
+      expect(stored.messages.slice(0, 4)).toEqual(seeded);
+      expect(stored.messages[4]).toEqual(
+        { role: 'user', content: 'continue' });
+      const reopened = await runtime.loadHistory('rich-1', workspace);
+      expect(reopened.turns).toHaveLength(4);
+      expect(reopened.turns[3].parts).toContainEqual(
+        expect.objectContaining({ type: 'tool', name: 'bash', ok: true }));
+      // Export carries tool rows from the same record.
+      const exported = await runtime.exportLocalSession('rich-1');
+      expect(exported.markdown).toContain('[Tool call: file_read]');
+      expect(exported.markdown).toContain('[Tool call: bash]');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('rich save failure keeps the full transcript pending', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const store = new SessionStore(join(home, '.ocean', 'sessions'));
+      const draft = store.createDraft(workspace, 'Rich', 'rich-2');
       await store.save(draft.id, workspace, [
         { role: 'user', content: 'read it' },
         {
@@ -2195,17 +2306,33 @@ describe('desktop session reliability (docs/specs/session-reliability.md)', () =
             toolName: 'file_read', input: { path: 'a.txt' },
           }],
         },
+        {
+          role: 'tool',
+          content: [{
+            type: 'tool-result', toolCallId: 'c1', toolName: 'file_read',
+            output: { type: 'json', value: { content: 'hello' } },
+          }],
+        },
+        { role: 'assistant', content: 'hello' },
       ] as never, { title: 'Rich' });
-      const runtime = await makeRuntime(home, workspace);
-      await expect(runtime.loadHistory('rich-1', workspace)).resolves.toEqual({
-        turns: [], workspacePath: workspace, exists: true,
-        richTranscript: true,
-      });
-      await expect(runtime.runChat(
-        { prompt: 'continue', sessionId: 'rich-1', workspace },
+      const runtime = await makeRuntime(home, workspace, store);
+      const realSave = store.save.bind(store);
+      store.save = async () => { throw new Error('disk full (test)'); };
+      await runtime.runChat(
+        { prompt: 'continue', sessionId: 'rich-2', workspace },
         () => undefined,
-      )).rejects.toThrow('rich turns');
-      expect((await store.loadById('rich-1')).messages).toHaveLength(2);
+      );
+      const pending = await runtime.loadHistory('rich-2', workspace);
+      expect(pending.saveError).toContain('disk full');
+      expect(pending.turns).toHaveLength(4);
+      expect(pending.turns[1].parts).toContainEqual(
+        expect.objectContaining({ type: 'tool', name: 'file_read' }));
+      store.save = realSave;
+      await expect(runtime.retryHistorySave('rich-2')).resolves.toBe(true);
+      const stored = await store.loadById('rich-2');
+      // Retry stored the whole record, not a plain downgrade.
+      expect(stored.messages).toHaveLength(6);
+      expect(JSON.stringify(stored.messages)).toContain('tool-call');
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });

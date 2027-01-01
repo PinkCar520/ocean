@@ -39,7 +39,11 @@ export function ToolActivity({
   const infos = parts.map(describeToolPart);
   const summary = summarizeToolActivity(infos);
   const running = isStreaming ? summary.running : undefined;
-  const failed = summary.outcome === 'failed' && !running;
+  // A stored call with no result is unfinished, never done
+  // (docs/specs/session-reliability.md §5).
+  const unfinished = !isStreaming
+    && infos.some((info) => info.status === 'running');
+  const failed = summary.outcome === 'failed' && !running && !unfinished;
   const mixed = summary.outcome === 'mixed' && !running;
 
   const segments: string[] = [];
@@ -75,6 +79,9 @@ export function ToolActivity({
   if (mixed) {
     segments.push(t('chat.tool_activity.failed_count', { count: summary.failedCount }));
   }
+  if (unfinished) {
+    segments.push(t('chat.tool_activity.status_unfinished'));
+  }
   if (segments.length === 0) {
     segments.push(failed
       ? t('chat.tool_activity.status_failed')
@@ -97,13 +104,13 @@ export function ToolActivity({
           <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
         ) : failed ? (
           <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
-        ) : mixed ? (
+        ) : mixed || unfinished ? (
           <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
         ) : (
           <Check className="size-3.5 shrink-0 text-status-success" strokeWidth={3} />
         )}
         <span className={cn('truncate', failed && 'text-destructive',
-          mixed && 'text-status-warning')}>
+          (mixed || unfinished) && 'text-status-warning')}>
           {segments.join('，')}
         </span>
         {delta && (

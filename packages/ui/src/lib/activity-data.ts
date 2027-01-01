@@ -91,6 +91,9 @@ export function sideChatTitle(firstPrompt: string): string {
 export interface SideChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Ordered display parts for a stored rich turn
+   *  (docs/specs/session-reliability.md §5); absent on plain turns. */
+  parts?: import('./local-session').LocalTurnPart[];
   attachmentNames?: string[];
   /** Composer skill pick on this turn, so edit/retry resends in
    *  the side chat carry it like the main chat does. */

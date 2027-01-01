@@ -954,6 +954,7 @@
       "running_generic": "执行中",
       "status_running": "运行中",
       "status_done": "已完成",
+      "status_unfinished": "未完成",
       "status_failed": "失败",
       "expand": "展开工具活动",
       "collapse": "收起工具活动",
@@ -1918,7 +1919,6 @@
   },
   "session": {
     "history_load_failed": "本机历史读取失败，消息未加载。可以重试；已显示的内容不会被清空。",
-    "history_rich_transcript": "这个会话保存的是带工具调用的完整记录，当前纯文本面无法展示，也不会覆盖它。",
     "history_save_failed": "本轮对话未能保存到本机。可以重试保存；继续发送不会丢失中间回合。",
     "cloud_history_load_failed": "会话历史读取失败，消息未加载。可以重试。"
   }

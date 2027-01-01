@@ -17,9 +17,12 @@ import {
 } from '../../lib/run-interaction';
 import { wireModelId } from '../../lib/model-selection';
 import {
-  localInquirySteps, type LocalClassifierNotice,
+  localInquirySteps, localTurnsToMessages,
+  type LocalClassifierNotice,
   type LocalInquiryResponse, type LocalSessionBridge,
 } from '../../lib/local-session';
+import { groupToolParts } from '../../lib/tool-activity';
+import { ToolActivity } from './ToolActivity';
 import type { ChatTransport } from '../../lib/chat-host';
 import {
   judgeAttachmentBatch, MAX_MESSAGE_ATTACHMENT_BYTES,
@@ -613,7 +616,13 @@ export function SideChatPane({
       await bridge.localChat({
         requestId,
         prompt,
-        history: history.map(({ role, content, skillName }) => ({ role, content, ...(skillName ? { skillName } : {}) })),
+        // Stored side-chat record is the history when persisted;
+        // wire copy only seeds a new chat, bounded to host limits.
+        history: chat.persisted ? undefined
+          : history.slice(-200).map(({ role, content, skillName }) => ({
+              role, content: content.slice(0, 200_000),
+              ...(skillName ? { skillName } : {}),
+            })),
         // The side chat's own persisted local session, owned by the
         // main session — never an orphan, never the main history.
         sessionId: chat.id,
@@ -1072,9 +1081,37 @@ export function SideChatPane({
               </div>
             ) : (
               <>
-                {message.role === 'assistant'
-                  ? <ChatMarkdown text={message.content} />
-                  : <p className="whitespace-pre-wrap">{message.content}</p>}
+                {message.role === 'assistant' && message.parts?.length
+                  ? groupToolParts(
+                      localTurnsToMessages(chat.id, [message])[0].parts,
+                      (part: any) => part.type === 'tool-invocation',
+                    ).map((group, groupIndex) => group.kind === 'tools'
+                      ? (
+                        <ToolActivity
+                          key={groupIndex}
+                          parts={group.parts}
+                          t={t}
+                          getLocalizedName={(name: string, fallback?: string) =>
+                            fallback || name}
+                          sendMessage={async (msg: any) => {
+                            if (msg?.content) await resend(String(msg.content));
+                          }}
+                          setPreviewAttachment={() => undefined}
+                        />
+                      )
+                      : group.part.type === 'text'
+                        ? <ChatMarkdown key={groupIndex} text={String(group.part.text ?? '')} />
+                        : group.part.type === 'reasoning'
+                          ? (
+                            <p key={groupIndex}
+                              className="whitespace-pre-wrap text-xs text-muted-foreground">
+                              {String(group.part.text ?? '')}
+                            </p>
+                          )
+                          : null)
+                  : message.role === 'assistant'
+                    ? <ChatMarkdown text={message.content} />
+                    : <p className="whitespace-pre-wrap">{message.content}</p>}
                 {message.attachmentNames
                   && message.attachmentNames.length > 0 && (
                   <p className="mt-1 text-xs text-muted-foreground">

@@ -216,7 +216,16 @@ export interface PendingHistoryRecord {
     parentSessionId: string;
     additionalDirectories?: string[];
   };
-  turns: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
+  turns: Array<{
+    role: 'user' | 'assistant'; content: string; skillName?: string;
+    /** Display parts of a rich turn, carried for reopen display. */
+    parts?: unknown[];
+  }>;
+  /** Full transcript behind turns (docs/specs/session-reliability.md §5): retrying
+   *  the save stores this whole, never a plain-text downgrade. */
+  messages?: ModelMessage[];
+  /** Skill pick per message index, parallel to messages. */
+  messageSkills?: Array<string | null>;
   message: string;
   title?: string;
   archivedAt?: string | null;
@@ -1674,6 +1683,18 @@ function parsePendingHistory(
         || (turn.skillName !== undefined
           && (typeof turn.skillName !== 'string' || !turn.skillName
             || turn.skillName.length > 128)))
+      || (record.messages !== undefined
+        && (!Array.isArray(record.messages)
+          || record.messages.some((message) => !message
+            || !['system', 'user', 'assistant', 'tool']
+              .includes(message.role)
+            || (typeof message.content !== 'string'
+              && !Array.isArray(message.content)))))
+      || (record.messageSkills !== undefined
+        && (!Array.isArray(record.messageSkills)
+          || record.messageSkills.some((skill) => skill !== null
+            && (typeof skill !== 'string' || !skill
+              || skill.length > 128))))
       || (record.title !== undefined && typeof record.title !== 'string')
       || (record.pinned !== undefined
         && typeof record.pinned !== 'boolean')

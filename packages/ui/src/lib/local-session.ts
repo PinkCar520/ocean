@@ -328,11 +328,24 @@ export async function saveMemorySensitiveTopics(input: {
   }
 }
 
+export type LocalTurnPart =
+  | { type: 'text'; text: string }
+  | { type: 'reasoning'; text: string }
+  | {
+      type: 'tool';
+      toolCallId: string;
+      name: string;
+      ok?: boolean;
+      input?: Record<string, string>;
+      error?: string;
+      structuredDiff?: unknown;
+      checkpointId?: string;
+    };
+
 export interface LocalHistoryResult {
-  turns: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
+  turns: LocalTurn[];
   workspacePath: string | null;
   exists: boolean;
-  richTranscript?: boolean;
   /** Session file exists but could not be read (docs/specs/session-reliability.md): explicit
    * failure with local evidence, never an empty history. */
   unreadable?: boolean;
@@ -360,10 +373,7 @@ export interface LocalSessionSearchHit extends LocalSessionSummary {
 export interface LocalSideChatRecord {
   id: string;
   title: string;
-  messages: Array<{
-    role: 'user' | 'assistant'; content: string; skillName?: string;
-  }>;
-  richTranscript?: boolean;
+  messages: LocalTurn[];
   saveError?: string;
   additionalDirectories: string[];
   createdAt: string;
@@ -374,7 +384,7 @@ export interface LocalSessionBridge {
   localChat: (request: {
     requestId: string;
     prompt: string;
-    history?: Array<{ role: 'user' | 'assistant'; content: string; skillName?: string }>;
+    history?: LocalTurn[];
     sessionId?: string;
     /** Side chat ownership (docs/specs/workspace-panels.md): main session id; the
      *  turn persists as the side chat's own local session. */
@@ -1153,6 +1163,9 @@ export interface LocalTurn {
   role: 'user' | 'assistant';
   content: string;
   skillName?: string;
+  /** Ordered display parts when the stored turn carries tool
+   *  activity (docs/specs/session-reliability.md §5); absent on plain turns. */
+  parts?: LocalTurnPart[];
 }
 
 /** One message in the shared ChatSession message model. Local turns use
@@ -1181,7 +1194,34 @@ export function localTurnsToMessages(
       ...(turn.skillName
         ? [{ type: 'skill', name: turn.skillName, provider: 'ocean' }]
         : []),
-      { type: 'text', text: turn.content },
+      ...(turn.parts?.length
+        ? turn.parts.map((part) => part.type === 'tool'
+            ? {
+                type: 'tool-invocation',
+                toolCallId: part.toolCallId,
+                toolName: part.name,
+                state: part.ok === undefined ? 'input-available'
+                  : part.ok ? 'output-available' : 'output-error',
+                input: part.input ?? {},
+                ...(part.ok !== undefined
+                  ? {
+                      output: {
+                        ...(part.error ? { error: part.error } : {}),
+                        ...(diffCardFromStructuredDiff(
+                            part.input?.path ?? part.input?.file_path,
+                            part.structuredDiff)
+                          ? { diff: diffCardFromStructuredDiff(
+                              part.input?.path ?? part.input?.file_path,
+                              part.structuredDiff) }
+                          : { ok: part.ok }),
+                        ...(part.checkpointId
+                          ? { checkpointId: part.checkpointId } : {}),
+                      },
+                    }
+                  : {}),
+              }
+            : { type: part.type, text: part.text })
+        : [{ type: 'text', text: turn.content }]),
     ],
   }));
 }

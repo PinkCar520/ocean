@@ -205,6 +205,63 @@ describe('local session state', () => {
     expect((tool?.output as any).diff.files[0].path).toBe('src/a.ts');
     expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'done' });
   });
+
+  it('maps a stored rich turn to text and tool-invocation parts in order', () => {
+    const history = localTurnsToMessages('s1', [
+      { role: 'user', content: 'read it' },
+      {
+        role: 'assistant',
+        content: 'reading\n\nhello',
+        parts: [
+          { type: 'text', text: 'reading' },
+          {
+            type: 'tool', toolCallId: 'c1', name: 'file_read',
+            ok: true, input: { path: 'a.txt' },
+          },
+          {
+            type: 'tool', toolCallId: 'c2', name: 'bash',
+            ok: false, input: { command: 'ls' }, error: 'boom',
+          },
+          { type: 'tool', toolCallId: 'c3', name: 'grep' },
+          {
+            type: 'tool', toolCallId: 'c4', name: 'file_edit', ok: true,
+            input: { path: 'src/a.ts' },
+            structuredDiff: { status: 'ready', added: 1, removed: 0,
+              omitted: 0, rows: [
+                { kind: 'addition', newLine: 1, text: 'new' }] },
+          },
+          { type: 'text', text: 'hello' },
+        ],
+      },
+    ]);
+    expect(history[1].parts).toEqual([
+      { type: 'text', text: 'reading' },
+      {
+        type: 'tool-invocation', toolCallId: 'c1', toolName: 'file_read',
+        state: 'output-available', input: { path: 'a.txt' },
+        output: { ok: true },
+      },
+      {
+        type: 'tool-invocation', toolCallId: 'c2', toolName: 'bash',
+        state: 'output-error', input: { command: 'ls' },
+        output: { error: 'boom', ok: false },
+      },
+      {
+        type: 'tool-invocation', toolCallId: 'c3', toolName: 'grep',
+        state: 'input-available', input: {},
+      },
+      expect.objectContaining({
+        type: 'tool-invocation', toolCallId: 'c4',
+        state: 'output-available',
+        output: expect.objectContaining({
+          diff: expect.objectContaining({
+            files: [expect.objectContaining({ path: 'src/a.ts' })],
+          }),
+        }),
+      }),
+      { type: 'text', text: 'hello' },
+    ]);
+  });
 });
 
 
