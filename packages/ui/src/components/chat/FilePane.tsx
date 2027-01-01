@@ -28,6 +28,7 @@ import {
 } from '../../lib/files-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceEntry, LocalWorkspaceFileContent,
+  LocalWorkspaceSearchRequest, LocalWorkspaceSearchResult,
   LocalExternalEditor, LocalExternalEditorId,
 } from '../../lib/local-session';
 import { useShiki } from '../../lib/shiki';
@@ -84,8 +85,28 @@ export function persistFileAutoSavePreference(
   } catch { /* preference stays in memory for this mount */ }
 }
 
+/** User-level search-ignore preference. Default on; only an
+ * explicit stored '0' turns it off. Local and cloud share it. */
+export const FILE_SEARCH_IGNORE_STORAGE_KEY = 'ocean.files.search-respect-ignore';
+const FILE_SEARCH_IGNORE_EVENT = 'ocean:files-search-respect-ignore';
+
+export function loadFileSearchIgnorePreference(
+  storage: Pick<Storage, 'getItem'> | undefined,
+): boolean {
+  try {
+    return storage?.getItem(FILE_SEARCH_IGNORE_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 export interface FilePaneLoader {
   list: (path: string) => Promise<LocalWorkspaceDirListing>;
+  /** Host-side full-workspace search; only matches return. The
+   *  signal cancels the in-flight search on query/workspace change. */
+  search: (
+    request: LocalWorkspaceSearchRequest & { signal: AbortSignal },
+  ) => Promise<LocalWorkspaceSearchResult>;
   read: (path: string) => Promise<LocalWorkspaceFileContent>;
   /** Absent = read-only surface (cloud bound workspace). */
   write?: (request: {
@@ -168,10 +189,6 @@ interface OpenFileTab {
 }
 
 const ATTACHMENT_TAB_ID = '__attachment__';
-/** Tree filter loads unloaded directories up to this cap; beyond it
- *  the pane states the filter may be incomplete instead of silently
- *  presenting a partial tree as the whole workspace. */
-const FILTER_MAX_DIRS = 400;
 const FILTER_DEBOUNCE_MS = 200;
 const PREVIEW_MAX_LINES = 2000;
 const HIGHLIGHT_MAX_CHARS = 100_000;
@@ -543,6 +560,44 @@ export function FilePane({
   const [treeFilterQuery, setTreeFilterQuery] = useState('');
   const [filterLoading, setFilterLoading] = useState(false);
   const [filterIncomplete, setFilterIncomplete] = useState(false);
+  const [filterTruncated, setFilterTruncated] = useState(false);
+  const [filterError, setFilterError] = useState<string | null>(null);
+  const [searchDirs, setSearchDirs] = useState<
+    Record<string, LocalWorkspaceEntry[]>>({});
+  const [searchRespectIgnore, setSearchRespectIgnore] = useState(
+    () => loadFileSearchIgnorePreference(safeLocalStorage()),
+  );
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      setSearchRespectIgnore(typeof detail === 'boolean'
+        ? detail
+        : loadFileSearchIgnorePreference(safeLocalStorage()));
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === FILE_SEARCH_IGNORE_STORAGE_KEY) {
+        setSearchRespectIgnore(
+          loadFileSearchIgnorePreference(safeLocalStorage()));
+      }
+    };
+    window.addEventListener(FILE_SEARCH_IGNORE_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(FILE_SEARCH_IGNORE_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  const toggleSearchRespectIgnore = useCallback(() => {
+    const next = !searchRespectIgnore;
+    try {
+      safeLocalStorage()?.setItem(
+        FILE_SEARCH_IGNORE_STORAGE_KEY, next ? '1' : '0');
+    } catch { /* preference stays in memory for this mount */ }
+    setSearchRespectIgnore(next);
+    window.dispatchEvent(new CustomEvent(FILE_SEARCH_IGNORE_EVENT, {
+      detail: next,
+    }));
+  }, [searchRespectIgnore]);
   const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(
     new Set(),
   );
@@ -640,6 +695,9 @@ export function FilePane({
     setTreeFilterQuery('');
     setFilterLoading(false);
     setFilterIncomplete(false);
+    setFilterTruncated(false);
+    setFilterError(null);
+    setSearchDirs({});
     setFilterCollapsed(new Set());
     setSelectedDir(null);
     setLineSelections({});
@@ -672,63 +730,80 @@ export function FilePane({
     }
   }, [dirs, expanded, activeId]);
 
-  // Filter result over the directories loaded so far; the effect
-  // below loads the rest of the workspace so a match in a directory
-  // nobody expanded yet still surfaces with its ancestor chain.
+  // Search runs host-side over the whole workspace (local Desktop
+  // host / cloud Gateway reader, same caliber) and returns only
+  // matches plus ancestors; the pane groups them back into a tree.
+  // No directory-count or per-directory listing cap applies.
   const treeFilter = useMemo(
-    () => filterTreePaths(dirs, treeFilterQuery, { showDotFiles }),
-    [dirs, treeFilterQuery, showDotFiles],
+    () => filterTreePaths(searchDirs, treeFilterQuery, { showDotFiles }),
+    [searchDirs, treeFilterQuery, showDotFiles],
   );
   const filtering = treeFilter !== null;
 
   useEffect(() => {
-    if (!loader || !treeFilterQuery.trim()) {
+    const query = treeFilterQuery.trim();
+    if (!loader || !query) {
       filterLoadTokenRef.current += 1;
       setFilterLoading(false);
       setFilterIncomplete(false);
+      setFilterTruncated(false);
+      setFilterError(null);
+      setSearchDirs({});
       return;
     }
     const token = filterLoadTokenRef.current + 1;
     filterLoadTokenRef.current = token;
     setFilterCollapsed(new Set());
+    // A new query/option set never shows the previous result set
+    // re-filtered as if it were current.
+    setSearchDirs({});
+    setFilterError(null);
+    setFilterIncomplete(false);
+    setFilterTruncated(false);
+    setFilterLoading(true);
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       void (async () => {
         setFilterLoading(true);
-        let incomplete = false;
-        const queue = [''];
-        const queued = new Set(queue);
-        let visited = 0;
-        while (queue.length > 0) {
+        setFilterError(null);
+        try {
+          const result = await loader.search({
+            query,
+            respectIgnore: searchRespectIgnore,
+            showDotFiles,
+            signal: controller.signal,
+          });
           if (filterLoadTokenRef.current !== token) return;
-          if (visited >= FILTER_MAX_DIRS) {
-            incomplete = true;
-            break;
+          const grouped: Record<string, LocalWorkspaceEntry[]> = { '': [] };
+          for (const entry of result.entries) {
+            const slash = entry.path.lastIndexOf('/');
+            const parent = slash >= 0 ? entry.path.slice(0, slash) : '';
+            (grouped[parent] ??= []).push(entry);
+            if (entry.kind === 'directory') grouped[entry.path] ??= [];
           }
-          const dir = queue.shift()!;
-          visited += 1;
-          const raw = dirsRef.current[dir] ?? await loadDir(dir);
-          if (raw === null) {
-            // A directory that fails to load may hide matches; say
-            // the filter is incomplete rather than claim no match.
-            incomplete = true;
-            continue;
-          }
-          for (const entry of visibleEntries(raw, { showDotFiles })) {
-            if (entry.kind === 'directory'
-              && !isPackageDirName(entry.name)
-              && !queued.has(entry.path)) {
-              queued.add(entry.path);
-              queue.push(entry.path);
-            }
+          setSearchDirs(grouped);
+          setFilterIncomplete(result.unreadableDirs > 0);
+          setFilterTruncated(result.truncated);
+        } catch (err) {
+          if (filterLoadTokenRef.current !== token
+            || controller.signal.aborted) return;
+          setSearchDirs({});
+          setFilterIncomplete(false);
+          setFilterTruncated(false);
+          setFilterError(
+            err instanceof Error ? err.message : String(err));
+        } finally {
+          if (filterLoadTokenRef.current === token) {
+            setFilterLoading(false);
           }
         }
-        if (filterLoadTokenRef.current !== token) return;
-        setFilterIncomplete(incomplete);
-        setFilterLoading(false);
       })();
     }, FILTER_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [loader, treeFilterQuery, showDotFiles, loadDir]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loader, treeFilterQuery, showDotFiles, searchRespectIgnore]);
 
   // "Go to file or search" reveals the tree and focuses its filter
   // box; the input may mount only after the tree becomes visible.
@@ -1136,6 +1211,12 @@ export function FilePane({
       onSelect: () => setShowDotFiles((value) => !value),
     },
     {
+      id: 'search-respect-ignore',
+      label: t('chat.files.menu_search_respect_ignore'),
+      checked: searchRespectIgnore,
+      onSelect: toggleSearchRespectIgnore,
+    },
+    {
       id: 'word-wrap', label: t('chat.files.menu_word_wrap'),
       separatorBefore: true, checked: wrap,
       onSelect: () => setWrap((value) => !value),
@@ -1169,7 +1250,7 @@ export function FilePane({
   };
 
   const renderEntries = (path: string, depth: number): React.ReactNode => {
-    const raw = dirs[path];
+    const raw = (treeFilter ? searchDirs : dirs)[path];
     if (!raw) {
       return dirErrors[path] ? (
         <div className="flex items-center gap-2 px-2 py-1 text-xs text-status-warning"
@@ -1274,7 +1355,7 @@ export function FilePane({
             </li>
           );
         })}
-        {truncatedDirs[path] && (
+        {!treeFilter && truncatedDirs[path] && (
           <li className="px-2 py-1 text-[11px] text-muted-foreground"
             style={{ paddingLeft: depth * 14 + 8 }}>
             {t('chat.files.truncated_listing', { count: allEntries.length })}
@@ -1343,7 +1424,7 @@ export function FilePane({
                 clearTreeFilter();
               } else if (event.key === 'Enter') {
                 const target = firstTreeFilterMatch(
-                  dirs, treeFilterQuery, { showDotFiles },
+                  searchDirs, treeFilterQuery, { showDotFiles },
                 );
                 if (target) void openFile(target, true);
               }
@@ -1415,6 +1496,17 @@ export function FilePane({
               </div>
             )}
           </div>
+        ) : treeFilter && filterError && !filterLoading ? (
+          <div data-file-tree-filter-error role="alert"
+            className="flex flex-col items-start gap-1.5 px-2 py-3 text-xs text-muted-foreground">
+            <p>{t('chat.files.tree_filter_failed', {
+              message: filterError,
+            })}</p>
+            <button type="button" onClick={clearTreeFilter}
+              className="rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground hover:bg-foreground/5">
+              {t('chat.files.tree_filter_clear')}
+            </button>
+          </div>
         ) : treeFilter && treeFilter.matchCount === 0 ? (
           filterLoading ? (
             <div className="flex items-center gap-1.5 px-2 py-3 text-xs text-muted-foreground">
@@ -1442,6 +1534,15 @@ export function FilePane({
               <p data-file-tree-filter-incomplete
                 className="px-2 py-1 text-[11px] text-muted-foreground">
                 {t('chat.files.tree_filter_incomplete')}
+              </p>
+            )}
+            {treeFilter && filterTruncated && !filterLoading && (
+              <p data-file-tree-filter-truncated
+                className="px-2 py-1 text-[11px] text-muted-foreground">
+                {t('chat.files.tree_filter_truncated', {
+                  count: Object.values(searchDirs)
+                    .reduce((sum, list) => sum + list.length, 0),
+                })}
               </p>
             )}
             {rootRow}

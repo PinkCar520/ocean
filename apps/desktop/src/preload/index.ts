@@ -457,6 +457,16 @@ const api = {
   listLocalFiles: (workspace: string, path: string): Promise<{
     path: string; entries: LocalWorkspaceEntry[]; truncated: boolean
   }> => ipcRenderer.invoke('local-file-list', { workspace, path }),
+  searchLocalFiles: (request: {
+    id: string; workspace: string; query: string
+    respectIgnore: boolean; showDotFiles: boolean
+  }): Promise<{
+    query: string
+    entries: LocalWorkspaceEntry[]
+    matchCount: number; truncated: boolean; unreadableDirs: number
+  }> => ipcRenderer.invoke('local-file-search', request),
+  cancelLocalFileSearch: (id: string): Promise<void> =>
+    ipcRenderer.invoke('local-file-search-cancel', id),
   readLocalFile: (workspace: string, path: string): Promise<LocalWorkspaceFile> =>
     ipcRenderer.invoke('local-file-read', { workspace, path }),
   writeLocalFile: (request: {

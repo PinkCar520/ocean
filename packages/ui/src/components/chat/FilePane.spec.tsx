@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   FilePane, FILE_AUTO_SAVE_STORAGE_KEY, FILE_ICON_KINDS,
-  loadFileAutoSavePreference, persistFileAutoSavePreference,
+  FILE_SEARCH_IGNORE_STORAGE_KEY, loadFileAutoSavePreference,
+  loadFileSearchIgnorePreference, persistFileAutoSavePreference,
   resolveFileAutoSaveSync,
 } from './FilePane';
 import { SkillPreviewPanel } from './SkillPreviewPanel';
@@ -90,6 +91,10 @@ describe('Files pane', () => {
   it('defaults the tree to the left with a search box above it', () => {
     const loader = {
       list: async (path: string) => ({ path, entries: [], truncated: false }),
+      search: async ({ query }: { query: string }) => ({
+        query, entries: [], matchCount: 0,
+        truncated: false, unreadableDirs: 0,
+      }),
       read: async () => {
         throw new Error('not read in static render');
       },
@@ -134,6 +139,10 @@ describe('Files pane', () => {
 describe('Files absorb batch', () => {
   const loader = {
     list: async (path: string) => ({ path, entries: [], truncated: false }),
+    search: async ({ query }: { query: string }) => ({
+      query, entries: [], matchCount: 0,
+      truncated: false, unreadableDirs: 0,
+    }),
     read: async () => {
       throw new Error('not read in static render');
     },
@@ -227,5 +236,29 @@ describe('Files auto-save preference', () => {
     expect(loadFileAutoSavePreference(broken)).toBe(true);
     expect(() => persistFileAutoSavePreference(broken, false))
       .not.toThrow();
+  });
+});
+
+describe('Files search ignore preference', () => {
+  it('defaults on, only an explicit stored 0 turns it off', () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+    };
+    expect(loadFileSearchIgnorePreference(storage)).toBe(true);
+    expect(loadFileSearchIgnorePreference(undefined)).toBe(true);
+    values.set(FILE_SEARCH_IGNORE_STORAGE_KEY, '0');
+    expect(loadFileSearchIgnorePreference(storage)).toBe(false);
+    values.set(FILE_SEARCH_IGNORE_STORAGE_KEY, '1');
+    expect(loadFileSearchIgnorePreference(storage)).toBe(true);
+  });
+
+  it('search ignore copy exists in both locales', () => {
+    expect(zh.chat.files.menu_search_respect_ignore)
+      .toContain('.gitignore');
+    expect(en.chat.files.menu_search_respect_ignore)
+      .toContain('.gitignore');
+    expect(zh.chat.files.tree_filter_truncated).toContain('只显示前');
+    expect(en.chat.files.tree_filter_failed).toContain('Search failed');
   });
 });

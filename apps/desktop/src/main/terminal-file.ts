@@ -5,6 +5,11 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
+import {
+  assembleFileSearchResult, GitignoreMatcher, isSearchPackageDirName,
+  type FileSearchEntry, type FileSearchRequest, type FileSearchResult
+} from '@ocean/contracts'
 
 /**
  * User-facing terminal/file surface for Desktop local sessions (A7).
@@ -188,6 +193,109 @@ export function listWorkspaceDir(workspace: string, relPath: string): WorkspaceD
     })
     || a.name.localeCompare(b.name))
   return { path: relPath, entries, truncated: names.length > MAX_DIR_ENTRIES }
+}
+
+/**
+ * Files tree search (docs/specs/workspace-panels.md): full host-side
+ * traversal returning only matches and their ancestors, never capped
+ * by the tree listing limits. Default ignores .gitignore rules at
+ * every level plus common dependency/build directories; the tree
+ * itself still shows ignored entries. Aborting `signal` stops the
+ * walk between directories.
+ */
+export async function searchWorkspaceFiles(
+  workspace: string,
+  request: FileSearchRequest,
+  signal?: AbortSignal
+): Promise<FileSearchResult> {
+  const root = resolveWorkspacePath(workspace, '')
+  const needle = request.query.trim().toLowerCase()
+  if (!needle) {
+    return {
+      query: request.query, entries: [], matchCount: 0,
+      truncated: false, unreadableDirs: 0
+    }
+  }
+  const matcher = request.respectIgnore ? new GitignoreMatcher() : null
+  const candidates: FileSearchEntry[] = []
+  let unreadableDirs = 0
+  const stack: { rel: string; ancestorMatched: boolean }[] = [
+    { rel: '', ancestorMatched: false }
+  ]
+  while (stack.length > 0) {
+    if (signal?.aborted) {
+      throw new TerminalFileError('SEARCH_CANCELLED', 'Search cancelled.')
+    }
+    const { rel, ancestorMatched } = stack.pop()!
+    const abs = rel ? join(root, ...rel.split('/')) : root
+    if (matcher) {
+      try {
+        const content = await readFile(join(abs, '.gitignore'), 'utf8')
+        matcher.addFile(rel, content)
+      } catch (error) {
+        // Missing .gitignore is normal; an unreadable one means
+        // ignore rules may be missing, so state incompleteness.
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          unreadableDirs += 1
+        }
+      }
+    }
+    let names: string[]
+    try {
+      names = await readdir(abs)
+    } catch (error) {
+      if (!rel) throw error
+      unreadableDirs += 1
+      continue
+    }
+    const subdirs: { rel: string; ancestorMatched: boolean }[] = []
+    let seen = 0
+    for (const name of names) {
+      seen += 1
+      if (seen % 1024 === 0 && signal?.aborted) {
+        throw new TerminalFileError('SEARCH_CANCELLED', 'Search cancelled.')
+      }
+      if (isSystemWorkspaceEntryName(name)) continue
+      const childRel = rel ? `${rel}/${name}` : name
+      let kind: FileSearchEntry['kind'] = 'other'
+      let sizeBytes: number | undefined
+      let mtimeMs: number | undefined
+      try {
+        const stat = lstatSync(join(abs, name))
+        kind = stat.isSymbolicLink() ? 'symlink'
+          : stat.isDirectory() ? 'directory'
+          : stat.isFile() ? 'file' : 'other'
+        if (kind === 'file') {
+          sizeBytes = stat.size
+          mtimeMs = stat.mtimeMs
+        }
+      } catch { /* vanished mid-walk: keep as other, do not descend */ }
+      const isDir = kind === 'directory'
+      if (matcher?.isIgnored(childRel, isDir)) continue
+      const dot = name.startsWith('.')
+      if (dot && !request.showDotFiles) {
+        // Hidden dot entries neither match nor get descended into,
+        // mirroring the tree toggle.
+        continue
+      }
+      const nameMatched = name.toLowerCase().includes(needle)
+      if (isDir || nameMatched || ancestorMatched) {
+        candidates.push({
+          name, path: childRel, kind,
+          ...(sizeBytes !== undefined ? { sizeBytes, mtimeMs } : {})
+        })
+      }
+      if (isDir && !isSearchPackageDirName(name)) {
+        subdirs.push({
+          rel: childRel,
+          ancestorMatched: ancestorMatched || nameMatched
+        })
+      }
+    }
+    // Reverse so traversal order stays alphabetical-ish (DFS).
+    for (let i = subdirs.length - 1; i >= 0; i -= 1) stack.push(subdirs[i])
+  }
+  return assembleFileSearchResult(request.query, candidates, unreadableDirs)
 }
 
 export interface WorkspaceFileContent {

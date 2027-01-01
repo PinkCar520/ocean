@@ -656,12 +656,31 @@ export function ChatSession({
     () => computeChangesTotals(changesEntries), [changesEntries]);
   const changesCount = changesTotals.count;
   const listLocalFiles = localBridge?.listLocalFiles;
+  const searchLocalFiles = localBridge?.searchLocalFiles;
+  const cancelLocalFileSearch = localBridge?.cancelLocalFileSearch;
   const readLocalFile = localBridge?.readLocalFile;
   const writeLocalFile = localBridge?.writeLocalFile;
   const localFileLoader = useMemo<FilePaneLoader | undefined>(() =>
     listLocalFiles && readLocalFile && effectiveLocalWorkspacePath
       ? {
           list: (path) => listLocalFiles(effectiveLocalWorkspacePath, path),
+          search: ({ signal, ...request }) => {
+            if (!searchLocalFiles) {
+              return Promise.reject(new Error(
+                t('chat.files.tree_filter_failed', {
+                  message: 'search unavailable',
+                })));
+            }
+            const id = `files-search-${Math.random().toString(36).slice(2)}`;
+            const onAbort = () => {
+              void cancelLocalFileSearch?.(id).catch(() => undefined);
+            };
+            if (signal.aborted) onAbort();
+            else signal.addEventListener('abort', onAbort, { once: true });
+            return searchLocalFiles({
+              id, workspace: effectiveLocalWorkspacePath, ...request,
+            }).finally(() => signal.removeEventListener('abort', onAbort));
+          },
           read: (path) => readLocalFile(effectiveLocalWorkspacePath, path),
           write: writeLocalFile
             ? (request) => writeLocalFile({
@@ -670,7 +689,7 @@ export function ChatSession({
             : undefined,
         }
       : undefined,
-  [listLocalFiles, readLocalFile, writeLocalFile, effectiveLocalWorkspacePath, permissionMode]);
+  [listLocalFiles, searchLocalFiles, cancelLocalFileSearch, readLocalFile, writeLocalFile, effectiveLocalWorkspacePath, permissionMode, t]);
   const cloudFilesBound = !local.isLocal && sessionId
     && bindingInit?.sessionId === sessionId
     && bindingInit.binding
