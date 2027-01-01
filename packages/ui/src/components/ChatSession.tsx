@@ -2996,6 +2996,7 @@ export function ChatSession({
                       ? (checkpointId: string) => openRewind({ checkpointId })
                       : undefined,
                     revertUnavailable: !local.isLocal,
+                    onOpenChanges: () => openWorkspaceTabKind('changes'),
                   }}
                 />
               )}

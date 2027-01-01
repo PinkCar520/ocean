@@ -7,12 +7,10 @@ import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
 import { cn } from '../../lib/utils';
 import { OVERLAY_TITLE } from '../ui/overlay-styles';
-import {
-  parseReasoningToSteps,
-  type ThinkingStep
-} from '../../lib/chat-utils';
 import { ThinkingList } from '../ThinkingList';
+import { ReasoningBlock } from './ReasoningBlock';
 import { ToolActivity } from './ToolActivity';
+import { ChangeSummaryCard } from './ChangeSummaryCard';
 import { groupToolParts, mergeToolRuns } from '../../lib/tool-activity';
 import { diffCardFromToolResult } from '../../lib/diff-card';
 import { CapsuleAnchor } from '../CapsuleAnchor';
@@ -80,6 +78,8 @@ interface ChatMessageProps {
   onRewindMessage?: (message: any) => void;
   onRevertCheckpoint?: (checkpointId: string) => void;
   revertUnavailable?: boolean;
+  /** Opens the changed-file pane; the turn summary card's click target. */
+  onOpenChanges?: () => void;
 }
 
 export const ChatMessage = React.memo(({
@@ -120,6 +120,7 @@ export const ChatMessage = React.memo(({
   onRewindMessage,
   onRevertCheckpoint,
   revertUnavailable,
+  onOpenChanges,
 }: ChatMessageProps) => {
   const installedSkills = useInstalledSkills(client);
 
@@ -242,18 +243,19 @@ export const ChatMessage = React.memo(({
           ) : Array.isArray(m.parts) ? (
             <div className="flex flex-col gap-1">
               {(() => {
-                const allThinkingSteps: ThinkingStep[] = [];
+                const reasoning = m.parts
+                  .filter((part: any) => part.type === 'reasoning'
+                    && String(part.text ?? '').trim())
+                  .map((part: any) => String(part.text).trim())
+                  .join('\n\n')
+                  || String(m.reasoning ?? '').trim();
                 const completedTools: any[] = [];
                 const textParts: any[] = [];
 
                 m.parts.forEach((part: any) => {
                   const isTool = part.type === 'tool-invocation' || part.toolName || part.type?.startsWith('tool-');
-                  const isReasoning = part.type === 'reasoning';
 
-                  if (isReasoning) {
-                    const reasoningSteps = parseReasoningToSteps(part.text, isStreaming, false);
-                    allThinkingSteps.push(...reasoningSteps);
-                  } else if (isTool) {
+                  if (isTool) {
                     const isCompleted = part.state === 'output-available' ||
                       part.state === 'output-error' ||
                       part.state === 'output-denied' ||
@@ -265,26 +267,12 @@ export const ChatMessage = React.memo(({
                   }
                 });
 
-                if (m.reasoning && !m.parts.some((p: any) => p.type === 'reasoning')) {
-                  const reasoningSteps = parseReasoningToSteps(m.reasoning, isStreaming, false);
-                  allThinkingSteps.unshift(...reasoningSteps);
-                }
-
-                if (isStreaming && allThinkingSteps.length > 0) {
-                  const hasTextContent = m.parts.some((p: any) => p.type === 'text' && p.text?.trim());
-                  if (!hasTextContent) {
-                    allThinkingSteps[allThinkingSteps.length - 1].status = 'active';
-                  }
-                } else if (allThinkingSteps.length > 0 && !isStreaming) {
-                  allThinkingSteps.forEach(s => s.status = 'done');
-                }
-
-                const hasAnySteps = allThinkingSteps.length > 0 || completedTools.length > 0;
+                const hasAnySteps = Boolean(reasoning) || completedTools.length > 0;
 
                 return (
                   <>
-                    {allThinkingSteps.length > 0 && (
-                      <ThinkingList steps={allThinkingSteps} />
+                    {reasoning && (
+                      <ReasoningBlock text={reasoning} isStreaming={isStreaming} t={t} />
                     )}
                     {!hasAnySteps && isStreaming && (
                       <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
@@ -423,6 +411,15 @@ export const ChatMessage = React.memo(({
                         />
                       );
                     })}
+                    {/* The turn's changed files, once, after the answer: the
+                        per-call diff cards stay folded inside the tool rows. */}
+                    {!isStreaming && (
+                      <ChangeSummaryCard
+                        parts={m.parts ?? []}
+                        t={t}
+                        onOpenChanges={onOpenChanges}
+                      />
+                    )}
                   </>
                 );
               })()}
@@ -431,7 +428,11 @@ export const ChatMessage = React.memo(({
               <div data-conversation-prose="" className="prose prose-slate prose-sm max-w-none relative">
                 {m.reasoning && (
                   <div className="mb-3">
-                    <ThinkingList steps={parseReasoningToSteps(m.reasoning, isStreaming, false)} />
+                    <ReasoningBlock
+                      text={String(m.reasoning).trim()}
+                      isStreaming={isStreaming}
+                      t={t}
+                    />
                   </div>
                 )}
                 <div data-conversation-text>

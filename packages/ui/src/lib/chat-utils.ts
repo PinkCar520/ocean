@@ -6,58 +6,6 @@ export interface ThinkingStep {
 }
 
 /**
- * Parse reasoning text into ThinkingStep[] for ThinkingList rendering.
- * Splits by newlines or sentences, marking the last step as 'active' during streaming.
- */
-export function parseReasoningToSteps(
-  reasoning: string, 
-  isStreaming: boolean, 
-  isLastStep = true
-): ThinkingStep[] {
-  if (!reasoning || !reasoning.trim()) return [];
-
-  const trimmed = reasoning.trim();
-
-  // Split by newlines first, filter empty lines
-  const lines = trimmed.split('\n').map(l => l.trim()).filter(Boolean);
-
-  // If we have multiple lines, use them directly
-  if (lines.length > 1) {
-    return lines.map((label, i) => {
-      const isLast = isLastStep && i === lines.length - 1;
-      return {
-        label,
-        status: isLast && isStreaming ? ('active' as const) : ('done' as const),
-      };
-    });
-  }
-
-  // Single line: try sentence-level splitting (by common sentence boundaries)
-  // Split by period, exclamation, question mark followed by space or end of string
-  const sentences = trimmed
-      .split(/(?<=[.!。！？\n])\s*(?=[A-Z\u4e00-\u9fff])/)
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
-
-  // If we got multiple sentences, use them
-  if (sentences.length > 1) {
-    return sentences.map((label, i) => {
-      const isLast = isLastStep && i === sentences.length - 1;
-      return {
-        label: label.replace(/[.。!！?？]+$/, ''),
-        status: isLast && isStreaming ? ('active' as const) : ('done' as const),
-      };
-    });
-  }
-
-  // Fallback: treat as a single step
-  return [{
-    label: trimmed,
-    status: isLastStep && isStreaming ? ('active' as const) : ('done' as const),
-  }];
-}
-
-/**
  * Get a friendly name for a tool invocation.
  */
 export function getFriendlyToolName(

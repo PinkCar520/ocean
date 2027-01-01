@@ -1,0 +1,39 @@
+import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { cn } from '../../lib/utils';
+
+/**
+ * One folded line for the model's reasoning: the transcript keeps the fact
+ * that the model thought (and in what order) without spending the answer's
+ * space on the text. The full reasoning is one click away, verbatim — it is
+ * never split into pseudo-steps or cut mid-line.
+ */
+export function ReasoningBlock({
+  text, isStreaming, t,
+}: { text: string; isStreaming: boolean; t: any }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-reasoning className="my-1 w-full">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={t(open ? 'chat.tool_activity.collapse' : 'chat.tool_activity.expand')}
+        onClick={() => setOpen(value => !value)}
+        className="flex max-w-full items-center gap-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <span className="truncate">
+          {t(isStreaming && !open ? 'chat.thinking' : 'chat.reasoning')}
+        </span>
+        <ChevronRight className={cn(
+          'size-3 shrink-0 text-muted-foreground/60 transition-transform',
+          open && 'rotate-90',
+        )} />
+      </button>
+      {open && (
+        <div className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-7 text-muted-foreground">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}

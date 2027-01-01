@@ -195,8 +195,11 @@ function ToolActivityRow({
   const skillContent = info.toolName === 'activate_skill'
     && info.result && typeof info.result === 'object'
     ? (info.result as { skill_content?: unknown }).skill_content : undefined;
-  const detailCommand = presentation.command ?? presentation.displayCommand
-    ?? presentation.path ?? presentation.url ?? presentation.query;
+  // Only a real command line opens the `$` block. A path or a search pattern
+  // is already the row title, and putting it here reads as if the path itself
+  // had been executed.
+  const detailCommand = presentation.command;
+  const diffCard = diffCardFromToolResult(info.toolName, info.result);
   const outputText = (() => {
     const result = info.result;
     if (typeof result === 'string') return result;
@@ -209,7 +212,7 @@ function ToolActivityRow({
     if (typeof value === 'string' && value.trim()) return value;
     return undefined;
   })();
-  const hasDetail = Boolean(detailCommand || outputText || info.truncated);
+  const hasDetail = Boolean(detailCommand || outputText || info.truncated || diffCard);
   const [rowOpen, setRowOpen] = useState(false);
   const [copied, setCopied] = useState<'command' | 'output' | null>(null);
   const copyDetail = async (text: string, which: 'command' | 'output') => {
@@ -326,6 +329,21 @@ function ToolActivityRow({
               {t('chat.tool_activity.truncated')}
             </p>
           )}
+          {/* The diff card is the row's detail, not a permanent block: folded
+              runs stay one line per call, and the change opens on demand. */}
+          {diffCard && (
+            <ToolInvocationRenderer
+              part={info.part}
+              t={t}
+              getLocalizedName={getLocalizedName}
+              sendMessage={sendMessage}
+              setPreviewAttachment={setPreviewAttachment}
+              onExtract={onExtract}
+              client={client}
+              onRevertCheckpoint={onRevertCheckpoint}
+              revertUnavailable={revertUnavailable}
+            />
+          )}
         </div>
       )}
       {status === 'failed' && (
@@ -362,19 +380,6 @@ function ToolActivityRow({
             </button>
           )}
         </div>
-      )}
-      {diffCardFromToolResult(info.toolName, info.result) && (
-        <ToolInvocationRenderer
-          part={info.part}
-          t={t}
-          getLocalizedName={getLocalizedName}
-          sendMessage={sendMessage}
-          setPreviewAttachment={setPreviewAttachment}
-          onExtract={onExtract}
-          client={client}
-          onRevertCheckpoint={onRevertCheckpoint}
-          revertUnavailable={revertUnavailable}
-        />
       )}
     </div>
   );

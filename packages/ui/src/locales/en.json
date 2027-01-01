@@ -1003,6 +1003,12 @@
       "install_body": "When Xcode first opens, keep iOS selected and click Download & Install.",
       "xcode_installed": "{{version}} installed"
     },
+    "change_summary": {
+      "changed": "Changed {{count}} files",
+      "more": "Show {{count}} more",
+      "less": "Show less",
+      "open_hint": "Open in the changes pane"
+    },
     "tool_activity": {
       "copy_command": "Copy command",
       "copied": "Copied",
