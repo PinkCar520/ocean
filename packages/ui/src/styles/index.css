@@ -472,3 +472,68 @@
   min-width: 0;
   flex-shrink: 1;
 }
+
+/* ── Conversation markdown ──────────────────────────────────────────
+   The transcript is read for long stretches, so the typography defaults
+   (quoted inline-code pills, fully ruled tables, heavy headings) compete
+   with the prose itself and fatigue the eye. Keep the transcript quiet:
+   one weight for body text, thin rules for structure, no decoration. */
+[data-conversation-prose] :not(pre) > code {
+  padding: 0.1em 0.3em;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  color: inherit;
+  font-size: 0.88em;
+  font-weight: inherit;
+}
+
+[data-conversation-prose] :not(pre) > code::before,
+[data-conversation-prose] :not(pre) > code::after {
+  content: none;
+}
+
+[data-conversation-prose] h1,
+[data-conversation-prose] h2,
+[data-conversation-prose] h3,
+[data-conversation-prose] h4 {
+  margin-top: 1.5em;
+  margin-bottom: 0.5em;
+  font-size: 1em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+[data-conversation-prose] h1:first-child,
+[data-conversation-prose] h2:first-child,
+[data-conversation-prose] h3:first-child {
+  margin-top: 0;
+}
+
+[data-conversation-prose] p,
+[data-conversation-prose] li {
+  line-height: 1.75;
+}
+
+[data-conversation-prose] table {
+  font-size: 0.92em;
+}
+
+[data-conversation-prose] th,
+[data-conversation-prose] td {
+  padding: 0.45em 1.5em 0.45em 0;
+  border: 0;
+}
+
+[data-conversation-prose] thead th {
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+
+[data-conversation-prose] tbody td {
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+}
+
+[data-conversation-prose] tbody tr:last-child td {
+  border-bottom: 0;
+}

@@ -76,6 +76,10 @@ export function useLocalSession({
   const [historyExists, setHistoryExists] = useState(false);
   const historyLoadSeqRef = useRef(0);
   const historyInFlightRef = useRef(false);
+  // Reactive twin of the in-flight ref: the conversation column stays blank
+  // only while a read is actually running, so a read that never starts (no
+  // bridge, skipped session) can never leave a placeholder on screen.
+  const [historyReading, setHistoryReading] = useState(false);
   const [turnMessages, setTurnMessages] = useState<LocalFlowMessage[]>([]);
   const [runState, setRunState] = useState<LocalRunState>(initialLocalRunState);
   const [worktree, setWorktreeState] = useState(false);
@@ -368,6 +372,7 @@ export function useLocalSession({
     const load = bridgeRef.current?.loadLocalHistory;
     if (!load) return false;
     historyInFlightRef.current = true;
+    setHistoryReading(true);
     try {
       const result = await load(id);
       if (historyLoadSeqRef.current !== seq) return true;
@@ -409,6 +414,7 @@ export function useLocalSession({
     } finally {
       if (historyLoadSeqRef.current === seq) {
         historyInFlightRef.current = false;
+        setHistoryReading(false);
       }
     }
   }, []);
@@ -915,6 +921,8 @@ export function useLocalSession({
     setDraftEnvironment,
     bindEnvironment,
     messages,
+    /** True while the CLI bridge is reading this session's history. */
+    historyReading,
     /** History read finished for the current session (success or explicit
      *  failure). False while the bridge read is still in flight, so callers
      *  never mistake "not read yet" for an empty conversation. */

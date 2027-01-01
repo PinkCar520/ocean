@@ -124,3 +124,26 @@ export function groupToolParts<T>(
   });
   return groups;
 }
+
+/**
+ * Join tool runs that only a step with no output separates: reasoning (shown
+ * once above the answer) and empty text never reach the transcript, so they
+ * must not split a run into one summary line per step.
+ */
+export function mergeToolRuns<T>(
+  groups: Array<{ kind: 'tools'; parts: T[]; start: number } | { kind: 'part'; part: T; start: number }>,
+  isSilent: (part: T) => boolean,
+): Array<{ kind: 'tools'; parts: T[]; start: number } | { kind: 'part'; part: T; start: number }> {
+  const merged: typeof groups = [];
+  for (const group of groups) {
+    if (group.kind === 'part') {
+      if (isSilent(group.part)) continue;
+      merged.push(group);
+      continue;
+    }
+    const last = merged[merged.length - 1];
+    if (last?.kind === 'tools') last.parts.push(...group.parts);
+    else merged.push({ ...group, parts: [...group.parts] });
+  }
+  return merged;
+}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, ChevronRight, Loader2, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Loader2, ShieldAlert, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getFriendlyToolName } from '../../lib/chat-utils';
 import {
@@ -100,15 +100,6 @@ export function ToolActivity({
         onClick={() => setExpanded(open => !open)}
         className="flex max-w-full items-center gap-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
       >
-        {running ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-        ) : failed ? (
-          <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
-        ) : mixed || unfinished ? (
-          <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
-        ) : (
-          <Check className="size-3.5 shrink-0 text-status-success" strokeWidth={3} />
-        )}
         <span className={cn('truncate', failed && 'text-destructive',
           (mixed || unfinished) && 'text-status-warning')}>
           {segments.join('，')}
@@ -119,10 +110,21 @@ export function ToolActivity({
             <span className="text-destructive">−{summary.deletions}</span>
           </span>
         )}
-        <ChevronRight className={cn(
-          'size-3.5 shrink-0 text-muted-foreground/50 transition-transform',
-          expanded && 'rotate-90',
-        )} />
+        {/* One mark per run, on the right: a finished run needs no icon (the
+            chevron keeps the expand affordance), while running/failed/warning
+            replace it so the state is never invisible. */}
+        {running ? (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+        ) : failed ? (
+          <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
+        ) : mixed || unfinished ? (
+          <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
+        ) : (
+          <ChevronRight className={cn(
+            'size-3.5 shrink-0 text-muted-foreground/50 transition-transform',
+            expanded && 'rotate-90',
+          )} />
+        )}
       </button>
 
       {expanded && (
@@ -179,13 +181,6 @@ function ToolActivityRow({
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-2">
-        {status === 'running' ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-        ) : status === 'failed' ? (
-          <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
-        ) : (
-          <Check className="size-3.5 shrink-0 text-status-success" strokeWidth={3} />
-        )}
         <span
           className={cn('min-w-0 flex-1 truncate text-xs text-foreground/90',
             !presentation.description && 'font-mono')}
@@ -201,14 +196,17 @@ function ToolActivityRow({
             </span>
           )}
         </span>
-        <span className={cn(
-          'shrink-0 text-xs font-medium',
-          status === 'running' && 'text-primary',
-          status === 'done' && 'text-status-success',
-          status === 'failed' && 'text-destructive',
-        )}>
-          {t(`chat.tool_activity.status_${status}`)}
-        </span>
+        {/* Status is an icon at the row's end, not a word: the label leads and
+            the state reads at a glance without adding another glyph column. */}
+        {/* Done draws no mark at all: a finished row is the normal case, and a
+            column of ticks competes with the tool names it sits beside. */}
+        {status === 'running' ? (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+        ) : status === 'failed' ? (
+          <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
+        ) : null}
+        {/* The word is gone from the row, so keep it for screen readers. */}
+        <span className="sr-only">{t(`chat.tool_activity.status_${status}`)}</span>
         {typeof skillContent === 'string' && onOpenSidebar && (
           <button
             type="button"
@@ -223,7 +221,7 @@ function ToolActivityRow({
         )}
       </div>
       {status === 'failed' && (
-        <div className="ml-6 mt-1 space-y-1">
+        <div className="mt-1 space-y-1">
           <p className="flex items-start gap-1.5 text-xs text-destructive">
             {hardDenial && <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />}
             <span>

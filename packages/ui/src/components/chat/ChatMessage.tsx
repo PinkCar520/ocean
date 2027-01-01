@@ -13,7 +13,7 @@ import {
 } from '../../lib/chat-utils';
 import { ThinkingList } from '../ThinkingList';
 import { ToolActivity } from './ToolActivity';
-import { groupToolParts } from '../../lib/tool-activity';
+import { groupToolParts, mergeToolRuns } from '../../lib/tool-activity';
 import { diffCardFromToolResult } from '../../lib/diff-card';
 import { CapsuleAnchor } from '../CapsuleAnchor';
 import { TypingCursor } from './ChatHelpers';
@@ -205,12 +205,11 @@ export const ChatMessage = React.memo(({
 
   return (
       <motion.div {...messageAnimation} data-conversation-turn={isUser ? idx : undefined} key={m.id || idx} className={cn("flex flex-col group group/message", isUser ? "items-end" : "items-start w-full")}>
-        <div key="message-content" className={cn("flex w-full gap-4", isUser ? "justify-end" : "justify-start")}>
-          {isStreaming && !hasReplyText && (
-            <div aria-hidden="true" className="w-8 h-8 flex items-center justify-center text-primary shrink-0 mt-1">
-              <Sparkles className="w-4 h-4" />
-            </div>
-          )}
+        <div key="message-content" className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
+          {/* No assistant avatar column: it reserved a 32px gutter plus the gap
+              while thinking, so the answer jumped left the moment it started
+              streaming. Transcript text now always sits on the composer's
+              left edge. */}
           <div className={cn(
             "py-3 rounded-[24px] text-[15px] leading-relaxed",
             isUser
@@ -291,7 +290,14 @@ export const ChatMessage = React.memo(({
                       <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
                     )}
                     <div className="relative clear-both overflow-hidden flex flex-col gap-1">
-                      {groupToolParts(m.parts, (part: any) => part.type === 'tool-invocation' || part.toolName || part.type?.startsWith('tool-')).map((group) => {
+                      {mergeToolRuns(
+                        groupToolParts(m.parts, (part: any) => part.type === 'tool-invocation' || part.toolName || part.type?.startsWith('tool-')),
+                        // Steps that render nothing (reasoning lives in the
+                        // list above, empty text renders nothing) must not
+                        // break a run of tool calls into separate lines.
+                        (part: any) => part?.type === 'reasoning'
+                          || (part?.type === 'text' && !String(part.text ?? '').trim()),
+                      ).map((group) => {
                         const part = group.kind === 'part' ? group.part : null;
                         const i = group.start;
                         const isReasoning = part?.type === 'reasoning';
@@ -361,7 +367,9 @@ export const ChatMessage = React.memo(({
                         
                         if (part?.type === 'text') {
                           return (
-                            <div key={i} data-conversation-text className={cn(
+                            <div key={i} data-conversation-text
+                              {...(isUser ? {} : { 'data-conversation-prose': '' })}
+                              className={cn(
                               "max-w-none",
                               isUser 
                                 ? "prose prose-slate prose-sm [&>p]:my-0 leading-snug text-[14px] font-medium" 
@@ -420,7 +428,7 @@ export const ChatMessage = React.memo(({
               })()}
             </div>
           ) : (
-              <div className="prose prose-slate prose-sm max-w-none relative">
+              <div data-conversation-prose="" className="prose prose-slate prose-sm max-w-none relative">
                 {m.reasoning && (
                   <div className="mb-3">
                     <ThinkingList steps={parseReasoningToSteps(m.reasoning, isStreaming, false)} />

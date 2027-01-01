@@ -44,7 +44,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
-import { Skeleton } from './ui/skeleton';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { McpAppHost } from './McpAppHost';
@@ -2635,23 +2634,14 @@ export function ChatSession({
   // composer recentring) reads as a failed switch.
   const awaitingHistory = Boolean(sessionId) && messages.length === 0
     && historyBanners.length === 0
-    && (isLoadingHistory || (local.isLocal && !local.historySettled));
-  const isEmptyConversation = !awaitingHistory && messages.length === 0
-    && !isLoadingHistory && historyBanners.length === 0;
-  // A short history read must not put a placeholder on screen: the skeleton
-  // only appears once the wait is perceptible, so switching conversations
-  // goes from the previous state straight to the new content instead of
-  // flashing a loading block in between.
+    && (isLoadingHistory || (local.isLocal && local.historyReading));
+  // No placeholder while the history is on its way: a skeleton that appears
+  // and vanishes on every switch reads as a flicker, and a read that never
+  // reports back would leave it on screen for good. The column is blank until
+  // the messages land, which is both quieter and impossible to get stuck.
   const historyLoading = isLoadingHistory || awaitingHistory;
-  const [showHistorySkeleton, setShowHistorySkeleton] = useState(false);
-  useEffect(() => {
-    if (!historyLoading) {
-      setShowHistorySkeleton(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowHistorySkeleton(true), 200);
-    return () => clearTimeout(timer);
-  }, [historyLoading]);
+  const isEmptyConversation = !historyLoading && messages.length === 0
+    && historyBanners.length === 0;
   const lastVisibleMessageId = messages.at(-1)?.id;
   const visibleMessages = useMemo(() => {
     const unique = new Map(messages.map((message, index) => [message.id || (message as { createdAt?: string | Date }).createdAt || index, message]));
@@ -2959,18 +2949,11 @@ export function ChatSession({
 
             <AnimatePresence mode="popLayout" initial={false}>
               {historyLoading ? (
-                showHistorySkeleton ? (
-                  <div key="history-loading" aria-busy="true" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
-                    <p className="sr-only" role="status">{t('app_status.loading')}</p>
-                    <div className="flex justify-end w-full">
-                      <Skeleton className="h-14 w-2/3 rounded-[20px] rounded-tr-[4px]" />
-                    </div>
-                    <div className="flex justify-start w-full gap-4 mt-2">
-                      <Skeleton className="size-8 shrink-0 rounded-xl" />
-                      <Skeleton className="h-32 max-w-[80%] flex-1 rounded-[20px] rounded-tl-[4px] border border-border bg-card" />
-                    </div>
-                  </div>
-                ) : null
+                // Blank while the history is on its way; the loading state is
+                // announced for assistive tech without painting a placeholder.
+                <p key="history-loading" aria-busy="true" className="sr-only" role="status">
+                  {t('app_status.loading')}
+                </p>
               ) : messages.length === 0 && historyBanners.length === 0 ? (
                 /* 还原 EmptyState 在此处的渲染，但逻辑改为判断 messages */
                 <EmptyState
