@@ -586,8 +586,11 @@ const denyAllAuthorization: ToolAuthorization = {
   evaluate: async () => 'deny',
 };
 
-/** Display fields of a tool input, same bounded shape the live
- * run emits on tool call events. */
+/** Display fields of a tool input. Both the live run event and the stored
+ * turn projection go through this one list: `description` carries the human
+ * sentence the model writes for a call, and a second copy of the list drifts
+ * silently (a live call then shows the bare command while the reopened
+ * history shows its title). */
 function toolDisplayInput(input: unknown): Record<string, string> | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const display: Record<string, string> = {};
@@ -2259,18 +2262,12 @@ export async function createDesktopLocalRuntime(
                   sessionId, workspace: sessionWorkspace, turnIndex,
                 })));
             }
-            const displayInput: Record<string, string> = {};
-            if (toolInput && typeof toolInput === 'object') {
-              for (const field of ['command', 'path', 'file_path', 'cwd', 'url',
-                'query', 'pattern', 'action', 'skill_name'] as const) {
-                const value = (toolInput as Record<string, unknown>)[field];
-                if (typeof value === 'string' && value) {
-                  displayInput[field] = value.slice(0, 500);
-                }
-              }
-            }
+            // Same display fields as the stored turn projection below: one
+            // whitelist for both, so a live call and its reopened history can
+            // never disagree about what the transcript shows.
+            const displayInput = toolDisplayInput(toolInput);
             emit({ type: 'tool', name, phase: 'call', toolCallId,
-              ...(Object.keys(displayInput).length ? { input: displayInput } : {}) });
+              ...(displayInput ? { input: displayInput } : {}) });
           },
           onToolResult: (name, toolResult, toolCallId) => {
             const record = toolResult as { error?: unknown; success?: unknown } | null;

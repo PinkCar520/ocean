@@ -86,16 +86,37 @@ export function getFriendlyToolName(
     return t('chat.tool.activate_skill', 'Activate Skill');
   }
 
-  // 常用工具名称映射
+  // Friendly names for the tools the host actually registers (plus the
+  // legacy aliases older cloud responses still use). Every entry needs an
+  // i18n key, otherwise the title stays English in a translated UI.
   const toolNameMap: Record<string, string> = {
-    'local_git': t('chat.tool.local_git', 'Local Git'),
-    'local_bash': t('chat.tool.local_bash', 'Local Bash'),
-    'local_file_read': t('chat.tool.read_file', 'Read File'),
-    'local_file_edit': t('chat.tool.file_edit', 'Edit File'),
-    'local_plan': t('chat.tool.local_plan', 'Plan Mode'),
-    'list_directory': t('chat.tool.list_dir', 'List Directory'),
-    'read_file': t('chat.tool.read_file', 'Read File'),
-    'grep_search': t('chat.tool.grep_search', 'Search Files'),
+    bash: t('chat.tool.bash', 'Run command'),
+    powershell: t('chat.tool.powershell', 'Run PowerShell'),
+    file_read: t('chat.tool.read_file', 'Read file'),
+    file_write: t('chat.tool.file_write', 'Write file'),
+    file_edit: t('chat.tool.file_edit', 'Edit file'),
+    file_patch: t('chat.tool.file_patch', 'Patch file'),
+    NotebookRead: t('chat.tool.notebook_read', 'Read notebook'),
+    NotebookEdit: t('chat.tool.notebook_edit', 'Edit notebook'),
+    grep: t('chat.tool.grep', 'Search contents'),
+    glob: t('chat.tool.glob', 'Find files'),
+    local_git: t('chat.tool.local_git', 'Git'),
+    preview: t('chat.tool.preview', 'Preview'),
+    web_fetch: t('chat.tool.web_fetch', 'Fetch page'),
+    web_search: t('chat.tool.web_search', 'Web search'),
+    project_memory: t('chat.tool.project_memory', 'Project memory'),
+    lsp: t('chat.tool.lsp', 'Code intelligence'),
+    AskUserQuestion: t('chat.tool.ask_user_question', 'Ask you a question'),
+    EnterPlanMode: t('chat.tool.enter_plan_mode', 'Enter plan mode'),
+    ExitPlanMode: t('chat.tool.exit_plan_mode', 'Exit plan mode'),
+    // Legacy names kept for stored conversations and older cloud payloads.
+    local_bash: t('chat.tool.local_bash', 'Local Bash'),
+    local_file_read: t('chat.tool.read_file', 'Read File'),
+    local_file_edit: t('chat.tool.file_edit', 'Edit File'),
+    local_plan: t('chat.tool.local_plan', 'Plan Mode'),
+    list_directory: t('chat.tool.list_dir', 'List Directory'),
+    read_file: t('chat.tool.read_file', 'Read File'),
+    grep_search: t('chat.tool.grep_search', 'Search Files'),
   };
 
   if (toolNameMap[rawToolName]) {

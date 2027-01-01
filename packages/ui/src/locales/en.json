@@ -537,6 +537,32 @@
       "current": "Current Branch",
       "total": "Total Branches"
     },
+    "tool": {
+      "bash": "Run command",
+      "powershell": "Run PowerShell",
+      "read_file": "Read file",
+      "file_write": "Write file",
+      "file_edit": "Edit file",
+      "file_patch": "Patch file",
+      "notebook_read": "Read notebook",
+      "notebook_edit": "Edit notebook",
+      "grep": "Search contents",
+      "glob": "Find files",
+      "local_git": "Git",
+      "preview": "Preview",
+      "web_fetch": "Fetch page",
+      "web_search": "Web search",
+      "project_memory": "Project memory",
+      "lsp": "Code intelligence",
+      "ask_user_question": "Ask you a question",
+      "enter_plan_mode": "Enter plan mode",
+      "exit_plan_mode": "Exit plan mode",
+      "activate_skill": "Activate skill",
+      "local_bash": "Local command",
+      "local_plan": "Plan mode",
+      "list_dir": "List directory",
+      "grep_search": "Search files"
+    },
     "tools": {
       "count": "steps"
     },

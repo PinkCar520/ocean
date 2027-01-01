@@ -543,6 +543,38 @@ describe('desktop local runtime with a bound workspace', () => {
     });
   }
 
+  test('live tool call events carry the same display fields as stored turns', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const runEphemeral = vi.fn(async (options: any) => {
+        // A shell call with the human sentence the prompt asks the model for,
+        // plus a field the transcript must never carry.
+        options.onToolCall('bash', {
+          command: 'git status', description: '查看工作区状态', content: 'secret',
+        }, 'call-sh');
+        options.onToolCall('bash', { command: 'git log' }, 'call-bare');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'inspect', workspace, permissionMode: 'manual', approve: vi.fn(async () => ({ approved: true })) },
+        event => events.push(event),
+      );
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'call', toolCallId: 'call-sh',
+        input: { command: 'git status', description: '查看工作区状态' },
+      });
+      // description stays optional: a call without one keeps the bare command.
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'call', toolCallId: 'call-bare',
+        input: { command: 'git log' },
+      });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('manual mode registers tools and asks before a write; approval executes', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     try {
