@@ -623,3 +623,27 @@ describe('local user message skill part (issue 12)', () => {
       .toEqual([{ type: 'text', text: 'hi' }]);
   });
 });
+
+describe('local reasoning stream', () => {
+  it('accumulates reasoning deltas into the live turn', () => {
+    const events = [
+      { type: 'reasoning', delta: '先看目录' },
+      { type: 'reasoning', delta: '结构。' },
+      { type: 'text', delta: '完成' },
+    ] as const;
+    const state = events.reduce(applyLocalEvent, initialLocalRunState);
+    expect(state.reasoning).toBe('先看目录结构。');
+    expect(state.text).toBe('完成');
+  });
+
+  it('leads the turn with reasoning, the same order the stored record has', () => {
+    const state = applyLocalEvent(
+      applyLocalEvent(initialLocalRunState, { type: 'reasoning', delta: '想一想' }),
+      { type: 'text', delta: '答案' },
+    );
+    const message = localRunAssistantMessage('m1', state);
+    expect(message.parts?.[0]).toMatchObject({ type: 'reasoning', text: '想一想' });
+    expect(message.parts?.map((part: any) => part.type))
+      .toEqual(['reasoning', 'text']);
+  });
+});

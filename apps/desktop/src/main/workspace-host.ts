@@ -60,6 +60,7 @@ export type LocalChatEvent =
       delegationError?: string
     }
   | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
   | {
       type: 'tool'
       name: string

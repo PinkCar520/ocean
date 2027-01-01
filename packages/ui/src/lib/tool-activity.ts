@@ -161,3 +161,22 @@ export function mergeToolRuns<T>(
   }
   return merged;
 }
+
+/**
+ * Whether a turn already shows something of its own — reasoning, a tool
+ * call (running or finished), text, or a card asking the user to decide.
+ * The wait indicator only belongs to the gap before any of these; letting
+ * it overlap them puts "thinking" above a question that is already on
+ * screen.
+ */
+export function turnHasVisibleContent(
+  parts: any[],
+  options: { reasoning?: string; approvalPending?: boolean } = {},
+): boolean {
+  if (options.reasoning?.trim() || options.approvalPending) return true;
+  return (parts ?? []).some((part: any) => (
+    part?.type === 'tool-invocation' || part?.toolName
+    || String(part?.type ?? '').startsWith('tool-')
+    || (part?.type === 'text' && String(part?.text ?? '').trim())
+  ));
+}

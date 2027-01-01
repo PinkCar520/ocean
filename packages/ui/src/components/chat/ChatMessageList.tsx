@@ -21,6 +21,7 @@ export function ChatMessageList({ messages, visibleMessages, pendingApproval, pe
                         idx={idx}
                         isLast={idx === arr.length - 1}
                         isLoading={isLoading && !pendingApproval && !pendingInquiry}
+                        approvalPending={Boolean(pendingApproval) || Boolean(pendingInquiry)}
                         {...messageProps}
                       />
                     ))}

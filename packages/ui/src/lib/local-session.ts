@@ -125,6 +125,7 @@ export type LocalChatEvent =
       delegationError?: string;
     }
   | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
   | {
       type: 'tool';
       name: string;
@@ -807,9 +808,22 @@ export interface LocalApprovalAsk {
 /** Host approval budget; mirrors DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS. */
 export const LOCAL_APPROVAL_TIMEOUT_MS = 300_000;
 
+/** One entry of the live turn's timeline. Text and reasoning deltas that
+ *  arrive back to back join the open segment; a tool call closes it. */
+export type LocalRunSegment =
+  | { type: 'reasoning'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; toolCallId: string };
+
 export interface LocalRunState {
   status: 'idle' | 'running' | 'completed' | 'error';
   text: string;
+  /** The model's reasoning for this turn, as it streams. Shown while the
+   *  run is live and rebuilt from the stored record after a reload, so the
+   *  two views never disagree. */
+  reasoning: string;
+  /** Timeline of the turn, in the order it happened. */
+  segments: LocalRunSegment[];
   model?: { id: string; provider: string };
   priceTier?: 'peak' | 'offPeak';
   permissionMode?: 'manual' | 'auto' | 'bypass';
@@ -827,9 +841,19 @@ export interface LocalRunState {
 }
 
 export const initialLocalRunState: LocalRunState = {
-  status: 'idle', text: '', tools: [], approvals: [],
+  status: 'idle', text: '', reasoning: '', segments: [], tools: [], approvals: [],
   rewindWarnings: [], warnings: [],
 };
+
+function appendSegment(
+  segments: LocalRunSegment[], next: LocalRunSegment,
+): LocalRunSegment[] {
+  const last = segments[segments.length - 1];
+  if (next.type !== 'tool' && last && last.type === next.type) {
+    return [...segments.slice(0, -1), { ...last, text: last.text + next.text }];
+  }
+  return [...segments, next];
+}
 
 /** Fold one host event into panel state. Pure; approvals stay pending
  * until the user answers (the host denies on timeout). */
@@ -843,14 +867,29 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         worktree: event.worktree,
       };
     case 'text':
-      return { ...state, text: state.text + event.delta };
+      return {
+        ...state,
+        text: state.text + event.delta,
+        segments: appendSegment(state.segments, { type: 'text', text: event.delta }),
+      };
+    case 'reasoning':
+      return {
+        ...state,
+        reasoning: state.reasoning + event.delta,
+        segments: appendSegment(state.segments, { type: 'reasoning', text: event.delta }),
+      };
     case 'tool': {
       if (event.phase === 'call') {
-        return { ...state, tools: [...state.tools, {
-          toolCallId: event.toolCallId ?? `${event.name}-${state.tools.length}`,
-          name: event.name, input: event.input,
-          path: event.input?.path ?? event.input?.file_path,
-        }] };
+        const toolCallId = event.toolCallId ?? `${event.name}-${state.tools.length}`;
+        return {
+          ...state,
+          segments: appendSegment(state.segments, { type: 'tool', toolCallId }),
+          tools: [...state.tools, {
+            toolCallId,
+            name: event.name, input: event.input,
+            path: event.input?.path ?? event.input?.file_path,
+          }],
+        };
       }
       const card = diffCardFromStructuredDiff(event.path, event.structuredDiff);
       let matched = false;
@@ -1357,7 +1396,7 @@ export function recordSessionAdditionalDirs(
 export function localRunAssistantMessage(
   id: string, state: LocalRunState,
 ): LocalFlowMessage {
-  const parts: Array<Record<string, unknown>> = state.tools.map((tool) => ({
+  const toolPart = (tool: LocalToolActivity): Record<string, unknown> => ({
     type: 'tool-invocation',
     toolCallId: tool.toolCallId,
     toolName: tool.name,
@@ -1376,8 +1415,23 @@ export function localRunAssistantMessage(
           },
         }
       : {}),
-  }));
-  if (state.text) parts.push({ type: 'text', text: state.text });
+  });
+  const byId = new Map(state.tools.map((tool) => [tool.toolCallId, tool]));
+  // Timeline order, so a turn reads the same live and after a reload: each
+  // reasoning stretch keeps its own place instead of being pooled at the top.
+  const parts: Array<Record<string, unknown>> = state.segments.length > 0
+    ? state.segments.flatMap((segment) => {
+        if (segment.type === 'tool') {
+          const tool = byId.get(segment.toolCallId);
+          return tool ? [toolPart(tool)] : [];
+        }
+        return segment.text ? [{ type: segment.type, text: segment.text }] : [];
+      })
+    : [
+        ...(state.reasoning ? [{ type: 'reasoning', text: state.reasoning }] : []),
+        ...state.tools.map(toolPart),
+        ...(state.text ? [{ type: 'text', text: state.text }] : []),
+      ];
   // A refused first turn (e.g. dirty checkout cannot switch to the
   // picked branch) errors before any text streams. The error must
   // land in the main flow, not only the side pane, or the send

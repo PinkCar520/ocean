@@ -10,7 +10,7 @@ import { OVERLAY_TITLE } from '../ui/overlay-styles';
 import { ReasoningBlock, ThinkingIndicator } from './ReasoningBlock';
 import { ToolActivity } from './ToolActivity';
 import { ChangeSummaryCard } from './ChangeSummaryCard';
-import { groupToolParts, mergeToolRuns } from '../../lib/tool-activity';
+import { groupToolParts, mergeToolRuns, turnHasVisibleContent } from '../../lib/tool-activity';
 import { diffCardFromToolResult } from '../../lib/diff-card';
 import { CapsuleAnchor } from '../CapsuleAnchor';
 import { TypingCursor } from './ChatHelpers';
@@ -79,6 +79,9 @@ interface ChatMessageProps {
   revertUnavailable?: boolean;
   /** Opens the changed-file pane; the turn summary card's click target. */
   onOpenChanges?: () => void;
+  /** An approval or inquiry is on screen: the wait indicator must yield
+   *  to it, never sit above a card that is asking the user something. */
+  approvalPending?: boolean;
 }
 
 export const ChatMessage = React.memo(({
@@ -89,6 +92,7 @@ export const ChatMessage = React.memo(({
   idx,
   isLast,
   isLoading,
+  approvalPending,
   reducedMotion,
   t,
   getLocalizedName,
@@ -266,33 +270,35 @@ export const ChatMessage = React.memo(({
                   }
                 });
 
-                const hasAnySteps = Boolean(reasoning) || completedTools.length > 0
-                  || m.parts.some((part: any) =>
-                    part.type === 'text' && String(part.text ?? '').trim());
+                const hasAnySteps = turnHasVisibleContent(m.parts, {
+                  reasoning, approvalPending,
+                });
 
                 return (
                   <>
-                    {reasoning && (
-                      <ReasoningBlock text={reasoning} isStreaming={isStreaming} t={t} />
-                    )}
                     {!hasAnySteps && isStreaming && (
                       <ThinkingIndicator t={t} />
                     )}
                     <div className="relative clear-both overflow-hidden flex flex-col gap-1">
                       {mergeToolRuns(
                         groupToolParts(m.parts, (part: any) => part.type === 'tool-invocation' || part.toolName || part.type?.startsWith('tool-')),
-                        // Steps that render nothing (reasoning lives in the
-                        // list above, empty text renders nothing) must not
-                        // break a run of tool calls into separate lines.
-                        (part: any) => part?.type === 'reasoning'
-                          || (part?.type === 'text' && !String(part.text ?? '').trim()),
+                        // Only blank text is transparent: reasoning now has a
+                        // row of its own, so it must part the tool runs it
+                        // sits between instead of being folded away.
+                        (part: any) => part?.type === 'text'
+                          && !String(part.text ?? '').trim(),
                       ).map((group) => {
                         const part = group.kind === 'part' ? group.part : null;
                         const i = group.start;
-                        const isReasoning = part?.type === 'reasoning';
 
-                        if (isReasoning) {
-                          return null;
+                        // Each reasoning stretch stays where it happened: a
+                        // turn that thinks, acts, then thinks again shows two
+                        // folded lines, not one block moved to the top.
+                        if (part?.type === 'reasoning') {
+                          const text = String(part.text ?? '').trim();
+                          return text ? (
+                            <ReasoningBlock key={i} text={text} isStreaming={isStreaming} t={t} />
+                          ) : null;
                         }
 
                         if (group.kind === 'tools') {
@@ -440,7 +446,8 @@ export const ChatMessage = React.memo(({
                   <ChatMarkdown text={m.content} onExtract={onExtract} />
                 </div>
                 {isStreaming && <TypingCursor />}
-                {isStreaming && !m.reasoning && !String(m.content ?? '').trim() && (
+                {isStreaming && !m.reasoning && !approvalPending
+                  && !String(m.content ?? '').trim() && (
                   <div className="mt-1">
                     <ThinkingIndicator t={t} />
                   </div>

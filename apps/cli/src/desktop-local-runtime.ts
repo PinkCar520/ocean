@@ -182,6 +182,10 @@ export type DesktopLocalChatEvent =
     }
   | { type: 'text'; delta: string }
   | {
+      type: 'reasoning';
+      delta: string;
+    }
+  | {
       type: 'tool';
       name: string;
       phase: 'call' | 'result';
@@ -2297,6 +2301,14 @@ export async function createDesktopLocalRuntime(
           },
           maxSteps: toolWorkspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
+          // Reasoning streams to the app the same way text does: the turn
+          // would otherwise show its thinking only after a reload, when the
+          // stored record is read back.
+          onStreamEvent: event => {
+            if (event.type === 'block-delta' && event.kind === 'thinking' && event.text) {
+              emit({ type: 'reasoning', delta: event.text });
+            }
+          },
           onToolCall: (name, toolInput, toolCallId) => {
             const rawPath = (toolInput as { path?: unknown; file_path?: unknown } | null)?.path
               ?? (toolInput as { file_path?: unknown } | null)?.file_path;
