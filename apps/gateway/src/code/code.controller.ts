@@ -183,6 +183,62 @@ export class CodeController {
     return { success: true, data };
   }
 
+  private fileSearchRequest(query: Record<string, unknown>) {
+    const q = typeof query.q === 'string' ? query.q : '';
+    if (q.length > 256) return null;
+    return {
+      query: q,
+      respectIgnore: query.respectIgnore !== '0',
+      showDotFiles: query.showDotFiles !== '0',
+    };
+  }
+
+  /** 会话绑定云端仓库 Files 搜索（只读）：全量遍历只返命中。 */
+  @Get('sessions/:sessionId/files/search')
+  async searchBoundFiles(
+    @Param('sessionId') sessionId: string,
+    @Query() query: Record<string, unknown>,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    const request = this.fileSearchRequest(query);
+    if (!request) {
+      return { success: false, error: { code: 'INVALID_QUERY', message: 'q is too long' } };
+    }
+    const controller = new AbortController();
+    req.on?.('close', () => controller.abort());
+    const data = await this.codeService.searchBoundFiles(
+      userId, sessionId, request, controller.signal,
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
+  /** 草稿选仓 Files 搜索（只读）：同上，branch 为草稿所选分支。 */
+  @Get('repositories/:id/files/search')
+  async searchDraftRepositoryFiles(
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+    @Req() req: any,
+  ) {
+    const userId = this.userId(req);
+    if (!userId) return { success: false, error: 'Unauthorized' };
+    const request = this.fileSearchRequest(query);
+    if (!request) {
+      return { success: false, error: { code: 'INVALID_QUERY', message: 'q is too long' } };
+    }
+    const branch = typeof query.branch === 'string' && query.branch
+      ? query.branch : undefined;
+    const controller = new AbortController();
+    req.on?.('close', () => controller.abort());
+    const data = await this.codeService.searchDraftRepositoryFiles(
+      userId, id, branch, request, controller.signal,
+    );
+    if ('error' in data) return { success: false, error: data.error };
+    return { success: true, data };
+  }
+
   @Post('diffs/:id/reviews')
   async decideReview(
     @Param('id') id: string,

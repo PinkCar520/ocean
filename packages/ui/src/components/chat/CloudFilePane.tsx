@@ -7,6 +7,7 @@ import {
 import type { ChangesFileEntry } from '../../lib/changes-pane';
 import type {
   LocalWorkspaceDirListing, LocalWorkspaceFileContent,
+  LocalWorkspaceSearchResult,
 } from '../../lib/local-session';
 import type { SkillPreviewAttachment } from './SkillPreviewPanel';
 
@@ -25,7 +26,7 @@ export interface CloudFilePaneProps {
    *  (and the branch picked with it) directly, still read-only. */
   repositoryId?: string;
   branch?: string;
-  apiGet: <T>(url: string) => Promise<T>;
+  apiGet: <T>(url: string, options?: RequestInit) => Promise<T>;
   onAskModify?: (path: string) => void;
   openRequest?: { path: string; nonce: number } | null;
   attachment?: SkillPreviewAttachment | null;
@@ -58,8 +59,10 @@ export function CloudFilePane({
   tabCommand, fileChanges, onReferenceLines, t,
 }: CloudFilePaneProps) {
   const loader = useMemo<FilePaneLoader>(() => {
-    const unwrap = async <T,>(url: string): Promise<T> => {
-      const payload = await apiGet<ApiEnvelope<T>>(url);
+    const unwrap = async <T,>(
+      url: string, options?: RequestInit,
+    ): Promise<T> => {
+      const payload = await apiGet<ApiEnvelope<T>>(url, options);
       if (!payload?.success || payload.data === undefined) {
         const error = payload?.error;
         const failure = new Error(
@@ -85,6 +88,13 @@ export function CloudFilePane({
         `${base}/files?path=${encodeURIComponent(path)}${branchQuery}`),
       read: (path) => unwrap<LocalWorkspaceFileContent>(
         `${base}/file?path=${encodeURIComponent(path)}${branchQuery}`),
+      search: ({ query, respectIgnore, showDotFiles, signal }) =>
+        unwrap<LocalWorkspaceSearchResult>(
+          `${base}/files/search?q=${encodeURIComponent(query)}`
+          + `&respectIgnore=${respectIgnore ? '1' : '0'}`
+          + `&showDotFiles=${showDotFiles ? '1' : '0'}${branchQuery}`,
+          { signal },
+        ),
     };
   }, [sessionId, repositoryId, branch, apiGet, t]);
 

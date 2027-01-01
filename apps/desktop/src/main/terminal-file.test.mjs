@@ -376,3 +376,68 @@ test('image read returns a preview data URL, text read does not', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('file search traverses fully with gitignore and common-dir ignores', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ocean-search-'))
+  try {
+    // One directory past the 500-entry tree listing cap: the match
+    // sits beyond it and must still be found.
+    mkdirSync(join(root, 'many'))
+    for (let i = 0; i < 620; i += 1) {
+      writeFileSync(join(root, 'many', `f${String(i).padStart(4, '0')}.txt`), 'x')
+    }
+    writeFileSync(join(root, 'many', 'zz-needle.txt'), 'x')
+    // node_modules would eat any directory quota; it is skipped.
+    mkdirSync(join(root, 'node_modules/pkg'), { recursive: true })
+    writeFileSync(join(root, 'node_modules/pkg/needle.txt'), 'x')
+    mkdirSync(join(root, 'src/generated'), { recursive: true })
+    writeFileSync(join(root, 'src/generated/needle.txt'), 'x')
+    writeFileSync(join(root, 'src/needle.ts'), 'x')
+    writeFileSync(join(root, '.gitignore'), 'generated/\n*.log\n!keep.log\n')
+    writeFileSync(join(root, 'keep.log'), 'x')
+    writeFileSync(join(root, 'drop.log'), 'x')
+    mkdirSync(join(root, 'pkg'), { recursive: true })
+    writeFileSync(join(root, 'pkg/.gitignore'), 'local-needle.txt\n')
+    writeFileSync(join(root, 'pkg/local-needle.txt'), 'x')
+    writeFileSync(join(root, 'pkg/needle.txt'), 'x')
+
+    const result = await mod.searchWorkspaceFiles(root, {
+      query: 'needle', respectIgnore: true, showDotFiles: true
+    })
+    const paths = result.entries.map((e) => e.path)
+    assert.ok(paths.includes('many/zz-needle.txt'), paths.join(','))
+    assert.ok(paths.includes('src/needle.ts'))
+    assert.ok(paths.includes('pkg/needle.txt'))
+    assert.ok(!paths.some((path) => path.includes('node_modules')))
+    assert.ok(!paths.some((path) => path.includes('generated')))
+    assert.ok(!paths.includes('pkg/local-needle.txt'))
+    assert.equal(result.truncated, false)
+
+    const logs = await mod.searchWorkspaceFiles(root, {
+      query: '.log', respectIgnore: true, showDotFiles: true
+    })
+    assert.deepEqual(
+      logs.entries.filter((e) => e.kind === 'file').map((e) => e.path),
+      ['keep.log'])
+
+    // Ignore off: full traversal finds the ignored copies too.
+    const all = await mod.searchWorkspaceFiles(root, {
+      query: 'needle', respectIgnore: false, showDotFiles: true
+    })
+    const allPaths = all.entries.map((e) => e.path)
+    assert.ok(allPaths.includes('node_modules/pkg/needle.txt'))
+    assert.ok(allPaths.includes('src/generated/needle.txt'))
+    assert.ok(allPaths.includes('pkg/local-needle.txt'))
+
+    // Cancellation stops the walk with a stated error.
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(
+      mod.searchWorkspaceFiles(root, {
+        query: 'needle', respectIgnore: true, showDotFiles: true
+      }, controller.signal),
+      (err) => err.code === 'SEARCH_CANCELLED')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

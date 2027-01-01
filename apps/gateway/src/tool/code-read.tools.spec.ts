@@ -58,7 +58,7 @@ describe('code read tools against a real git repository', () => {
     writeFileSync(join(repoPath, 'big.txt'), 'x'.repeat(300 * 1024));
     writeFileSync(join(repoPath, 'bin.dat'), Buffer.from([0, 1, 2, 0, 3]));
     writeFileSync(join(repoPath, '.DS_Store'), 'junk');
-    writeFileSync(join(repoPath, '.gitignore'), 'node_modules\n');
+    writeFileSync(join(repoPath, '.gitignore'), 'generated/\n*.log\n!keep.log\n');
     writeFileSync(
       join(repoPath, 'logo.png'),
       Buffer.from(
@@ -73,6 +73,15 @@ describe('code read tools against a real git repository', () => {
     writeFileSync(join(repoPath, 'src/a.ts'), 'export const a = 2;\n');
     writeFileSync(join(repoPath, 'src/c.ts'), 'export const c = 3;\n');
     writeFileSync(join(repoPath, 'bin2.dat'), Buffer.from([9, 0, 9]));
+    writeFileSync(join(repoPath, 'src/needle.txt'), 'export const n = 1;\n');
+    mkdirSync(join(repoPath, 'generated'), { recursive: true });
+    writeFileSync(join(repoPath, 'generated/needle.txt'), 'ignored\n');
+    mkdirSync(join(repoPath, 'node_modules/pkg'), { recursive: true });
+    writeFileSync(join(repoPath, 'node_modules/pkg/needle.txt'), 'dep\n');
+    writeFileSync(join(repoPath, 'keep.log'), 'keep\n');
+    writeFileSync(join(repoPath, 'drop.log'), 'drop\n');
+    git(repoPath, 'add', '-f', 'generated/needle.txt',
+      'node_modules/pkg/needle.txt', 'keep.log', 'drop.log');
     git(repoPath, 'rm', '-q', 'del.txt');
     git(repoPath, 'mv', 'src/b.md', 'src/b2.md');
     git(repoPath, 'add', '-A');
@@ -293,7 +302,8 @@ describe('code read tools against a real git repository', () => {
     const rootNames = root.entries.map((entry) => entry.name);
     expect(rootNames).not.toContain('.DS_Store');
     expect(rootNames).toContain('.gitignore');
-    expect(rootNames[0]).toBe('src');
+    expect(root.entries[0].kind).toBe('directory');
+    expect(rootNames).toContain('src');
     const image = await reader.readBoundFile('user-1', 'session-1', 'logo.png');
     if ('error' in image) throw new Error(image.error.code);
     expect(image.mediaType).toBe('image/png');
@@ -311,6 +321,36 @@ describe('code read tools against a real git repository', () => {
     await expect(
       reader.readBoundFile('user-1', 'session-1', '../../etc/passwd'),
     ).resolves.toMatchObject({ error: { code: 'INVALID_PATH' } });
+  });
+
+  it('bound workspace search ignores gitignore/common dirs, toggle off finds all', async () => {
+    const reader = createBoundWorkspaceReader(db);
+    const result = await reader.searchBoundFiles('user-1', 'session-1', {
+      query: 'needle', respectIgnore: true, showDotFiles: true,
+    });
+    if ('error' in result) throw new Error(result.error.code);
+    const paths = result.entries.map((entry) => entry.path);
+    expect(paths).toContain('src/needle.txt');
+    expect(paths).toContain('src');
+    expect(paths.some((path) => path.includes('node_modules'))).toBe(false);
+    expect(paths.some((path) => path.includes('generated'))).toBe(false);
+    expect(result.truncated).toBe(false);
+
+    const logs = await reader.searchBoundFiles('user-1', 'session-1', {
+      query: '.log', respectIgnore: true, showDotFiles: true,
+    });
+    if ('error' in logs) throw new Error(logs.error.code);
+    expect(logs.entries.filter((e) => e.kind === 'file')
+      .map((e) => e.path)).toEqual(['keep.log']);
+
+    const all = await reader.searchDraftRepositoryFiles(
+      'user-1', 'repo-1', 'feature',
+      { query: 'needle', respectIgnore: false, showDotFiles: true },
+    );
+    if ('error' in all) throw new Error(all.error.code);
+    const allPaths = all.entries.map((entry) => entry.path);
+    expect(allPaths).toContain('node_modules/pkg/needle.txt');
+    expect(allPaths).toContain('generated/needle.txt');
   });
 
   it('code.edit proposes a diff without modifying the repository', async () => {

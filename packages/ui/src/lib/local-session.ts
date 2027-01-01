@@ -1,4 +1,6 @@
-import type { ReasoningEffort } from '@ocean/contracts';
+import type {
+  FileSearchRequest, FileSearchResult, ReasoningEffort,
+} from '@ocean/contracts';
 import type { DiffCardData } from './diff-card';
 import type { UIInquiryStep } from '../types/ui-protocol';
 
@@ -202,6 +204,9 @@ export interface LocalWorkspaceDirListing {
   entries: LocalWorkspaceEntry[];
   truncated: boolean;
 }
+
+export type LocalWorkspaceSearchRequest = FileSearchRequest;
+export type LocalWorkspaceSearchResult = FileSearchResult;
 
 export interface LocalWorkspaceFileContent {
   path: string;
@@ -524,6 +529,12 @@ export interface LocalSessionBridge {
     listener: (payload: { id: string; event: LocalTerminalEvent }) => void,
   ) => () => void;
   listLocalFiles?: (workspace: string, path: string) => Promise<LocalWorkspaceDirListing>;
+  /** Host-side full-workspace Files search: only matches return,
+   *  never capped by tree listing limits. Cancel by request id. */
+  searchLocalFiles?: (request: {
+    id: string; workspace: string;
+  } & LocalWorkspaceSearchRequest) => Promise<LocalWorkspaceSearchResult>;
+  cancelLocalFileSearch?: (id: string) => Promise<void>;
   readLocalFile?: (workspace: string, path: string) => Promise<LocalWorkspaceFileContent>;
   /** Open a workspace file in the OS default application (external
    *  editor association); host confines the path to the workspace.

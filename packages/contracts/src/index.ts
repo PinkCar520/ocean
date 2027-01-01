@@ -11,3 +11,4 @@ export * from './planning.js';
 export * from './diff.js';
 export * from './cli-sync.js';
 export * from './todo.js';
+export * from './file-search.js';

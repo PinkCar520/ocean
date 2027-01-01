@@ -324,7 +324,7 @@
       "tree_filter_clear": "清除搜索",
       "tree_filter_searching": "正在搜索文件…",
       "tree_filter_none": "没有文件名匹配「{{query}}」的文件。清空搜索可恢复完整文件树。",
-      "tree_filter_incomplete": "部分目录未能加载或目录过多，搜索结果可能不完整。",
+      "tree_filter_incomplete": "部分目录未能读取，搜索结果可能不完整。",
       "menu_show_dot_files": "显示隐藏文件（点文件）",
       "no_open_hint": "从文件树选择文件打开；可同时打开多个文件页签。",
       "tree_label": "工作区文件树",
@@ -385,7 +385,10 @@
       "reference_to_chat": "引用到对话",
       "reference_added": "已引用 {{reference}} 到对话输入框。",
       "reference_unavailable": "当前对话不可用，无法引用到输入框。",
-      "line_selection_clear": "清除选区"
+      "line_selection_clear": "清除选区",
+      "menu_search_respect_ignore": "搜索时忽略 .gitignore 与构建目录",
+      "tree_filter_truncated": "结果过多，只显示前 {{count}} 项，请缩小搜索词。",
+      "tree_filter_failed": "搜索失败：{{message}}"
     },
     "activity": {
       "title": "活动面板",

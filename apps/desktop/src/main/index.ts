@@ -3,7 +3,8 @@ import { isAbsolute, join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { WorkspaceHost, type LocalChatRequest } from './workspace-host'
 import {
-  TerminalManager, listWorkspaceDir, readWorkspaceFile, writeWorkspaceFile,
+  TerminalManager, listWorkspaceDir, readWorkspaceFile, searchWorkspaceFiles,
+  writeWorkspaceFile,
   resolveWorkspacePath, type PermissionMode
 } from './terminal-file'
 import { loadNodePtyFactory } from './terminal-pty'
@@ -613,6 +614,39 @@ function createWindow(): void {
     }
     return listWorkspaceDir(req.workspace, req.path)
   })
+  const fileSearchControllers = new Map<string, AbortController>()
+  ipcMain.handle('local-file-search', async (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted file request.')
+    const req = request as {
+      id?: unknown; workspace?: unknown; query?: unknown
+      respectIgnore?: unknown; showDotFiles?: unknown
+    } | null
+    if (!req || typeof req.id !== 'string' || !req.id || req.id.length > 128 ||
+        !validWorkspace(req.workspace) ||
+        typeof req.query !== 'string' || req.query.length > 256 ||
+        typeof req.respectIgnore !== 'boolean' ||
+        typeof req.showDotFiles !== 'boolean') {
+      throw new Error('Invalid file request.')
+    }
+    fileSearchControllers.get(req.id)?.abort()
+    const controller = new AbortController()
+    fileSearchControllers.set(req.id, controller)
+    try {
+      return await searchWorkspaceFiles(req.workspace, {
+        query: req.query,
+        respectIgnore: req.respectIgnore,
+        showDotFiles: req.showDotFiles
+      }, controller.signal)
+    } finally {
+      if (fileSearchControllers.get(req.id) === controller) {
+        fileSearchControllers.delete(req.id)
+      }
+    }
+  })
+  ipcMain.handle('local-file-search-cancel', (event, id: unknown) => {
+    if (!trusted(event)) return
+    if (typeof id === 'string') fileSearchControllers.get(id)?.abort()
+  })
   ipcMain.handle('local-file-read', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted file request.')
     const req = request as { workspace?: unknown; path?: unknown } | null
@@ -881,6 +915,8 @@ function createWindow(): void {
     ipcMain.removeHandler('local-terminal-kill')
     ipcMain.removeHandler('local-terminal-snapshot')
     ipcMain.removeHandler('local-file-list')
+    ipcMain.removeHandler('local-file-search')
+    ipcMain.removeHandler('local-file-search-cancel')
     ipcMain.removeHandler('local-file-read')
     ipcMain.removeHandler('local-file-write')
     ipcMain.removeHandler('local-file-open-external')

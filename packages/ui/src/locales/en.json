@@ -328,7 +328,7 @@
       "tree_filter_clear": "Clear search",
       "tree_filter_searching": "Searching files…",
       "tree_filter_none": "No file name matches \"{{query}}\". Clear the search to restore the full file tree.",
-      "tree_filter_incomplete": "Some directories could not be loaded or there are too many, so results may be incomplete.",
+      "tree_filter_incomplete": "Some directories could not be read, so results may be incomplete.",
       "menu_show_dot_files": "Show hidden files (dot files)",
       "no_open_hint": "Pick a file from the tree to open it; multiple file tabs can stay open.",
       "tree_label": "Workspace file tree",
@@ -389,7 +389,10 @@
       "reference_to_chat": "Reference in chat",
       "reference_added": "Referenced {{reference}} in the chat input.",
       "reference_unavailable": "The conversation is unavailable, so this cannot be referenced in the input.",
-      "line_selection_clear": "Clear selection"
+      "line_selection_clear": "Clear selection",
+      "menu_search_respect_ignore": "Ignore .gitignore and build folders when searching",
+      "tree_filter_truncated": "Too many results; showing the first {{count}}. Narrow the search.",
+      "tree_filter_failed": "Search failed: {{message}}"
     },
     "activity": {
       "title": "Activity",

@@ -22,12 +22,18 @@
  */
 import { execFile } from 'node:child_process';
 import {
+  assembleFileSearchResult,
   diffCardSchema,
+  GitignoreMatcher,
+  isSearchPackageDirName,
   workspaceBindingBranchSchema,
   type DiffCard,
   type DiffFile,
   type DiffHunk,
   type DiffLine,
+  type FileSearchEntry,
+  type FileSearchRequest,
+  type FileSearchResult,
 } from '@ocean/contracts';
 import { z } from 'zod';
 import type { Tool, ToolContext } from './tool.types';
@@ -734,6 +740,140 @@ function createCodeReadCore(
     };
   }
 
+  /** Files 搜索（会话绑定）：全量 ls-tree 后只返命中，与本地同一口径。 */
+  async function searchBoundFiles(
+    userId: string,
+    sessionId: string,
+    request: FileSearchRequest,
+    signal?: AbortSignal,
+  ): Promise<FileSearchResult | CodeToolError> {
+    const repo = await resolveBoundRepositoryForSession(userId, sessionId);
+    if ('error' in repo) return repo;
+    return searchRepositoryFiles(repo, request, signal);
+  }
+
+  /** Files 搜索（草稿选仓）：同上，按仓库 id + 所选分支读。 */
+  async function searchDraftRepositoryFiles(
+    userId: string,
+    repositoryId: string,
+    branch: string | undefined,
+    request: FileSearchRequest,
+    signal?: AbortSignal,
+  ): Promise<FileSearchResult | CodeToolError> {
+    const repo = await resolveRepositoryForUser(userId, repositoryId, branch);
+    if ('error' in repo) return repo;
+    return searchRepositoryFiles(repo, request, signal);
+  }
+
+  async function searchRepositoryFiles(
+    repo: BoundRepository,
+    request: FileSearchRequest,
+    signal?: AbortSignal,
+  ): Promise<FileSearchResult | CodeToolError> {
+    const needle = request.query.trim().toLowerCase();
+    if (!needle) {
+      return {
+        query: request.query, entries: [], matchCount: 0,
+        truncated: false, unreadableDirs: 0,
+      };
+    }
+    const missing = await verifyBranch(repo, repo.branch, signal);
+    if (missing) return missing;
+    const result = await runGit(repo, 'ls-tree', [
+      '-r', '-z',
+      '--format=%(objectmode)%x09%(objecttype)%x09%(objectsize)%x09%(path)',
+      repo.branch, '--',
+    ], signal);
+    if (result.code !== 0) {
+      return toolError(
+        'GIT_FAILED',
+        `git ls-tree failed: ${result.stderr.trim()}`,
+      );
+    }
+    interface Row { mode: string; type: string; size: string; path: string }
+    const rows: Row[] = result.stdout.toString('utf8')
+      .split('\0').filter(Boolean).map((row) => {
+        const [mode, type, size, ...rest] = row.split('\t');
+        return { mode, type, size, path: rest.join('\t') };
+      })
+      .filter((row) => row.path
+        && !row.path.split('/').some((segment) =>
+          isBoundSystemEntryName(segment)));
+    const matcher = request.respectIgnore ? new GitignoreMatcher() : null;
+    let unreadableDirs = 0;
+    if (matcher) {
+      const gitignores = rows
+        .filter((row) => row.type === 'blob'
+          && (row.path === '.gitignore'
+            || row.path.endsWith('/.gitignore')))
+        .sort((a, b) => a.path.split('/').length - b.path.split('/').length
+          || a.path.localeCompare(b.path));
+      // Shallow rules first so deeper files override; batch the shows.
+      for (let i = 0; i < gitignores.length; i += 16) {
+        const batch = gitignores.slice(i, i + 16);
+        const contents = await Promise.all(batch.map(async (row) => {
+          const shown = await runGit(
+            repo, 'show', [`${repo.branch}:${row.path}`], signal);
+          return shown.code === 0 ? shown.stdout.toString('utf8') : null;
+        }));
+        batch.forEach((row, index) => {
+          const content = contents[index];
+          if (content === null) {
+            unreadableDirs += 1;
+            return;
+          }
+          const base = row.path === '.gitignore'
+            ? '' : row.path.slice(0, -'/.gitignore'.length);
+          matcher.addFile(base, content);
+        });
+      }
+    }
+    const visible = (path: string, isDirectory: boolean): boolean => {
+      if (!request.showDotFiles
+        && path.split('/').some((segment) => segment.startsWith('.'))) {
+        return false;
+      }
+      return !matcher?.isIgnored(path, isDirectory);
+    };
+    const dirs = new Map<string, FileSearchEntry>();
+    const files: FileSearchEntry[] = [];
+    for (const row of rows) {
+      const parts = row.path.split('/');
+      for (let i = 1; i < parts.length; i += 1) {
+        const dirPath = parts.slice(0, i).join('/');
+        if (!dirs.has(dirPath) && visible(dirPath, true)) {
+          dirs.set(dirPath, {
+            name: parts[i - 1], path: dirPath, kind: 'directory',
+          });
+        }
+      }
+      if (!visible(row.path, false)) continue;
+      // Package directories are leaves on both surfaces: their
+      // internals never surface in search.
+      if (parts.slice(0, -1).some((segment) =>
+        isSearchPackageDirName(segment))) continue;
+      files.push({
+        name: parts[parts.length - 1],
+        path: row.path,
+        kind: row.mode === '120000' ? 'symlink'
+          : row.type === 'blob' ? 'file' : 'other',
+        ...(/^\d+$/.test(row.size ?? '')
+          ? { sizeBytes: Number(row.size) } : {}),
+      });
+    }
+    const matchedDirs = [...dirs.values()]
+      .filter((entry) => entry.name.toLowerCase().includes(needle)
+        && !isSearchPackageDirName(entry.name))
+      .map((entry) => entry.path);
+    const candidates: FileSearchEntry[] = [
+      ...dirs.values(),
+      ...files.filter((entry) =>
+        entry.name.toLowerCase().includes(needle)
+        || matchedDirs.some((dir) => entry.path.startsWith(`${dir}/`))),
+    ];
+    return assembleFileSearchResult(request.query, candidates, unreadableDirs);
+  }
+
   async function readBoundFile(
     userId: string,
     sessionId: string,
@@ -895,6 +1035,8 @@ function createCodeReadCore(
     readBoundFile,
     listDraftRepositoryFiles,
     readDraftRepositoryFile,
+    searchBoundFiles,
+    searchDraftRepositoryFiles,
   };
 }
 
@@ -943,6 +1085,8 @@ export function createBoundWorkspaceReader(
     readBoundFile: core.readBoundFile,
     listDraftRepositoryFiles: core.listDraftRepositoryFiles,
     readDraftRepositoryFile: core.readDraftRepositoryFile,
+    searchBoundFiles: core.searchBoundFiles,
+    searchDraftRepositoryFiles: core.searchDraftRepositoryFiles,
   };
 }
 
