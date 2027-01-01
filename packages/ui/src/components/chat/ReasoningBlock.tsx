@@ -1,6 +1,17 @@
 import { useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Loader2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+
+/** The wait before anything is visible: one line, gone as soon as the model
+ *  writes text, runs a tool or starts reasoning. */
+export function ThinkingIndicator({ t }: { t: any }) {
+  return (
+    <div data-thinking className="my-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
+      <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+      <span className="truncate">{t('chat.thinking')}</span>
+    </div>
+  );
+}
 
 /**
  * One folded line for the model's reasoning: the transcript keeps the fact

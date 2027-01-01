@@ -7,8 +7,7 @@ import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
 import { cn } from '../../lib/utils';
 import { OVERLAY_TITLE } from '../ui/overlay-styles';
-import { ThinkingList } from '../ThinkingList';
-import { ReasoningBlock } from './ReasoningBlock';
+import { ReasoningBlock, ThinkingIndicator } from './ReasoningBlock';
 import { ToolActivity } from './ToolActivity';
 import { ChangeSummaryCard } from './ChangeSummaryCard';
 import { groupToolParts, mergeToolRuns } from '../../lib/tool-activity';
@@ -239,7 +238,7 @@ export const ChatMessage = React.memo(({
 
           {editingMessageId === m.id ? editEditor
           : !hasContent && isAssistant && isLoading ? (
-            <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
+            <ThinkingIndicator t={t} />
           ) : Array.isArray(m.parts) ? (
             <div className="flex flex-col gap-1">
               {(() => {
@@ -267,7 +266,9 @@ export const ChatMessage = React.memo(({
                   }
                 });
 
-                const hasAnySteps = Boolean(reasoning) || completedTools.length > 0;
+                const hasAnySteps = Boolean(reasoning) || completedTools.length > 0
+                  || m.parts.some((part: any) =>
+                    part.type === 'text' && String(part.text ?? '').trim());
 
                 return (
                   <>
@@ -275,7 +276,7 @@ export const ChatMessage = React.memo(({
                       <ReasoningBlock text={reasoning} isStreaming={isStreaming} t={t} />
                     )}
                     {!hasAnySteps && isStreaming && (
-                      <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
+                      <ThinkingIndicator t={t} />
                     )}
                     <div className="relative clear-both overflow-hidden flex flex-col gap-1">
                       {mergeToolRuns(
@@ -439,9 +440,9 @@ export const ChatMessage = React.memo(({
                   <ChatMarkdown text={m.content} onExtract={onExtract} />
                 </div>
                 {isStreaming && <TypingCursor />}
-                {isStreaming && !m.reasoning && (
+                {isStreaming && !m.reasoning && !String(m.content ?? '').trim() && (
                   <div className="mt-1">
-                    <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
+                    <ThinkingIndicator t={t} />
                   </div>
                 )}
               </div>

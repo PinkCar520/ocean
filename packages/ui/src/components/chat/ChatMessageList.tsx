@@ -3,7 +3,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { AlertCircle, RotateCcw } from 'lucide-react';
-import { ThinkingList } from '../ThinkingList';
+import { ThinkingIndicator } from './ReasoningBlock';
 import { ChatMessage } from './ChatMessage';
 
 type MessageProps = Omit<React.ComponentProps<typeof ChatMessage>, 'message' | 'idx' | 'isLast' | 'isLoading'>;
@@ -60,7 +60,7 @@ export function ChatMessageList({ messages, visibleMessages, pendingApproval, pe
                       {/* Same left edge as the answers it precedes: the thinking
                           row used to sit behind a 32px avatar gutter. */}
                       <div className="flex-1 min-w-0">
-                        <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
+                        <ThinkingIndicator t={t} />
                       </div>
                     </motion.div>
                   )}

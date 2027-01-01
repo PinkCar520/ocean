@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ReasoningBlock } from './ReasoningBlock';
+import { ReasoningBlock, ThinkingIndicator } from './ReasoningBlock';
 import zh from '../../locales/zh.json';
 
 const t = (key: string) => (key.split('.').reduce<unknown>(
@@ -25,5 +25,13 @@ describe('ReasoningBlock', () => {
     );
     expect(html).toContain(zh.chat.thinking);
     expect(html).not.toContain(zh.chat.reasoning);
+  });
+
+  it('waits in one line, with no card and no steps', () => {
+    const html = renderToStaticMarkup(<ThinkingIndicator t={t} />);
+    expect(html).toContain(zh.chat.thinking);
+    expect(html).not.toContain('Thinking Process');
+    // One line of text, no list: the old placeholder drew a list of steps.
+    expect(html).not.toContain('<li');
   });
 });
