@@ -69,6 +69,7 @@ export type LocalChatEvent =
       path?: string;
       checkpointId?: string;
       input?: Record<string, string>;
+      output?: string;
       error?: string;
     }
   | {

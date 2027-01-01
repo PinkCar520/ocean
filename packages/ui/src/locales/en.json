@@ -1004,6 +1004,8 @@
       "xcode_installed": "{{version}} installed"
     },
     "tool_activity": {
+      "copy_command": "Copy command",
+      "copied": "Copied",
       "edited": "Edited {{files}}",
       "written": "Wrote {{files}}",
       "read": "Read {{count}} files",

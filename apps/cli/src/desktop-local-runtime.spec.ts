@@ -575,6 +575,43 @@ describe('desktop local runtime with a bound workspace', () => {
     }
   });
 
+  test('live tool result events carry bounded output text for the row', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const long = 'x'.repeat(5000);
+      const runEphemeral = vi.fn(async (options: any) => {
+        options.onToolCall('bash', { command: 'echo hi' }, 'call-out');
+        options.onToolResult('bash', {
+          data: { stdout: 'hi\n', stderr: '', exitCode: 0 },
+          ui: { props: { command: 'echo hi', output: 'hi\n' } },
+        }, 'call-out');
+        options.onToolCall('bash', { command: 'seq 1 90000' }, 'call-long');
+        options.onToolResult('bash', {
+          data: { stdout: long, stderr: '', exitCode: 0 },
+          ui: { props: { output: long } },
+        }, 'call-long');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'run', workspace, permissionMode: 'manual', approve: vi.fn(async () => ({ approved: true })) },
+        event => events.push(event),
+      );
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'result', toolCallId: 'call-out',
+        ok: true, output: 'hi',
+      });
+      const bounded = events.find(event =>
+        event.type === 'tool' && event.phase === 'result'
+        && event.toolCallId === 'call-long');
+      // The channel is bounded: the row shows the head of the output.
+      expect((bounded as { output?: string }).output).toHaveLength(4000);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   test('manual mode registers tools and asks before a write; approval executes', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
     try {
@@ -2317,6 +2354,49 @@ describe('desktop session reliability (docs/specs/session-reliability.md)', () =
       const exported = await runtime.exportLocalSession('rich-1');
       expect(exported.markdown).toContain('[Tool call: file_read]');
       expect(exported.markdown).toContain('[Tool call: bash]');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('stored tool output projects into the reopened activity row', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const store = new SessionStore(join(home, '.ocean', 'sessions'));
+      const draft = store.createDraft(workspace, 'Out', 'out-1');
+      await store.save(draft.id, workspace, [
+        { role: 'user', content: 'run it' },
+        {
+          role: 'assistant',
+          content: [{
+            type: 'tool-call', toolCallId: 'c1',
+            toolName: 'bash', input: { command: 'echo hi' },
+          }],
+        },
+        {
+          role: 'tool',
+          content: [{
+            type: 'tool-result', toolCallId: 'c1', toolName: 'bash',
+            output: {
+              type: 'json',
+              value: {
+                data: { stdout: 'hi\n', stderr: '', exitCode: 0 },
+                ui: { props: { command: 'echo hi', output: 'hi\n' } },
+              },
+            },
+          }],
+        },
+        { role: 'assistant', content: 'done' },
+      ] as never, { title: 'Out' });
+      const runtime = await makeRuntime(home, workspace, store);
+      const loaded = await runtime.loadHistory('out-1', workspace);
+      // Same bounded output block the live run emits, rebuilt from the record.
+      expect(loaded.turns[1].parts).toContainEqual({
+        type: 'tool', toolCallId: 'c1', name: 'bash', ok: true,
+        input: { command: 'echo hi' }, output: 'hi',
+      });
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });

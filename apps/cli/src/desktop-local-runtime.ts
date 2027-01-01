@@ -199,6 +199,8 @@ export type DesktopLocalChatEvent =
       checkpointId?: string;
       /** Bounded display fields of the proposed call (command/path/...). */
       input?: Record<string, string>;
+      /** Result phase only: bounded output text for the activity row. */
+      output?: string;
       /** Bounded failure text for the activity row. */
       error?: string;
     }
@@ -247,6 +249,8 @@ export type DesktopLocalTurnPart =
        *  (interrupted turn): shown unfinished, never as success. */
       ok?: boolean;
       input?: Record<string, string>;
+      /** Bounded output text the call printed. */
+      output?: string;
       error?: string;
       structuredDiff?: unknown;
       checkpointId?: string;
@@ -582,6 +586,23 @@ function structuredDiffOf(result: unknown): unknown {
   }
 }
 
+/** Longest tool output text carried to the renderer or a display turn; the
+ *  rest is cut. Same order as the other bounded display fields. */
+const MAX_TOOL_OUTPUT_CHARS = 4000;
+
+/** Text a call printed, for the activity row's output block. Only a tool's
+ *  code-block output is meant to be read as command output (shell, search,
+ *  glob); file payloads stay out — a write already shows its diff card. */
+function toolOutputText(result: unknown): string | undefined {
+  const output = (result as { ui?: { props?: { output?: unknown } } } | null)
+    ?.ui?.props?.output;
+  if (typeof output !== 'string') return undefined;
+  const text = output.trim();
+  if (!text) return undefined;
+  return text.length <= MAX_TOOL_OUTPUT_CHARS
+    ? text : text.slice(0, MAX_TOOL_OUTPUT_CHARS);
+}
+
 const denyAllAuthorization: ToolAuthorization = {
   evaluate: async () => 'deny',
 };
@@ -620,6 +641,11 @@ function applyToolResult(part: ToolTurnPart, output: unknown): void {
       : undefined;
   part.ok = !errorText && valueRecord?.success !== false;
   if (errorText) part.error = errorText.slice(0, 1000);
+  // Output is projected from the record on read, never stored twice: the
+  // stored messages already carry the full result. A failed call keeps only
+  // its failure reason, so the row never prints the same text twice.
+  const outputText = part.ok ? toolOutputText(value) : undefined;
+  if (outputText !== undefined) part.output = outputText;
   const diff = structuredDiffOf(value);
   if (diff !== undefined) part.structuredDiff = diff;
   const rawCheckpointId = (valueRecord?.data as
@@ -2310,12 +2336,17 @@ export async function createDesktopLocalRuntime(
                   + 'View or delete it in Settings - Memory.',
               });
             }
+            const ok = !record?.error && record?.success !== false;
+            // A failed call's text is its failure reason, which the row
+            // already shows: repeating it as output would print it twice.
+            const output = ok ? toolOutputText(toolResult) : undefined;
             emit({
               type: 'tool',
               name,
               phase: 'result',
               toolCallId,
-              ok: !record?.error && record?.success !== false,
+              ok,
+              ...(output !== undefined ? { output } : {}),
               ...(toolCallId && toolPaths.has(toolCallId)
                 ? { path: toolPaths.get(toolCallId) } : {}),
               ...(structuredDiff !== undefined ? { structuredDiff } : {}),

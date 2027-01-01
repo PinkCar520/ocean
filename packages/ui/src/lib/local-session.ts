@@ -135,6 +135,8 @@ export type LocalChatEvent =
       path?: string;
       checkpointId?: string;
       input?: Record<string, string>;
+      /** Result phase only: bounded output text for the activity row. */
+      output?: string;
       error?: string;
     }
   | {
@@ -343,6 +345,8 @@ export type LocalTurnPart =
       name: string;
       ok?: boolean;
       input?: Record<string, string>;
+      /** Bounded output text the call printed. */
+      output?: string;
       error?: string;
       structuredDiff?: unknown;
       checkpointId?: string;
@@ -718,6 +722,8 @@ export interface LocalToolActivity {
   ok?: boolean;
   path?: string;
   input?: Record<string, string>;
+  /** Bounded output text the call printed; the row's output block. */
+  output?: string;
   error?: string;
   card?: DiffCardData;
   /** Write-tool checkpoint id; the diff-card revert target. */
@@ -852,6 +858,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
           return {
             ...tool, ok: event.ok === true, path: event.path ?? tool.path,
             card: card ?? undefined, checkpointId: event.checkpointId,
+            output: event.output,
             error: event.error,
           };
         }
@@ -861,6 +868,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         toolCallId: event.toolCallId ?? `${event.name}-${tools.length}`,
         name: event.name, ok: event.ok === true, path: event.path,
         card: card ?? undefined, checkpointId: event.checkpointId,
+        output: event.output,
         error: event.error,
       }] };
     }
@@ -1231,6 +1239,7 @@ export function localTurnsToMessages(
                   ? {
                       output: {
                         ...(part.error ? { error: part.error } : {}),
+                        ...(part.output ? { output: part.output } : {}),
                         ...(diffCardFromStructuredDiff(
                             part.input?.path ?? part.input?.file_path,
                             part.structuredDiff)
@@ -1352,6 +1361,7 @@ export function localRunAssistantMessage(
       ? {
           output: {
             ...(tool.error ? { error: tool.error } : {}),
+            ...(tool.output ? { output: tool.output } : {}),
             ...(tool.card ? { diff: tool.card } : { ok: tool.ok }),
             ...(tool.checkpointId ? { checkpointId: tool.checkpointId } : {}),
           },

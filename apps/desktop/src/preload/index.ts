@@ -52,6 +52,8 @@ export type LocalChatEvent =
       path?: string;
       checkpointId?: string;
       input?: Record<string, string>;
+      /** Result phase only: bounded output text for the activity row. */
+      output?: string;
       error?: string;
     }
   | {
