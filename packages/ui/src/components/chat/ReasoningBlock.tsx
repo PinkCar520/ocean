@@ -41,7 +41,10 @@ export function ReasoningBlock({
         )} />
       </button>
       {open && (
-        <div className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-7 text-muted-foreground">
+        // Weaker than the answer on purpose: smaller, lighter, tighter
+        // leading — reading the thinking should never be confusable with
+        // reading the reply.
+        <div className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-6 text-muted-foreground/80">
           {text}
         </div>
       )}
