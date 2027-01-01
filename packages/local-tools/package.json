@@ -5,9 +5,9 @@
     "@ocean/sandbox": "workspace:*",
     "@opentelemetry/api": "^1.10.0",
     "@vscode/ripgrep": "1.18.0",
-    "ai": "^7.1.17",
+    "ai": "^7.1.20",
     "ignore": "7.0.18",
-    "lru-cache": "11.6.4",
+    "lru-cache": "11.6.6",
     "sharp": "0.35.6",
     "zod": "^4.4.3"
   },
