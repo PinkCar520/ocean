@@ -2,8 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, ChevronRight, Circle, ExternalLink, FileSymlink,
-  History, MessageSquarePlus, Search, X,
+  Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown,
+  Circle, ExternalLink, FileSymlink, MessageSquarePlus, RefreshCw, Search, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useShiki } from '../../lib/shiki';
@@ -13,8 +13,8 @@ import {
 import {
   aggregateChangesFiles, baseName, changesScopeLabel,
   commentAnchorKey, dirName, fileMatchesQuery, gitSnapshotFiles,
-  hideWhitespaceOnlyLines, lineMatchesQuery, loadChangesComments,
-  numberDiffLines, saveChangesComments, sideBySideRows, STATUS_LETTER,
+  lineMatchesQuery, loadChangesComments,
+  numberDiffLines, saveChangesComments, STATUS_LETTER,
   workspaceRelativePath,
   type ChangesCardEntry, type ChangesComment, type ChangesFileEntry,
   type GitChangesFileEntry, type NumberedDiffLine,
@@ -27,6 +27,9 @@ import { UI_LAYER } from '../ui/layers';
 import {
   CHAT_OVERLAY_ROW, CHAT_OVERLAY_SURFACE, OVERLAY_MENU_ROW,
 } from '../ui/overlay-styles';
+import {
+  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
+} from '../ui/tooltip';
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -84,16 +87,15 @@ function useLineHighlighter(language: string) {
   }, [highlighter, isReady, language]);
 }
 
-function LineCode({ content, highlight, wrap, matched }: {
+function LineCode({ content, highlight, matched }: {
   content: string;
   highlight: (content: string) => string | null;
-  wrap: boolean;
   matched: boolean;
 }) {
   const html = highlight(content);
   const className = cn(
     'min-w-0 flex-1 px-2 py-px',
-    wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre',
+    'whitespace-pre',
     matched && 'bg-status-warning/20',
   );
   return html
@@ -142,17 +144,15 @@ export function ChangesPane({
     setScope(next);
   };
   const [showList, setShowList] = useState(true);
-  const [listPosition, setListPosition] = useState<'top' | 'left'>('top');
+  const [listPosition, setListPosition] = useState<'left' | 'right'>('left');
   const [scopeOpen, setScopeOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [goToOpen, setGoToOpen] = useState(false);
   const [goToQuery, setGoToQuery] = useState('');
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [activeFileKey, setActiveFileKey] = useState<string | null>(null);
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
-  const [sideBySide, setSideBySide] = useState(false);
-  const [wrap, setWrap] = useState(false);
-  const [hideWhitespace, setHideWhitespace] = useState(false);
   const [visibleByPath, setVisibleByPath] =
     useState<Readonly<Record<string, number>>>({});
   const commentKey = commentScopeKey ?? 'default';
@@ -174,7 +174,24 @@ export function ChangesPane({
       commentKey, comments);
   }, [commentKey, comments]);
   const fileRefs = useRef(new Map<string, HTMLElement>());
+  const fileListRefs = useRef(new Map<string, HTMLButtonElement>());
+  const changesScrollRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        setGoToOpen(true);
+      } else if (event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setFindOpen(true);
+        setQuery('');
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
   useEffect(() => {
     if (!scopeOpen) return;
     const outside = (event: PointerEvent) => {
@@ -204,6 +221,8 @@ export function ChangesPane({
   const visibleFiles = useMemo(
     () => files.filter((file) => fileMatchesQuery(file, query)),
     [files, query]);
+  const allCollapsed = files.length > 0
+    && files.every((file) => collapsed.has(file.key));
   const totals = useMemo(() => files.reduce(
     (sum, file) => ({
       additions: sum.additions + file.additions,
@@ -220,21 +239,53 @@ export function ChangesPane({
   };
 
   const scrollToFile = (path: string) => {
+    setActiveFileKey(path);
     setCollapsed((prev) => {
       const next = new Set(prev);
       next.delete(path);
       return next;
     });
     requestAnimationFrame(() => {
-      fileRefs.current.get(path)?.scrollIntoView({ block: 'start' });
+      const target = fileRefs.current.get(path);
+      const scroller = changesScrollRef.current;
+      if (!target || !scroller) return;
+      const top = scroller.scrollTop + target.getBoundingClientRect().top
+        - scroller.getBoundingClientRect().top;
+      scroller.scrollTo({ top, behavior: 'smooth' });
     });
   };
 
+  useEffect(() => {
+    setActiveFileKey((current) => files.some((file) => file.key === current)
+      ? current : files[0]?.key ?? null);
+    const scroller = changesScrollRef.current;
+    if (!scroller || typeof IntersectionObserver === 'undefined') return;
+    const keysByElement = new Map<HTMLElement, string>();
+    for (const [key, element] of fileRefs.current) {
+      if (visibleFiles.some((file) => file.key === key)) {
+        keysByElement.set(element, key);
+      }
+    }
+    const observer = new IntersectionObserver((observations) => {
+      const current = observations
+        .filter((item) => item.isIntersecting)
+        .sort((left, right) => left.boundingClientRect.top
+          - right.boundingClientRect.top)[0];
+      if (current) {
+        const key = keysByElement.get(current.target as HTMLElement);
+        if (key) setActiveFileKey(key);
+      }
+    }, { root: scroller, rootMargin: '-30% 0px -65% 0px' });
+    for (const element of keysByElement.keys()) observer.observe(element);
+    return () => observer.disconnect();
+  }, [files, visibleFiles]);
+
+  useEffect(() => {
+    if (!showList || !activeFileKey) return;
+    fileListRefs.current.get(activeFileKey)?.scrollIntoView({ block: 'nearest' });
+  }, [activeFileKey, showList]);
+
   const menuItems: PaneMenuItem[] = [
-    {
-      id: 'go-to-file', label: t('chat.changes.menu_go_to_file'),
-      onSelect: () => setGoToOpen(true),
-    },
     {
       id: 'show-file-list', label: t('chat.changes.menu_show_file_list'),
       checked: showList, onSelect: () => setShowList((value) => !value),
@@ -244,50 +295,18 @@ export function ChangesPane({
       label: t('chat.changes.menu_file_list_position'),
       children: [
         {
-          id: 'file-list-top', label: t('chat.changes.menu_file_list_top'),
-          checked: listPosition === 'top',
-          onSelect: () => { setListPosition('top'); setShowList(true); },
-        },
-        {
           id: 'file-list-left',
           label: t('chat.changes.menu_file_list_left'),
           checked: listPosition === 'left',
           onSelect: () => { setListPosition('left'); setShowList(true); },
         },
+        {
+          id: 'file-list-right',
+          label: t('chat.changes.menu_file_list_right'),
+          checked: listPosition === 'right',
+          onSelect: () => { setListPosition('right'); setShowList(true); },
+        },
       ],
-    },
-    {
-      id: 'find', label: t('chat.changes.menu_find'), separatorBefore: true,
-      checked: findOpen,
-      onSelect: () => { setFindOpen((value) => !value); setQuery(''); },
-    },
-    {
-      id: 'collapse-all', label: t('chat.changes.menu_collapse_all'),
-      onSelect: () => setCollapsed(new Set(files.map((file) => file.path))),
-    },
-    {
-      id: 'expand-all', label: t('chat.changes.menu_expand_all'),
-      onSelect: () => setCollapsed(new Set()),
-    },
-    {
-      id: 'side-by-side', label: t('chat.changes.menu_side_by_side'),
-      separatorBefore: true, checked: sideBySide,
-      onSelect: () => setSideBySide((value) => !value),
-    },
-    {
-      id: 'word-wrap', label: t('chat.changes.menu_word_wrap'),
-      checked: wrap, onSelect: () => setWrap((value) => !value),
-    },
-    {
-      id: 'hide-whitespace', label: t('chat.changes.menu_hide_whitespace'),
-      checked: hideWhitespace,
-      onSelect: () => setHideWhitespace((value) => !value),
-    },
-    {
-      id: 'reload', label: t('chat.changes.menu_reload'),
-      separatorBefore: true, disabled: !onRefreshGit,
-      reason: onRefreshGit ? undefined : t('chat.changes.reload_unavailable'),
-      onSelect: onRefreshGit,
     },
   ];
 
@@ -337,13 +356,21 @@ export function ChangesPane({
 
   const fileList = showList && (
     <ul data-changes-file-list
-      className={cn('shrink-0 space-y-0.5 overflow-auto',
-        listPosition === 'left' ? 'w-36 border-r border-border/60 pr-2' : 'max-h-44')}>
+      className={cn('min-h-0 shrink-0 space-y-0.5 overflow-y-auto overscroll-contain',
+        'w-[244px] border-border/60 px-2',
+        listPosition === 'left' ? 'border-r' : 'border-l')}>
       {visibleFiles.map((file) => (
-        <li key={file.key}>
+        <li key={file.key}
+          className="[content-visibility:auto] [contain-intrinsic-size:auto_36px]">
           <button type="button" data-changes-file-entry={file.path}
+            ref={(node) => {
+              if (node) fileListRefs.current.set(file.key, node);
+              else fileListRefs.current.delete(file.key);
+            }}
             onClick={() => scrollToFile(file.key)}
-            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-foreground/5">
+            aria-current={activeFileKey === file.key ? 'true' : undefined}
+            className={cn('flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-foreground/5',
+              activeFileKey === file.key && 'bg-foreground/5')}>
             <span aria-hidden="true"
               className={cn('w-3 shrink-0 text-center font-mono font-semibold',
                 STATUS_CLASS[file.status])}>
@@ -373,14 +400,23 @@ export function ChangesPane({
         {/* Compare range is a button + menu (preview form), never a
             native select. */}
         <div ref={scopeRef} className="relative min-w-0 flex-1">
-          <button type="button" data-changes-scope
-            aria-haspopup="menu" aria-expanded={scopeOpen}
-            aria-label={t('chat.changes.scope')}
-            onClick={() => setScopeOpen((value) => !value)}
-            className="flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5">
-            <span className="min-w-0 truncate">{scopeLabel}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-          </button>
+          <TooltipProvider>
+            <Tooltip delayDuration={250}>
+              <TooltipTrigger asChild>
+                <button type="button" data-changes-scope
+                  aria-haspopup="menu" aria-expanded={scopeOpen}
+                  aria-label={t('chat.changes.scope')}
+                  onClick={() => setScopeOpen((value) => !value)}
+                  className="flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5">
+                  <span className="min-w-0 truncate">{scopeLabel}</span>
+                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" variant="inverse" className="max-w-80">
+                {scopeNote}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
           {scopeOpen && (
             <div role="menu" data-changes-scope-menu
               className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
@@ -418,19 +454,82 @@ export function ChangesPane({
             <span className="text-status-danger">−{totals.deletions}</span>
           </span>
         )}
+        <TooltipProvider>
+          <Tooltip delayDuration={250}>
+            <TooltipTrigger asChild>
+              <button type="button" data-changes-find
+                aria-label={t('chat.changes.menu_find')}
+                aria-pressed={findOpen}
+                onClick={() => {
+                  setFindOpen((value) => !value);
+                  setQuery('');
+                }}
+                className="shrink-0 rounded-md p-2 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+                <Search className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" variant="inverse">
+              {t('chat.changes.menu_find')}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        {onRefreshGit && (
+          <TooltipProvider>
+            <Tooltip delayDuration={250}>
+              <TooltipTrigger asChild>
+                <button type="button" data-changes-refresh
+                  aria-label={t('chat.changes.menu_reload')}
+                  aria-busy={gitLoading || undefined} onClick={onRefreshGit}
+                  className="group shrink-0 rounded-md p-2 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+                  <RefreshCw className={cn('size-4 transition-transform',
+                    gitLoading ? 'animate-spin' : 'group-hover:rotate-180')} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" variant="inverse">
+                {t('chat.changes.menu_reload')}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+        <TooltipProvider>
+          <Tooltip delayDuration={250}>
+            <TooltipTrigger asChild>
+              <button type="button" data-changes-toggle-all
+                aria-label={t(allCollapsed
+                  ? 'chat.changes.menu_expand_all' : 'chat.changes.menu_collapse_all')}
+                onClick={() => setCollapsed(allCollapsed
+                  ? new Set() : new Set(files.map((file) => file.key)))}
+                className="shrink-0 rounded-md p-2 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+                {allCollapsed
+                  ? <ChevronsUpDown className="size-4" />
+                  : <ChevronsDownUp className="size-4" />}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" variant="inverse">
+              {t(allCollapsed
+                ? 'chat.changes.menu_expand_all' : 'chat.changes.menu_collapse_all')}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <TooltipProvider>
+          <Tooltip delayDuration={250}>
+            <TooltipTrigger asChild>
+              <button type="button" data-changes-toggle-list
+                aria-label={t('chat.changes.menu_show_file_list')}
+                aria-pressed={showList}
+                onClick={() => setShowList((value) => !value)}
+                className="shrink-0 rounded-md p-2 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+                <FileSymlink className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" variant="inverse">
+              {t('chat.changes.menu_show_file_list')}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         <PaneMenu label={t('chat.changes.menu')} items={menuItems}
           dataAttr="data-changes-menu" />
       </div>
-      <p className="shrink-0 px-3 pt-1.5 text-[11px] text-muted-foreground">
-        {scopeNote}
-        {activeSnapshot && (
-          <> {t('chat.changes.updated_at', {
-            time: new Date(activeSnapshot.fetchedAt)
-              .toLocaleTimeString(typeof document !== 'undefined'
-                ? document.documentElement.lang || undefined : undefined),
-          })}</>
-        )}
-      </p>
       {gitError && (
         <p role="alert" className="shrink-0 px-3 pt-1 text-[11px] text-status-danger">
           {t(activeSnapshot || files.length > 0
@@ -501,9 +600,10 @@ export function ChangesPane({
         </div>
       )}
       <div className={cn('flex min-h-0 flex-1 gap-2 px-3 pb-3 pt-2',
-        listPosition === 'left' ? 'flex-row' : 'flex-col')}>
-        {fileList}
-        <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-auto">
+        'flex-row')}>
+        {listPosition === 'left' && fileList}
+        <div ref={changesScrollRef}
+          className="min-h-0 min-w-0 flex-1 space-y-2 overflow-auto">
           {GROUP_ORDER.map((group) => {
             const groupFiles = visibleFiles.filter((file) =>
               isGitScope
@@ -525,9 +625,6 @@ export function ChangesPane({
                     entry={file}
                     expanded={!collapsed.has(file.key)}
                     viewed={viewed.has(file.key)}
-                    sideBySide={sideBySide}
-                    wrap={wrap}
-                    hideWhitespace={hideWhitespace}
                     query={query}
                     visibleLimit={visibleByPath[file.key]
                       ?? DIFF_CARD_FILE_LINE_LIMIT}
@@ -623,13 +720,14 @@ export function ChangesPane({
             </p>
           )}
         </div>
+        {listPosition === 'right' && fileList}
       </div>
     </div>
   );
 }
 
 function ChangesFileSection({
-  entry, expanded, viewed, sideBySide, wrap, hideWhitespace, query,
+  entry, expanded, viewed, query,
   visibleLimit, comments, setComments, onSendComment, relativePath,
   onOpenFile, onOpenExternal, onRevertGitFile, revertUnavailableReason,
   rewindAvailable, onRewind, sectionRef, onToggle,
@@ -638,9 +736,6 @@ function ChangesFileSection({
   entry: ChangesFileEntry;
   expanded: boolean;
   viewed: boolean;
-  sideBySide: boolean;
-  wrap: boolean;
-  hideWhitespace: boolean;
   query: string;
   visibleLimit: number;
   comments: CommentState;
@@ -660,10 +755,7 @@ function ChangesFileSection({
   t: Translate;
 }) {
   const highlight = useLineHighlighter(diffLanguageForPath(entry.path));
-  const allLines = useMemo(() => {
-    const numbered = numberDiffLines(entry.file);
-    return hideWhitespace ? hideWhitespaceOnlyLines(numbered) : numbered;
-  }, [entry.file, hideWhitespace]);
+  const allLines = useMemo(() => numberDiffLines(entry.file), [entry.file]);
   const lines = allLines.slice(0, visibleLimit);
   const remaining = allLines.length - lines.length;
   const gitEntry = entry as GitChangesFileEntry;
@@ -803,7 +895,7 @@ function ChangesFileSection({
             line.type === 'deletion' && 'text-status-danger')}>
             {line.type === 'addition' ? '+' : line.type === 'deletion' ? '−' : ''}
           </span>
-          <LineCode content={line.content} highlight={highlight} wrap={wrap}
+          <LineCode content={line.content} highlight={highlight}
             matched={lineMatchesQuery(line, query)} />
           {addCommentButton(numbered)}
         </div>
@@ -812,26 +904,10 @@ function ChangesFileSection({
     );
   };
 
-  const sideCell = (numbered: NumberedDiffLine | null, side: 'left' | 'right') => {
-    if (!numbered) return <div className="min-w-0 flex-1 bg-muted/40" />;
-    const { line } = numbered;
-    return (
-      <div className={cn('group flex min-w-0 flex-1 items-stretch',
-        line.type === 'addition' && 'bg-status-success/10',
-        line.type === 'deletion' && 'bg-status-danger/10')}>
-        <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/70">
-          {(side === 'left' ? numbered.oldLine : numbered.newLine) ?? ''}
-        </span>
-        <LineCode content={line.content} highlight={highlight} wrap={wrap}
-          matched={lineMatchesQuery(line, query)} />
-        {addCommentButton(numbered)}
-      </div>
-    );
-  };
-
   return (
     <section ref={sectionRef} data-changes-file={entry.path}
       className={cn('overflow-hidden rounded-xl border border-border bg-card',
+        '[content-visibility:auto] [contain-intrinsic-size:auto_600px]',
         viewed && 'opacity-70')}>
       <div className="flex items-center gap-1.5 px-2 py-1.5">
         <button type="button" aria-expanded={expanded}
@@ -1017,20 +1093,7 @@ function ChangesFileSection({
                 })}
               </p>
             )}
-            {sideBySide
-              ? sideBySideRows(lines).map((row, index) => (
-                <React.Fragment key={index}>
-                  <div className="flex items-stretch">
-                    {sideCell(row.left, 'left')}
-                    <div className="w-px shrink-0 bg-border/60" />
-                    {sideCell(row.right, 'right')}
-                  </div>
-                  {row.left && commentBlock(row.left)}
-                  {row.right && row.right !== row.left
-                    && commentBlock(row.right)}
-                </React.Fragment>
-              ))
-              : lines.map(unifiedRow)}
+            {lines.map(unifiedRow)}
             {remaining > 0 && (
               <button type="button" onClick={onLoadMore}
                 className="m-2 rounded-md border border-border px-3 py-1.5 font-sans text-xs hover:bg-foreground/5">

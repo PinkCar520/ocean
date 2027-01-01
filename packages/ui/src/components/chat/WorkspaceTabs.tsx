@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileDiff, FolderOpen, Globe, MessagesSquare,
   Plus, Smartphone, Terminal, X,
@@ -150,6 +151,7 @@ export function WorkspaceTabs({
   };
   const [plusOpen, setPlusOpen] = useState(false);
   const plusRef = useRef<HTMLDivElement>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
   const contextRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<{
     tab: WorkspaceTab; x: number; y: number;
@@ -336,7 +338,8 @@ export function WorkspaceTabs({
     if (!plusOpen && !contextMenu) return;
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node) {
-        if (!plusRef.current?.contains(event.target)) setPlusOpen(false);
+        if (!plusRef.current?.contains(event.target)
+          && !plusMenuRef.current?.contains(event.target)) setPlusOpen(false);
         if (!contextRef.current?.contains(event.target)) setContextMenu(null);
       }
     };
@@ -643,17 +646,25 @@ export function WorkspaceTabs({
               <Plus className="size-4" />
             </button>
             {plusOpen && (
-              <div role="menu" data-workspace-plus-menu
-                className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
-                  'absolute right-0 top-full mt-1 w-64 border p-1.5')}>
-                {workspacePlusKinds(availableKinds).kinds.map(plusRow)}
-                {workspacePlusKinds(availableKinds).separatorKind && (
-                  <>
-                    <div role="separator" className="my-1 border-t border-border" />
-                    {plusRow(workspacePlusKinds(availableKinds).separatorKind!)}
-                  </>
-                )}
-              </div>
+              typeof document !== 'undefined' && createPortal(
+                <div ref={plusMenuRef} role="menu" data-workspace-plus-menu
+                  style={{
+                    top: plusRef.current?.getBoundingClientRect().bottom ?? 0,
+                    right: Math.max(8, window.innerWidth
+                      - (plusRef.current?.getBoundingClientRect().right ?? 0)),
+                  }}
+                  className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
+                    'fixed mt-1 w-64 border p-1.5')}>
+                  {workspacePlusKinds(availableKinds).kinds.map(plusRow)}
+                  {workspacePlusKinds(availableKinds).separatorKind && (
+                    <>
+                      <div role="separator" className="my-1 border-t border-border" />
+                      {plusRow(workspacePlusKinds(availableKinds).separatorKind!)}
+                    </>
+                  )}
+                </div>,
+                document.body,
+              )
             )}
           </div>
         )}
