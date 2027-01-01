@@ -1,6 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { FilePane, FILE_ICON_KINDS } from './FilePane';
+import {
+  FilePane, FILE_AUTO_SAVE_STORAGE_KEY, FILE_ICON_KINDS,
+  loadFileAutoSavePreference, persistFileAutoSavePreference,
+  resolveFileAutoSaveSync,
+} from './FilePane';
 import { SkillPreviewPanel } from './SkillPreviewPanel';
 import zh from '../../locales/zh.json';
 import en from '../../locales/en.json';
@@ -175,5 +179,53 @@ describe('Files absorb batch', () => {
     expect(zh.chat.files.show_changes).toBe('显示更改');
     expect(zh.chat.files.open_external).toContain('外部编辑器');
     expect(zh.chat.files.changes_none).toContain('不含工作区实时对比');
+  });
+});
+
+describe('Files auto-save preference', () => {
+  const memoryStorage = () => {
+    const values = new Map<string, string>();
+    return {
+      values,
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+    };
+  };
+
+  it('defaults on when nothing was ever stored', () => {
+    expect(loadFileAutoSavePreference(memoryStorage())).toBe(true);
+    expect(loadFileAutoSavePreference(undefined)).toBe(true);
+  });
+
+  it('persists unchecking and rechecking across remounts', () => {
+    const storage = memoryStorage();
+    persistFileAutoSavePreference(storage, false);
+    expect(storage.values.get(FILE_AUTO_SAVE_STORAGE_KEY)).toBe('0');
+    // A fresh mount (tab reopened, new session, app restart)
+    // reads the stored choice instead of the default.
+    expect(loadFileAutoSavePreference(storage)).toBe(false);
+    persistFileAutoSavePreference(storage, true);
+    expect(storage.values.get(FILE_AUTO_SAVE_STORAGE_KEY)).toBe('1');
+    expect(loadFileAutoSavePreference(storage)).toBe(true);
+  });
+
+  it('sync prefers the toggle value over stale storage', () => {
+    // Persist failed: storage still says on, the toggle said off.
+    // The sync must keep off instead of rolling the toggle back.
+    const storage = memoryStorage();
+    persistFileAutoSavePreference(storage, true);
+    expect(resolveFileAutoSaveSync(false, storage)).toBe(false);
+    expect(resolveFileAutoSaveSync(true, storage)).toBe(true);
+    expect(resolveFileAutoSaveSync(undefined, storage)).toBe(true);
+  });
+
+  it('falls back to the default when storage throws', () => {
+    const broken = {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('denied'); },
+    };
+    expect(loadFileAutoSavePreference(broken)).toBe(true);
+    expect(() => persistFileAutoSavePreference(broken, false))
+      .not.toThrow();
   });
 });
