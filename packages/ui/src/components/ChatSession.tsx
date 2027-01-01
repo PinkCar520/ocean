@@ -242,22 +242,6 @@ export function ChatSession({
   const [bindingInit, setBindingInit] = useState<{
     sessionId: string; binding: SessionBinding;
   } | null>(null);
-  useEffect(() => {
-    setBindingInit(null);
-    if (!sessionId) return;
-    let active = true;
-    void host.transport.api.get<unknown>(sessionPath(sessionId))
-      .then((payload) => {
-        if (!active) return;
-        const init = parseSessionBindingInit(payload);
-        setBindingInit({ sessionId, binding: init.binding });
-      })
-      .catch(() => {
-        // Binding stays unknown-but-enabled; a bind attempt surfaces errors.
-        if (active) setBindingInit({ sessionId, binding: null });
-      });
-    return () => { active = false; };
-  }, [sessionId, host]);
   const [draftWorkspacePath, setDraftWorkspacePath] = useState<string | undefined>();
   const [draftWorkspaceSnapshot, setDraftWorkspaceSnapshot] = useState<WorkspaceSnapshot>();
   // Draft folder carried into the session it created, synchronously:
@@ -423,6 +407,29 @@ export function ChatSession({
       permissionMode, localBridge, local.draftEnvironment, draftMemoryOff,
       draftRepository, incognito],
   );
+  // Source gate (docs/specs/session-reliability.md §6): the binding
+  // read is a server session read; a local-only or unclassified
+  // session never issues it.
+  const cloudSessionReads = conversation?.source === 'server'
+    || (local.environmentKnown
+      && conversation?.source !== 'local'
+      && !(local.isLocal && !conversation));
+  useEffect(() => {
+    setBindingInit(null);
+    if (!sessionId || !cloudSessionReads) return;
+    let active = true;
+    void host.transport.api.get<unknown>(sessionPath(sessionId))
+      .then((payload) => {
+        if (!active) return;
+        const init = parseSessionBindingInit(payload);
+        setBindingInit({ sessionId, binding: init.binding });
+      })
+      .catch(() => {
+        // Binding stays unknown-but-enabled; a bind attempt surfaces errors.
+        if (active) setBindingInit({ sessionId, binding: null });
+      });
+    return () => { active = false; };
+  }, [sessionId, host, cloudSessionReads]);
   const effectiveLocalWorkspacePath = localWorkspacePath
     ?? local.historyWorkspacePath ?? undefined;
   const messages = local.isLocal ? local.messages : cloudMessages;
@@ -517,7 +524,7 @@ export function ChatSession({
     useState<MentionFileOption[]>([]);
   const [cloudFileMentionsTruncated, setCloudFileMentionsTruncated] =
     useState(false);
-  const cloudMentionKey = local.isLocal
+  const cloudMentionKey = local.isLocal || (sessionId && !cloudSessionReads)
     ? ''
     : sessionId ?? (draftRepository
       ? `draft:${draftRepository.repositoryId}@${draftRepository.branch ?? ''}`
@@ -630,7 +637,7 @@ export function ChatSession({
 
   const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
     () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
-  const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
+  const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api, cloudSessionReads);
   // Changes entries: diff cards recorded in the conversation (the
   // cloud source) merged with live local tool cards by tool call id.
   // Every count — activity panel, workspace badges, pane header —
@@ -1448,7 +1455,7 @@ export function ChatSession({
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; contentType: string; url: string } | null>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished, enabled: !local.isLocal });
+  const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished, enabled: !local.isLocal && cloudSessionReads });
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
   // One permission-change path for both composers: the side chat
   // composer shows and changes the main session's tier it follows.
@@ -1476,7 +1483,7 @@ export function ChatSession({
   // status from RunStep evidence). Desktop-local sessions have no Gateway
   // Run, so they keep the local projection from the approved plan text.
   const serverTodo = useServerTodo({
-    sessionId, token, enabled: !local.isLocal,
+    sessionId, token, enabled: !local.isLocal && cloudSessionReads,
     active: isLoading || Boolean(pendingInquiry) || Boolean(pendingApproval),
     client: host.transport.api,
   });
@@ -1722,6 +1729,9 @@ export function ChatSession({
     const previousParent = sideChatsParentRef.current;
     const parentChanged = previousParent !== null
       && previousParent !== sessionId;
+    // Source gate (§6): unclassified sessions wait instead of
+    // reading server side-chats for a local-only parent.
+    if (!local.isLocal && !cloudSessionReads) return;
     sideChatsParentRef.current = sessionId;
     if (parentChanged) setSideChats([]);
     setSideChatsLoading(true);
@@ -1797,7 +1807,7 @@ export function ChatSession({
     return () => { live = false; };
     // localBridge identity is unstable across renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, local.isLocal, host, workspaceHost?.health === 'online']);
+  }, [sessionId, local.isLocal, host, workspaceHost?.health === 'online', cloudSessionReads]);
   // Activity panel data: Gateway MCP connector status and, for local
   // sessions, the host git/gh Create PR chain. Fetched on panel open
   // so the status is current, not a mount-time snapshot.

@@ -246,6 +246,10 @@ export class WorkspaceHost {
   private session?: AbortController
   private child?: UtilityProcess
   private childReady = false
+  private readyWaiters = new Set<{
+    resolve: (child: UtilityProcess) => void
+    reject: (error: Error) => void
+  }>()
   private setup = Promise.resolve()
   private childExit = Promise.resolve()
   private info?: HostInfo
@@ -300,6 +304,53 @@ export class WorkspaceHost {
 
   status() {
     return { info: this.info, health: this.health }
+  }
+
+  /** Wait (bounded) for the host child instead of failing reads
+   * issued during startup (docs/specs/session-reliability.md §6):
+   * a scan or history read that lands while the host is still
+   * starting completes with the real result once it spawns,
+   * across a reconnect relaunch. Signed-out rejects at once;
+   * stop and timeout reject explicitly, never an empty result. */
+  private waitForReady(): Promise<UtilityProcess> {
+    if (this.child && this.childReady) return Promise.resolve(this.child)
+    if (!this.session) {
+      return Promise.reject(new Error(
+        'Workspace Host is not running; sign in before reading local sessions.'))
+    }
+    if (this.health === 'unavailable' || this.health === 'unauthorized') {
+      return Promise.reject(new Error(
+        'Workspace Host failed to start; retry in a moment.'))
+    }
+    return new Promise<UtilityProcess>((resolve, reject) => {
+      const waiter = {
+        resolve: (child: UtilityProcess) => {
+          clearTimeout(timer)
+          this.readyWaiters.delete(waiter)
+          resolve(child)
+        },
+        reject: (error: Error) => {
+          clearTimeout(timer)
+          this.readyWaiters.delete(waiter)
+          reject(error)
+        }
+      }
+      const timer = setTimeout(() => {
+        waiter.reject(new Error(
+          'Workspace Host did not finish starting; retry in a moment.'))
+      }, 20_000)
+      this.readyWaiters.add(waiter)
+    })
+  }
+
+  private settleReadyWaiters(child: UtilityProcess) {
+    for (const waiter of [...this.readyWaiters]) waiter.resolve(child)
+  }
+
+  private failReadyWaiters(message: string) {
+    for (const waiter of [...this.readyWaiters]) {
+      waiter.reject(new Error(message))
+    }
   }
 
   /**
@@ -534,12 +585,10 @@ export class WorkspaceHost {
   /** Stored local turns for reopening a session; local-only.
    * A host that is not ready rejects (docs/specs/session-reliability.md) instead of resolving
    * an empty history the UI would mistake for a new session. */
-  localHistory(
+  async localHistory(
     sessionId: string, workspace?: string
   ): Promise<LocalHistoryResult> {
-    const child = this.child
-    if (!child) throw new Error('Workspace Host is not running; sign in before reading local history.')
-    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const child = await this.waitForReady()
     const requestId = randomUUID()
     return new Promise((resolve, reject) => {
       this.pendingHistory.set(requestId, { resolve, reject })
@@ -589,7 +638,7 @@ export class WorkspaceHost {
     return this.sessionsRequest('retry-save', { id })
   }
 
-  private sessionsRequest<T>(
+  private async sessionsRequest<T>(
     action: 'list' | 'search' | 'archive' | 'delete' | 'rename'
       | 'pin' | 'export' | 'retry-save' | 'clear',
     fields: {
@@ -597,7 +646,12 @@ export class WorkspaceHost {
       pinned?: boolean; title?: string
     }
   ): Promise<T> {
-    const child = this.child
+    // Reads wait for startup (§6); writes issued while starting
+    // fail visibly instead of executing delayed.
+    const child = action === 'list' || action === 'search'
+        || action === 'export'
+      ? await this.waitForReady()
+      : this.child
     if (!child) throw new Error('Workspace Host is not running; sign in before managing local sessions.')
     if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
     const requestId = randomUUID()
@@ -630,14 +684,12 @@ export class WorkspaceHost {
     })
   }
 
-  private sideChatRequest<T>(
+  private async sideChatRequest<T>(
     type: 'local-side-chats' | 'local-side-chat-delete'
       | 'local-side-chat-clear' | 'local-side-chat-directories',
     fields: { id?: string; parentSessionId: string; directories?: string[] }
   ): Promise<T> {
-    const child = this.child
-    if (!child) throw new Error('Workspace Host is not running; sign in before managing side chats.')
-    if (!this.childReady) throw new Error('Workspace Host is still starting; retry in a moment.')
+    const child = await this.waitForReady()
     const requestId = randomUUID()
     return new Promise<T>((resolve, reject) => {
       this.pendingSideChats.set(requestId, {
@@ -708,6 +760,7 @@ export class WorkspaceHost {
   }
 
   stop() {
+    this.failReadyWaiters('Workspace Host stopped before it finished starting.')
     this.failPendingLocal('Workspace Host stopped before the local chat completed.')
     this.session?.abort()
     this.session = undefined
@@ -725,6 +778,7 @@ export class WorkspaceHost {
     this.setup = Promise.all([previousExit, this.setup]).then(() => this.connect(token, session.signal)).catch((error: unknown) => {
       if (session.signal.aborted) return
       this.health = 'unavailable'
+      this.failReadyWaiters('Workspace Host failed to start.')
       console.error('[Workspace Host] Startup failed:', error instanceof Error ? error.message : 'Unexpected error')
     })
   }
@@ -832,7 +886,10 @@ export class WorkspaceHost {
     this.child = child
     this.childReady = false
     child.once('spawn', () => {
-      if (this.child === child) this.childReady = true
+      if (this.child === child) {
+        this.childReady = true
+        this.settleReadyWaiters(child)
+      }
       if (!signal.aborted) child.postMessage({ gateway: this.gateway, hostId, credential })
     })
     child.on('message', (message: unknown) => {
@@ -988,6 +1045,9 @@ export class WorkspaceHost {
         this.failPendingLocal('Workspace Host exited before the local chat completed.')
       }
       resolve()
+      if (this.health === 'unauthorized') {
+        this.failReadyWaiters('Workspace Host failed to start.')
+      }
       if (signal.aborted || this.health === 'unauthorized') return
       this.health = 'reconnecting'
       const onAbort = () => clearTimeout(timer)

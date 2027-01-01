@@ -483,3 +483,55 @@ test('machine display name is the system friendly name verbatim, never guessed',
     async () => { throw new Error('must not run') }, () => 'DESKTOP-ABC123')
   assert.equal(windows, 'DESKTOP-ABC123')
 })
+
+test('session scan and history issued while the host starts wait for ready', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ocean-host-starting-'))
+  const host = new WorkspaceHost('https://gateway', directory, 'host.cjs')
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = async (url, request) => {
+    if (url.endsWith('/account')) return Response.json({ accountId: 'alice' })
+    const { hostId } = JSON.parse(request.body)
+    return Response.json({
+      success: true,
+      data: { hostId, credential: 'ocean_wh_' + 'ab'.repeat(32) }
+    })
+  }
+  try {
+    // Signed out rejects at once instead of waiting.
+    await assert.rejects(host.listLocalSessions(), /not running/)
+
+    host.login('alice')
+    // Issued during startup: must wait, not fail "still starting".
+    const scan = host.listLocalSessions()
+    const history = host.localHistory('s-local')
+    let child
+    for (let attempt = 0; attempt < 100; attempt++) {
+      child = children.at(-1)
+      if (child?.messages.some((m) => m.type === 'local-sessions')
+          && child.messages.some((m) => m.type === 'local-history')) break
+      await pause(5)
+    }
+    const scanRequest = child.messages.find((m) => m.type === 'local-sessions')
+    const historyRequest = child.messages.find((m) => m.type === 'local-history')
+    assert.equal(scanRequest.action, 'list')
+    assert.equal(historyRequest.sessionId, 's-local')
+    child.emit('message', {
+      type: 'local-sessions-result',
+      requestId: scanRequest.requestId,
+      result: { sessions: [{ id: 's-local' }], unreadableCount: 0 }
+    })
+    child.emit('message', {
+      type: 'local-history-result',
+      requestId: historyRequest.requestId,
+      result: { turns: [], exists: true }
+    })
+    assert.deepEqual(await scan, {
+      sessions: [{ id: 's-local' }], unreadableCount: 0
+    })
+    assert.deepEqual(await history, { turns: [], exists: true })
+  } finally {
+    await host.stop()
+    globalThis.fetch = previousFetch
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

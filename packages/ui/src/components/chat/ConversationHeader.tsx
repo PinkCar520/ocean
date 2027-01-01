@@ -53,13 +53,14 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
   const visibleProjects = projects?.filter(project => project.name.toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
 
   useEffect(() => {
-    if (!sessionId || (!projectOpen && !projectId)) return;
+    // Local-only sessions have no server project choices (§6).
+    if (!sessionId || conversation?.source === 'local' || (!projectOpen && !projectId)) return;
     const abort = new AbortController();
     api.get<{ data: Project[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/project-choices`, { signal: abort.signal })
       .then(result => { if (!abort.signal.aborted) setProjects(result.data); })
       .catch(() => { if (!abort.signal.aborted) setProjectError(t('chat.header.failed')); });
     return () => abort.abort();
-  }, [projectOpen, projectId, sessionId, t]);
+  }, [projectOpen, projectId, sessionId, t, conversation?.source]);
 
   async function perform(operation: () => Promise<void>, success?: string) {
     setBusy(true);
@@ -246,6 +247,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                 {t(conversation?.pinned ? 'sidebar.unpin' : 'sidebar.pin')}
               </DropdownMenuItem>
               <DropdownMenuItem className={actionItem} disabled={!rename || busy} onSelect={beginRename}><Pencil size={16} />{t('sidebar.rename')}</DropdownMenuItem>
+              {conversation?.source !== 'local' && (
               <DropdownMenuSub open={projectOpen} onOpenChange={showProjectMenu}>
                 <DropdownMenuSubTrigger ref={projectTriggerRef} disabled={!update || busy} className={`${actionItem} [&>svg]:size-4 [&>svg]:shrink-0 data-[disabled]:opacity-50`}>
                   <FolderPlus size={16} />
@@ -304,7 +306,8 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                   </DropdownMenuSubContent>
                 </DropdownMenuPortal>
               </DropdownMenuSub>
-              {projectId && (
+              )}
+              {projectId && conversation?.source !== 'local' && (
                 <DropdownMenuItem className={actionItem} disabled={!update || busy} onSelect={event => {
                   event.preventDefault();
                   void changeProject(null);
@@ -325,6 +328,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         </DropdownMenu>
         <span role="status" className="titlebar-no-drag shrink-0 text-xs text-muted-foreground">{notice || (!deleteOpen && error)}</span>
       </div>
+      {conversation?.source !== 'local' && (
       <Popover modal={false}>
         <Tooltip disableHoverableContent>
           <PopoverTrigger asChild>
@@ -353,6 +357,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           )}
         </PopoverContent>
       </Popover>
+      )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}
