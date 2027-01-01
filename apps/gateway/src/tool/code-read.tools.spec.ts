@@ -434,6 +434,29 @@ describe('code read tools against a real git repository', () => {
     ).resolves.toMatchObject({ error: { code: 'SPACE_ACCESS_DENIED' } });
   });
 
+  it('bound changes: branch compares bound branch vs base, working tree states shared checkout', async () => {
+    const reader = createBoundWorkspaceReader(db);
+    const branch = await reader.listBoundChanges(
+      'user-1', 'session-1', 'branch');
+    expect(branch).toMatchObject({
+      git: true, branch: 'feature', defaultBranch: 'main', scope: 'branch',
+    });
+    if (!('files' in branch)) throw new Error('expected snapshot');
+    const paths = branch.files.map((file) => file.path);
+    expect(paths).toContain('src/a.ts');
+    expect(paths).toContain('src/c.ts');
+    expect(branch.files.every((file) => file.group === 'branch')).toBe(true);
+    await expect(reader.listBoundChanges(
+      'user-1', 'session-1', 'working-tree')).resolves.toMatchObject({
+      git: true, reason: 'shared-checkout', files: [],
+    });
+    await expect(reader.revertBoundChange('user-1', 'session-1'))
+      .resolves.toMatchObject({ error: { code: 'REVERT_UNAVAILABLE' } });
+    const draft = await reader.listDraftRepositoryChanges(
+      'user-1', 'repo-1', 'feature', 'branch');
+    expect(draft).toMatchObject({ git: true, scope: 'branch' });
+  });
+
   it('bound workspace reader rechecks space membership', async () => {
     db.membership.findUnique.mockResolvedValue(null);
     const reader = createBoundWorkspaceReader(db);

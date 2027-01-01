@@ -8,6 +8,7 @@ import {
   resolveWorkspacePath, type PermissionMode
 } from './terminal-file'
 import { loadNodePtyFactory } from './terminal-pty'
+import { localGitChanges, revertLocalGitChange } from './git-changes'
 import { listExternalEditors, openInExternalEditor } from './external-editors'
 import {
   DevServerManager, SimulatorManager, createPr, prStatus, saveDetectedDevServer, saveDetectedDevServers, detectDevServerScripts
@@ -647,6 +648,37 @@ function createWindow(): void {
     if (!trusted(event)) return
     if (typeof id === 'string') fileSearchControllers.get(id)?.abort()
   })
+  ipcMain.handle('local-git-changes', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted changes request.')
+    const req = request as { workspace?: unknown; scope?: unknown } | null
+    if (!req || !validWorkspace(req.workspace) ||
+        (req.scope !== 'working-tree' && req.scope !== 'branch')) {
+      throw new Error('Invalid changes request.')
+    }
+    return localGitChanges(req.workspace, req.scope)
+  })
+  ipcMain.handle('local-git-revert', (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Untrusted changes request.')
+    const req = request as {
+      workspace?: unknown; path?: unknown; previousPath?: unknown
+      group?: unknown; permissionMode?: unknown; confirmed?: unknown
+    } | null
+    if (!req || !validWorkspace(req.workspace) ||
+        !validRelPath(req.path) || !req.path ||
+        (req.previousPath !== undefined &&
+          (!validRelPath(req.previousPath) || !req.previousPath)) ||
+        (req.group !== 'staged' && req.group !== 'unstaged' &&
+          req.group !== 'untracked') ||
+        !validMode(req.permissionMode) ||
+        (req.confirmed !== undefined && typeof req.confirmed !== 'boolean')) {
+      throw new Error('Invalid changes request.')
+    }
+    return revertLocalGitChange({
+      workspace: req.workspace, path: req.path,
+      previousPath: req.previousPath, group: req.group,
+      permissionMode: req.permissionMode, confirmed: req.confirmed
+    })
+  })
   ipcMain.handle('local-file-read', (event, request: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted file request.')
     const req = request as { workspace?: unknown; path?: unknown } | null
@@ -917,6 +949,8 @@ function createWindow(): void {
     ipcMain.removeHandler('local-file-list')
     ipcMain.removeHandler('local-file-search')
     ipcMain.removeHandler('local-file-search-cancel')
+    ipcMain.removeHandler('local-git-changes')
+    ipcMain.removeHandler('local-git-revert')
     ipcMain.removeHandler('local-file-read')
     ipcMain.removeHandler('local-file-write')
     ipcMain.removeHandler('local-file-open-external')

@@ -35,11 +35,13 @@ export const ACTIVITY_PANEL_SHORTCUT = '⇧⌘A';
 /**
  * Entry set for the current conversation state (DESIGN.md §5.2).
  * A started conversation shows the full entry list. A new-chat draft
- * shows workspace tools only: Changes and Side chat join after the
- * first message is sent. A bound local folder gets Files / Terminal /
- * Browser, plus iOS Simulator only when an iOS project or a usable
- * simulator is detected; a bound cloud repository gets read-only
- * Files and Browser (Terminal / iOS Simulator are absent, not
+ * shows workspace tools only: Changes is a workspace tool and joins
+ * once a folder/repository is bound; Side chat joins after the first
+ * message is sent. A bound local folder gets Changes / Files /
+ * Terminal / Browser, plus iOS Simulator only when an iOS project or
+ * a usable simulator is detected; a bound cloud repository gets
+ * Changes, read-only Files and Browser (Terminal / iOS Simulator
+ * are absent, not
  * disabled). An unbound draft shows no entry group at all — the
  * caller renders the pick-a-folder/repository guidance instead.
  */
@@ -60,8 +62,8 @@ export function workspaceEntryKinds(input: {
   if (input.started) return [...WORKSPACE_ENTRY_ORDER];
   if (!input.bound) return [];
   const kinds: WorkspaceTabKind[] = input.environment === 'local'
-    ? ['browser', 'files', 'terminal']
-    : ['browser', 'files'];
+    ? ['changes', 'browser', 'files', 'terminal']
+    : ['changes', 'browser', 'files'];
   if (input.environment === 'local' && input.iosDetected) {
     kinds.push('ios-simulator');
   }
@@ -277,7 +279,7 @@ export function matchWorkspaceShortcut(
  * Whether a matched chord may trigger now: the activity panel only
  * once the conversation has started (§5.1), a tab only while its
  * kind is in the current entry set (§5.2 draft rules) — a draft
- * ⇧⌘D / ⌘; (or cloud-draft ⌘J) is not intercepted, so the browser
+ * ⌘; (or cloud-draft ⌘J) is not intercepted, so the browser
  * and composer keep the chord.
  */
 export function workspaceShortcutAllowed(

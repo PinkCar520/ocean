@@ -11,12 +11,17 @@ import {
   DIFF_CARD_FILE_LINE_LIMIT, diffLanguageForPath,
 } from '../../lib/diff-card';
 import {
-  aggregateChangesFiles, baseName, changesScopeLabel, dirName,
-  fileMatchesQuery, hideWhitespaceOnlyLines, lineMatchesQuery,
-  numberDiffLines, sideBySideRows, STATUS_LETTER, workspaceRelativePath,
-  type ChangesCardEntry, type ChangesFileEntry, type ChangesScope,
-  type NumberedDiffLine,
+  aggregateChangesFiles, baseName, changesScopeLabel,
+  commentAnchorKey, dirName, fileMatchesQuery, gitSnapshotFiles,
+  hideWhitespaceOnlyLines, lineMatchesQuery, loadChangesComments,
+  numberDiffLines, saveChangesComments, sideBySideRows, STATUS_LETTER,
+  workspaceRelativePath,
+  type ChangesCardEntry, type ChangesComment, type ChangesFileEntry,
+  type GitChangesFileEntry, type NumberedDiffLine,
 } from '../../lib/changes-pane';
+import type {
+  GitChangeGroup, GitChangesSnapshot,
+} from '@ocean/contracts';
 import { PaneMenu, type PaneMenuItem } from './PaneMenu';
 import { UI_LAYER } from '../ui/layers';
 import {
@@ -25,10 +30,25 @@ import {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
+export type ChangesPaneScope =
+  | 'working-tree' | 'session' | 'branch' | string;
+
 export interface ChangesPaneProps {
   entries: ChangesCardEntry[];
+  /** Live git snapshots; null while first load / unbound. */
+  workingTree?: GitChangesSnapshot | null;
+  branchChanges?: GitChangesSnapshot | null;
+  gitLoading?: boolean;
+  gitError?: string | null;
+  onRefreshGit?: () => void;
+  /** Revert one git file; absent = revert unavailable (cloud). */
+  onRevertGitFile?: (file: GitChangesFileEntry) => Promise<void>;
+  revertUnavailableReason?: string;
+  /** Comment persistence identity (session + workspace). */
+  commentScopeKey?: string;
   /** Bound local workspace; enables Go to file for local paths. */
   workspacePath?: string;
+  onOpenExternal?: (relativePath: string) => Promise<void>;
   /** Checkpoint rewind is currently allowed (local, not running). */
   rewindAvailable?: boolean;
   onRewind?: (checkpointId: string) => void;
@@ -82,16 +102,45 @@ function LineCode({ content, highlight, wrap, matched }: {
 }
 
 interface CommentState {
-  byLine: Record<string, string[]>;
-  draftKey: string | null;
-  draft: string;
+  comments: ChangesComment[];
+  draft: { key: string; text: string } | null;
+}
+
+const GROUP_ORDER: GitChangeGroup[] = [
+  'conflicted', 'staged', 'unstaged', 'untracked', 'branch',
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function ChangesPane({
-  entries, workspacePath, rewindAvailable, onRewind, onOpenFile,
-  onSendComment, t,
+  entries, workingTree, branchChanges, gitLoading, gitError,
+  onRefreshGit, onRevertGitFile, revertUnavailableReason,
+  commentScopeKey, workspacePath, onOpenExternal,
+  rewindAvailable, onRewind, onOpenFile, onSendComment, t,
 }: ChangesPaneProps) {
-  const [scope, setScope] = useState<ChangesScope>('all');
+  const workingUsable = Boolean(workingTree?.git && !workingTree.reason);
+  const branchUsable = Boolean(branchChanges?.git && !branchChanges.reason);
+  const [scope, setScope] = useState<ChangesPaneScope>(() =>
+    workingTree?.git && !workingTree.reason ? 'working-tree'
+      : branchChanges?.git && !branchChanges.reason ? 'branch'
+      : workingTree || branchChanges ? 'session' : 'working-tree');
+  const scopeTouchedRef = useRef(false);
+  // Default scope follows availability until the user picks one:
+  // Working tree, else Branch (cloud shared checkout), else Session.
+  useEffect(() => {
+    if (scopeTouchedRef.current) return;
+    if (workingUsable) setScope('working-tree');
+    else if (branchUsable) setScope('branch');
+    else if (workingTree || branchChanges) setScope('session');
+  }, [workingUsable, branchUsable, workingTree, branchChanges]);
+  const pickScope = (next: ChangesPaneScope) => {
+    scopeTouchedRef.current = true;
+    setScope(next);
+  };
   const [showList, setShowList] = useState(true);
   const [listPosition, setListPosition] = useState<'top' | 'left'>('top');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -106,9 +155,24 @@ export function ChangesPane({
   const [hideWhitespace, setHideWhitespace] = useState(false);
   const [visibleByPath, setVisibleByPath] =
     useState<Readonly<Record<string, number>>>({});
-  const [comments, setComments] = useState<CommentState>({
-    byLine: {}, draftKey: null, draft: '',
-  });
+  const commentKey = commentScopeKey ?? 'default';
+  const [comments, setComments] = useState<CommentState>(() =>
+    loadChangesComments(
+      typeof localStorage !== 'undefined' ? localStorage : undefined,
+      commentKey));
+  const commentKeyRef = useRef(commentKey);
+  useEffect(() => {
+    if (commentKeyRef.current === commentKey) return;
+    commentKeyRef.current = commentKey;
+    setComments(loadChangesComments(
+      typeof localStorage !== 'undefined' ? localStorage : undefined,
+      commentKey));
+  }, [commentKey]);
+  useEffect(() => {
+    saveChangesComments(
+      typeof localStorage !== 'undefined' ? localStorage : undefined,
+      commentKey, comments);
+  }, [commentKey, comments]);
   const fileRefs = useRef(new Map<string, HTMLElement>());
   const scopeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -128,8 +192,15 @@ export function ChangesPane({
     };
   }, [scopeOpen]);
 
-  const files = useMemo(
-    () => aggregateChangesFiles(entries, scope), [entries, scope]);
+  const isGitScope = scope === 'working-tree' || scope === 'branch';
+  const activeSnapshot = scope === 'working-tree'
+    ? workingTree : scope === 'branch' ? branchChanges : null;
+  const files = useMemo<ChangesFileEntry[]>(() => {
+    if (scope === 'working-tree') return gitSnapshotFiles(workingTree);
+    if (scope === 'branch') return gitSnapshotFiles(branchChanges);
+    return aggregateChangesFiles(
+      entries, scope === 'session' ? 'all' : scope);
+  }, [entries, scope, workingTree, branchChanges]);
   const visibleFiles = useMemo(
     () => files.filter((file) => fileMatchesQuery(file, query)),
     [files, query]);
@@ -214,19 +285,55 @@ export function ChangesPane({
     },
     {
       id: 'reload', label: t('chat.changes.menu_reload'),
-      separatorBefore: true, disabled: true,
-      reason: t('chat.changes.reload_unavailable'),
+      separatorBefore: true, disabled: !onRefreshGit,
+      reason: onRefreshGit ? undefined : t('chat.changes.reload_unavailable'),
+      onSelect: onRefreshGit,
     },
   ];
 
-  if (entries.length === 0) {
-    return (
-      <div data-changes-pane className="text-xs text-muted-foreground">
-        <p>{t('chat.local.panes.empty_diff')}</p>
-        <p className="mt-1">{t('chat.changes.working_tree_unavailable')}</p>
-      </div>
-    );
-  }
+  const baseBranch = branchChanges?.defaultBranch
+    ?? workingTree?.defaultBranch ?? null;
+  const reasonNote = (snapshot: GitChangesSnapshot | null | undefined) =>
+    !snapshot ? undefined
+      : snapshot.reason === 'not-git' || !snapshot.git
+        ? t('chat.changes.not_git')
+        : snapshot.reason === 'shared-checkout'
+          ? t('chat.changes.shared_checkout')
+          : snapshot.reason === 'bare' ? t('chat.changes.bare_repo')
+          : snapshot.reason === 'no-default-branch'
+            ? t('chat.changes.no_default_branch')
+            : snapshot.reason === 'branch-mismatch'
+              ? t('chat.changes.branch_mismatch')
+              : !snapshot ? t('chat.changes.loading') : undefined;
+  const scopeOptions: Array<{
+    id: ChangesPaneScope; label: string; note?: string;
+    disabled?: boolean;
+  }> = [
+    {
+      id: 'working-tree', label: t('chat.changes.scope_working_tree'),
+      note: reasonNote(workingTree), disabled: !workingUsable,
+    },
+    { id: 'session', label: t('chat.changes.scope_session') },
+    ...entries.map((entry, index) => ({
+      id: entry.id, label: changesScopeLabel(entry, index),
+    })),
+    {
+      id: 'branch',
+      label: baseBranch
+        ? t('chat.changes.scope_branch', { base: baseBranch })
+        : t('chat.changes.scope_branch_plain'),
+      note: reasonNote(branchChanges), disabled: !branchUsable,
+    },
+  ];
+  const scopeLabel = scopeOptions.find((option) => option.id === scope)
+    ?.label ?? t('chat.changes.scope_session');
+  const scopeNote = scope === 'working-tree'
+    ? `${t('chat.changes.working_tree_note')} ${t('chat.changes.current_state_note')}`
+    : scope === 'branch'
+      ? t(workingTree?.reason === 'shared-checkout'
+          ? 'chat.changes.branch_note_cloud' : 'chat.changes.branch_note',
+          { base: baseBranch ?? '' })
+      : t('chat.changes.session_note');
 
   const fileList = showList && (
     <ul data-changes-file-list
@@ -235,7 +342,7 @@ export function ChangesPane({
       {visibleFiles.map((file) => (
         <li key={file.key}>
           <button type="button" data-changes-file-entry={file.path}
-            onClick={() => scrollToFile(file.path)}
+            onClick={() => scrollToFile(file.key)}
             className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-foreground/5">
             <span aria-hidden="true"
               className={cn('w-3 shrink-0 text-center font-mono font-semibold',
@@ -271,71 +378,79 @@ export function ChangesPane({
             aria-label={t('chat.changes.scope')}
             onClick={() => setScopeOpen((value) => !value)}
             className="flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5">
-            <span className="min-w-0 truncate">
-              {scope === 'all'
-                ? t('chat.changes.scope_all')
-                : changesScopeLabel(
-                  entries.find((entry) => entry.id === scope)
-                    ?? entries[0],
-                  Math.max(0, entries.findIndex(
-                    (entry) => entry.id === scope)))}
-            </span>
+            <span className="min-w-0 truncate">{scopeLabel}</span>
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
           {scopeOpen && (
             <div role="menu" data-changes-scope-menu
               className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE,
-                'absolute left-0 top-full mt-1 w-72 border p-1.5')}>
-              {[
-                { id: 'all', label: t('chat.changes.scope_all') },
-                ...entries.map((entry, index) => ({
-                  id: entry.id,
-                  label: changesScopeLabel(entry, index),
-                })),
-              ].map((option) => (
+                'absolute left-0 top-full mt-1 max-h-80 w-72 overflow-auto border p-1.5')}>
+              {scopeOptions.map((option) => (
                 <button key={option.id} type="button"
                   role="menuitemcheckbox"
                   aria-checked={scope === option.id}
+                  disabled={option.disabled}
                   data-changes-scope-option={option.id}
                   onClick={() => {
-                    setScope(option.id); setScopeOpen(false);
+                    pickScope(option.id); setScopeOpen(false);
                   }}
                   className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-                    'flex w-full items-center text-left text-foreground')}>
+                    'flex w-full items-center text-left text-foreground disabled:cursor-not-allowed disabled:opacity-50')}>
                   <span className="flex size-4 shrink-0 items-center justify-center">
                     {scope === option.id && <Check className="size-3.5" />}
                   </span>
-                  <span className="min-w-0 truncate">{option.label}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate">{option.label}</span>
+                    {option.note && (
+                      <span className="block text-[11px] leading-snug text-muted-foreground">
+                        {option.note}
+                      </span>
+                    )}
+                  </span>
                 </button>
               ))}
-              <button type="button" role="menuitemcheckbox"
-                aria-checked={false} disabled
-                data-changes-scope-option="working-tree"
-                className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW,
-                  'flex w-full items-center text-left text-foreground disabled:cursor-not-allowed disabled:opacity-50')}>
-                <span className="size-4 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block truncate">
-                    {t('chat.changes.scope_working_tree')}
-                  </span>
-                  <span className="block text-[11px] leading-snug text-muted-foreground">
-                    {t('chat.changes.working_tree_unavailable')}
-                  </span>
-                </span>
-              </button>
             </div>
           )}
         </div>
-        <span className="shrink-0 font-mono text-[11px] tabular-nums">
-          <span className="text-status-success">+{totals.additions}</span>{' '}
-          <span className="text-status-danger">−{totals.deletions}</span>
-        </span>
+        {(totals.additions > 0 || totals.deletions > 0) && (
+          <span className="shrink-0 font-mono text-[11px] tabular-nums">
+            <span className="text-status-success">+{totals.additions}</span>{' '}
+            <span className="text-status-danger">−{totals.deletions}</span>
+          </span>
+        )}
         <PaneMenu label={t('chat.changes.menu')} items={menuItems}
           dataAttr="data-changes-menu" />
       </div>
       <p className="shrink-0 px-3 pt-1.5 text-[11px] text-muted-foreground">
-        {t('chat.changes.working_tree_unavailable')}
+        {scopeNote}
+        {activeSnapshot && (
+          <> {t('chat.changes.updated_at', {
+            time: new Date(activeSnapshot.fetchedAt)
+              .toLocaleTimeString(typeof document !== 'undefined'
+                ? document.documentElement.lang || undefined : undefined),
+          })}</>
+        )}
       </p>
+      {gitError && (
+        <p role="alert" className="shrink-0 px-3 pt-1 text-[11px] text-status-danger">
+          {t(activeSnapshot || files.length > 0
+            ? 'chat.changes.refresh_failed' : 'chat.changes.load_failed',
+            { message: gitError })}{' '}
+          {onRefreshGit && (
+            <button type="button" onClick={onRefreshGit}
+              className="underline">{t('chat.changes.retry')}</button>
+          )}
+        </p>
+      )}
+      {activeSnapshot?.truncated
+        && activeSnapshot.totalFiles > activeSnapshot.files.length && (
+        <p className="shrink-0 px-3 pt-1 text-[11px] text-muted-foreground">
+          {t('chat.changes.truncated_note', {
+            shown: activeSnapshot.files.length,
+            total: activeSnapshot.totalFiles,
+          })}
+        </p>
+      )}
       {goToOpen && (
         <div className="mx-3 mt-2 shrink-0 rounded-lg border border-border p-2">
           <div className="flex items-center gap-1">
@@ -358,7 +473,7 @@ export function ChangesPane({
               .map((file) => (
                 <li key={file.key}>
                   <button type="button"
-                    onClick={() => { setGoToOpen(false); scrollToFile(file.path); }}
+                    onClick={() => { setGoToOpen(false); scrollToFile(file.key); }}
                     className="w-full truncate rounded-md px-1.5 py-1 text-left font-mono text-xs hover:bg-foreground/5">
                     {file.path}
                   </button>
@@ -389,41 +504,122 @@ export function ChangesPane({
         listPosition === 'left' ? 'flex-row' : 'flex-col')}>
         {fileList}
         <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-auto">
-          {visibleFiles.map((file) => (
-            <ChangesFileSection
-              key={file.key}
-              entry={file}
-              expanded={!collapsed.has(file.path)}
-              viewed={viewed.has(file.path)}
-              sideBySide={sideBySide}
-              wrap={wrap}
-              hideWhitespace={hideWhitespace}
-              query={query}
-              visibleLimit={visibleByPath[file.path] ?? DIFF_CARD_FILE_LINE_LIMIT}
-              comments={comments}
-              setComments={setComments}
-              onSendComment={onSendComment}
-              relativePath={workspaceRelativePath(file.path, workspacePath)}
-              onOpenFile={onOpenFile}
-              rewindAvailable={rewindAvailable}
-              onRewind={onRewind}
-              sectionRef={(node) => {
-                if (node) fileRefs.current.set(file.path, node);
-                else fileRefs.current.delete(file.path);
-              }}
-              onToggle={() => setCollapsed((prev) => toggleIn(prev, file.path))}
-              onToggleViewed={() => setViewed((prev) => toggleIn(prev, file.path))}
-              onLoadMore={() => setVisibleByPath((prev) => ({
-                ...prev,
-                [file.path]: (prev[file.path] ?? DIFF_CARD_FILE_LINE_LIMIT)
-                  + DIFF_CARD_FILE_LINE_LIMIT,
-              }))}
-              t={t}
-            />
-          ))}
+          {GROUP_ORDER.map((group) => {
+            const groupFiles = visibleFiles.filter((file) =>
+              isGitScope
+                ? (file as GitChangesFileEntry).group === group
+                : group === 'branch');
+            if (groupFiles.length === 0) return null;
+            return (
+              <div key={group} className="space-y-2">
+                {isGitScope && scope === 'working-tree' && (
+                  <h3 data-changes-group={group}
+                    className="px-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t(`chat.changes.group_${group}`)}
+                    {' '}({groupFiles.length})
+                  </h3>
+                )}
+                {groupFiles.map((file) => (
+                  <ChangesFileSection
+                    key={file.key}
+                    entry={file}
+                    expanded={!collapsed.has(file.key)}
+                    viewed={viewed.has(file.key)}
+                    sideBySide={sideBySide}
+                    wrap={wrap}
+                    hideWhitespace={hideWhitespace}
+                    query={query}
+                    visibleLimit={visibleByPath[file.key]
+                      ?? DIFF_CARD_FILE_LINE_LIMIT}
+                    comments={comments}
+                    setComments={setComments}
+                    onSendComment={onSendComment}
+                    relativePath={isGitScope
+                      ? file.path
+                      : workspaceRelativePath(file.path, workspacePath)}
+                    onOpenFile={onOpenFile}
+                    onOpenExternal={onOpenExternal}
+                    onRevertGitFile={onRevertGitFile}
+                    revertUnavailableReason={scope === 'branch'
+                      ? t('chat.changes.revert_unavailable_branch')
+                      : revertUnavailableReason}
+                    rewindAvailable={rewindAvailable}
+                    onRewind={onRewind}
+                    sectionRef={(node) => {
+                      if (node) fileRefs.current.set(file.key, node);
+                      else fileRefs.current.delete(file.key);
+                    }}
+                    onToggle={() => setCollapsed(
+                      (prev) => toggleIn(prev, file.key))}
+                    onToggleViewed={() => setViewed(
+                      (prev) => toggleIn(prev, file.key))}
+                    onLoadMore={() => setVisibleByPath((prev) => ({
+                      ...prev,
+                      [file.key]: (prev[file.key]
+                        ?? DIFF_CARD_FILE_LINE_LIMIT)
+                        + DIFF_CARD_FILE_LINE_LIMIT,
+                    }))}
+                    t={t}
+                  />
+                ))}
+              </div>
+            );
+          })}
+          {comments.comments
+            .filter((comment) => !files.some((file) =>
+              file.path === comment.path
+              || workspaceRelativePath(file.path, workspacePath)
+                === comment.path))
+            .map((comment) => (
+              <div key={comment.id}
+                className="rounded-xl border border-border bg-card px-3 py-2 text-xs">
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  {comment.path}:{comment.newLine ?? comment.oldLine ?? ''}
+                  {' '}<span className="text-status-warning">
+                    {t('chat.changes.comment_anchor_stale')}
+                  </span>
+                </p>
+                <p className="mt-1 whitespace-pre-wrap">{comment.text}</p>
+                <div className="mt-1 flex gap-1">
+                  {onSendComment && (
+                    <button type="button"
+                      onClick={() => onSendComment(
+                        `${comment.path}:${comment.newLine ?? comment.oldLine ?? ''}\n${comment.text}`)}
+                      className="rounded-md border border-border px-1.5 py-0.5 text-[11px] hover:bg-foreground/5">
+                      {t('chat.changes.comment_send')}
+                    </button>
+                  )}
+                  <button type="button"
+                    aria-label={t('chat.changes.comment_delete')}
+                    onClick={() => setComments((prev) => ({
+                      ...prev,
+                      comments: prev.comments.filter(
+                        (item) => item.id !== comment.id),
+                    }))}
+                    className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5">
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
           {visibleFiles.length === 0 && (
             <p className="text-xs text-muted-foreground">
-              {t('chat.changes.find_none')}
+              {query
+                ? t('chat.changes.find_none')
+                : gitLoading && isGitScope && !activeSnapshot
+                  ? t('chat.changes.loading')
+                  : scope === 'working-tree'
+                    ? workingUsable
+                      ? t('chat.changes.empty_working_tree')
+                      : reasonNote(workingTree)
+                        ?? t('chat.changes.unavailable')
+                    : scope === 'branch'
+                      ? branchUsable
+                        ? t('chat.changes.empty_branch',
+                          { base: baseBranch ?? '' })
+                        : reasonNote(branchChanges)
+                          ?? t('chat.changes.unavailable')
+                      : t('chat.changes.empty_session')}
             </p>
           )}
         </div>
@@ -435,7 +631,8 @@ export function ChangesPane({
 function ChangesFileSection({
   entry, expanded, viewed, sideBySide, wrap, hideWhitespace, query,
   visibleLimit, comments, setComments, onSendComment, relativePath,
-  onOpenFile, rewindAvailable, onRewind, sectionRef, onToggle,
+  onOpenFile, onOpenExternal, onRevertGitFile, revertUnavailableReason,
+  rewindAvailable, onRewind, sectionRef, onToggle,
   onToggleViewed, onLoadMore, t,
 }: {
   entry: ChangesFileEntry;
@@ -451,6 +648,9 @@ function ChangesFileSection({
   onSendComment?: (text: string) => void;
   relativePath: string | null;
   onOpenFile?: (relativePath: string) => void;
+  onOpenExternal?: (relativePath: string) => Promise<void>;
+  onRevertGitFile?: (file: GitChangesFileEntry) => Promise<void>;
+  revertUnavailableReason?: string;
   rewindAvailable?: boolean;
   onRewind?: (checkpointId: string) => void;
   sectionRef: (node: HTMLElement | null) => void;
@@ -466,69 +666,98 @@ function ChangesFileSection({
   }, [entry.file, hideWhitespace]);
   const lines = allLines.slice(0, visibleLimit);
   const remaining = allLines.length - lines.length;
-  const statsOnly = entry.binary
-    || (entry.truncated && entry.file.hunks.length === 0);
+  const gitEntry = entry as GitChangesFileEntry;
+  const statsOnly = entry.binary || gitEntry.kind === 'submodule'
+    || gitEntry.group === 'conflicted'
+    || entry.file.hunks.length === 0;
+  const [confirmingRevert, setConfirmingRevert] = useState(false);
+  const [revertError, setRevertError] = useState<string | null>(null);
+  const [externalError, setExternalError] = useState<string | null>(null);
+  const [reverting, setReverting] = useState(false);
 
-  const lineKey = (numbered: NumberedDiffLine, index: number) =>
-    `${entry.path}|${numbered.oldLine ?? ''}|${numbered.newLine ?? ''}|${index}`;
+  const lineKey = (numbered: NumberedDiffLine) => commentAnchorKey({
+    path: entry.path, oldLine: numbered.oldLine,
+    newLine: numbered.newLine, lineContent: numbered.line.content,
+  });
+  const anchoredKeys = new Set(allLines.map((numbered) => lineKey(numbered)));
+  const staleComments = comments.comments.filter((comment) =>
+    comment.path === entry.path
+    && !anchoredKeys.has(commentAnchorKey(comment)));
 
-  const commentBlock = (key: string, numbered: NumberedDiffLine) => {
-    const existing = comments.byLine[key] ?? [];
-    const drafting = comments.draftKey === key;
-    if (existing.length === 0 && !drafting) return null;
-    const location = `${entry.path}:${numbered.newLine ?? numbered.oldLine ?? ''}`;
+  const commentRow = (comment: ChangesComment, stale: boolean) => {
+    const location = `${comment.path}:${comment.newLine ?? comment.oldLine ?? ''}`;
     return (
-      <div className="border-y border-border/60 bg-muted/50 px-3 py-2 font-sans text-xs">
+      <div key={comment.id} className="mt-1.5 flex items-start gap-2">
+        <p className="min-w-0 flex-1 whitespace-pre-wrap">
+          {comment.text}
+          {stale && (
+            <span className="ml-1.5 text-[11px] text-status-warning">
+              {t('chat.changes.comment_anchor_stale')}
+            </span>
+          )}
+        </p>
+        {onSendComment && (
+          <button type="button"
+            onClick={() => onSendComment(`${location}\n${comment.text}`)}
+            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] hover:bg-foreground/5">
+            {t('chat.changes.comment_send')}
+          </button>
+        )}
+        <button type="button" aria-label={t('chat.changes.comment_delete')}
+          onClick={() => setComments((prev) => ({
+            ...prev,
+            comments: prev.comments.filter((item) => item.id !== comment.id),
+          }))}
+          className="shrink-0 rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5">
+          <X className="size-3.5" />
+        </button>
+      </div>
+    );
+  };
+
+  const commentBlock = (numbered: NumberedDiffLine) => {
+    const key = lineKey(numbered);
+    const existing = comments.comments.filter(
+      (comment) => commentAnchorKey(comment) === key);
+    const drafting = comments.draft?.key === key;
+    if (existing.length === 0 && !drafting) return null;
+    return (
+      <div data-changes-comment-block
+        className="border-y border-border/60 bg-muted/50 px-3 py-2 font-sans text-xs">
         <p className="text-[11px] text-muted-foreground">
           {t('chat.changes.comment_local_note')}
         </p>
-        {existing.map((text, index) => (
-          <div key={index} className="mt-1.5 flex items-start gap-2">
-            <p className="min-w-0 flex-1 whitespace-pre-wrap">{text}</p>
-            {onSendComment && (
-              <button type="button"
-                onClick={() => onSendComment(`${location}\n${text}`)}
-                className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] hover:bg-foreground/5">
-                {t('chat.changes.comment_send')}
-              </button>
-            )}
-            <button type="button" aria-label={t('chat.changes.comment_delete')}
-              onClick={() => setComments((prev) => ({
-                ...prev,
-                byLine: {
-                  ...prev.byLine,
-                  [key]: (prev.byLine[key] ?? []).filter((_, i) => i !== index),
-                },
-              }))}
-              className="shrink-0 rounded-md p-0.5 text-muted-foreground hover:bg-foreground/5">
-              <X className="size-3.5" />
-            </button>
-          </div>
-        ))}
+        {existing.map((comment) => commentRow(comment, false))}
         {drafting && (
           <div className="mt-1.5">
-            <textarea autoFocus value={comments.draft} rows={2}
+            <textarea autoFocus value={comments.draft?.text ?? ''} rows={2}
               onChange={(event) => setComments((prev) => ({
-                ...prev, draft: event.target.value,
+                ...prev, draft: { key, text: event.target.value },
               }))}
               placeholder={t('chat.changes.comment_placeholder')}
               aria-label={t('chat.changes.comment_add')}
               className="w-full rounded-md border border-border bg-background p-2 text-xs" />
             <div className="mt-1 flex gap-1">
-              <button type="button" disabled={!comments.draft.trim()}
+              <button type="button"
+                disabled={!comments.draft?.text.trim()}
                 onClick={() => setComments((prev) => ({
-                  byLine: {
-                    ...prev.byLine,
-                    [key]: [...(prev.byLine[key] ?? []), prev.draft.trim()],
-                  },
-                  draftKey: null, draft: '',
+                  comments: [...prev.comments, {
+                    id: `${Date.now()}-${prev.comments.length}`,
+                    path: entry.path,
+                    oldLine: numbered.oldLine,
+                    newLine: numbered.newLine,
+                    lineContent: numbered.line.content,
+                    text: prev.draft?.text.trim() ?? '',
+                    createdAt: Date.now(),
+                  }],
+                  draft: null,
                 }))}
                 className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-foreground/5 disabled:opacity-50">
                 {t('chat.changes.comment_add')}
               </button>
               <button type="button"
                 onClick={() => setComments((prev) => ({
-                  ...prev, draftKey: null, draft: '',
+                  ...prev, draft: null,
                 }))}
                 className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/5">
                 {t('chat.changes.close')}
@@ -540,19 +769,22 @@ function ChangesFileSection({
     );
   };
 
-  const addCommentButton = (key: string) => (
+  const addCommentButton = (numbered: NumberedDiffLine) => (
     <button type="button" aria-label={t('chat.changes.comment_add')}
       title={t('chat.changes.comment_add')}
-      onClick={() => setComments((prev) => ({
-        ...prev, draftKey: key, draft: '',
-      }))}
+      data-changes-add-comment
+      onClick={() => setComments((prev) => (
+        prev.draft?.text.trim() && prev.draft.key !== lineKey(numbered)
+          ? prev
+          : { ...prev, draft: { key: lineKey(numbered), text: '' } }
+      ))}
       className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-foreground/5 hover:text-foreground focus:opacity-100 group-hover:opacity-100">
       <MessageSquarePlus className="size-3.5" />
     </button>
   );
 
   const unifiedRow = (numbered: NumberedDiffLine, index: number) => {
-    const key = lineKey(numbered, index);
+    const key = `${lineKey(numbered)}|${index}`;
     const { line } = numbered;
     return (
       <React.Fragment key={key}>
@@ -573,9 +805,9 @@ function ChangesFileSection({
           </span>
           <LineCode content={line.content} highlight={highlight} wrap={wrap}
             matched={lineMatchesQuery(line, query)} />
-          {addCommentButton(key)}
+          {addCommentButton(numbered)}
         </div>
-        {commentBlock(key, numbered)}
+        {commentBlock(numbered)}
       </React.Fragment>
     );
   };
@@ -584,7 +816,7 @@ function ChangesFileSection({
     if (!numbered) return <div className="min-w-0 flex-1 bg-muted/40" />;
     const { line } = numbered;
     return (
-      <div className={cn('flex min-w-0 flex-1 items-stretch',
+      <div className={cn('group flex min-w-0 flex-1 items-stretch',
         line.type === 'addition' && 'bg-status-success/10',
         line.type === 'deletion' && 'bg-status-danger/10')}>
         <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/70">
@@ -592,6 +824,7 @@ function ChangesFileSection({
         </span>
         <LineCode content={line.content} highlight={highlight} wrap={wrap}
           matched={lineMatchesQuery(line, query)} />
+        {addCommentButton(numbered)}
       </div>
     );
   };
@@ -621,7 +854,8 @@ function ChangesFileSection({
             )}
             {entry.previousPath && (
               <span className="ml-1.5 text-muted-foreground">
-                ← {entry.previousPath}
+                ← {t('chat.changes.renamed_from',
+                  { path: entry.previousPath })}
               </span>
             )}
           </span>
@@ -656,12 +890,40 @@ function ChangesFileSection({
           className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
           <FileSymlink className="size-3.5" />
         </button>
-        <button type="button" disabled
-          title={t('chat.changes.external_open_unavailable')}
+        <button type="button"
+          disabled={!relativePath || !onOpenExternal}
+          title={relativePath && onOpenExternal
+            ? t('chat.changes.external_open')
+            : t('chat.changes.external_open_unavailable')}
           aria-label={t('chat.changes.external_open')}
-          className="shrink-0 cursor-not-allowed rounded-md p-1 text-muted-foreground opacity-40">
+          onClick={() => {
+            if (relativePath && onOpenExternal) {
+              void onOpenExternal(relativePath).catch((error: unknown) => {
+                setExternalError(error instanceof Error
+                  ? error.message : String(error));
+              });
+            }
+          }}
+          className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
           <ExternalLink className="size-3.5" />
         </button>
+        {gitEntry.group && (
+          <button type="button" data-changes-revert={entry.path}
+            disabled={!onRevertGitFile || gitEntry.group === 'conflicted' || gitEntry.group === 'branch'}
+            title={gitEntry.group === 'branch'
+              ? revertUnavailableReason
+                ?? t('chat.changes.revert_unavailable_branch')
+              : !onRevertGitFile
+              ? revertUnavailableReason ?? t('chat.changes.revert')
+              : gitEntry.group === 'conflicted'
+                ? t('chat.changes.revert_unavailable_conflict')
+                : t('chat.changes.revert')}
+            aria-label={t('chat.changes.revert')}
+            onClick={() => { setConfirmingRevert(true); setRevertError(null); }}
+            className="shrink-0 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
+            {t('chat.changes.revert')}
+          </button>
+        )}
         <button type="button" aria-pressed={viewed}
           title={t('chat.changes.viewed')}
           aria-label={t('chat.changes.viewed')}
@@ -674,22 +936,99 @@ function ChangesFileSection({
           {viewed ? <Check className="size-3" /> : <Circle className="size-3" />}
         </button>
       </div>
+      {confirmingRevert && gitEntry.group && (
+        <div data-changes-revert-confirm
+          className="border-t border-border/60 bg-muted/50 px-3 py-2 text-xs">
+          <p>{t(`chat.changes.revert_confirm_${gitEntry.group}`,
+            { path: entry.path })}</p>
+          <div className="mt-1.5 flex gap-1">
+            <button type="button" disabled={reverting}
+              onClick={() => {
+                if (!onRevertGitFile) return;
+                setReverting(true);
+                void onRevertGitFile(gitEntry)
+                  .then(() => setConfirmingRevert(false))
+                  .catch((error: unknown) => setRevertError(
+                    error instanceof Error ? error.message : String(error)))
+                  .finally(() => setReverting(false));
+              }}
+              className="rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-foreground/5 disabled:opacity-50">
+              {t('chat.changes.revert_confirm_action')}
+            </button>
+            <button type="button" disabled={reverting}
+              onClick={() => setConfirmingRevert(false)}
+              className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/5">
+              {t('chat.changes.revert_cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+      {externalError && (
+        <p role="alert" className="border-t border-border/60 px-3 py-2 text-[11px] text-status-danger">
+          {t('chat.changes.external_open_failed',
+            { message: externalError })}
+        </p>
+      )}
+      {revertError && (
+        <p role="alert" className="border-t border-border/60 px-3 py-2 text-[11px] text-status-danger">
+          {t('chat.changes.revert_failed', { message: revertError })}
+        </p>
+      )}
+      {expanded && staleComments.length > 0 && (
+        <div className="border-t border-border/60 bg-muted/50 px-3 py-2 text-xs">
+          <p className="text-[11px] text-muted-foreground">
+            {t('chat.changes.comment_stale_note')}
+          </p>
+          {staleComments.map((comment) => commentRow(comment, true))}
+        </div>
+      )}
       {expanded && (
         statsOnly ? (
           <p className="border-t border-border/60 px-3 py-2 text-[11px] text-muted-foreground">
-            {entry.binary
-              ? t('chat.diff_card.binary')
-              : t('chat.diff_card.truncated_file')}
+            {gitEntry.group === 'conflicted'
+              ? t('chat.changes.conflict_note')
+              : gitEntry.kind === 'submodule'
+                ? t('chat.changes.submodule_note')
+                : entry.binary
+                  ? t('chat.changes.binary_note', {
+                    size: gitEntry.sizeBytes !== undefined
+                      ? t('chat.changes.size_suffix',
+                        { size: formatBytes(gitEntry.sizeBytes) }) : '',
+                  })
+                  : entry.truncated
+                    ? t('chat.changes.file_truncated', {
+                      additions: entry.additions,
+                      deletions: entry.deletions,
+                    })
+                    : t('chat.changes.no_textual_diff', {
+                      size: gitEntry.sizeBytes !== undefined
+                        ? t('chat.changes.size_suffix',
+                          { size: formatBytes(gitEntry.sizeBytes) }) : '',
+                    })}
           </p>
         ) : (
           <div className="overflow-x-auto border-t border-border/60 py-1 font-mono text-[11px] leading-5">
+            {gitEntry.kind === 'symlink' && (
+              <p className="px-3 py-1 font-sans text-[11px] text-muted-foreground">
+                {t('chat.changes.symlink_note', {
+                  size: gitEntry.sizeBytes !== undefined
+                    ? t('chat.changes.size_suffix',
+                      { size: formatBytes(gitEntry.sizeBytes) }) : '',
+                })}
+              </p>
+            )}
             {sideBySide
               ? sideBySideRows(lines).map((row, index) => (
-                <div key={index} className="flex items-stretch">
-                  {sideCell(row.left, 'left')}
-                  <div className="w-px shrink-0 bg-border/60" />
-                  {sideCell(row.right, 'right')}
-                </div>
+                <React.Fragment key={index}>
+                  <div className="flex items-stretch">
+                    {sideCell(row.left, 'left')}
+                    <div className="w-px shrink-0 bg-border/60" />
+                    {sideCell(row.right, 'right')}
+                  </div>
+                  {row.left && commentBlock(row.left)}
+                  {row.right && row.right !== row.left
+                    && commentBlock(row.right)}
+                </React.Fragment>
               ))
               : lines.map(unifiedRow)}
             {remaining > 0 && (

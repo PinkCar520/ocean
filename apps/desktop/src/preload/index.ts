@@ -467,6 +467,16 @@ const api = {
   }> => ipcRenderer.invoke('local-file-search', request),
   cancelLocalFileSearch: (id: string): Promise<void> =>
     ipcRenderer.invoke('local-file-search-cancel', id),
+  getLocalGitChanges: (
+    workspace: string, scope: 'working-tree' | 'branch'
+  ): Promise<unknown> =>
+    ipcRenderer.invoke('local-git-changes', { workspace, scope }),
+  revertLocalGitChange: (request: {
+    workspace: string; path: string; previousPath?: string
+    group: 'staged' | 'unstaged' | 'untracked'
+    permissionMode: 'manual' | 'auto' | 'bypass'; confirmed?: boolean
+  }): Promise<{ path: string; group: string }> =>
+    ipcRenderer.invoke('local-git-revert', request),
   readLocalFile: (workspace: string, path: string): Promise<LocalWorkspaceFile> =>
     ipcRenderer.invoke('local-file-read', { workspace, path }),
   writeLocalFile: (request: {

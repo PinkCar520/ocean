@@ -196,9 +196,9 @@ describe('ActivityPanel batch-A honesty', () => {
       <ActivityPanel {...baseProps} changesCount={0}
         changesAdditions={0} changesDeletions={0} t={t} />,
     );
-    expect(html).toContain('本会话暂无改动');
+    expect(html).toContain('暂无改动');
     expect(html).toContain('data-activity-changes-scope');
-    expect(html).toContain('不含 working tree 实时对比');
+    expect(html).toContain('Working tree 未提交改动');
     expect(html).not.toContain('+0');
   });
 });

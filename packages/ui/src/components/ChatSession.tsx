@@ -80,7 +80,7 @@ import { CloudFilePane } from './chat/CloudFilePane';
 import {
   aggregateChangesFiles,
   changesTotals as computeChangesTotals, diffCardEntriesFromMessages,
-  mergeChangesEntries,
+  gitSnapshotTotals, mergeChangesEntries, type GitChangesFileEntry,
 } from '../lib/changes-pane';
 import {
   activityPanelAvailable, conversationStarted,
@@ -96,6 +96,9 @@ import { localMeasurementRecord, reportTodoMeasurement, useServerTodo } from '..
 import type {
   LocalRewindMode, LocalRewindPreview, LocalRewindTarget, LocalSessionBridge,
 } from '../lib/local-session';
+import {
+  gitChangesSnapshotSchema, type GitChangesSnapshot,
+} from '@ocean/contracts';
 import { RewindDialog } from './chat/RewindDialog';
 import { useLocalSession } from '../lib/useLocalSession';
 import {
@@ -652,9 +655,8 @@ export function ChatSession({
         checkpointId: tool.checkpointId,
       })),
   ), [messages, local.runState.tools]);
-  const changesTotals = useMemo(
+  const sessionChangesTotals = useMemo(
     () => computeChangesTotals(changesEntries), [changesEntries]);
-  const changesCount = changesTotals.count;
   const listLocalFiles = localBridge?.listLocalFiles;
   const searchLocalFiles = localBridge?.searchLocalFiles;
   const cancelLocalFileSearch = localBridge?.cancelLocalFileSearch;
@@ -729,6 +731,128 @@ export function ChatSession({
       JSON.stringify(prev) === JSON.stringify(tabs) ? prev : tabs));
     setActiveFileTabId(activeId);
   }, []);
+  // Live git changes (Working tree / branch): local host or cloud
+  // endpoint, same snapshot shape. Polls while bound — throttled
+  // while a turn runs, paused while the document is hidden; a
+  // sequence guard drops stale results, failures keep last data.
+  const [gitSnapshots, setGitSnapshots] = useState<{
+    workingTree: GitChangesSnapshot | null;
+    branch: GitChangesSnapshot | null;
+  }>({ workingTree: null, branch: null });
+  const [gitLoading, setGitLoading] = useState(false);
+  const [gitError, setGitError] = useState<string | null>(null);
+  const gitSeqRef = useRef(0);
+  const gitInFlightRef = useRef(false);
+  const gitBoundKey = local.isLocal
+    ? effectiveLocalWorkspacePath
+      ? `local:${effectiveLocalWorkspacePath}` : null
+    : cloudFilesBound
+      ? `cloud-session:${sessionId}`
+      : draftRepository
+        ? `cloud-draft:${draftRepository.repositoryId}@${draftRepository.branch ?? ''}`
+        : null;
+  const refreshGitChanges = useCallback(async () => {
+    if (!gitBoundKey || gitInFlightRef.current) return;
+    gitInFlightRef.current = true;
+    const seq = ++gitSeqRef.current;
+    setGitLoading(true);
+    const fetchScope = async (
+      scope: 'working-tree' | 'branch',
+    ): Promise<GitChangesSnapshot> => {
+      if (local.isLocal) {
+        if (!localBridge?.getLocalGitChanges
+          || !effectiveLocalWorkspacePath) {
+          throw new Error(t('chat.changes.reload_unavailable'));
+        }
+        return localBridge.getLocalGitChanges(
+          effectiveLocalWorkspacePath, scope);
+      }
+      const base = cloudFilesBound
+        ? `/api/code/sessions/${encodeURIComponent(sessionId!)}`
+        : `/api/code/repositories/${encodeURIComponent(draftRepository!.repositoryId)}`;
+      const branchQuery = !cloudFilesBound && draftRepository?.branch
+        ? `&branch=${encodeURIComponent(draftRepository.branch)}` : '';
+      const payload = await host.transport.api.get<any>(
+        `${base}/changes?scope=${scope}${branchQuery}`);
+      if (!payload?.success || !payload.data) {
+        const error = payload?.error;
+        throw new Error(typeof error === 'string' ? error
+          : error?.message ?? t('chat.changes.load_failed',
+            { message: scope }));
+      }
+      const parsed = gitChangesSnapshotSchema.safeParse(payload.data);
+      if (!parsed.success) {
+        throw new Error(t('chat.changes.load_failed',
+          { message: scope }));
+      }
+      return parsed.data;
+    };
+    try {
+      const [wt, br] = await Promise.allSettled([
+        fetchScope('working-tree'), fetchScope('branch'),
+      ]);
+      if (gitSeqRef.current !== seq) return;
+      // One scope failing keeps the other's fresh data.
+      setGitSnapshots((prev) => ({
+        workingTree: wt.status === 'fulfilled'
+          ? wt.value : prev.workingTree,
+        branch: br.status === 'fulfilled' ? br.value : prev.branch,
+      }));
+      const failed = [wt, br].find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected');
+      setGitError(failed
+        ? (failed.reason instanceof Error
+          ? failed.reason.message : String(failed.reason))
+        : null);
+    } finally {
+      gitInFlightRef.current = false;
+      if (gitSeqRef.current === seq) setGitLoading(false);
+    }
+  }, [gitBoundKey, local.isLocal, localBridge, effectiveLocalWorkspacePath,
+    cloudFilesBound, sessionId, draftRepository, host, t]);
+  const gitBoundKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (gitBoundKeyRef.current !== gitBoundKey) {
+      gitBoundKeyRef.current = gitBoundKey;
+      gitSeqRef.current += 1;
+      setGitSnapshots({ workingTree: null, branch: null });
+      setGitError(null);
+    }
+    if (!gitBoundKey) return;
+    void refreshGitChanges();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshGitChanges();
+      }
+    }, isLoading ? 15_000 : 5_000);
+    return () => clearInterval(timer);
+  }, [gitBoundKey, isLoading, refreshGitChanges]);
+  // Counts follow the default scope: Working tree, else Branch
+  // (cloud shared checkout), else session records.
+  const changesTotals = gitSnapshotTotals(gitSnapshots.workingTree)
+    ?? gitSnapshotTotals(gitSnapshots.branch)
+    ?? sessionChangesTotals;
+  const changesCount = changesTotals.count;
+  const revertGitFile = useCallback(async (file: GitChangesFileEntry) => {
+    if (!local.isLocal || !localBridge?.revertLocalGitChange
+      || !effectiveLocalWorkspacePath) {
+      throw new Error(t('chat.changes.revert_unavailable_cloud'));
+    }
+    if (file.group === 'branch' || file.group === 'conflicted') {
+      throw new Error(t('chat.changes.revert_unavailable_conflict'));
+    }
+    await localBridge.revertLocalGitChange({
+      workspace: effectiveLocalWorkspacePath,
+      path: file.path,
+      previousPath: file.previousPath,
+      group: file.group,
+      permissionMode,
+      confirmed: true,
+    });
+    await refreshGitChanges();
+  }, [local.isLocal, localBridge, effectiveLocalWorkspacePath,
+    permissionMode, refreshGitChanges, t]);
+
   // Per-file session changes for the Files "show changes" toggle —
   // the same aggregation the Changes tab renders.
   const fileChanges = useMemo(
@@ -762,7 +886,23 @@ export function ChatSession({
         return (
           <ChangesPane
             entries={changesEntries}
+            workingTree={gitSnapshots.workingTree}
+            branchChanges={gitSnapshots.branch}
+            gitLoading={gitLoading}
+            gitError={gitError}
+            onRefreshGit={gitBoundKey
+              ? () => void refreshGitChanges() : undefined}
+            onRevertGitFile={local.isLocal ? revertGitFile : undefined}
+            revertUnavailableReason={local.isLocal
+              ? undefined : t('chat.changes.revert_unavailable_cloud')}
+            commentScopeKey={gitBoundKey ?? `unbound:${sessionId ?? 'draft'}`}
             workspacePath={local.isLocal ? effectiveLocalWorkspacePath : undefined}
+            onOpenExternal={local.isLocal
+              && localBridge?.openLocalFileExternal
+              && effectiveLocalWorkspacePath
+              ? (path) => localBridge.openLocalFileExternal!(
+                  effectiveLocalWorkspacePath, path)
+              : undefined}
             rewindAvailable={rewindAvailable}
             onRewind={(checkpointId) => openRewind({ checkpointId })}
             onOpenFile={(path) => {
@@ -811,7 +951,8 @@ export function ChatSession({
             onOpenEditor={localBridge?.openLocalFileInEditor && effectiveLocalWorkspacePath
               ? (path, editor) => localBridge.openLocalFileInEditor!(effectiveLocalWorkspacePath, path, editor)
               : undefined}
-            onOpenExternal={localBridge?.openLocalFileExternal
+            onOpenExternal={local.isLocal
+              && localBridge?.openLocalFileExternal
               && effectiveLocalWorkspacePath
               ? (path) => localBridge.openLocalFileExternal!(
                   effectiveLocalWorkspacePath, path)

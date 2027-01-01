@@ -271,6 +271,29 @@ export class CodeService {
       .listDraftRepositoryFiles(userId, repositoryId, branch, path);
   }
 
+  async listBoundChanges(
+    userId: string, sessionId: string,
+    scope: 'working-tree' | 'branch',
+  ) {
+    return createBoundWorkspaceReader(this.prisma).listBoundChanges(
+      userId, sessionId, scope,
+    );
+  }
+
+  async listDraftRepositoryChanges(
+    userId: string, repositoryId: string,
+    branch: string | undefined, scope: 'working-tree' | 'branch',
+  ) {
+    return createBoundWorkspaceReader(this.prisma)
+      .listDraftRepositoryChanges(userId, repositoryId, branch, scope);
+  }
+
+  async revertBoundChange(userId: string, sessionId: string) {
+    return createBoundWorkspaceReader(this.prisma).revertBoundChange(
+      userId, sessionId,
+    );
+  }
+
   async searchBoundFiles(
     userId: string, sessionId: string,
     request: { query: string; respectIgnore: boolean; showDotFiles: boolean },
