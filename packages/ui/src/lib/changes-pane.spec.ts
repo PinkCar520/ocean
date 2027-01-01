@@ -196,8 +196,11 @@ describe('cloud diff cards and count口径', () => {
 });
 
 import {
-  commentAnchorKey, gitSnapshotFiles, gitSnapshotTotals,
-  loadChangesComments, saveChangesComments,
+  anchorsForPath, commentAnchorKey, commentsForPath,
+  estimateChangesCardHeight,
+  gitSnapshotFiles, gitSnapshotTotals, indexChangesComments,
+  loadChangesComments, saveChangesComments, stabilizeChangesFiles,
+  stabilizeCommentIndex,
 } from './changes-pane';
 import type { GitChangesSnapshot } from '@ocean/contracts';
 
@@ -245,5 +248,72 @@ describe('git snapshot + comment persistence', () => {
     expect(loadChangesComments(storage, 'other'))
       .toEqual({ comments: [], draft: null });
     expect(commentAnchorKey(comment)).toBe('a.ts||3|x');
+  });
+});
+
+describe('changes pane performance helpers', () => {
+  const file = (path: string, additions: number) => ({
+    key: path, path, status: 'modified' as const, additions,
+    deletions: 0, binary: false, truncated: false, occurrences: 1,
+    file: {
+      path, status: 'modified' as const, additions, deletions: 0,
+      truncated: false, hunks: [],
+    },
+  });
+
+  it('unchanged poll snapshot keeps file and array identity', () => {
+    const first = [file('a.ts', 1), file('b.ts', 2)];
+    const repolled = [file('a.ts', 1), file('b.ts', 2)];
+    expect(stabilizeChangesFiles(first, repolled)).toBe(first);
+  });
+
+  it('only the changed file gets a new identity', () => {
+    const first = [file('a.ts', 1), file('b.ts', 2)];
+    const next = stabilizeChangesFiles(
+      first, [file('a.ts', 1), file('b.ts', 3)]);
+    expect(next).not.toBe(first);
+    expect(next[0]).toBe(first[0]);
+    expect(next[1]).not.toBe(first[1]);
+    expect(next[1].additions).toBe(3);
+  });
+
+  it('comments index by anchor and path, empty path is stable', () => {
+    const comment = {
+      id: 'c1', path: 'a.ts', oldLine: null, newLine: 3,
+      lineContent: 'x', text: 'hi', createdAt: 1,
+    };
+    const index = indexChangesComments([comment]);
+    expect(anchorsForPath(index, 'a.ts').get('a.ts||3|x'))
+      .toEqual([comment]);
+    expect(commentsForPath(index.byPath, 'a.ts')).toEqual([comment]);
+    expect(commentsForPath(index.byPath, 'none.ts'))
+      .toBe(commentsForPath(index.byPath, 'other.ts'));
+  });
+
+  it('comment change on one path keeps other paths identity', () => {
+    const mk = (id: string, path: string) => ({
+      id, path, oldLine: null, newLine: 1, lineContent: 'x',
+      text: id, createdAt: 1,
+    });
+    const first = indexChangesComments([mk('c1', 'a.ts'), mk('c2', 'b.ts')]);
+    const next = stabilizeCommentIndex(first, indexChangesComments(
+      [mk('c1', 'a.ts'), mk('c2', 'b.ts'), mk('c3', 'b.ts')]));
+    expect(next.byPath.get('a.ts')).toBe(first.byPath.get('a.ts'));
+    expect(anchorsForPath(next, 'a.ts'))
+      .toBe(anchorsForPath(first, 'a.ts'));
+    expect(next.byPath.get('b.ts')).not.toBe(first.byPath.get('b.ts'));
+    expect(next.byPath.get('b.ts')).toHaveLength(2);
+  });
+
+  it('card placeholder height follows visible line count', () => {
+    expect(estimateChangesCardHeight(
+      { expanded: false, visibleLines: 100 })).toBe(37);
+    expect(estimateChangesCardHeight(
+      { expanded: true, visibleLines: 10 })).toBe(266);
+    expect(estimateChangesCardHeight(
+      { expanded: true, visibleLines: 500, hasLoadMore: true }))
+      .toBe(37 + 9 + 500 * 22 + 44);
+    expect(estimateChangesCardHeight(
+      { expanded: true, visibleLines: 0, statsOnly: true })).toBe(72);
   });
 });

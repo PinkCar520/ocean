@@ -1,9 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  memo, useCallback, useEffect, useMemo, useRef, useState,
+} from 'react';
 import {
   Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown,
-  Circle, ExternalLink, FileSymlink, MessageSquarePlus, RefreshCw, Search, X,
+  Circle, ExternalLink, FileSymlink, History, MessageSquarePlus,
+  RefreshCw, Search, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useShiki } from '../../lib/shiki';
@@ -11,10 +14,13 @@ import {
   DIFF_CARD_FILE_LINE_LIMIT, diffLanguageForPath,
 } from '../../lib/diff-card';
 import {
-  aggregateChangesFiles, baseName, changesScopeLabel,
-  commentAnchorKey, dirName, fileMatchesQuery, gitSnapshotFiles,
-  lineMatchesQuery, loadChangesComments,
-  numberDiffLines, saveChangesComments, STATUS_LETTER,
+  aggregateChangesFiles, anchorsForPath, baseName, changesScopeLabel,
+  commentAnchorKey, commentsForPath, dirName,
+  estimateChangesCardHeight, fileMatchesQuery, gitSnapshotFiles,
+  indexChangesComments, lineMatchesQuery, loadChangesComments,
+  numberDiffLines, saveChangesComments, stabilizeChangesFiles,
+  stabilizeCommentIndex, type ChangesCommentIndex,
+  STATUS_LETTER,
   workspaceRelativePath,
   type ChangesCardEntry, type ChangesComment, type ChangesFileEntry,
   type GitChangesFileEntry, type NumberedDiffLine,
@@ -69,30 +75,64 @@ const STATUS_CLASS: Record<ChangesFileEntry['status'], string> = {
   renamed: 'text-muted-foreground',
 };
 
+const HIGHLIGHT_CACHE_LIMIT = 8000;
+const highlightCache = new Map<string, string | null>();
+
+/**
+ * 行高亮缓存：同一语言同一行内容只算一次，滚动与重渲染
+ * 直接命中；有界淘汰最旧条目，长会话不无限增长。
+ */
+export function highlightLineCached(
+  highlighter: {
+    getLoadedLanguages: () => string[];
+    codeToHtml: (code: string, options: {
+      lang: string; theme: string;
+    }) => string;
+  },
+  language: string,
+  content: string,
+): string | null {
+  if (!content) return null;
+  const lang = highlighter.getLoadedLanguages()
+    .includes(language) ? language : 'text';
+  const cacheKey = `${lang}\0${content}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) {
+    highlightCache.delete(cacheKey);
+    highlightCache.set(cacheKey, cached);
+    return cached;
+  }
+  let result: string | null = null;
+  try {
+    const html = highlighter.codeToHtml(content, {
+      lang, theme: 'github-light',
+    });
+    const match = /<code[^>]*>([\s\S]*)<\/code>/.exec(html);
+    result = match ? match[1].replace(/\n$/, '') : null;
+  } catch {
+    result = null;
+  }
+  highlightCache.set(cacheKey, result);
+  if (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  return result;
+}
+
 function useLineHighlighter(language: string) {
   const { highlighter, isReady } = useShiki();
-  return useMemo(() => (content: string): string | null => {
-    if (!isReady || !highlighter || !content) return null;
-    try {
-      const langs = highlighter.getLoadedLanguages();
-      const lang = langs.includes(language as never) ? language : 'text';
-      const html = highlighter.codeToHtml(content, {
-        lang, theme: 'github-light',
-      });
-      const match = /<code[^>]*>([\s\S]*)<\/code>/.exec(html);
-      return match ? match[1].replace(/\n$/, '') : null;
-    } catch {
-      return null;
-    }
+  return useCallback((content: string): string | null => {
+    if (!isReady || !highlighter) return null;
+    return highlightLineCached(highlighter, language, content);
   }, [highlighter, isReady, language]);
 }
 
-function LineCode({ content, highlight, matched }: {
+const LineCode = memo(function LineCode({ content, html, matched }: {
   content: string;
-  highlight: (content: string) => string | null;
+  html: string | null;
   matched: boolean;
 }) {
-  const html = highlight(content);
   const className = cn(
     'min-w-0 flex-1 px-2 py-px',
     'whitespace-pre',
@@ -101,7 +141,7 @@ function LineCode({ content, highlight, matched }: {
   return html
     ? <span className={className} dangerouslySetInnerHTML={{ __html: html }} />
     : <span className={className}>{content || ' '}</span>;
-}
+});
 
 interface CommentState {
   comments: ChangesComment[];
@@ -212,12 +252,33 @@ export function ChangesPane({
   const isGitScope = scope === 'working-tree' || scope === 'branch';
   const activeSnapshot = scope === 'working-tree'
     ? workingTree : scope === 'branch' ? branchChanges : null;
-  const files = useMemo<ChangesFileEntry[]>(() => {
-    if (scope === 'working-tree') return gitSnapshotFiles(workingTree);
-    if (scope === 'branch') return gitSnapshotFiles(branchChanges);
-    return aggregateChangesFiles(
-      entries, scope === 'session' ? 'all' : scope);
-  }, [entries, scope, workingTree, branchChanges]);
+  // 依赖按范围收窄：git 范围不依赖会话 entries，模型流式
+  // 输出时不重算文件列表与身份比较。
+  const gitFiles = useMemo<ChangesFileEntry[]>(() => scope === 'branch'
+    ? gitSnapshotFiles(branchChanges)
+    : gitSnapshotFiles(workingTree),
+  [scope, workingTree, branchChanges]);
+  const sessionFiles = useMemo<ChangesFileEntry[]>(() => isGitScope
+    ? [] : aggregateChangesFiles(
+      entries, scope === 'session' ? 'all' : scope),
+  [entries, scope, isGitScope]);
+  const rawFiles = isGitScope ? gitFiles : sessionFiles;
+  // 轮询拿到内容未变的快照时保持文件对象身份，卡片不重渲染。
+  const stableFilesRef = useRef<readonly ChangesFileEntry[]>([]);
+  const files = useMemo(() => {
+    const stabilized = stabilizeChangesFiles(
+      stableFilesRef.current, rawFiles);
+    stableFilesRef.current = stabilized;
+    return stabilized;
+  }, [rawFiles]);
+  const commentIndexRef = useRef<ChangesCommentIndex>(
+    indexChangesComments([]));
+  const commentIndex = useMemo(() => {
+    const stabilized = stabilizeCommentIndex(
+      commentIndexRef.current, indexChangesComments(comments.comments));
+    commentIndexRef.current = stabilized;
+    return stabilized;
+  }, [comments.comments]);
   const visibleFiles = useMemo(
     () => files.filter((file) => fileMatchesQuery(file, query)),
     [files, query]);
@@ -238,7 +299,54 @@ export function ChangesPane({
     return next;
   };
 
-  const scrollToFile = (path: string) => {
+  // 回调身份稳定：父层内联回调经 ref 转发，卡片 memo 不被
+  // 每次渲染的新函数击穿；行为始终取最新 props。
+  const latestRef = useRef({
+    onSendComment, onOpenFile, onOpenExternal, onRevertGitFile, onRewind,
+  });
+  latestRef.current = {
+    onSendComment, onOpenFile, onOpenExternal, onRevertGitFile, onRewind,
+  };
+  const stableSendComment = useCallback(
+    (text: string) => latestRef.current.onSendComment?.(text), []);
+  const stableOpenFile = useCallback(
+    (path: string) => latestRef.current.onOpenFile?.(path), []);
+  const stableOpenExternal = useCallback(
+    (path: string) => latestRef.current.onOpenExternal
+      ? latestRef.current.onOpenExternal(path)
+      : Promise.resolve(), []);
+  const stableRevert = useCallback(
+    (file: GitChangesFileEntry) => latestRef.current.onRevertGitFile
+      ? latestRef.current.onRevertGitFile(file)
+      : Promise.resolve(), []);
+  const stableRewind = useCallback(
+    (checkpointId: string) => latestRef.current.onRewind?.(checkpointId),
+    []);
+  const toggleCollapsed = useCallback((key: string) => {
+    setCollapsed((prev) => toggleIn(prev, key));
+  }, []);
+  const toggleViewed = useCallback((key: string) => {
+    setViewed((prev) => toggleIn(prev, key));
+  }, []);
+  const loadMore = useCallback((key: string) => {
+    setVisibleByPath((prev) => ({
+      ...prev,
+      [key]: (prev[key] ?? DIFF_CARD_FILE_LINE_LIMIT)
+        + DIFF_CARD_FILE_LINE_LIMIT,
+    }));
+  }, []);
+  const registerSection = useCallback(
+    (key: string, node: HTMLElement | null) => {
+      if (node) fileRefs.current.set(key, node);
+      else fileRefs.current.delete(key);
+    }, []);
+  const registerListEntry = useCallback(
+    (key: string, node: HTMLButtonElement | null) => {
+      if (node) fileListRefs.current.set(key, node);
+      else fileListRefs.current.delete(key);
+    }, []);
+
+  const scrollToFile = useCallback((path: string) => {
     setActiveFileKey(path);
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -253,7 +361,7 @@ export function ChangesPane({
         - scroller.getBoundingClientRect().top;
       scroller.scrollTo({ top, behavior: 'smooth' });
     });
-  };
+  }, []);
 
   useEffect(() => {
     setActiveFileKey((current) => files.some((file) => file.key === current)
@@ -360,36 +468,10 @@ export function ChangesPane({
         'w-[244px] border-border/60 px-2',
         listPosition === 'left' ? 'border-r' : 'border-l')}>
       {visibleFiles.map((file) => (
-        <li key={file.key}
-          className="[content-visibility:auto] [contain-intrinsic-size:auto_36px]">
-          <button type="button" data-changes-file-entry={file.path}
-            ref={(node) => {
-              if (node) fileListRefs.current.set(file.key, node);
-              else fileListRefs.current.delete(file.key);
-            }}
-            onClick={() => scrollToFile(file.key)}
-            aria-current={activeFileKey === file.key ? 'true' : undefined}
-            className={cn('flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-foreground/5',
-              activeFileKey === file.key && 'bg-foreground/5')}>
-            <span aria-hidden="true"
-              className={cn('w-3 shrink-0 text-center font-mono font-semibold',
-                STATUS_CLASS[file.status])}>
-              {STATUS_LETTER[file.status]}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">{baseName(file.path)}</span>
-              {dirName(file.path) && (
-                <span className="block truncate text-[11px] text-muted-foreground">
-                  {dirName(file.path)}
-                </span>
-              )}
-            </span>
-            <span className="shrink-0 font-mono text-[11px] tabular-nums">
-              <span className="text-status-success">+{file.additions}</span>{' '}
-              <span className="text-status-danger">−{file.deletions}</span>
-            </span>
-          </button>
-        </li>
+        <ChangesFileListItem key={file.key} file={file}
+          active={activeFileKey === file.key}
+          onSelect={scrollToFile}
+          registerEntry={registerListEntry} />
       ))}
     </ul>
   );
@@ -628,34 +710,32 @@ export function ChangesPane({
                     query={query}
                     visibleLimit={visibleByPath[file.key]
                       ?? DIFF_CARD_FILE_LINE_LIMIT}
-                    comments={comments}
+                    fileComments={commentsForPath(
+                      commentIndex.byPath, file.path)}
+                    commentsByAnchor={anchorsForPath(commentIndex, file.path)}
+                    draft={comments.draft
+                      && comments.draft.key.startsWith(`${file.path}|`)
+                      ? comments.draft : null}
                     setComments={setComments}
-                    onSendComment={onSendComment}
+                    onSendComment={onSendComment
+                      ? stableSendComment : undefined}
                     relativePath={isGitScope
                       ? file.path
                       : workspaceRelativePath(file.path, workspacePath)}
-                    onOpenFile={onOpenFile}
-                    onOpenExternal={onOpenExternal}
-                    onRevertGitFile={onRevertGitFile}
+                    onOpenFile={onOpenFile ? stableOpenFile : undefined}
+                    onOpenExternal={onOpenExternal
+                      ? stableOpenExternal : undefined}
+                    onRevertGitFile={onRevertGitFile
+                      ? stableRevert : undefined}
                     revertUnavailableReason={scope === 'branch'
                       ? t('chat.changes.revert_unavailable_branch')
                       : revertUnavailableReason}
                     rewindAvailable={rewindAvailable}
-                    onRewind={onRewind}
-                    sectionRef={(node) => {
-                      if (node) fileRefs.current.set(file.key, node);
-                      else fileRefs.current.delete(file.key);
-                    }}
-                    onToggle={() => setCollapsed(
-                      (prev) => toggleIn(prev, file.key))}
-                    onToggleViewed={() => setViewed(
-                      (prev) => toggleIn(prev, file.key))}
-                    onLoadMore={() => setVisibleByPath((prev) => ({
-                      ...prev,
-                      [file.key]: (prev[file.key]
-                        ?? DIFF_CARD_FILE_LINE_LIMIT)
-                        + DIFF_CARD_FILE_LINE_LIMIT,
-                    }))}
+                    onRewind={onRewind ? stableRewind : undefined}
+                    sectionRef={registerSection}
+                    onToggle={toggleCollapsed}
+                    onToggleViewed={toggleViewed}
+                    onLoadMore={loadMore}
                     t={t}
                   />
                 ))}
@@ -726,9 +806,48 @@ export function ChangesPane({
   );
 }
 
-function ChangesFileSection({
+const ChangesFileListItem = memo(function ChangesFileListItem({
+  file, active, onSelect, registerEntry,
+}: {
+  file: ChangesFileEntry;
+  active: boolean;
+  onSelect: (key: string) => void;
+  registerEntry: (key: string, node: HTMLButtonElement | null) => void;
+}) {
+  return (
+    <li className="[content-visibility:auto] [contain-intrinsic-size:auto_36px]">
+      <button type="button" data-changes-file-entry={file.path}
+        ref={(node) => registerEntry(file.key, node)}
+        onClick={() => onSelect(file.key)}
+        aria-current={active ? 'true' : undefined}
+        className={cn('flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-foreground/5',
+          active && 'bg-foreground/5')}>
+        <span aria-hidden="true"
+          className={cn('w-3 shrink-0 text-center font-mono font-semibold',
+            STATUS_CLASS[file.status])}>
+          {STATUS_LETTER[file.status]}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{baseName(file.path)}</span>
+          {dirName(file.path) && (
+            <span className="block truncate text-[11px] text-muted-foreground">
+              {dirName(file.path)}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums">
+          <span className="text-status-success">+{file.additions}</span>{' '}
+          <span className="text-status-danger">−{file.deletions}</span>
+        </span>
+      </button>
+    </li>
+  );
+});
+
+const ChangesFileSection = memo(function ChangesFileSection({
   entry, expanded, viewed, query,
-  visibleLimit, comments, setComments, onSendComment, relativePath,
+  visibleLimit, fileComments, commentsByAnchor, draft,
+  setComments, onSendComment, relativePath,
   onOpenFile, onOpenExternal, onRevertGitFile, revertUnavailableReason,
   rewindAvailable, onRewind, sectionRef, onToggle,
   onToggleViewed, onLoadMore, t,
@@ -738,7 +857,9 @@ function ChangesFileSection({
   viewed: boolean;
   query: string;
   visibleLimit: number;
-  comments: CommentState;
+  fileComments: ChangesComment[];
+  commentsByAnchor: Map<string, ChangesComment[]>;
+  draft: { key: string; text: string } | null;
   setComments: React.Dispatch<React.SetStateAction<CommentState>>;
   onSendComment?: (text: string) => void;
   relativePath: string | null;
@@ -748,15 +869,21 @@ function ChangesFileSection({
   revertUnavailableReason?: string;
   rewindAvailable?: boolean;
   onRewind?: (checkpointId: string) => void;
-  sectionRef: (node: HTMLElement | null) => void;
-  onToggle: () => void;
-  onToggleViewed: () => void;
-  onLoadMore: () => void;
+  sectionRef: (key: string, node: HTMLElement | null) => void;
+  onToggle: (key: string) => void;
+  onToggleViewed: (key: string) => void;
+  onLoadMore: (key: string) => void;
   t: Translate;
 }) {
   const highlight = useLineHighlighter(diffLanguageForPath(entry.path));
   const allLines = useMemo(() => numberDiffLines(entry.file), [entry.file]);
-  const lines = allLines.slice(0, visibleLimit);
+  const lines = useMemo(
+    () => allLines.slice(0, visibleLimit), [allLines, visibleLimit]);
+  // 本卡行高亮整段记忆：卡片因评论等重渲染时不逐行重算，
+  // 跨卡相同行再由全局缓存命中。
+  const lineHtml = useMemo(
+    () => lines.map((numbered) => highlight(numbered.line.content)),
+    [lines, highlight]);
   const remaining = allLines.length - lines.length;
   const gitEntry = entry as GitChangesFileEntry;
   const statsOnly = entry.binary || gitEntry.kind === 'submodule'
@@ -771,10 +898,13 @@ function ChangesFileSection({
     path: entry.path, oldLine: numbered.oldLine,
     newLine: numbered.newLine, lineContent: numbered.line.content,
   });
-  const anchoredKeys = new Set(allLines.map((numbered) => lineKey(numbered)));
-  const staleComments = comments.comments.filter((comment) =>
-    comment.path === entry.path
-    && !anchoredKeys.has(commentAnchorKey(comment)));
+  const anchoredKeys = useMemo(
+    () => new Set(allLines.map((numbered) => lineKey(numbered))),
+    // lineKey derives from entry.path + line identity in allLines.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allLines, entry.path]);
+  const staleComments = fileComments.filter((comment) =>
+    !anchoredKeys.has(commentAnchorKey(comment)));
 
   const commentRow = (comment: ChangesComment, stale: boolean) => {
     const location = `${comment.path}:${comment.newLine ?? comment.oldLine ?? ''}`;
@@ -809,9 +939,8 @@ function ChangesFileSection({
 
   const commentBlock = (numbered: NumberedDiffLine) => {
     const key = lineKey(numbered);
-    const existing = comments.comments.filter(
-      (comment) => commentAnchorKey(comment) === key);
-    const drafting = comments.draft?.key === key;
+    const existing = commentsByAnchor.get(key) ?? [];
+    const drafting = draft?.key === key;
     if (existing.length === 0 && !drafting) return null;
     return (
       <div data-changes-comment-block
@@ -822,7 +951,7 @@ function ChangesFileSection({
         {existing.map((comment) => commentRow(comment, false))}
         {drafting && (
           <div className="mt-1.5">
-            <textarea autoFocus value={comments.draft?.text ?? ''} rows={2}
+            <textarea autoFocus value={draft?.text ?? ''} rows={2}
               onChange={(event) => setComments((prev) => ({
                 ...prev, draft: { key, text: event.target.value },
               }))}
@@ -831,7 +960,7 @@ function ChangesFileSection({
               className="w-full rounded-md border border-border bg-background p-2 text-xs" />
             <div className="mt-1 flex gap-1">
               <button type="button"
-                disabled={!comments.draft?.text.trim()}
+                disabled={!draft?.text.trim()}
                 onClick={() => setComments((prev) => ({
                   comments: [...prev.comments, {
                     id: `${Date.now()}-${prev.comments.length}`,
@@ -895,7 +1024,7 @@ function ChangesFileSection({
             line.type === 'deletion' && 'text-status-danger')}>
             {line.type === 'addition' ? '+' : line.type === 'deletion' ? '−' : ''}
           </span>
-          <LineCode content={line.content} highlight={highlight}
+          <LineCode content={line.content} html={lineHtml[index]}
             matched={lineMatchesQuery(line, query)} />
           {addCommentButton(numbered)}
         </div>
@@ -905,14 +1034,24 @@ function ChangesFileSection({
   };
 
   return (
-    <section ref={sectionRef} data-changes-file={entry.path}
+    <section ref={(node) => sectionRef(entry.key, node)}
+      data-changes-file={entry.path}
+      style={{
+        contentVisibility: 'auto',
+        containIntrinsicSize: `auto ${estimateChangesCardHeight({
+          expanded,
+          visibleLines: lines.length,
+          statsOnly,
+          hasLoadMore: remaining > 0,
+          commentBlocks: fileComments.length + (draft ? 1 : 0),
+        })}px`,
+      }}
       className={cn('overflow-hidden rounded-xl border border-border bg-card',
-        '[content-visibility:auto] [contain-intrinsic-size:auto_600px]',
         viewed && 'opacity-70')}>
       <div className="flex items-center gap-1.5 px-2 py-1.5">
         <button type="button" aria-expanded={expanded}
           aria-label={t(expanded ? 'chat.diff_card.collapse' : 'chat.diff_card.expand')}
-          onClick={onToggle}
+          onClick={() => onToggle(entry.key)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           {expanded
             ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1004,7 +1143,7 @@ function ChangesFileSection({
           title={t('chat.changes.viewed')}
           aria-label={t('chat.changes.viewed')}
           data-changes-viewed={viewed || undefined}
-          onClick={onToggleViewed}
+          onClick={() => onToggleViewed(entry.key)}
           className={cn('flex size-5 shrink-0 items-center justify-center rounded-full border',
             viewed
               ? 'border-status-success bg-status-success text-white'
@@ -1095,7 +1234,7 @@ function ChangesFileSection({
             )}
             {lines.map(unifiedRow)}
             {remaining > 0 && (
-              <button type="button" onClick={onLoadMore}
+              <button type="button" onClick={() => onLoadMore(entry.key)}
                 className="m-2 rounded-md border border-border px-3 py-1.5 font-sans text-xs hover:bg-foreground/5">
                 {t('chat.diff_card.load_more', { remaining })}
               </button>
@@ -1105,4 +1244,4 @@ function ChangesFileSection({
       )}
     </section>
   );
-}
+});
