@@ -39,6 +39,51 @@ import {
 
 type Translate = (key: string, options?: any) => string;
 
+/** User-level Files auto-save preference. Default on; only an
+ * explicit stored '0' turns it off, so closing tabs, switching
+ * sessions and restarting the app all keep the user's choice. */
+export const FILE_AUTO_SAVE_STORAGE_KEY = 'ocean.files.auto-save';
+const FILE_AUTO_SAVE_EVENT = 'ocean:files-auto-save';
+
+export function loadFileAutoSavePreference(
+  storage: Pick<Storage, 'getItem'> | undefined,
+): boolean {
+  try {
+    return storage?.getItem(FILE_AUTO_SAVE_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function resolveFileAutoSaveSync(
+  detail: unknown,
+  storage: Pick<Storage, 'getItem'> | undefined,
+): boolean {
+  // The toggle event carries the new value: when persisting
+  // failed (quota/denied), re-reading storage would roll the
+  // toggle back and make unchecking a no-op.
+  return typeof detail === 'boolean'
+    ? detail
+    : loadFileAutoSavePreference(storage);
+}
+
+function safeLocalStorage(): Storage | undefined {
+  try {
+    return typeof window === 'undefined' ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function persistFileAutoSavePreference(
+  storage: Pick<Storage, 'setItem'> | undefined,
+  enabled: boolean,
+): void {
+  try {
+    storage?.setItem(FILE_AUTO_SAVE_STORAGE_KEY, enabled ? '1' : '0');
+  } catch { /* preference stays in memory for this mount */ }
+}
+
 export interface FilePaneLoader {
   list: (path: string) => Promise<LocalWorkspaceDirListing>;
   read: (path: string) => Promise<LocalWorkspaceFileContent>;
@@ -463,7 +508,34 @@ export function FilePane({
   // Per-file line selection for referencing into the composer.
   const [lineSelections, setLineSelections] = useState<
     Record<string, LineSelection>>({});
-  const [autoSave, setAutoSave] = useState(false);
+  const [autoSave, setAutoSave] = useState(() => loadFileAutoSavePreference(
+    safeLocalStorage(),
+  ));
+  // Keep every mounted Files pane (other sessions/tabs in this
+  // window, and other windows via the storage event) on the same
+  // preference without waiting for a remount.
+  useEffect(() => {
+    const sync = (event: Event) => setAutoSave(resolveFileAutoSaveSync(
+      (event as CustomEvent<unknown>).detail, safeLocalStorage(),
+    ));
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === FILE_AUTO_SAVE_STORAGE_KEY) sync(event);
+    };
+    window.addEventListener(FILE_AUTO_SAVE_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(FILE_AUTO_SAVE_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  const toggleAutoSave = useCallback(() => {
+    const next = !autoSave;
+    persistFileAutoSavePreference(safeLocalStorage(), next);
+    setAutoSave(next);
+    window.dispatchEvent(new CustomEvent(FILE_AUTO_SAVE_EVENT, {
+      detail: next,
+    }));
+  }, [autoSave]);
   const [tabSize, setTabSize] = useState(2);
   // Tree name filter (search box above the tree). Filtering never
   // mutates `expanded` or the open tabs: clearing the query restores
@@ -1074,7 +1146,7 @@ export function FilePane({
       reason: !loader?.write
         ? t('chat.files.auto_save_readonly')
         : t('chat.files.auto_save_manual'),
-      onSelect: () => setAutoSave((value) => !value),
+      onSelect: toggleAutoSave,
     },
     ...[2, 4, 8].map((size): PaneMenuItem => ({
       id: `tab-size-${size}`,
