@@ -1,6 +1,8 @@
+import { SidebarToggle } from './chat/SidebarToggle';
 import { Skeleton } from './ui/skeleton';
 
 export type WorkspaceSkeletonPage =
+  | 'app'
   | 'chat'
   | 'all_chats'
   | 'workflows'
@@ -59,6 +61,22 @@ function RowListSkeleton({ count = 5 }: { count?: number }) {
 }
 
 function PageSkeletonContents({ page }: { page: WorkspaceSkeletonPage }) {
+  // 'app' is the pre-hydration fallback: the server cannot know which tab the
+  // URL resolves to, so it draws the shell without claiming a page shape.
+  if (page === 'app') {
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6 md:p-10">
+        <div className="grid gap-2">
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </div>
+        <SkeletonLines count={3} />
+        <Skeleton className="h-32 w-full rounded-xl" />
+        <SkeletonLines count={2} />
+      </div>
+    );
+  }
+
   if (page === 'chat') {
     return (
       <div className="flex h-full min-h-0 flex-col px-4 py-5 md:px-8">
@@ -257,6 +275,7 @@ function PageSkeletonContents({ page }: { page: WorkspaceSkeletonPage }) {
 
 function normalizePage(page: string): WorkspaceSkeletonPage {
   switch (page) {
+    case 'app':
     case 'chat':
     case 'all_chats':
     case 'workflows':
@@ -283,44 +302,63 @@ export function WorkspacePageSkeleton({ page, label = 'Loading…' }: {
   );
 }
 
-export function WorkspaceShellSkeleton({ page = 'chat', label }: {
+export function WorkspaceShellSkeleton({
+  page = 'chat',
+  label = 'Loading…',
+  isElectron = false,
+  isFullscreen = false,
+  sidebarCollapsed = false,
+}: {
   page?: string;
-  label: string;
+  label?: string;
+  isElectron?: boolean;
+  isFullscreen?: boolean;
+  sidebarCollapsed?: boolean;
 }) {
   return (
     <main aria-busy="true" aria-label={label}
-      className="flex h-screen w-full overflow-hidden bg-muted font-sans text-foreground">
+      className="flex h-screen w-full overflow-hidden bg-background font-sans text-foreground">
+      {/* Same geometry as the mounted control, drawn as an inert block. */}
+      <SidebarToggle
+        isElectron={isElectron}
+        isFullscreen={isFullscreen}
+        collapsed={sidebarCollapsed}
+        placeholder
+      />
       <aside aria-hidden="true"
-        className="hidden w-64 shrink-0 flex-col gap-6 border-r border-border bg-background p-4 md:flex">
-        <div className="flex items-center gap-3">
-          <Skeleton className="size-8 rounded-lg" />
-          <Skeleton className="h-4 w-24" />
-        </div>
-        <div className="grid gap-3">
-          {Array.from({ length: 5 }, (_, index) => (
-            <div key={index} className="flex items-center gap-3 px-2 py-1">
-              <Skeleton className="size-4 rounded" />
-              <Skeleton className="h-3.5 w-28" />
-            </div>
-          ))}
-        </div>
-        <Skeleton className="h-px w-full" />
-        <div className="grid gap-3">
-          <Skeleton className="h-3 w-20" />
-          {Array.from({ length: 4 }, (_, index) => (
-            <Skeleton key={index} className="h-8 w-full rounded-lg" />
-          ))}
-        </div>
-        <div className="mt-auto flex items-center gap-3">
-          <Skeleton className="size-8 rounded-full" />
-          <div className="grid gap-2">
+        className="hidden w-64 shrink-0 flex-col border-r border-border bg-muted md:flex">
+        <div className="h-14 shrink-0 border-b border-border/60" />
+        <div className="flex min-h-0 flex-1 flex-col gap-6 p-4">
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-8 rounded-lg" />
+            <Skeleton className="h-4 w-24" />
+          </div>
+          <div className="grid gap-3">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="flex items-center gap-3 px-2 py-1">
+                <Skeleton className="size-4 rounded" />
+                <Skeleton className="h-3.5 w-28" />
+              </div>
+            ))}
+          </div>
+          <Skeleton className="h-px w-full" />
+          <div className="grid gap-3">
             <Skeleton className="h-3 w-20" />
-            <Skeleton className="h-3 w-14" />
+            {Array.from({ length: 4 }, (_, index) => (
+              <Skeleton key={index} className="h-8 w-full rounded-lg" />
+            ))}
+          </div>
+          <div className="mt-auto flex items-center gap-3">
+            <Skeleton className="size-8 rounded-full" />
+            <div className="grid gap-2">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-3 w-14" />
+            </div>
           </div>
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4 md:hidden">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4 md:hidden">
           <Skeleton className="size-8 rounded-lg" />
           <span className="font-semibold">Ocean</span>
           <Skeleton className="size-8 rounded-lg" />

@@ -915,6 +915,10 @@ export function useLocalSession({
     setDraftEnvironment,
     bindEnvironment,
     messages,
+    /** History read finished for the current session (success or explicit
+     *  failure). False while the bridge read is still in flight, so callers
+     *  never mistake "not read yet" for an empty conversation. */
+    historySettled: !sessionId || historyLoadedFor === sessionId,
     historyWorkspacePath,
     historyError,
     historySaveError,

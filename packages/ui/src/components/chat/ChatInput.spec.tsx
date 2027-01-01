@@ -180,7 +180,6 @@ describe('ChatInput context bar after sending', () => {
     return typeof value === 'string' ? value : fallback ?? key;
   };
   const render = (
-    hideContextPickers: boolean,
     cloud = false,
     hideContextControls = false,
     tokenUsage?: SessionTokenUsage,
@@ -204,7 +203,6 @@ describe('ChatInput context bar after sending', () => {
         localEnvironment={!cloud}
         environmentInContextBar
         onEnvironmentChange={() => undefined}
-        hideContextPickers={hideContextPickers}
         hideContextControls={hideContextControls}
         workspacePath="/repo-b"
         cloudFolderControl={<span data-cloud-folder>repo-chip</span>}
@@ -218,7 +216,7 @@ describe('ChatInput context bar after sending', () => {
       </WorkspaceProvider></TooltipProvider>);
 
   it('draft shows environment, folder and branch; permission and model stay', () => {
-    const html = render(false);
+    const html = render();
     expect(html).toContain('data-environment-selector');
     expect(html).toContain('repo-b');
     expect(html).toContain('data-branch-pill');
@@ -228,21 +226,20 @@ describe('ChatInput context bar after sending', () => {
     expect(html).toContain('feat/x');
   });
 
-  it('after sending, environment/folder/branch hide; permission and model remain', () => {
-    const html = render(true);
-    expect(html).not.toContain('data-environment-selector');
-    expect(html).not.toContain('repo-b');
-    expect(html).not.toContain('data-branch-pill');
+  it('after sending, environment/folder/branch stay resident; permission and model remain', () => {
+    const html = render();
+    expect(html).toContain('data-environment-selector');
+    expect(html).toContain('repo-b');
+    expect(html).toContain('data-branch-pill');
     // Permission tier label and the model picker are still there.
     expect(html).toContain(en.chat.permission_mode.auto);
     expect(html).toContain(en.chat.model_auto);
-    // No empty placeholder row for the hidden pickers.
     expect(html).toContain('data-context-bar');
   });
 
   it('permission sits in the composer bottom row right of "+", model stays in the context bar', () => {
     // Local and cloud, draft and after sending: same position.
-    for (const html of [render(false), render(true), render(false, true), render(true, true)]) {
+    for (const html of [render(), render(true)]) {
       const permissionTitle = en.chat.approval_center.replaceAll('&', '&amp;');
       const left = html.indexOf('data-composer-left');
       const plus = html.indexOf(en.chat.add_context);
@@ -262,13 +259,13 @@ describe('ChatInput context bar after sending', () => {
   });
 
   it('incognito hides permission with the context controls; model remains', () => {
-    const html = render(false, false, true);
+    const html = render(false, true);
     expect(html).not.toContain(en.chat.approval_center.replaceAll('&', '&amp;'));
     expect(html.slice(html.indexOf('data-context-bar'))).toContain(en.chat.model_auto);
   });
 
   it('keeps one context usage entry immediately to the right of the model picker', () => {
-    const html = render(false, false, false, {
+    const html = render(false, false, {
       context: {
         promptTokens: 100,
         estimatedTokens: 125,
@@ -295,9 +292,8 @@ describe('ChatInput context bar after sending', () => {
     expect(contextBar).not.toContain(en.chat.meta.show_session_usage);
   });
 
-  it('cloud folder chip hides after sending too', () => {
-    expect(render(false, true)).toContain('data-cloud-folder');
-    expect(render(true, true)).not.toContain('data-cloud-folder');
+  it('cloud folder chip stays resident after sending too', () => {
+    expect(render(true)).toContain('data-cloud-folder');
   });
 });
 

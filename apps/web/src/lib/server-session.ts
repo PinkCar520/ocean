@@ -30,9 +30,14 @@ export async function getSharedOriginalSession(shareId: string): Promise<string 
   return data;
 }
 
-export const getOceanServerUser = cache(async (): Promise<Record<string, unknown> | null> => {
+/** Cookie presence only; cheap enough to gate the very first byte. */
+export async function hasOceanSession(): Promise<boolean> {
   const cookieStore = await cookies();
-  if (!cookieStore.has('ocean_session')) return null;
+  return cookieStore.has('ocean_session');
+}
+
+export const getOceanServerUser = cache(async (): Promise<Record<string, unknown> | null> => {
+  if (!(await hasOceanSession())) return null;
 
   try {
     const response = await oceanServerFetch('/api/user/profile');
@@ -51,8 +56,7 @@ export async function getOceanServerBootstrap(options: {
   includeProjects?: boolean;
   includeSkills?: boolean;
 } = {}): Promise<OceanServerBootstrap | null> {
-  const cookieStore = await cookies();
-  if (!cookieStore.has('ocean_session')) return null;
+  if (!(await hasOceanSession())) return null;
   const request = oceanServerFetch;
 
   try {

@@ -275,11 +275,16 @@ function AppInternal({
     return null;
   }
 
-  if (!isInitialized) {
+  // The first paint is covered by the layout Suspense fallback, which streams
+  // before the bootstrap resolves. This branch only covers the identity-switch
+  // window (a different account than the server bootstrap), where the client
+  // must reload before the shell can render.
+  if (!isInitialized && !isServerBootstrapped) {
     return (
       <WorkspaceShellSkeleton
         page={activeProject?.id || routeProjectId ? 'project_detail' : activeTab}
         label={t('app_status.loading')}
+        sidebarCollapsed={isSidebarCollapsed}
       />
     );
   }
@@ -330,7 +335,10 @@ function AppInternal({
       </ErrorBoundary>
       {/* 2. 主区域 (Fluid Workspace) */}
       <main className={cn(
-        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden transition-all duration-300",
+        // No width transition: the margin below carries the sidebar's space, so
+        // animating it re-wraps the conversation text on every frame. The
+        // sidebar itself snaps too, keeping the whole switch instantaneous.
+        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden",
         isSidebarCollapsed ? "md:ml-0" : "md:ml-64"
       )}>
         {/* Mobile Header */}

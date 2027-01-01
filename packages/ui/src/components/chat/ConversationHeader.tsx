@@ -27,9 +27,12 @@ interface Props {
   /** Memory off for this chat: slashed memory icon beside the title
    *  (Anthropic shape); memory on shows no icon. */
   memoryOff?: boolean;
+  /** Sharing publishes the server copy of the conversation. A local run has no
+   *  server copy to publish, so the entry is hidden instead of failing. */
+  shareable?: boolean;
 }
 
-export function ConversationHeader({ sessionId, conversation, shareLeafId, shareOwner, link, rename, remove, update, memoryOff }: Props) {
+export function ConversationHeader({ sessionId, conversation, shareLeafId, shareOwner, link, rename, remove, update, memoryOff, shareable = true }: Props) {
   const { t } = useTranslation();
   const title = conversation?.title || t('sidebar.new_chat', 'New Chat');
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -165,23 +168,27 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           </>
         )}
         {draftTitle === null ? (
-          <button
-            ref={titleRef}
-            type="button"
-            disabled={!sessionId || !rename || busy}
-            className={`${control} min-w-0 font-medium`}
-            title={title}
-            aria-label={`${t('sidebar.rename')}: ${title}`}
-            onDoubleClick={beginRename}
-            onKeyDown={event => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                beginRename();
-              }
-            }}
-          >
-            <span className="truncate">{title}</span>
-          </button>
+          <Tooltip disableHoverableContent>
+            <TooltipTrigger asChild>
+              <button
+                ref={titleRef}
+                type="button"
+                disabled={!sessionId || !rename || busy}
+                className={`${control} min-w-0 font-medium`}
+                aria-label={`${t('sidebar.rename')}: ${title}`}
+                onDoubleClick={beginRename}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    beginRename();
+                  }
+                }}
+              >
+                <span className="min-w-0 truncate">{title}</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent variant="inverse" side="bottom" className="max-w-80 break-words">{title}</TooltipContent>
+          </Tooltip>
         ) : (
           <input
             ref={titleInputRef}
@@ -328,7 +335,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         </DropdownMenu>
         <span role="status" className="titlebar-no-drag shrink-0 text-xs text-muted-foreground">{notice || (!deleteOpen && error)}</span>
       </div>
-      {conversation?.source !== 'local' && (
+      {shareable && conversation?.source !== 'local' && (
       <Popover modal={false}>
         <Tooltip disableHoverableContent>
           <PopoverTrigger asChild>

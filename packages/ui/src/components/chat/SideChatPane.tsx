@@ -1314,7 +1314,6 @@ export function SideChatPane({
             : t('chat.placeholder_reply')}
           localEnvironment={isLocal}
           environment={isLocal ? 'local' : 'cloud'}
-          hideContextPickers
           localInput={input}
           setLocalInput={setInput}
           selectedSkill={selectedSkill}

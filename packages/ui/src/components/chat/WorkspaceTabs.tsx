@@ -43,6 +43,14 @@ export interface WorkspaceTabsProps {
   /** Collapsed keeps the column mounted (tab state and a running
    *  terminal survive collapse/expand); it just takes no space. */
   open?: boolean;
+  /** Reports the column's resolved width (0 when collapsed / not right-docked).
+   *  The session header uses it to decide whether the fixed window-edge slots
+   *  sit over the panel's band or over its own. */
+  onWidthChange?: (width: number) => void;
+  /** Reports how many tabs are open. The default entry list counts as
+   *  zero: there is no workspace content to enlarge yet, so the session
+   *  header keeps its fullscreen control hidden. */
+  onTabCountChange?: (count: number) => void;
   /** File count shown on the Changes entry / tab; hidden when zero. */
   changesCount?: number;
   /** +/- line counts shown next to Changes, preview form. */
@@ -120,7 +128,7 @@ function ShortcutLabel({ kind }: { kind: WorkspaceTabKind }) {
  * expands this column over the whole window and Esc exits.
  */
 export function WorkspaceTabs({
-  open = true, fullscreen = false, titlebarInset, onFullscreenChange, changesCount = 0, changesAdditions = 0,
+  open = true, fullscreen = false, onWidthChange, onTabCountChange, titlebarInset, onFullscreenChange, changesCount = 0, changesAdditions = 0,
   changesDeletions = 0, openRequest, findRequest, closeRequest,
   availableKinds = WORKSPACE_ENTRY_ORDER, keepKinds = [],
   emptyGuide, onNewSideChat, sideChatTitles, renderContent,
@@ -182,7 +190,26 @@ export function WorkspaceTabs({
   const [preferredWidth, setWidth] = useState<number>(() =>
     loadWorkspaceWidth(undefined, undefined));
   const width = clampWorkspaceWidth(preferredWidth, viewport, availableWidth);
+
+  // Publish the column's *measured* width (not the preferred one) so the
+  // session header follows the resolved layout while the column animates.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!onWidthChange || !el) return;
+    const report = () => {
+      onWidthChange(!fullscreen && open && dock === 'right'
+        ? Math.round(el.getBoundingClientRect().width) : 0);
+    };
+    report();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [onWidthChange, fullscreen, open, dock]);
   const rootRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    onTabCountChange?.(state.tabs.length);
+  }, [onTabCountChange, state.tabs.length]);
   useEffect(() => {
     setViewport(window.innerWidth);
     setWidth(loadWorkspaceWidth(window.localStorage, window.innerWidth));
@@ -195,6 +222,10 @@ export function WorkspaceTabs({
     saveWorkspaceWidth(
       typeof window === 'undefined' ? undefined : window.localStorage,
       clamped, viewportWidth());
+    // Report from the same event as the width change: the session header sizes
+    // its content from this value, and waiting for the observer's later frame
+    // would leave the header a frame behind the column while dragging.
+    if (dock === 'right' && !fullscreen) onWidthChange?.(Math.round(clamped));
   };
 
   // The session container already excludes the navigation sidebar.
@@ -393,18 +424,30 @@ export function WorkspaceTabs({
     <aside ref={rootRef} data-workspace-tabs aria-hidden={!open}
       data-workspace-width={width}
       data-workspace-fullscreen={fullscreen || undefined}
-      style={open && !fullscreen && (dock === 'left' || dock === 'right')
-        ? { width } : undefined}
+      style={!fullscreen && (dock === 'left' || dock === 'right')
+        ? { width: open ? width : 0 }
+        : undefined}
       data-workspace-dock={dock}
       className={cn('flex-col bg-background',
-        open ? 'hidden lg:flex' : 'hidden',
+        // Side docks stay mounted at width 0 so opening and closing keep their
+        // geometry, but the width itself snaps: animating it re-wraps the
+        // conversation column's text on every frame. Top and bottom docks keep
+        // the display toggle: they overlay, so a zero-size state would still
+        // occupy their absolute slot.
+        dock === 'left' || dock === 'right'
+          ? 'hidden lg:flex'
+          : (open ? 'hidden lg:flex' : 'hidden'),
+        !fullscreen && (dock === 'left' || dock === 'right')
+          && 'overflow-hidden',
+        !fullscreen && (dock === 'left' || dock === 'right')
+          && (open ? 'opacity-100' : 'pointer-events-none opacity-0'),
         fullscreen
           ? 'relative z-[210] min-h-0 min-w-0 flex-1'
           : cn(
             dock === 'right'
-              && 'relative h-full shrink-0 border-l border-border/60',
+              && cn('relative h-full shrink-0 border-l', open ? 'border-border/60' : 'border-transparent'),
             dock === 'left'
-              && 'relative order-first h-full shrink-0 border-r border-border/60',
+              && cn('relative order-first h-full shrink-0 border-r', open ? 'border-border/60' : 'border-transparent'),
             dock === 'top'
               && 'absolute inset-x-0 top-14 z-40 h-[360px] border-b border-border shadow-xl',
             dock === 'bottom'
@@ -434,36 +477,21 @@ export function WorkspaceTabs({
           className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-transparent group-hover:bg-primary/40 group-focus:bg-primary/40" />
       </div>
       )}
-      {state.tabs.length === 0 ? (
-        <>
-          {availableKinds.length === 0 ? (
-          <div data-workspace-entry-guide
-            className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-[22px]">
-            <p className="max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground">
-              {emptyGuide}
-            </p>
-          </div>
-        ) : (
-          <div data-workspace-entry-list
-            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">
-            {availableKinds.map(entryRow)}
-          </div>
-          )}
-        </>
-      ) : (
-        <>
-          {/* Tab bar is the top row (preview form); right padding
-              reserves the fixed header collapse toggle. In a draft
-              (no conversation header) this row sits in the window
-              titlebar strip, under the fixed drag region: the
-              interactive zones must carve themselves out of it
-              (no-drag) and stack above it, or tab/close/+ clicks
-              are swallowed by window dragging. The zones stop
-              before the reserved toggle slot, so the toggle stays
-              reachable. */}
-          <div className={cn("pointer-events-none flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-2 pl-2.5 pr-14",
-            (fullscreen || dock === 'left') && titlebarInset === 'desktop' && 'pl-[130px]',
-            (fullscreen || dock === 'left') && titlebarInset === 'sidebar' && 'pl-14')}>
+      {/* Top row: the column's band, present whether or not a tab is open.
+          It carries the horizontal line that continues the conversation
+          header's border across the divider, and keeps the "+" affordance
+          available in the default entry-list state. The right padding
+          reserves the fixed collapse toggle. When this row is the window's
+          top row (fullscreen) the interactive zones must carve themselves
+          out of the titlebar drag region (no-drag) and stack above it, or
+          tab/close/+ clicks are swallowed by window dragging. */}
+      <div className={cn("pointer-events-none flex min-h-14 shrink-0 items-center gap-1 border-b border-border py-2 pl-2.5",
+        // The collapse (and fullscreen) controls are the only window-level
+        // slots left in this band, so the content stops just before them.
+        fullscreen || dock === 'right' ? 'pr-[92px]' : 'pr-14',
+        (fullscreen || dock === 'left') && titlebarInset === 'desktop' && 'pl-[130px]',
+        (fullscreen || dock === 'left') && titlebarInset === 'sidebar' && 'pl-[124px]')}>
+        {state.tabs.length > 0 && (
           <div role="tablist" aria-label={t('chat.workspace_tabs.label')}
             className="titlebar-no-drag pointer-events-auto relative z-[201] flex min-w-0 items-center gap-1 overflow-x-auto">
             {state.tabs.map((tab) => {
@@ -605,6 +633,8 @@ export function WorkspaceTabs({
               );
             })}
           </div>
+        )}
+        {availableKinds.length > 0 && (
           <div ref={plusRef} className="titlebar-no-drag pointer-events-auto relative z-[201] shrink-0">
             <button type="button" aria-haspopup="menu" aria-expanded={plusOpen}
               aria-label={t('chat.workspace_tabs.new_tab')}
@@ -626,7 +656,24 @@ export function WorkspaceTabs({
               </div>
             )}
           </div>
+        )}
+      </div>
+      {state.tabs.length === 0 ? (
+        availableKinds.length === 0 ? (
+          <div data-workspace-entry-guide
+            className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-[22px]">
+            <p className="max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground">
+              {emptyGuide}
+            </p>
           </div>
+        ) : (
+          <div data-workspace-entry-list
+            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-[22px]">
+            {availableKinds.map(entryRow)}
+          </div>
+        )
+      ) : (
+        <>
           {findFor && findFor === state.active && (
             <div data-workspace-find
               className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-3 py-2 text-xs">

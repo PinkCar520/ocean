@@ -258,6 +258,11 @@ export interface LocalWorkspaceFile {
 
 // Custom APIs for renderer
 const api = {
+  // Read synchronously at preload time (before the document loads) so the
+  // renderer's first paint already knows the windowed/fullscreen layout.
+  initialWindowState: {
+    fullscreen: ipcRenderer.sendSync('is-fullscreen-sync') === true
+  },
   createLocalProject: (name: string) => ipcRenderer.invoke('create-local-project', name),
   openFolderPicker: () => ipcRenderer.invoke('open-folder-picker'),
   revealInFinder: (path: string) => ipcRenderer.invoke('reveal-in-finder', path),

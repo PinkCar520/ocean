@@ -376,7 +376,12 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
   }, [cancelAccountMenuClose]);
   useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
   const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  // Seeded by the preload's synchronous read: a window that is already
+  // fullscreen (reload, dev refresh) paints at the fullscreen position on the
+  // first frame instead of sliding there once the IPC round trip resolves.
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => (window as any).api?.initialWindowState?.fullscreen === true
+  );
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     const saved = localStorage.getItem('ocean_sidebar_collapsed');
@@ -828,6 +833,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
       <WorkspaceShellSkeleton
         page={activeProject?.id ? 'project_detail' : activeTab}
         label={t('app_status.loading')}
+        isElectron
+        isFullscreen={isFullscreen}
+        sidebarCollapsed={isSidebarCollapsed}
       />
     );
   }
@@ -847,6 +855,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
         isFullscreen={isFullscreen}
+        isElectron
         onToggle={toggleSidebar}
         activeMainTab={activeTab}
         onMainTabChange={handleMainTabChange}
@@ -875,9 +884,11 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         token={token}
       />
       </ErrorBoundary>
-      {/* Reserve the fixed navigation's space in the app layout. */}
+      {/* Reserve the fixed navigation's space in the app layout. The width
+          snaps: an animated spacer re-wraps the conversation text on every
+          frame while the sidebar opens or closes. */}
       <div aria-hidden="true" className={cn(
-        "hidden shrink-0 transition-[width] duration-300 md:block",
+        "hidden shrink-0 md:block",
         isSidebarCollapsed ? "w-0" : "w-64",
       )} />
       {/* 2. 主区域 (Fluid Workspace) */}

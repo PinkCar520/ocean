@@ -157,9 +157,11 @@
     --ocean-shadow-toast: 0 4px 24px rgba(0,0,0,0.06);
     --ocean-shadow-focus: 0 0 15px rgba(236,91,20,0.15);
 
-    /* Font families, bridged to `--font-sans` / `--font-display`. */
+    /* Font families, bridged to `--font-sans` / `--font-display` / `--font-brand`. */
     --ocean-font-sans: "Inter", sans-serif;
     --ocean-font-display: "Manrope", sans-serif;
+    /* Serif brand lockup. CJK falls back to a system Song face. */
+    --ocean-font-brand: "Newsreader", "Songti SC", "Noto Serif SC", Georgia, serif;
   }
 
   :root.dark,

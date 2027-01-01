@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { SideChatPane } from './SideChatPane';
 import { ChatInput } from './ChatInput';
 import { WorkspaceProvider } from '../../contexts/WorkspaceContext';
+import { TooltipProvider } from '../ui/tooltip';
 import { BrowserPane } from './BrowserPane';
 import { SimulatorPane } from './SimulatorPane';
 import zh from '../../locales/zh.json';
@@ -80,7 +81,7 @@ describe('Side chat tab', () => {
 
   it('empty state explains independence and persistence', () => {
     const html = renderToStaticMarkup(
-      <WorkspaceProvider token={null}><SideChatPane
+      <TooltipProvider><WorkspaceProvider token={null}><SideChatPane
         {...base}
         chat={{
           id: 'draft-1', sessionId: null, title: '', messages: [],
@@ -88,7 +89,7 @@ describe('Side chat tab', () => {
           messagesLoaded: true,
         }}
         isLocal
-      /></WorkspaceProvider>,
+      /></WorkspaceProvider></TooltipProvider>,
     );
     expect(html).toContain('data-side-chat-empty');
     expect(html).toContain('不会进入主会话');
@@ -163,7 +164,7 @@ describe('Side chat tab', () => {
           selectedModelId="model-one"
           setSelectedModelId={() => undefined}
           textAreaRef={React.createRef<HTMLTextAreaElement>()}
-          t={t} environment="cloud" hideContextPickers
+          t={t} environment="cloud"
           initialPermissionMode="auto"
         />
       </WorkspaceProvider>);
@@ -184,8 +185,9 @@ describe('Side chat tab', () => {
       expect(main).toContain(marker);
       expect(side).toContain(marker);
     }
-    // Permission tier and model picker ride the context bar in both;
-    // environment/folder/branch pickers hide in both after sending.
+    // Permission tier and model picker ride the context bar in both. This
+    // fixture has no local bridge or branch control, so the environment
+    // selector and branch pill are absent for that reason, not by session age.
     for (const html of [main, side]) {
       expect(html).toContain('Model One');
       expect(html).not.toContain('data-environment-selector');

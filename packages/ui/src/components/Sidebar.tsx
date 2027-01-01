@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
-import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
-import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
-import { HeaderIconButton } from './chat/HeaderIconButton';
+import { SidebarToggle } from './chat/SidebarToggle';
 import { UI_LAYER } from './ui/layers';
 import { ConfirmDialog } from './ui/confirm-dialog';
 import {
@@ -18,7 +16,6 @@ import {
   GitBranch,
   GitMerge,
   BookOpen,
-  Sparkles,
   MoreHorizontal,
   Star,
   Pin,
@@ -26,16 +23,10 @@ import {
   ChevronDown,
   Pencil,
   Trash2,
-  Check,
   X,
-  Settings,
-  LogOut,
-  HelpCircle,
-  Globe,
   ChevronUp,
   History,
   Search,
-  Puzzle,
   Terminal,
   Archive,
   ArchiveRestore,
@@ -53,14 +44,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuPortal,
 } from './ui/dropdown-menu';
-import type {
-  ConversationSearchResult, ConversationSummary,
-} from '../lib/useConversations';
+import type { ConversationSummary } from '../lib/useConversations';
 import type {
   SessionActionError, SessionListError,
 } from '../lib/session-reliability';
@@ -776,6 +761,7 @@ export function Sidebar({
   onClose,
   isCollapsed,
   isFullscreen = false,
+  isElectron: isElectronProp,
   onToggle,
   activeMainTab,
   onMainTabChange,
@@ -815,12 +801,16 @@ export function Sidebar({
     else onMainTabChange('chat');
   };
   const [isDesktop, setIsDesktop] = useState(false);
-  const [isElectron, setIsElectron] = useState(false);
+  const [detectedElectron, setDetectedElectron] = useState(false);
+  // Host-provided wins: the Electron host knows its surface on the first frame,
+  // so the toggle paints straight at 90/20px instead of jumping from 22px.
+  const isElectron = isElectronProp ?? detectedElectron;
   const sidebarPreview = useSidebarPreview(isDesktop && isCollapsed);
   const visuallyCollapsed = isCollapsed && !sidebarPreview.open;
 
+  // Fallback for hosts that do not pass isElectron.
   useEffect(() => {
-    setIsElectron(!!(window as any).electron);
+    setDetectedElectron(!!(window as any).electron);
   }, []);
 
   // 桌面端视口检测（避免 SSR 时读取 window.innerWidth 导致 hydration mismatch）
@@ -1004,41 +994,29 @@ export function Sidebar({
         <div className={cn(UI_LAYER.navigation, "hidden md:flex fixed top-0 left-[130px] right-0 h-14 titlebar-drag")} />
       )}
 
-      {/* Keep the fixed toggle above the conversation header when the sidebar is collapsed. */}
-      <div
-        className={cn(
-          'z-[230]',
-          "hidden md:flex fixed titlebar-no-drag transition-all duration-300",
-          !isElectron && "left-3 top-[4px]",
-          isElectron && "top-0 h-14 items-center border-b border-transparent pointer-events-none",
-          isElectron && (isFullscreen ? "left-[20px]" : "left-[90px]"),
-        )}
-        style={{ WebkitAppRegion: 'no-drag' } as any}
-      >
-        <Tooltip disableHoverableContent>
-          <TooltipTrigger asChild>
-            <HeaderIconButton
-              style={{ WebkitAppRegion: 'no-drag' } as any}
-              onPointerEnter={sidebarPreview.begin}
-              onPointerLeave={sidebarPreview.leave}
-              onClick={() => {
-                sidebarPreview.reset();
-                onToggle();
-              }}
-              aria-label={t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}
-            >
-              <SidebarToggleIcon side="left" expanded={!visuallyCollapsed} />
-            </HeaderIconButton>
-          </TooltipTrigger>
-          <TooltipContent variant="inverse" side="bottom">{t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}</TooltipContent>
-        </Tooltip>
-      </div>
+      {/* Geometry lives in SidebarToggle so the loading skeleton can render the
+          same placeholder in the same place. */}
+      <SidebarToggle
+        isElectron={isElectron}
+        isFullscreen={isFullscreen}
+        collapsed={visuallyCollapsed}
+        label={t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}
+        onPointerEnter={sidebarPreview.begin}
+        onPointerLeave={sidebarPreview.leave}
+        onToggle={() => {
+          sidebarPreview.reset();
+          onToggle();
+        }}
+      />
 
       <aside
         onPointerEnter={sidebarPreview.keep}
         onPointerLeave={sidebarPreview.leave}
         className={cn(
-          "fixed left-0 top-0 h-screen bg-muted flex flex-col shrink-0 z-50 transition-all duration-300 ease-in-out overflow-hidden border-r border-border/60",
+          // Width changes snap: a width transition re-wraps the conversation
+          // column's text on every frame, which reads as the middle pane
+          // "retyping" itself. Only the mobile slide stays animated.
+          "fixed left-0 top-0 h-screen bg-muted flex flex-col shrink-0 z-50 transition-transform duration-300 ease-in-out overflow-hidden border-r border-border/60",
           isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
           visuallyCollapsed && "md:border-r-0",
           sidebarPreview.open && "shadow-xl"

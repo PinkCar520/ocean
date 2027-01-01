@@ -1690,6 +1690,13 @@ export function ChatSession({
   } | null>(null);
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
   const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
+  // Width reported by the right column (0 when collapsed / not right-docked):
+  // the header draws the divider at this offset so the drag line runs through
+  // its own band too.
+  const [rightPanelWidth, setRightPanelWidth] = useState(0);
+  // Open tabs in the right column. Its default state is the entry list, where
+  // there is nothing to enlarge, so the fullscreen control stays hidden.
+  const [rightPanelTabCount, setRightPanelTabCount] = useState(0);
   useEffect(() => {
     if (!isRightSidebarOpen || activeCapsule) setWorkspaceFullscreen(false);
   }, [isRightSidebarOpen, activeCapsule]);
@@ -2275,12 +2282,23 @@ export function ChatSession({
   }, [sessionId]);
 
   const prevMessagesLengthRef = useRef(0);
+  // A switch starts at the newest message, never where the previous
+  // conversation was left.
+  useEffect(() => {
+    userScrolledUpRef.current = false;
+    prevMessagesLengthRef.current = 0;
+  }, [sessionId]);
   useEffect(() => {
     if (findOpen || !scrollRef.current || userScrolledUpRef.current) return;
-    const shouldSmooth = messages.length > prevMessagesLengthRef.current || isLoading;
+    // Only an appended message follows smoothly. A session switch, the
+    // history hydration that replaces the skeleton and the per-token growth
+    // while streaming all land instantly: animating from the top of a
+    // refilled column reads as a flash of old-to-new content.
+    const appended = prevMessagesLengthRef.current > 0
+      && messages.length > prevMessagesLengthRef.current;
     scrollRef.current.scrollTo({
       top: scrollRef.current.scrollHeight,
-      behavior: shouldSmooth ? 'smooth' : 'auto',
+      behavior: appended ? 'smooth' : 'instant',
     });
     prevMessagesLengthRef.current = messages.length;
   }, [messages, isLoading, findOpen]);
@@ -2356,6 +2374,13 @@ export function ChatSession({
   // the "+" menu before the first message instead. Local sessions
   // persist on disk, so incognito stays a cloud-only mode.
   const incognitoActive = incognito && !sessionId;
+  // Chat-scoped header slots (ghost, notifications, activity) belong to the
+  // conversation column, whose right edge *is* the divider once the right
+  // column is open: their offsets follow that edge instead of drifting under
+  // the panel. Only the collapse toggle belongs to the window itself. The
+  // collapsed floor keeps them clear of the toggle while the column is shut.
+  const headerSlotRight = (collapsed: number, besidePanel: number) =>
+    Math.max(collapsed, rightPanelWidth + besidePanel);
   const incognitoViewRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!incognitoActive || !incognitoViewRef.current) return;
@@ -2603,8 +2628,30 @@ export function ChatSession({
         }]
       : []),
   ];
-  const isEmptyConversation = messages.length === 0 && !isLoadingHistory
-    && historyBanners.length === 0;
+  // A conversation that already exists never falls back to the new-chat
+  // welcome surface while its history is on the way: the local read goes
+  // through the CLI bridge, and the first cloud frame after a switch can land
+  // before the messages do. Either way the hero flashing in and out (and the
+  // composer recentring) reads as a failed switch.
+  const awaitingHistory = Boolean(sessionId) && messages.length === 0
+    && historyBanners.length === 0
+    && (isLoadingHistory || (local.isLocal && !local.historySettled));
+  const isEmptyConversation = !awaitingHistory && messages.length === 0
+    && !isLoadingHistory && historyBanners.length === 0;
+  // A short history read must not put a placeholder on screen: the skeleton
+  // only appears once the wait is perceptible, so switching conversations
+  // goes from the previous state straight to the new content instead of
+  // flashing a loading block in between.
+  const historyLoading = isLoadingHistory || awaitingHistory;
+  const [showHistorySkeleton, setShowHistorySkeleton] = useState(false);
+  useEffect(() => {
+    if (!historyLoading) {
+      setShowHistorySkeleton(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowHistorySkeleton(true), 200);
+    return () => clearTimeout(timer);
+  }, [historyLoading]);
   const lastVisibleMessageId = messages.at(-1)?.id;
   const visibleMessages = useMemo(() => {
     const unique = new Map(messages.map((message, index) => [message.id || (message as { createdAt?: string | Date }).createdAt || index, message]));
@@ -2625,36 +2672,15 @@ export function ChatSession({
       ref={incognitoActive ? incognitoViewRef : undefined}
       data-incognito-theme={incognitoActive ? '' : undefined}
       className={cn("flex-1 flex overflow-hidden h-full relative",
-        showHeader || incognitoActive ? "pt-14" : "",
+        // No top inset on the row itself: each column owns its own band, so
+        // the right column's top row sits in the same window band as the
+        // conversation header instead of below it.
         incognitoActive && "fixed inset-0 z-[250] bg-incognito-chrome text-incognito-foreground")}
       onDragOver={handleDragOver}
     >
       {incognitoActive && (
         <div aria-hidden="true" className="titlebar-drag absolute inset-x-0 top-0 h-14"
           style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
-      )}
-      {showHeader && !incognitoActive && (
-        <header className={cn(
-          UI_LAYER.navigation,
-          'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border pl-4',
-          incognitoActive ? 'bg-incognito-chrome border-transparent' : 'bg-background',
-          'pr-32',
-          reserveLeftSidebarToggle && 'md:pl-14',
-          reserveDesktopWindowControls && 'md:pl-32',
-        )}>
-          <ConversationHeader
-            key={sessionId}
-            sessionId={sessionId}
-            conversation={conversation}
-            shareLeafId={shareLeafId}
-            shareOwner={user}
-            link={getConversationLink}
-            rename={onRenameConversation}
-            memoryOff={Boolean(sessionId) && !sessionMemoryEnabled}
-            remove={onDeleteConversation}
-            update={onUpdateConversation}
-          />
-        </header>
       )}
       {incognitoActive && (
         <div className={cn(UI_LAYER.navigation,
@@ -2663,8 +2689,11 @@ export function ChatSession({
           <span>{t('chat.incognito_title')}</span>
         </div>
       )}
+      {/* Fixed header slots: they sit inside the column band, and the
+          conversation header lives inside that column now, so they must stack
+          above the header layer to stay visible (same as the collapse toggle). */}
       {ghostVisible && !activeCapsule && (
-        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[156px]" : "right-[120px]", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div style={{ right: headerSlotRight(120, 80) }} className={cn("z-[220] absolute titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <HeaderIconButton
@@ -2699,9 +2728,11 @@ export function ChatSession({
         </div>
       )}
       {/* Notification center: fixed slot left of the activity entry;
-          account-scoped, hidden in incognito and capsule surfaces. */}
-      {(user?.id && !incognitoActive && !activeCapsule) && (
-        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[120px]" : "right-[84px]", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+          account-scoped, and like the activity entry it only exists once the
+          conversation has started (a new-chat draft keeps the band quiet).
+          Hidden in incognito and capsule surfaces. */}
+      {(showHeader && user?.id && !incognitoActive && !activeCapsule) && (
+        <div style={{ right: headerSlotRight(84, 44) }} className={cn("z-[220] absolute titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <NotificationCenter scopeKey={String(user.id)} />
         </div>
       )}
@@ -2710,7 +2741,7 @@ export function ChatSession({
       {/* Draft state hides the entry entirely (§5.1): it appears
           after the first message is sent. */}
       {(showHeader && !incognitoActive && !activeCapsule) && (
-        <div className={cn(UI_LAYER.navigation, "absolute titlebar-no-drag", isRightSidebarOpen ? "right-[84px]" : "right-12", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div style={{ right: headerSlotRight(48, 8) }} className={cn("z-[220] absolute titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <ActivityPanel
             open={activityPanelOpen}
             onOpenChange={setActivityPanelOpen}
@@ -2791,7 +2822,11 @@ export function ChatSession({
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
       {(!incognitoActive && !activeCapsule) && (
         <div className={cn("z-[220] absolute right-3 titlebar-no-drag flex items-center gap-1", (showHeader || alignSidebarToggleWithHeader) ? "top-0 h-14 border-b border-transparent" : "top-[4px]")}>
-          {isRightSidebarOpen && (
+          {/* Fullscreen needs workspace content: the default entry list has
+              nothing to enlarge, so the control only appears once a tab is
+              open (and stays while fullscreen is active so it can be exited). */}
+          {isRightSidebarOpen
+            && (workspaceFullscreen || rightPanelTabCount > 0) && (
             <HeaderIconButton data-workspace-fullscreen-button
               aria-pressed={workspaceFullscreen}
               aria-label={t(workspaceFullscreen ? 'chat.workspace_tabs.fullscreen_exit' : 'chat.workspace_tabs.fullscreen_enter')}
@@ -2821,8 +2856,41 @@ export function ChatSession({
       <div data-chat-pane className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col relative overflow-hidden transition-colors duration-300",
         incognitoActive ? "rounded-2xl bg-background text-foreground" : "bg-card/40",
+        // The header band is painted over this column, so its content starts
+        // below it: the inset that used to sit on the window row now belongs
+        // to the column, which lets the right column start at the window top.
+        (showHeader || incognitoActive) && 'pt-14',
         workspaceFullscreen && !activeCapsule && 'hidden',
       )}>
+        {/* Scoped to this column: the band and its border-b end on the right
+            column's divider, and dragging the divider resizes the header's
+            own content width instead of leaving the title running underneath
+            the panel. */}
+        {showHeader && !incognitoActive && (
+          <header className={cn(
+            UI_LAYER.navigation,
+            'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border bg-background pl-4',
+            // The chat-scoped slots stay on this column's right edge whether
+            // or not the right column is open, so the reserve is constant.
+            'pr-32',
+            reserveLeftSidebarToggle && 'md:pl-[124px]',
+            reserveDesktopWindowControls && 'md:pl-32',
+          )}>
+            <ConversationHeader
+              key={sessionId}
+              sessionId={sessionId}
+              conversation={conversation}
+              shareLeafId={shareLeafId}
+              shareOwner={user}
+              link={getConversationLink}
+              rename={onRenameConversation}
+              memoryOff={Boolean(sessionId) && !sessionMemoryEnabled}
+              shareable={!local.isLocal}
+              remove={onDeleteConversation}
+              update={onUpdateConversation}
+            />
+          </header>
+        )}
         <AnimatePresence>
           {isDragging && (
             <motion.div
@@ -2890,17 +2958,19 @@ export function ChatSession({
             ))}
 
             <AnimatePresence mode="popLayout" initial={false}>
-              {isLoadingHistory ? (
-                <div key="history-loading" aria-busy="true" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
-                  <p className="sr-only" role="status">{t('app_status.loading')}</p>
-                  <div className="flex justify-end w-full">
-                    <Skeleton className="h-14 w-2/3 rounded-[20px] rounded-tr-[4px]" />
+              {historyLoading ? (
+                showHistorySkeleton ? (
+                  <div key="history-loading" aria-busy="true" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
+                    <p className="sr-only" role="status">{t('app_status.loading')}</p>
+                    <div className="flex justify-end w-full">
+                      <Skeleton className="h-14 w-2/3 rounded-[20px] rounded-tr-[4px]" />
+                    </div>
+                    <div className="flex justify-start w-full gap-4 mt-2">
+                      <Skeleton className="size-8 shrink-0 rounded-xl" />
+                      <Skeleton className="h-32 max-w-[80%] flex-1 rounded-[20px] rounded-tl-[4px] border border-border bg-card" />
+                    </div>
                   </div>
-                  <div className="flex justify-start w-full gap-4 mt-2">
-                    <Skeleton className="size-8 shrink-0 rounded-xl" />
-                    <Skeleton className="h-32 max-w-[80%] flex-1 rounded-[20px] rounded-tl-[4px] border border-border bg-card" />
-                  </div>
-                </div>
+                ) : null
               ) : messages.length === 0 && historyBanners.length === 0 ? (
                 /* 还原 EmptyState 在此处的渲染，但逻辑改为判断 messages */
                 <EmptyState
@@ -3286,7 +3356,6 @@ export function ChatSession({
           environmentOptions={environmentOptions}
           environmentInContextBar={Boolean(localBridge)}
           hideContextControls={incognitoActive}
-          hideContextPickers={Boolean(sessionId)}
           environmentConnectHint={environmentConnectHint}
           cloudFolderControl={(
             <WorkspaceBindingChip
@@ -3402,14 +3471,19 @@ export function ChatSession({
       {/* Workspace tab bar (docs/specs/workspace-panels.md); the legacy side panes /
           aside column are deleted. Attachment preview is hosted by
           the Files tab; only the capsule panel below remains a
-          separate surface (its home is still undecided, §5.3). */}
+          separate surface (its home is still undecided, §5.3).
+          The column's top row is always the window band, so the
+          window-control inset applies whenever those controls can sit over
+          it (fullscreen, and the draft titlebar). */}
       {!incognitoActive && (
         <WorkspaceTabs
           key={workspaceResetNonce}
           open={isRightSidebarOpen && !activeCapsule}
+          onWidthChange={setRightPanelWidth}
+          onTabCountChange={setRightPanelTabCount}
           fullscreen={workspaceFullscreen}
-          titlebarInset={!showHeader && reserveDesktopWindowControls ? 'desktop'
-            : !showHeader && reserveLeftSidebarToggle ? 'sidebar' : undefined}
+          titlebarInset={reserveDesktopWindowControls ? 'desktop'
+            : reserveLeftSidebarToggle ? 'sidebar' : undefined}
           onFullscreenChange={setWorkspaceFullscreen}
           changesCount={changesCount}
           changesAdditions={changesTotals.additions}
@@ -3457,7 +3531,7 @@ export function ChatSession({
           it is not the legacy aside (no meta/preview column). */}
       {!incognitoActive && activeCapsule && (
         <aside data-capsule-panel
-          className="absolute bottom-0 right-0 top-0 z-40 flex h-full w-full flex-col overflow-hidden border-l border-border bg-background lg:relative lg:w-[560px]">
+          className="absolute bottom-0 right-0 top-0 z-40 flex h-full w-full flex-col overflow-hidden border-l border-border bg-background pt-14 lg:relative lg:w-[560px]">
           {/* ── Capsule Panel ── */}
           <motion.div
             {...(reducedMotion

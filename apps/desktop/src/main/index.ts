@@ -69,6 +69,14 @@ function createWindow(): void {
   ipcMain.handle('is-fullscreen', () => {
     return mainWindow.isFullScreen()
   })
+  // Synchronous twin of is-fullscreen. The preload reads it once before the
+  // document loads, so a window that is already fullscreen (reload, dev
+  // refresh) paints its titlebar controls correctly on the first frame instead
+  // of sliding from the windowed position after an IPC round trip.
+  ipcMain.removeAllListeners('is-fullscreen-sync')
+  ipcMain.on('is-fullscreen-sync', (event) => {
+    event.returnValue = mainWindow.isFullScreen()
+  })
   const rendererUrl = is.dev && process.env['ELECTRON_RENDERER_URL']
   const pageUrl = rendererUrl
     ? new URL(rendererUrl)

@@ -16,6 +16,13 @@
   font-weight: 200 800;
   font-display: swap;
 }
+@font-face {
+  font-family: "Newsreader";
+  src: url("./fonts/Newsreader.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
 /* Ocean Shared Theme & Variables */
 @plugin "tailwindcss-animate";
 @plugin "@tailwindcss/typography";
@@ -161,6 +168,7 @@
   /* Font mapping */
   --font-sans: var(--ocean-font-sans);
   --font-display: var(--ocean-font-display);
+  --font-brand: var(--ocean-font-brand);
   
   /* Additional Tailwind variable bridges if necessary */
   --color-sidebar: hsl(var(--sidebar));
