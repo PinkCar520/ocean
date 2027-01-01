@@ -40,6 +40,7 @@ export type LocalChatEvent =
       sandbox: LocalSandboxStatus
       permissionMode?: 'manual' | 'auto' | 'bypass'
       worktree?: LocalWorktreeInfo
+      delegationError?: string
     }
   | { type: 'text'; delta: string }
   | {
@@ -54,6 +55,8 @@ export type LocalChatEvent =
       input?: Record<string, string>;
       /** Result phase only: bounded output text for the activity row. */
       output?: string;
+      status?: 'success' | 'warning';
+      truncated?: boolean;
       error?: string;
     }
   | {

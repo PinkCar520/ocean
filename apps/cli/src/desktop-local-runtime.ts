@@ -201,6 +201,11 @@ export type DesktopLocalChatEvent =
       input?: Record<string, string>;
       /** Result phase only: bounded output text for the activity row. */
       output?: string;
+      /** Result phase only: the tool's own bounded status; 'warning'
+       *  (e.g. shell stderr with exit 0) still counts as success. */
+      status?: 'success' | 'warning';
+      /** Result phase only: the tool cut its result list short. */
+      truncated?: boolean;
       /** Bounded failure text for the activity row. */
       error?: string;
     }
@@ -251,6 +256,8 @@ export type DesktopLocalTurnPart =
       input?: Record<string, string>;
       /** Bounded output text the call printed. */
       output?: string;
+      status?: 'success' | 'warning';
+      truncated?: boolean;
       error?: string;
       structuredDiff?: unknown;
       checkpointId?: string;
@@ -603,6 +610,23 @@ function toolOutputText(result: unknown): string | undefined {
     ? text : text.slice(0, MAX_TOOL_OUTPUT_CHARS);
 }
 
+/** Bounded result marks for the activity row, read in one place so the
+ *  live event and the reopened-history projection can never disagree:
+ *  the tool's own status enum (whitelisted, never free text) and whether
+ *  it cut its result list short. */
+function toolResultMarks(result: unknown): {
+  status?: 'success' | 'warning'; truncated?: boolean;
+} {
+  const record = result && typeof result === 'object'
+    ? result as { ui?: { props?: { status?: unknown } };
+        data?: { truncated?: unknown } } : undefined;
+  const status = record?.ui?.props?.status;
+  return {
+    ...(status === 'success' || status === 'warning' ? { status } : {}),
+    ...(record?.data?.truncated === true ? { truncated: true } : {}),
+  };
+}
+
 const denyAllAuthorization: ToolAuthorization = {
   evaluate: async () => 'deny',
 };
@@ -646,6 +670,7 @@ function applyToolResult(part: ToolTurnPart, output: unknown): void {
   // its failure reason, so the row never prints the same text twice.
   const outputText = part.ok ? toolOutputText(value) : undefined;
   if (outputText !== undefined) part.output = outputText;
+  Object.assign(part, toolResultMarks(value));
   const diff = structuredDiffOf(value);
   if (diff !== undefined) part.structuredDiff = diff;
   const rawCheckpointId = (valueRecord?.data as
@@ -2347,6 +2372,7 @@ export async function createDesktopLocalRuntime(
               toolCallId,
               ok,
               ...(output !== undefined ? { output } : {}),
+              ...toolResultMarks(toolResult),
               ...(toolCallId && toolPaths.has(toolCallId)
                 ? { path: toolPaths.get(toolCallId) } : {}),
               ...(structuredDiff !== undefined ? { structuredDiff } : {}),

@@ -40,7 +40,7 @@ import { SkillManager } from '@ocean/ui/components/SkillManager';
 import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
-import type { LocalSessionBridge } from '@ocean/ui/lib/local-session';
+import type { LocalChatEvent, LocalSessionBridge } from '@ocean/ui/lib/local-session';
 
 
 declare const __OCEAN_WEB_URL__: string
@@ -72,57 +72,6 @@ interface LocalWorktreeEntry {
   missing: boolean;
 }
 
-type LocalChatEvent =
-  | {
-      type: 'started';
-      model: { id: string; provider: string };
-      priceTier: 'peak' | 'offPeak';
-      classifier: { wired: true; triggered: boolean };
-      tools: string[];
-      sandbox: LocalSandboxStatus;
-      permissionMode?: 'manual' | 'auto' | 'bypass';
-      worktree?: LocalWorktreeInfo;
-    }
-  | { type: 'text'; delta: string }
-  | {
-      type: 'tool';
-      name: string;
-      phase: 'call' | 'result';
-      toolCallId?: string;
-      ok?: boolean;
-      structuredDiff?: unknown;
-      path?: string;
-    }
-  | {
-      type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
-      expiresAt?: number;
-      planReview?: { text: string; digest: string };
-      workspacePath?: string;
-      rulePattern?: string;
-      classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
-        | 'disabled' | 'shadow' | 'paused';
-    }
-  | {
-      type: 'classifier';
-      record: {
-        toolName: string;
-        outcome: 'allow' | 'block' | 'fallback-ask' | 'shadow-allow' | 'shadow-block' | 'shadow-fallback';
-        reason: string;
-        model?: string;
-        latencyMs: number;
-        paused: boolean;
-        consecutiveBlocks: number;
-        totalBlocks: number;
-        consecutiveNoVerdict?: number;
-        stage?: 1 | 2;
-      };
-    }
-  | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
-  | { type: 'warning'; message: string }
-  | { type: 'history-save-error'; sessionId: string; message: string }
-  | { type: 'history-saved'; sessionId: string }
-  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
-  | { type: 'error'; message: string; referencePath?: string };
 
 interface LocalRuntimeStatus {
   model?: { id: string; provider: string };

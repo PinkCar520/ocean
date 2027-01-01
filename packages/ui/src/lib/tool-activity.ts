@@ -10,6 +10,11 @@ export interface ToolPartInfo {
   toolName: string;
   presentation: ToolPresentation;
   status: ToolPartStatus;
+  /** The tool finished but flagged its own result (shell stderr, exit 0):
+   *  still done, never counted as failed. */
+  warning?: boolean;
+  /** The tool cut its result list short (search/glob limit). */
+  truncated?: boolean;
   errorText?: string;
   result: unknown;
 }
@@ -50,9 +55,18 @@ export function describeToolPart(part: any): ToolPartInfo {
     || part?.state === 'output-denied' || errorText !== undefined;
   const completed = failed || part?.state === 'output-available'
     || part?.output !== undefined || part?.result !== undefined;
+  const presentation = presentToolCall(toolName, toolPartArgs(part));
+  const marks = result && typeof result === 'object'
+    ? result as { status?: unknown; truncated?: unknown } : undefined;
   return {
     part, toolName, result, errorText,
-    presentation: presentToolCall(toolName, toolPartArgs(part)),
+    // Search/glob also self-report 'warning' for zero matches; that is an
+    // empty result, not a warning worth an icon. Only shell stderr is.
+    ...(marks?.status === 'warning'
+      && presentation.kind === 'command'
+      ? { warning: true } : {}),
+    ...(marks?.truncated === true ? { truncated: true } : {}),
+    presentation,
     status: failed ? 'failed' : completed ? 'done' : 'running',
   };
 }

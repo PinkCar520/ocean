@@ -255,19 +255,6 @@ export function toolErrorKey(errorText: string | undefined): string {
   return 'chat.tool_activity.error_generic';
 }
 
-export interface ToolActivitySummary {
-  editedFiles: string[];
-  writtenFiles: string[];
-  readFiles: string[];
-  commands: number;
-  searches: number;
-  other: number;
-  additions: number;
-  deletions: number;
-  running?: ToolPresentation & { toolName: string };
-  failed: number;
-}
-
 function countLines(text: string): number {
   return text.length === 0 ? 0 : text.split('\n').length;
 }

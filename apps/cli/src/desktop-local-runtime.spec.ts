@@ -585,6 +585,16 @@ describe('desktop local runtime with a bound workspace', () => {
           data: { stdout: 'hi\n', stderr: '', exitCode: 0 },
           ui: { props: { command: 'echo hi', output: 'hi\n' } },
         }, 'call-out');
+        options.onToolCall('bash', { command: 'ls missing' }, 'call-warn');
+        options.onToolResult('bash', {
+          data: { stdout: '', stderr: 'warn\n', exitCode: 0 },
+          ui: { props: { output: '[stderr]\nwarn', status: 'warning' } },
+        }, 'call-warn');
+        options.onToolCall('grep', { pattern: 'x' }, 'call-trunc');
+        options.onToolResult('grep', {
+          data: { truncated: true, nextOffset: 100 },
+          ui: { props: { output: 'a.ts:1:x', status: 'bogus' } },
+        }, 'call-trunc');
         options.onToolCall('bash', { command: 'seq 1 90000' }, 'call-long');
         options.onToolResult('bash', {
           data: { stdout: long, stderr: '', exitCode: 0 },
@@ -601,6 +611,16 @@ describe('desktop local runtime with a bound workspace', () => {
       expect(events).toContainEqual({
         type: 'tool', name: 'bash', phase: 'result', toolCallId: 'call-out',
         ok: true, output: 'hi',
+      });
+      // stderr with exit 0: warning mark rides along, ok stays true.
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'result', toolCallId: 'call-warn',
+        ok: true, output: '[stderr]\nwarn', status: 'warning',
+      });
+      // Truncation is a bounded boolean; a non-enum status never crosses.
+      expect(events).toContainEqual({
+        type: 'tool', name: 'grep', phase: 'result', toolCallId: 'call-trunc',
+        ok: true, output: 'a.ts:1:x', truncated: true,
       });
       const bounded = events.find(event =>
         event.type === 'tool' && event.phase === 'result'
@@ -2382,8 +2402,8 @@ describe('desktop session reliability (docs/specs/session-reliability.md)', () =
             output: {
               type: 'json',
               value: {
-                data: { stdout: 'hi\n', stderr: '', exitCode: 0 },
-                ui: { props: { command: 'echo hi', output: 'hi\n' } },
+                data: { stdout: 'hi\n', stderr: 'w', exitCode: 0, truncated: true },
+                ui: { props: { command: 'echo hi', output: 'hi\n', status: 'warning' } },
               },
             },
           }],
@@ -2396,6 +2416,7 @@ describe('desktop session reliability (docs/specs/session-reliability.md)', () =
       expect(loaded.turns[1].parts).toContainEqual({
         type: 'tool', toolCallId: 'c1', name: 'bash', ok: true,
         input: { command: 'echo hi' }, output: 'hi',
+        status: 'warning', truncated: true,
       });
     } finally {
       rmSync(home, { recursive: true, force: true });

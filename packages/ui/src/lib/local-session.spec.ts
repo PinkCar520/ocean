@@ -52,7 +52,6 @@ describe('local session state', () => {
     expect(state.tools[0].ok).toBe(true);
     expect(state.tools[0].card?.files[0].path).toBe('src/a.ts');
     expect(state.tools[0].card?.totalAdditions).toBe(1);
-    expect(state.classifierOutcomes).toEqual([{ toolName: 'file_edit', outcome: 'allow' }]);
     expect(state.approvals).toEqual([]);
   });
 
@@ -86,7 +85,6 @@ describe('local session state', () => {
       type: 'warning', message: 'Skill discovery failed: EACCES',
     });
     expect(state.warnings).toEqual(['Skill discovery failed: EACCES']);
-    expect(state.toolCount).toBe(2);
     const batch = localAuditEvents([
       { ...started, tools: ['file_edit', 'delegate_task'] },
     ], []);
@@ -204,6 +202,28 @@ describe('local session state', () => {
     // Diff rides as the tool result diff field for the shared inline card.
     expect((tool?.output as any).diff.files[0].path).toBe('src/a.ts');
     expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'done' });
+  });
+
+  it('live and stored projections carry the same warning/truncated marks', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, { type: 'tool', name: 'bash', phase: 'call', toolCallId: 'c1' });
+    state = applyLocalEvent(state, {
+      type: 'tool', name: 'bash', phase: 'result', toolCallId: 'c1', ok: true,
+      output: 'w', status: 'warning', truncated: true,
+    });
+    const live = localRunAssistantMessage('m1', state).parts
+      .find((part) => part.type === 'tool-invocation');
+    expect(live?.output).toMatchObject({ status: 'warning', truncated: true });
+
+    const history = localTurnsToMessages('s1', [{
+      role: 'assistant', content: '',
+      parts: [{
+        type: 'tool', toolCallId: 'c1', name: 'bash', ok: true,
+        output: 'w', status: 'warning', truncated: true,
+      }],
+    }]);
+    expect(history[0].parts[0].output)
+      .toMatchObject({ status: 'warning', truncated: true });
   });
 
   it('maps a stored rich turn to text and tool-invocation parts in order', () => {

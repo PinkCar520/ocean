@@ -209,7 +209,7 @@ function ToolActivityRow({
     if (typeof value === 'string' && value.trim()) return value;
     return undefined;
   })();
-  const hasDetail = Boolean(detailCommand || outputText);
+  const hasDetail = Boolean(detailCommand || outputText || info.truncated);
   const [rowOpen, setRowOpen] = useState(false);
   const [copied, setCopied] = useState<'command' | 'output' | null>(null);
   const copyDetail = async (text: string, which: 'command' | 'output') => {
@@ -257,9 +257,13 @@ function ToolActivityRow({
           <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
         ) : status === 'failed' ? (
           <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
+        ) : info.warning ? (
+          <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
         ) : null}
         {/* The word is gone from the row, so keep it for screen readers. */}
-        <span className="sr-only">{t(`chat.tool_activity.status_${status}`)}</span>
+        <span className="sr-only">{t(info.warning && status === 'done'
+          ? 'chat.tool_activity.status_warning'
+          : `chat.tool_activity.status_${status}`)}</span>
         {typeof skillContent === 'string' && onOpenSidebar && (
           <button
             type="button"
@@ -316,6 +320,11 @@ function ToolActivityRow({
                   : <Copy className="size-3.5" />}
               </button>
             </div>
+          )}
+          {info.truncated && (
+            <p className="text-[11px] text-muted-foreground/80">
+              {t('chat.tool_activity.truncated')}
+            </p>
           )}
         </div>
       )}
