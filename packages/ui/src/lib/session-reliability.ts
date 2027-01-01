@@ -111,6 +111,30 @@ export function shouldSelfHealHistory(input: {
     && (input.historyError || input.historyTurnCount === 0);
 }
 
+/** Source gate for server session reads (docs/specs/session-reliability.md §6):
+ * 'fetch' only when a server row proves the session exists
+ * server-side, or a completed local scan proves it is not
+ * local-only (Web has no local scan and fetches as before).
+ * 'local' means local-only: never call the server session API.
+ * 'wait' means the source is not known yet (scan pending or
+ * failed); guessing cloud here is what turned a local CLI
+ * session into messages/usage/session 404s. */
+export type CloudSessionGate = 'fetch' | 'local' | 'wait';
+
+export function cloudSessionGate(input: {
+  hasServerRow: boolean;
+  hasLocalRow: boolean;
+  /** 'absent' = no local bridge (Web); 'ok' = scan completed. */
+  localScan: 'absent' | 'pending' | 'ok' | 'failed';
+}): CloudSessionGate {
+  if (input.hasServerRow) return 'fetch';
+  if (input.hasLocalRow) return 'local';
+  if (input.localScan === 'absent' || input.localScan === 'ok') {
+    return 'fetch';
+  }
+  return 'wait';
+}
+
 export interface RemovedRow {
   index: number;
   row: ConversationSummary;

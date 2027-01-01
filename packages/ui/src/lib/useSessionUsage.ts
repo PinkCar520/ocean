@@ -13,8 +13,10 @@ export function sessionUsagePath(sessionId: string | null, modelId: string, leaf
   if (leafId) query.set('leafId', leafId);
   return '/api/chat/sessions/' + encodeURIComponent(sessionId) + '/usage?' + query;
 }
-export function useSessionUsage(sessionId: string | null, modelId: string, leafId: string | null, token: string | null, isLoading: boolean, client: Pick<typeof api, 'get'> = api) {
-  const path = sessionUsagePath(sessionId, modelId, leafId);
+export function useSessionUsage(sessionId: string | null, modelId: string, leafId: string | null, token: string | null, isLoading: boolean, client: Pick<typeof api, 'get'> = api, enabled = true) {
+  // Source gate (docs/specs/session-reliability.md §6): a local-only
+  // or not-yet-classified session never reads server usage.
+  const path = enabled ? sessionUsagePath(sessionId, modelId, leafId) : null;
   const [snapshot, setSnapshot] = useState<{ path: string; token: string; usage: SessionTokenUsage }>();
   useEffect(() => {
     if (!path || !token) return;

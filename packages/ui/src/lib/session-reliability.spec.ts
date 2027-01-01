@@ -6,6 +6,7 @@ import {
   removeRows,
   rollbackRows,
   shouldSelfHealHistory,
+  cloudSessionGate,
   type ConversationSearchHit,
 } from './session-reliability';
 import type { LocalSessionSummary } from './local-session';
@@ -149,5 +150,32 @@ describe('session reliability repair rules (docs/specs/session-reliability.md)',
     expect(shouldSelfHealHistory({
       ...base, sessionId: null, historyLoadedFor: null,
     })).toBe(false);
+  });
+  it('cloud session gate never guesses cloud for a local-only session', () => {
+    // Local-only row: never fetch, whatever the scan state.
+    for (const localScan of ['pending', 'ok', 'failed'] as const) {
+      expect(cloudSessionGate({
+        hasServerRow: false, hasLocalRow: true, localScan,
+      })).toBe('local');
+    }
+    // Server row proves server existence even if a local file exists.
+    expect(cloudSessionGate({
+      hasServerRow: true, hasLocalRow: true, localScan: 'failed',
+    })).toBe('fetch');
+    // Unknown id: wait while the scan is pending or failed, fetch
+    // once a completed scan proves it is not local-only.
+    expect(cloudSessionGate({
+      hasServerRow: false, hasLocalRow: false, localScan: 'pending',
+    })).toBe('wait');
+    expect(cloudSessionGate({
+      hasServerRow: false, hasLocalRow: false, localScan: 'failed',
+    })).toBe('wait');
+    expect(cloudSessionGate({
+      hasServerRow: false, hasLocalRow: false, localScan: 'ok',
+    })).toBe('fetch');
+    // Web has no local scan and fetches as before.
+    expect(cloudSessionGate({
+      hasServerRow: false, hasLocalRow: false, localScan: 'absent',
+    })).toBe('fetch');
   });
 });

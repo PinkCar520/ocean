@@ -167,6 +167,12 @@ export function useLocalSession({
         })
       : draftEnvironment;
   const isLocal = environment === 'local';
+  // Source known (§6): server/stored stamp, or a completed local
+  // history read (exists or not) decides local vs cloud. Until
+  // then cloud session reads must wait instead of guessing.
+  const environmentKnown = !bridge || !sessionId
+    || Boolean(serverEnvironment) || Boolean(storedEnvironment)
+    || (historyLoadedFor === sessionId && !historyError);
   const running = runState.status === 'running';
 
   // A new conversation resets to the draft default (Desktop local,
@@ -903,6 +909,7 @@ export function useLocalSession({
 
   return {
     environment,
+    environmentKnown,
     isLocal,
     draftEnvironment,
     setDraftEnvironment,

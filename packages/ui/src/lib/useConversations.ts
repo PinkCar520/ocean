@@ -14,6 +14,7 @@ import { api } from './api-client';
 import { NEW_SESSION_SPACE_ID } from './space-filter';
 import type { LocalSessionBridge } from './local-session';
 import {
+  cloudSessionGate,
   downloadMarkdownExport,
   mergeConversationLists,
   mergeSearchHits,
@@ -154,6 +155,11 @@ export function useConversations({
     Awaited<ReturnType<NonNullable<LocalSessionsBridge['listLocalSessions']>>>['sessions']
   >([]);
   const retryActionRef = useRef<(() => Promise<void>) | null>(null);
+  // Local scan state for the source gate (docs/specs/session-reliability.md §6):
+  // 'absent' on Web, otherwise pending until a scan lands.
+  const [localScan, setLocalScan] = useState<
+    'absent' | 'pending' | 'ok' | 'failed'
+  >(() => (localSessions?.listLocalSessions ? 'pending' : 'absent'));
   const refreshSeqRef = useRef(0);
 
   useEffect(() => { onAuthExpiredRef.current = onAuthExpired; }, [onAuthExpired]);
@@ -185,59 +191,92 @@ export function useConversations({
   }, []);
 
   // ── List refresh: server + local, either side may fail ──────────
+  const listErrorRef = useRef<SessionListError>({
+    serverFailed: false, localFailed: false,
+    localUnreadableCount: 0, sideUnreadableCount: 0,
+  });
+  const applyListError = useCallback(() => {
+    const error = listErrorRef.current;
+    setListError(error.serverFailed || error.localFailed
+        || error.localUnreadableCount > 0
+        || error.sideUnreadableCount > 0
+      ? { ...error }
+      : null);
+  }, []);
+  const localScanRef = useRef(localScan);
+  const setScan = useCallback((scan: typeof localScan) => {
+    localScanRef.current = scan;
+    setLocalScan(scan);
+  }, []);
   const refreshConversations = useCallback(async () => {
     // Sequence guard (docs/specs/session-reliability.md): overlapping refreshes apply in
     // start order, so a slow older read never overwrites a
-    // newer list or resurrects a cleared failure banner.
+    // newer list or resurrects a cleared failure banner. Each
+    // side applies as it lands (§6): a host still starting must
+    // not hold back the server list, and vice versa.
     const seq = ++refreshSeqRef.current;
     const local = localSessionsRef.current;
-    const [serverResult, localResult] = await Promise.allSettled([
-      client.get<{ success: boolean; data: ConversationSummary[] }>(
-        '/api/sessions?spaceId=all&includeArchived=1',
-      ),
-      local?.listLocalSessions
-        ? local.listLocalSessions()
-        : Promise.resolve(null),
-    ]);
-    if (refreshSeqRef.current !== seq) return;
-    let serverFailed = false;
-    let localFailed = false;
-    let localUnreadableCount = 0;
-    let sideUnreadableCount = 0;
-    if (serverResult.status === 'fulfilled'
-        && serverResult.value.success
-        && Array.isArray(serverResult.value.data)) {
-      serverRowsRef.current = serverResult.value.data;
-    } else {
-      serverFailed = true;
-      console.error(
-        '[useConversations] Failed to refresh server conversations:',
-        serverResult.status === 'rejected' ? serverResult.reason : 'bad payload',
-      );
-    }
-    if (localResult.status === 'fulfilled') {
-      if (localResult.value) {
-        localRowsRef.current = localResult.value.sessions;
-        localUnreadableCount = localResult.value.unreadableCount;
-        sideUnreadableCount = localResult.value.sideUnreadableCount ?? 0;
-      }
-    } else {
-      localFailed = true;
-      console.error(
-        '[useConversations] Failed to scan local sessions:',
-        localResult.reason,
-      );
-    }
-    // The successful side (and the retained side) always shows.
-    applyMerge();
-    setListError(serverFailed || localFailed || localUnreadableCount > 0
-        || sideUnreadableCount > 0
-      ? {
-          serverFailed, localFailed, localUnreadableCount,
-          sideUnreadableCount,
+    if (local?.listLocalSessions) setScan('pending');
+    const serverSide = client.get<{
+      success: boolean; data: ConversationSummary[];
+    }>('/api/sessions?spaceId=all&includeArchived=1')
+      .then((value) => {
+        if (refreshSeqRef.current !== seq) return;
+        if (value.success && Array.isArray(value.data)) {
+          serverRowsRef.current = value.data;
+          listErrorRef.current.serverFailed = false;
+        } else {
+          listErrorRef.current.serverFailed = true;
+          console.error(
+            '[useConversations] Failed to refresh server conversations:',
+            'bad payload',
+          );
         }
-      : null);
-  }, [applyMerge, client]);
+        applyMerge();
+        applyListError();
+      })
+      .catch((reason: unknown) => {
+        if (refreshSeqRef.current !== seq) return;
+        listErrorRef.current.serverFailed = true;
+        console.error(
+          '[useConversations] Failed to refresh server conversations:',
+          reason,
+        );
+        applyMerge();
+        applyListError();
+      });
+    const localSide = (local?.listLocalSessions
+      ? local.listLocalSessions()
+      : Promise.resolve(null))
+      .then((value) => {
+        if (refreshSeqRef.current !== seq) return;
+        if (value) {
+          setScan('ok');
+          localRowsRef.current = value.sessions;
+          listErrorRef.current.localFailed = false;
+          listErrorRef.current.localUnreadableCount =
+            value.unreadableCount;
+          listErrorRef.current.sideUnreadableCount =
+            value.sideUnreadableCount ?? 0;
+        } else {
+          setScan('absent');
+        }
+        applyMerge();
+        applyListError();
+      })
+      .catch((reason: unknown) => {
+        if (refreshSeqRef.current !== seq) return;
+        listErrorRef.current.localFailed = true;
+        setScan('failed');
+        console.error(
+          '[useConversations] Failed to scan local sessions:',
+          reason,
+        );
+        applyMerge();
+        applyListError();
+      });
+    await Promise.allSettled([serverSide, localSide]);
+  }, [applyListError, applyMerge, client, setScan]);
 
   useEffect(() => {
     if (isServerBootstrapped) {
@@ -273,6 +312,13 @@ export function useConversations({
     isServerBootstrapped && Boolean(sessionId) && initialMessages.length > 0,
   );
 
+  const fetchedMessagesKeyRef = useRef<string | null>(null);
+  const gateFor = useCallback((id: string) => cloudSessionGate({
+    hasServerRow: serverRowsRef.current.some((row) => row.id === id),
+    hasLocalRow: localRowsRef.current.some((row) => row.id === id),
+    localScan: localScanRef.current,
+  }), [localScan]);
+
   // ── Current session messages (refresh recovery) ─────────────────
   useEffect(() => {
     if (!sessionId || !token) {
@@ -288,6 +334,26 @@ export function useConversations({
       justCreatedSessionIdRef.current = null;
       return;
     }
+    // Source gate (§6): a local-only session never reads server
+    // messages; an unknown source waits for the local scan
+    // instead of guessing cloud and 404ing.
+    const gate = gateFor(sessionId);
+    if (gate === 'local') {
+      setCurrentMessages([]);
+      setMessagesError(false);
+      setIsLoadingMessages(false);
+      return;
+    }
+    if (gate === 'wait') {
+      setIsLoadingMessages(true);
+      return;
+    }
+    // List refreshes re-run this effect for the gate; the same
+    // session+reload fetch must not repeat or double-pull with
+    // onStreamFinished.
+    const fetchKey = `${sessionId}:${messagesReload}`;
+    if (fetchedMessagesKeyRef.current === fetchKey) return;
+    fetchedMessagesKeyRef.current = fetchKey;
     let active = true;
     const controller = new AbortController();
     const loadMessages = async () => {
@@ -317,7 +383,7 @@ export function useConversations({
     loadMessages();
     return () => { active = false; controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, token, client, messagesReload]);
+  }, [sessionId, token, client, messagesReload, gateFor, conversations, archivedConversations]);
 
   const retryMessages = useCallback(() => {
     setMessagesReload((count) => count + 1);
@@ -731,7 +797,8 @@ export function useConversations({
     if (newSessionId && !sessionId) {
       justCreatedSessionIdRef.current = newSessionId;
     }
-    if (newSessionId === sessionId || (!sessionId && newSessionId)) {
+    if ((newSessionId === sessionId || (!sessionId && newSessionId))
+        && gateFor(newSessionId) === 'fetch') {
       try {
         const data = await client.get<any>(
           `/api/sessions/${newSessionId}/messages`,
@@ -751,7 +818,7 @@ export function useConversations({
     if (newSessionId && !sessionId) {
       navigate(`/chat/${newSessionId}`, { replace: true });
     }
-  }, [refreshConversations, sessionId, navigate, client]);
+  }, [refreshConversations, sessionId, navigate, client, gateFor]);
 
   return {
     isInitialized,
