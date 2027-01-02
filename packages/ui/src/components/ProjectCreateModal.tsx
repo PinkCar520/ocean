@@ -1,10 +1,15 @@
 import React, { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
-import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
+import {
+  CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL,
+} from './ui/overlay-styles';
 import { cn } from '../lib/utils';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+} from './ui/dialog';
 
 interface ProjectCreateModalProps {
   isOpen: boolean;
@@ -13,57 +18,51 @@ interface ProjectCreateModalProps {
   client?: typeof api;
 }
 
-export function ProjectCreateModal({ isOpen, onClose, onCreated, client = api }: ProjectCreateModalProps) {
-  const [newProjectName, setNewProjectName] = useState('');
+/** The one project creation entry: name, goal, optional folder.
+ *  No cloud/local split anywhere. */
+export function ProjectCreateModal({
+  isOpen, onClose, onCreated, client = api,
+}: ProjectCreateModalProps) {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [goal, setGoal] = useState('');
+  const [folderPath, setFolderPath] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState('');
   const close = () => { if (!pending.current) { setError(''); onClose(); } };
 
-  const handleQuickCreate = async () => {
-    const name = newProjectName.trim();
-    if (!name || pending.current) return;
+  const pickFolder = async () => {
+    const bridge = (window as any).api?.openFolderPicker;
+    if (!bridge) {
+      setError(t('projects.create_modal.folder_unavailable'));
+      return;
+    }
+    const res = await bridge();
+    if (res?.success && res.path) setFolderPath(res.path);
+  };
+
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || pending.current) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
-      let finalDescription = '';
-
-      if ((window as any).api?.createLocalProject) {
-        // Desktop native FS creation
-        const res = await (window as any).api.createLocalProject(name);
-        if (res.success && res.path) {
-          finalDescription = `(path:${res.path})`;
-        } else {
-          throw new Error('Local folder creation failed: ' + (res.error || 'Unknown error'));
-        }
-      } else {
-        // Fallback or daemon API
-        const rpcRes = await client.post<any>('/api/user/node/create-local-project', {
-          projectName: name,
-          category: 'Engineering'
-        });
-        if (rpcRes.success && rpcRes.path) {
-          finalDescription = `(path:${rpcRes.path})`;
-        } else {
-          throw new Error('Unable to create a local project folder.');
-        }
-      }
-
-      // 2. 存入云端数据库同步状态
-      const res = await client.post<{ success: boolean; data?: { id: string; name: string } }>('/api/knowledge-projects', {
-        name,
-        category: 'Engineering',
-        description: finalDescription
+      const res = await client.post<any>('/api/knowledge-projects', {
+        name: trimmed,
+        category: 'general',
+        description: goal.trim(),
+        folderPath,
       });
-
-      if (!res.success || typeof res.data?.id !== 'string' || !res.data.id) throw new Error('Project creation failed.');
-      onCreated?.({ id: res.data.id, name: res.data.name || name });
-      setNewProjectName('');
+      if (!res.success || typeof res.data?.id !== 'string' || !res.data.id) {
+        throw new Error('create failed');
+      }
+      onCreated?.({ id: res.data.id, name: res.data.name || trimmed });
+      setName(''); setGoal(''); setFolderPath(null);
       onClose();
-    } catch (err) {
-      console.error('Failed to quick create project:', err);
-      setError(err instanceof Error ? err.message : 'Project creation failed. Please try again.');
+    } catch {
+      setError(t('projects.create_modal.create_failed'));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -71,47 +70,58 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated, client = api }:
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent className={cn(CONFIRM_DIALOG_CONTENT, "sm:max-w-[400px]")} showCloseButton={!busy} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent className={cn(CONFIRM_DIALOG_CONTENT, 'sm:max-w-[420px]')}
+        showCloseButton={!busy} aria-describedby={undefined}
+        onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
+        onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}>
         <DialogHeader className="pr-8 text-left">
-          <DialogTitle>Create New Project</DialogTitle>
-          <DialogDescription className="leading-relaxed">
-            Enter a name for your new local project workspace.
-          </DialogDescription>
+          <DialogTitle>{t('projects.create_modal.title')}</DialogTitle>
         </DialogHeader>
-        <div>
-          <Input
-            autoFocus
-            disabled={busy}
-            aria-label="Project name"
-            value={newProjectName}
-            onChange={e => setNewProjectName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleQuickCreate();
-              if (e.key === 'Escape' && !busy) close();
-            }}
-            placeholder="e.g. my-awesome-project"
-            className="text-sm"
-          />
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <label htmlFor="quick-project-name" className="text-sm font-medium">
+              {t('projects.create_modal.name_label')}
+            </label>
+            <Input id="quick-project-name" autoFocus disabled={busy}
+              value={name} onChange={(e) => setName(e.target.value)}
+              placeholder={t('projects.create_modal.name_placeholder')}
+              className="text-sm" />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="quick-project-goal" className="text-sm font-medium">
+              {t('projects.create_modal.goal_label')}
+            </label>
+            <textarea id="quick-project-goal" disabled={busy} rows={3}
+              value={goal} onChange={(e) => setGoal(e.target.value)}
+              placeholder={t('projects.create_modal.goal_placeholder')}
+              className="w-full rounded-xl border border-border bg-transparent px-3 py-2 text-sm outline-none" />
+          </div>
+          <div className="space-y-1">
+            <span className="text-sm font-medium">
+              {t('projects.create_modal.folder_label')}
+            </span>
+            <div className="flex gap-2">
+              <div className="flex min-w-0 flex-1 items-center truncate rounded-lg border border-border px-3 text-xs text-muted-foreground">
+                {folderPath ?? t('projects.create_modal.folder_placeholder')}
+              </div>
+              <Button type="button" variant="outline" disabled={busy}
+                onClick={() => void pickFolder()}>
+                {t('projects.create_modal.folder_browse')}
+              </Button>
+            </div>
+          </div>
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={close}
-            className={CONFIRM_CANCEL}
-          >
-            Cancel
+          <Button type="button" variant="outline" disabled={busy}
+            onClick={close} className={CONFIRM_CANCEL}>
+            {t('projects.page.cancel')}
           </Button>
-          <Button
-            type="button"
-            onClick={handleQuickCreate}
-            disabled={busy || !newProjectName.trim()}
-            className="shadow-none"
-          >
-            Create
+          <Button type="button" onClick={() => void create()}
+            disabled={busy || !name.trim()}
+            className="bg-foreground text-background hover:bg-foreground/90">
+            {t('projects.create_modal.submit')}
           </Button>
         </DialogFooter>
       </DialogContent>

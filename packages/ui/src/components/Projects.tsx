@@ -76,9 +76,14 @@ export function Projects({
     setCreationError(null);
     setIsPicking(true);
     try {
-      const res = await api.post<any>('/api/user/node/open-folder-picker');
-      if (res.success && res.path) setFolderPath(res.path);
-      else throw new Error('picker unavailable');
+      const bridge = (window as any).api?.openFolderPicker;
+      if (!bridge) {
+        setCreationError(t('projects.create_modal.folder_unavailable',
+          'Folder picking is available in the desktop app.'));
+        return;
+      }
+      const res = await bridge();
+      if (res?.success && res.path) setFolderPath(res.path);
     } catch {
       setCreationError(t('ui_management.local_picker_failed',
         'Unable to open the folder picker.'));

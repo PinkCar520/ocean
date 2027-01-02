@@ -686,6 +686,7 @@ function ProjectRow({
 }
 
 function ProjectQuickAddDropdown({ onCreated, client = api }: { onCreated?: (project: { id: string; name: string }) => void; client?: typeof api }) {
+  const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [isNaming, setIsNaming] = useState(false);
 
@@ -729,11 +730,7 @@ function ProjectQuickAddDropdown({ onCreated, client = api }: { onCreated?: (pro
         <DropdownMenuContent align="start" side="right" className="w-56">
           <DropdownMenuItem onClick={() => { setMenuOpen(false); setIsNaming(true); }} className="gap-3 py-2 cursor-pointer font-medium">
             <FolderRoot className="w-4 h-4 text-muted-foreground" />
-            <span>New Project</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={handlePickLocalPath} className="gap-3 py-2 cursor-pointer font-medium">
-            <FolderOpen className="w-4 h-4 text-muted-foreground" />
-            <span>Quick Start (Open Folder)</span>
+            <span>{t('projects.new_button', 'New project')}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

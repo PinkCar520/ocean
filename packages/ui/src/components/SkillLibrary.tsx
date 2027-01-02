@@ -96,7 +96,7 @@ function isYours(item: ExtensionItem): boolean {
   // connected/installed them; needs_attention alone is a catalog state.
   return (item.origin === 'custom-server' && item.customServer?.owned === true)
     || item.state === 'authorized'
-    || Boolean(item.grant)
+    || item.grant?.status === 'active'
     || (item.install !== undefined && item.origin === 'skill')
     || item.skill?.owned === true;
 }
@@ -342,6 +342,7 @@ export function ExploreExtensions({
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [catalogScrolled, setCatalogScrolled] = useState(false);
   const [tokenValue, setTokenValue] = useState('');
   const [accessTier, setAccessTier] = useState<'read' | 'write' | 'action'>('read');
   const [serverForm, setServerForm] = useState<CustomServerForm | null>(null);
@@ -853,14 +854,25 @@ export function ExploreExtensions({
   ];
 
   return (
-    <div className="flex-1 overflow-y-auto bg-background p-6 font-sans text-foreground sm:p-10">
+    <div className="flex-1 overflow-y-auto bg-background px-6 pb-6 font-sans text-foreground sm:px-10 sm:pb-10"
+      onScroll={(e) => setCatalogScrolled(e.currentTarget.scrollTop > 8)}>
       {!selected && (
       <div className="mx-auto w-full max-w-[1100px]">
-        <h2 className="mb-5 text-2xl font-medium tracking-tight">
+        {/* Sticky header: title shrinks in place on the left, the
+            toolbar never scrolls away; solid background with a
+            hairline once scrolled. Height follows toolbar wrapping. */}
+        <div className={cn(
+          'sticky top-0 z-30 -mx-6 bg-background px-6 pb-3 pt-6 sm:-mx-10 sm:px-10 sm:pt-10',
+          catalogScrolled && 'border-b border-border/60',
+        )}>
+        <h2 className={cn(
+          'origin-left font-medium tracking-tight transition-all duration-200',
+          catalogScrolled ? 'mb-2 text-lg' : 'mb-5 text-2xl',
+        )}>
           {t('explore.title', 'Explore')}
         </h2>
 
-        <div className="mb-2 flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-0 flex-1 basis-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -952,6 +964,7 @@ export function ExploreExtensions({
           </DropdownMenu>
         </div>
 
+        </div>
         {loadError && !loading && (
           <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
             <span>{t('explore.load_failed', 'Failed to load extensions')}: {loadError}</span>
@@ -1024,7 +1037,7 @@ export function ExploreExtensions({
       )}
 
       {selected && (
-        <div className="mx-auto w-full max-w-[880px]">
+        <div className="mx-auto w-full max-w-[880px] pt-6 sm:pt-10">
           <nav aria-label={t('explore.title', 'Explore')}
             className="mb-6 flex items-center gap-1.5 text-sm text-muted-foreground">
             <button type="button" onClick={() => setSelectedKey(null)}
@@ -1386,7 +1399,8 @@ export function ExploreExtensions({
                         </div>
                       )}
                     </dl>
-                    {(selected.customServer.transport === 'sse'
+                    {selected.customServer.owned
+                      && (selected.customServer.transport === 'sse'
                       || selected.customServer.transport === 'http') && (
                       <div className="flex flex-wrap items-center gap-2">
                         {oauthStatus?.connected ? (
@@ -1415,15 +1429,10 @@ export function ExploreExtensions({
                                 {oauthStatus.error}
                               </span>
                             )}
-                            {oauthStatus && !oauthStatus.registered && (
-                              <span className="text-muted-foreground">
-                                {t('explore.custom.oauth_not_registered', 'OAuth not registered')}
-                              </span>
-                            )}
                             <button
                               type="button"
                               disabled={busyKey === selected.entity.key}
-                              onClick={() => connectServerOAuth(selected)}
+                              onClick={() => void connectOAuth(selected)}
                               className="rounded-lg bg-muted px-3 py-1.5 text-sm font-medium disabled:opacity-60"
                             >
                               {t('explore.custom.oauth_connect', 'Connect OAuth')}

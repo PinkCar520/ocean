@@ -37,8 +37,8 @@ export class RAGController {
   }
 
   @Delete('documents/:id')
-  async deleteDocument(@Param('id') id: string) {
-    await this.ragService.deleteDocument(id);
+  async deleteDocument(@Param('id') id: string, @Req() req: any) {
+    await this.ragService.deleteDocument(id, req.user?.workId);
     return { success: true };
   }
 

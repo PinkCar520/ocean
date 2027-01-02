@@ -1295,7 +1295,8 @@
       "folder_browse": "Choose folder",
       "folder_clear": "Clear",
       "submit": "Create project",
-      "create_failed": "Creation failed. Please try again."
+      "create_failed": "Creation failed. Please try again.",
+      "folder_unavailable": "Folder picking is available in the desktop app."
     },
     "page": {
       "breadcrumb": "Projects",

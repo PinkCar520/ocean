@@ -55,7 +55,16 @@ export class MCPOAuthService {
       root:
         process.env.OCEAN_MCP_OAUTH_ROOT ?? join(homedir(), '.ocean', 'oauth'),
       key: process.env.OCEAN_MCP_OAUTH_KEY ?? '',
-      servers: JSON.parse(process.env.OCEAN_MCP_OAUTH_SERVERS ?? '{}'),
+      servers: (() => {
+        const parsed = JSON.parse(
+          process.env.OCEAN_MCP_OAUTH_SERVERS ?? '{}');
+        if (Array.isArray(parsed)) {
+          return Object.fromEntries(parsed
+            .filter((item: any) => item && typeof item.key === 'string')
+            .map((item: any) => [item.key, item]));
+        }
+        return parsed;
+      })(),
     };
   }
   private server(id: string): MCPOAuthServer {

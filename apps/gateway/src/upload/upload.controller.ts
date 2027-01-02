@@ -201,6 +201,21 @@ export class UploadController {
     }
 
     const userId = req.user?.workId || 'system';
+    if (projectId) {
+      const project = await this.prisma.knowledgeProject.findFirst({
+        where: {
+          id: projectId,
+          ...(req.user?.dbId
+            ? { OR: [{ userId: req.user.dbId }, { userId: null }] }
+            : {}),
+        },
+        select: { id: true },
+      });
+      if (!project) {
+        if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+        throw new NotFoundException('Project not found');
+      }
+    }
 
     // 1. Create the document record immediately with 'processing' status
     const document = await this.ragService.createDocumentRecord({

@@ -27,10 +27,14 @@ export class KnowledgeProjectController {
   ) {}
 
   @Get()
-  async findAll() {
+  async findAll(@Req() req?: any) {
     const spaceId = SpaceService.DEFAULT_WORK_SPACE_ID;
+    const userId = req?.user?.dbId;
     const projects = await this.prisma.knowledgeProject.findMany({
-      where: { spaceId },
+      where: {
+        spaceId,
+        ...(userId ? { OR: [{ isPublic: true }, { userId }] } : {}),
+      },
       include: {
         _count: {
           select: { documents: true },
@@ -138,16 +142,21 @@ export class KnowledgeProjectController {
       worktreePath?: string | null;
       worktreeBranch?: string | null;
     },
+    @Req() req?: any,
   ) {
     const existing = await this.prisma.knowledgeProject.findFirst({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ...(req?.user?.dbId
+          ? { OR: [{ userId: req.user.dbId }, { userId: null }] } : {}),
+      },
       select: { id: true },
     });
     if (!existing) throw new NotFoundException('Project not found');
 
     const patch: Record<string, unknown> = {};
     if (data.name !== undefined) {
-      const name = data.name.trim();
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
       if (!name || name.length > 200) {
         throw new BadRequestException('Project name must not be empty.');
       }
@@ -214,9 +223,13 @@ export class KnowledgeProjectController {
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @Req() req?: any) {
     const result = await this.prisma.knowledgeProject.deleteMany({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ...(req?.user?.dbId
+          ? { OR: [{ userId: req.user.dbId }, { userId: null }] } : {}),
+      },
     });
     if (result.count === 0) throw new NotFoundException('Project not found');
     return { success: true };

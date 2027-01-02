@@ -462,9 +462,12 @@ export class RAGService {
     });
   }
 
-  async deleteDocument(id: string) {
+  async deleteDocument(id: string, userId?: string) {
     const result = await this.prisma.document.deleteMany({
-      where: { id, spaceId: 'work' },
+      where: {
+        id, spaceId: 'work',
+        ...(userId ? { OR: [{ userId }, { userId: null }] } : {}),
+      },
     });
     if (result.count === 0) throw new Error('Document not found');
     return { success: true };

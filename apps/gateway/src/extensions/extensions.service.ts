@@ -100,7 +100,7 @@ export class ExtensionsService {
     });
   }
 
-  private serverEntity(server: any): ExtensionEntity {
+  private serverEntity(server: any, userId?: string): ExtensionEntity {
     const transport = server.transport === 'http'
       ? 'streamable-http'
       : server.transport;
@@ -122,7 +122,10 @@ export class ExtensionsService {
       forms: {
         protocol: {
           transport,
-          endpoint: server.url ? new URL(server.url).origin : undefined,
+          endpoint: server.url
+            ? (server.ownerId === userId || !server.ownerId && false
+              ? server.url : new URL(server.url).origin)
+            : undefined,
           command: undefined,
           args: [],
           endpoints: [],
@@ -178,6 +181,20 @@ export class ExtensionsService {
           await this.markOAuthConnected(userId, grant.extensionKey);
         }
       }
+      // Reverse reconciliation: an active OAuth grant whose client
+      // registration vanished or whose token expired is not usable;
+      // surface needs_attention instead of a false authorized state.
+      if (grant.status === 'active'
+        && (grant.authMethod === 'oauth-discovery'
+          || grant.authMethod === 'oauth-preregistered')) {
+        const status = await this.oauth.status(userId, grant.extensionKey)
+          .catch(() => undefined);
+        if (!status?.connected) {
+          grant.status = 'failed';
+          grant.failureReason = status?.expired
+            ? 'authorization_expired' : 'authorization_missing';
+        }
+      }
     }
     const grantByKey = new Map<string, any>(grants.map((g: any) => [g.extensionKey, g]));
     const installByKey = new Map<string, any>(
@@ -201,7 +218,7 @@ export class ExtensionsService {
       ...PRESET_EXTENSIONS.map((entity) => ({ entity, origin: 'preset' as const })),
       ...project(skills, (s: any) => this.skillEntity(s))
         .map(({ entity, row }) => ({ entity, origin: 'skill' as const, row })),
-      ...project(servers, (s: any) => this.serverEntity(s))
+      ...project(servers, (s: any) => this.serverEntity(s, userId))
         .map(({ entity, row }) => ({
           entity, origin: 'custom-server' as const, row,
         })),
@@ -474,7 +491,8 @@ export class ExtensionsService {
       redirectUri: input.redirectUri,
       clientMetadataUrl: input.clientMetadataUrl,
     });
-    this.oauth.registerDynamicServer(key, {
+    this.oauth.registerDynamicServer(
+      key.startsWith('mcp.') ? key.slice(4) : key, {
       serverUrl: discovered.resource,
       authorizationUrl: discovered.authorizationUrl,
       tokenUrl: discovered.tokenUrl,

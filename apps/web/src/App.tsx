@@ -173,7 +173,8 @@ function AppInternal({
     }, 250);
   }, [cancelAccountMenuClose]);
   useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
-  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
+  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined); // Used for Settings Dialog Modal
   // Settings-page mode = new-session default (#2); saving in settings
   // updates it here so the next draft stamps the new value.
   const [defaultPermissionMode, setDefaultPermissionMode] = useState<string>(
@@ -420,7 +421,7 @@ function AppInternal({
                   handleMainTabChange('chat');
                   loadConversationAndActivate(id);
                 }}
-                onOpenMemory={() => setIsSettingsOpen(true)}
+                onOpenMemory={() => { setSettingsInitialTab('memory'); setIsMainSettingsOpen(true); }}
                 initialProject={initialActiveProject?.id === activeProject.id ? initialActiveProject : undefined}
                 initialDocuments={initialActiveProject?.id === activeProject.id ? initialKnowledgeDocuments : undefined}
                 initialStats={initialActiveProject?.id === activeProject.id ? initialKnowledgeStats : undefined}
@@ -465,7 +466,8 @@ function AppInternal({
       />}
       {isMainSettingsOpen && <SettingsDialog
         isOpen={isMainSettingsOpen}
-        onClose={() => setIsMainSettingsOpen(false)}
+        initialTab={settingsInitialTab}
+        onClose={() => { setIsMainSettingsOpen(false); setSettingsInitialTab(undefined); }}
         token={token}
         onProfileUpdate={(updatedUser: any) => setUser(updatedUser)}
         onSignOut={() => {

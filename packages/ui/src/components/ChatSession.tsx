@@ -1217,7 +1217,10 @@ export function ChatSession({
     // Only a new-session draft (or the session the prompt was
     // queued for) consumes it; other drafts are never overwritten.
     const apply = (text: string | null) => {
-      if (text) setLocalInput(text);
+      if (!text) return;
+      // Never replace an existing draft: append the example below it.
+      setLocalInput((current: string) => current.trim()
+        ? `${current}\n${text}` : text);
     };
     apply(consumePendingPrompt(sessionId));
     const onPending = () => {

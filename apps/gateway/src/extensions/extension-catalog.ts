@@ -100,8 +100,8 @@ function remotePreset(input: RemotePresetInput): ExtensionEntity {
 const preregisteredSteps = (name: string): Localized[] => [
   L(`在 ${name} 开发者控制台创建应用，登记本部署的授权回调地址，取得客户端标识与密钥。`,
     `Create an app in the ${name} developer console, register this deployment's authorization callback, and obtain the client ID and secret.`),
-  L('管理员把客户端写入部署环境变量 OCEAN_MCP_OAUTH_SERVERS（JSON 数组，每项含本条目 key、serverUrl、authorizationUrl、tokenUrl、redirectUri、clientId、clientSecret）后，回到本页点「连接」完成授权。',
-    'After an administrator writes the client into the OCEAN_MCP_OAUTH_SERVERS deployment variable (JSON array; each item has this entry key, serverUrl, authorizationUrl, tokenUrl, redirectUri, clientId, clientSecret), return here and choose Connect to authorize.'),
+  L('管理员把客户端写入部署环境变量 OCEAN_MCP_OAUTH_SERVERS（JSON 对象，以本条目 key 为键，每项含 serverUrl（须与本页端点逐字一致）、authorizationUrl、tokenUrl、redirectUri（本部署 /api/mcp-oauth/callback）、clientId、clientSecret）后，回到本页点「连接」完成授权。',
+    'After an administrator writes the client into the OCEAN_MCP_OAUTH_SERVERS deployment variable (JSON object keyed by this entry key; each item has serverUrl (must match the endpoint on this page exactly), authorizationUrl, tokenUrl, redirectUri (the deployment /api/mcp-oauth/callback), clientId, clientSecret), return here and choose Connect to authorize.'),
 ];
 
 const tokenSteps = (what: Localized): Localized[] => [
@@ -128,8 +128,8 @@ function googlePreset(input: {
       steps: [
         L('自建云项目，启用对应产品接口与协议服务，在同一项目创建授权客户端。',
           'Create your own cloud project, enable the product API and its protocol service, and create an OAuth client in the same project.'),
-        L('管理员把客户端写入部署环境变量 OCEAN_MCP_OAUTH_SERVERS（JSON 数组，每项含本条目 key、serverUrl、authorizationUrl、tokenUrl、redirectUri、clientId、clientSecret）后，回到本页点「连接」完成授权。',
-          'After an administrator writes the client into the OCEAN_MCP_OAUTH_SERVERS deployment variable (JSON array; each item has this entry key, serverUrl, authorizationUrl, tokenUrl, redirectUri, clientId, clientSecret), return here and choose Connect to authorize.'),
+        L('管理员把客户端写入部署环境变量 OCEAN_MCP_OAUTH_SERVERS（JSON 对象，以本条目 key 为键，每项含 serverUrl（须与本页端点逐字一致）、authorizationUrl、tokenUrl、redirectUri（本部署 /api/mcp-oauth/callback）、clientId、clientSecret）后，回到本页点「连接」完成授权。',
+          'After an administrator writes the client into the OCEAN_MCP_OAUTH_SERVERS deployment variable (JSON object keyed by this entry key; each item has serverUrl (must match the endpoint on this page exactly), authorizationUrl, tokenUrl, redirectUri (the deployment /api/mcp-oauth/callback), clientId, clientSecret), return here and choose Connect to authorize.'),
       ],
     },
   });

@@ -319,6 +319,7 @@ export class SessionService {
       memoryEnabled?: boolean;
       /** Cloud draft repository picked before the first message. */
       repositoryId?: string;
+      projectId?: string;
     } = {},
   ) {
     if (
@@ -456,8 +457,22 @@ export class SessionService {
         boundAt: new Date(),
       };
     }
+    if (stamps.projectId) {
+      const project = await this.prisma.knowledgeProject.findFirst({
+        where: {
+          id: stamps.projectId, spaceId,
+          OR: [{ isPublic: true }, { userId }],
+        },
+        select: { id: true },
+      });
+      if (!project) {
+        throw new NotFoundException(
+          'Project is unavailable in this session space');
+      }
+    }
     const createData = {
       userId,
+      projectId: stamps.projectId ?? null,
       channel,
       title,
       status: 'active',

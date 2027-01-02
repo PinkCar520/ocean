@@ -26,10 +26,10 @@ import {
   filterSettingsTabs,
 } from '../../lib/settings-search';
 
-function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved' | 'localMemorySettings'>) {
+function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings, initialTab }: Pick<SettingsDialogProps, 'onClose' | 'onConversationsCleared' | 'onSignOut' | 'onPermissionModeSaved' | 'localMemorySettings' | 'initialTab'>) {
   const { t } = useTranslation();
   const { isLoading, loadError, fetchProfile, userProfile, saveStatus } = useSettings();
-  const [activeTab, setActiveTab] = useState('general');
+  const [activeTab, setActiveTab] = useState(initialTab ?? 'general');
   const [searchQuery, setSearchQuery] = useState('');
 
   const navigation = [
@@ -181,7 +181,7 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut, onPermissi
   );
 }
 
-export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings }: SettingsDialogProps) {
+export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut, onPermissionModeSaved, localMemorySettings, initialTab }: SettingsDialogProps) {
   const { t } = useTranslation();
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
@@ -192,7 +192,7 @@ export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConv
       >
         <DialogTitle className="sr-only">{t('settings.settings')}</DialogTitle>
         <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
-          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} onPermissionModeSaved={onPermissionModeSaved} localMemorySettings={localMemorySettings} />
+          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} onPermissionModeSaved={onPermissionModeSaved} localMemorySettings={localMemorySettings} initialTab={initialTab} />
         </SettingsProvider>
       </DialogContent>
     </Dialog>

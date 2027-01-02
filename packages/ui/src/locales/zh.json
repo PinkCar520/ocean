@@ -1310,7 +1310,8 @@
       "folder_browse": "选择文件夹",
       "folder_clear": "清除",
       "submit": "新建项目",
-      "create_failed": "创建失败，请重试。"
+      "create_failed": "创建失败，请重试。",
+      "folder_unavailable": "选择文件夹请在桌面端操作。"
     },
     "page": {
       "breadcrumb": "项目",

@@ -334,7 +334,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     }, 250);
   }, [cancelAccountMenuClose]);
   useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
-  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
+  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined); // Used for Settings Dialog Modal
   // Seeded by the preload's synchronous read: a window that is already
   // fullscreen (reload, dev refresh) paints at the fullscreen position on the
   // first frame instead of sliding there once the IPC round trip resolves.
@@ -933,7 +934,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             activeProject?.id ? (
               <KnowledgeBase 
                 projectId={activeProject.id} 
-                onBack={() => handleMainTabChange('projects')} onOpenSession={loadConversationAndActivate} onOpenMemory={() => setIsSettingsOpen(true)} 
+                onBack={() => handleMainTabChange('projects')} onOpenSession={loadConversationAndActivate} onOpenMemory={() => { setSettingsInitialTab('memory'); setIsMainSettingsOpen(true); }} 
               />
             ) : (
               <Projects onOpenProject={(project) => openProject(project.id)} />
@@ -959,8 +960,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         user={user}
       />
       <SettingsDialog 
-        isOpen={isMainSettingsOpen} 
-        onClose={() => setIsMainSettingsOpen(false)} 
+        isOpen={isMainSettingsOpen}
+        initialTab={settingsInitialTab}
+        onClose={() => { setIsMainSettingsOpen(false); setSettingsInitialTab(undefined); }} 
         token={token} 
         onProfileUpdate={(updatedUser: any) => setUser(updatedUser)}
         onSignOut={() => {
