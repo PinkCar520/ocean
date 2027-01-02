@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronDown,
-  ChevronRight, ListFilter, Loader2, MoreHorizontal, Plus, Search,
+  ChevronRight, Loader2, MoreHorizontal, Plus, Search,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
@@ -41,6 +41,7 @@ export interface ExtensionItem {
     name: Localized;
     summary: Localized;
     publisher: string;
+    icon?: string;
     verified: boolean;
     catalogTier?: 'official' | 'community';
     health?: string;
@@ -95,7 +96,40 @@ export type ExploreEntry =
   | { kind: 'item'; item: ExtensionItem }
   | { kind: 'local'; skill: LocalSkillEntry };
 
-export interface ExploreSection { id: string; entries: ExploreEntry[] }
+export interface ExploreSection {
+  id: string;
+  entries: ExploreEntry[];
+  /** Category sections carry their axis/value so the header can
+   * label them and "show all" can apply that exact filter. */
+  axis?: string;
+  value?: string;
+}
+
+/** Entry icon with initial-tile fallback: a broken or missing
+ * image never breaks the row layout. */
+export function EntryIcon({ name, icon, className }: {
+  name: string; icon?: string; className?: string;
+}) {
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const failed = failedFor === icon;
+  return (
+    <div className={cn(
+      'flex shrink-0 items-center justify-center overflow-hidden bg-muted font-medium uppercase text-muted-foreground',
+      className,
+    )}>
+      {icon && !failed ? (
+        <img
+          src={icon}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedFor(icon ?? null)}
+          className="size-full object-cover"
+        />
+      ) : name.charAt(0)}
+    </div>
+  );
+}
 
 function isYours(item: ExtensionItem): boolean {
   // Restricted presets are not "yours" until the user actually
@@ -108,11 +142,19 @@ function isYours(item: ExtensionItem): boolean {
 }
 
 /**
- * Catalog sections. One entry appears in exactly one section:
- * yours (authorized / installed / custom), popular (presets),
- * latest (the rest by added time). The skills facet sections by
- * real source; empty sections are dropped, never fabricated.
+ * Catalog sections, organized by category, never by source.
+ * Yours, popular and latest lead; then one section per category
+ * value across the department, industry, life and object axes
+ * (largest first, capped per axis; the rest stay reachable from
+ * the filter menu); certified and community close as type
+ * sections so entries without category data remain reachable.
+ * An entry may appear in several category sections (multi-value
+ * membership); search results dedupe it back to one row.
  */
+const CATEGORY_SECTION_AXES = [
+  'department', 'industry', 'life', 'object',
+] as const;
+
 export function buildExploreSections(
   items: ExtensionItem[],
   facet: Facet,
@@ -123,61 +165,72 @@ export function buildExploreSections(
   const nonEmpty = (sections: ExploreSection[]) =>
     sections.filter((section) => section.entries.length > 0);
 
-  if (facet === 'skills') {
-    const skills = items.filter((item) => item.forms.includes('instruction'));
-    const system = skills.filter((item) => item.skill?.source === 'internal');
-    const personal = skills.filter(
-      (item) => !system.includes(item) && item.skill?.owned,
-    );
-    const recommended = skills.filter(
-      (item) => !system.includes(item) && !personal.includes(item)
-        && item.skill?.featured,
-    );
-    const other = skills.filter(
-      (item) => !system.includes(item) && !personal.includes(item)
-        && !recommended.includes(item),
-    );
-    const local = (source: string): ExploreEntry[] => localSkills
-      .filter((skill) => skill.source === source)
-      .map((skill) => ({ kind: 'local' as const, skill }));
-    const localOther: ExploreEntry[] = localSkills
-      .filter((skill) => skill.source !== 'project' && skill.source !== 'user')
-      .map((skill) => ({ kind: 'local' as const, skill }));
-    return nonEmpty([
-      { id: 'system', entries: wrap(system) },
-      { id: 'project', entries: local('project') },
-      { id: 'personal', entries: [...wrap(personal), ...local('user')] },
-      { id: 'recommended', entries: wrap(recommended) },
-      { id: 'other_sources', entries: [...wrap(other), ...localOther] },
-    ]);
-  }
-
-  const scoped = facet === 'connectors'
-    ? items.filter(
-      (item) => item.forms.includes('connection')
-        || item.forms.includes('protocol'),
-    )
-    : items;
+  const scoped = facet === 'skills'
+    ? items.filter((item) => item.forms.includes('instruction'))
+    : facet === 'connectors'
+      ? items.filter(
+        (item) => item.forms.includes('connection')
+          || item.forms.includes('protocol'),
+      )
+      : items;
   const yours = scoped.filter(isYours);
-  const popular = scoped.filter(
-    (item) => !yours.includes(item) && item.origin === 'preset',
-  );
-  const catalog = scoped.filter(
-    (item) => !yours.includes(item) && item.origin === 'catalog',
-  );
+  const rest = scoped.filter((item) => !yours.includes(item));
+  const popular = rest.filter((item) => item.origin === 'preset');
   const latest = scoped
-    .filter((item) => !yours.includes(item) && !popular.includes(item)
-      && !catalog.includes(item))
+    .filter((item) => facetValuesOf(item, 'type').includes('latest'))
     .sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? ''));
-  const localEntries: ExploreEntry[] = facet === 'all'
-    ? localSkills.map((skill) => ({ kind: 'local' as const, skill }))
-    : [];
-  return nonEmpty([
+  const localEntries: ExploreEntry[] = facet === 'connectors'
+    ? []
+    : localSkills.map((skill) => ({ kind: 'local' as const, skill }));
+
+  const sections: ExploreSection[] = [
     { id: 'yours', entries: [...wrap(yours), ...localEntries] },
     { id: 'popular', entries: wrap(popular) },
-    { id: 'catalog', entries: wrap(catalog) },
-    { id: 'latest', entries: wrap(latest) },
-  ]);
+    {
+      id: 'latest', axis: 'type', value: 'latest',
+      entries: wrap(latest),
+    },
+  ];
+  for (const axis of CATEGORY_SECTION_AXES) {
+    const byValue = new Map<string, ExtensionItem[]>();
+    for (const item of scoped) {
+      for (const value of new Set(facetValuesOf(item, axis as FacetAxis))) {
+        const list = byValue.get(value) ?? [];
+        list.push(item);
+        byValue.set(value, list);
+      }
+    }
+    const ranked = [...byValue.entries()]
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    for (const [value, list] of ranked) {
+      sections.push({
+        id: `cat:${axis}:${value}`, axis, value, entries: wrap(list),
+      });
+    }
+  }
+  const certified = scoped.filter(
+    (item) => facetValuesOf(item, 'type').includes('certified'),
+  );
+  const community = scoped.filter(
+    (item) => facetValuesOf(item, 'type').includes('community'),
+  );
+  sections.push(
+    { id: 'certified', axis: 'type', value: 'certified', entries: wrap(certified) },
+    { id: 'community', axis: 'type', value: 'community', entries: wrap(community) },
+  );
+  // Coverage guard: an entry with no category, type or preset
+  // home still surfaces under "more" instead of disappearing.
+  const covered = new Set(
+    sections.flatMap((section) => section.entries)
+      .filter((entry) => entry.kind === 'item')
+      .map((entry) => (entry as { item: ExtensionItem }).item),
+  );
+  const uncovered = rest.filter((item) => !covered.has(item))
+    .sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? ''));
+  if (uncovered.length > 0) {
+    sections.push({ id: 'more', entries: wrap(uncovered) });
+  }
+  return nonEmpty(sections);
 }
 
 /**
@@ -217,6 +270,7 @@ export function typeFacetValues(item: ExtensionItem): string[] {
   if ((item.entity.facets?.type ?? []).includes('latest')) {
     values.push('latest');
   }
+  if (item.forms.includes('interface')) values.push('interface');
   return values;
 }
 
@@ -474,8 +528,13 @@ export function ExploreExtensions({
         if (facet === 'connectors' && !item.forms.includes('connection')
           && !item.forms.includes('protocol')) continue;
         if (stateFilter !== 'all' && item.state !== stateFilter) continue;
-        if (q && !`${item.entity.name.en} ${item.entity.publisher}`
-          .toLowerCase().includes(q)) continue;
+        if (q && ![
+          item.entity.key, item.entity.name['zh-CN'], item.entity.name.en,
+          item.entity.summary['zh-CN'], item.entity.summary.en,
+          item.entity.publisher, ...item.entity.keywords,
+          item.entity.category ?? '',
+          t(`explore.categories.${item.entity.category}`, ''),
+        ].join(' ').toLowerCase().includes(q)) continue;
         let ok = true;
         for (const [other, value] of Object.entries(facetFilters)) {
           if (other === axis) continue;
@@ -490,7 +549,7 @@ export function ExploreExtensions({
       }
     }
     return counts;
-  }, [items, facet, searchQuery, stateFilter, facetFilters]);
+  }, [items, facet, searchQuery, stateFilter, facetFilters, t]);
   const searching = searchQuery.trim() !== '' || stateFilter !== 'all'
     || Object.keys(facetFilters).length > 0;
   const sections = useMemo(() => {
@@ -498,8 +557,17 @@ export function ExploreExtensions({
       return buildExploreSections(items, facet, localSkills ?? []);
     }
     const q = searchQuery.trim().toLowerCase();
+    const seen = new Set<string>();
     const matched = buildExploreSections(items, facet, localSkills ?? [])
       .flatMap((section) => section.entries)
+      .filter((entry) => {
+        const key = entry.kind === 'local'
+          ? `local:${entry.skill.source ?? ''}:${entry.skill.name}`
+          : entry.item.entity.key;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
       .filter((entry) => {
         if (entry.kind === 'local') {
           return Object.keys(facetFilters).length === 0
@@ -522,6 +590,12 @@ export function ExploreExtensions({
           t(`explore.categories.${item.entity.category}`, ''),
         ].join(' ').toLowerCase().includes(q);
       });
+    if (facetFilters.type === 'latest') {
+      matched.sort((a, b) => (
+        (b.kind === 'item' ? b.item.addedAt ?? '' : '')
+          .localeCompare(a.kind === 'item' ? a.item.addedAt ?? '' : '')
+      ));
+    }
     return matched.length > 0 ? [{ id: 'results', entries: matched }] : [];
   }, [items, facet, localSkills, searching, searchQuery, stateFilter, facetFilters, t]);
 
@@ -853,9 +927,7 @@ export function ExploreExtensions({
           key={`local-${skill.source ?? ''}-${skill.name}`}
           className="flex min-w-0 items-start gap-3 border-b border-border/60 py-4"
         >
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
-            {skill.name.charAt(0)}
-          </div>
+          <EntryIcon name={skill.name} className="size-10 rounded-[10px] text-base" />
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-[15px] font-medium">{skill.name}</h3>
             <p className="truncate text-sm text-muted-foreground">
@@ -892,9 +964,11 @@ export function ExploreExtensions({
         }}
         className="flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border-b border-border/60 px-2 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-primary"
       >
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
-          {item.entity.name[lang].charAt(0)}
-        </div>
+        <EntryIcon
+          name={item.entity.name[lang]}
+          icon={item.entity.icon}
+          className="size-10 rounded-[10px] text-base"
+        />
         <div className="min-w-0 flex-1">
           <h3 className="flex min-w-0 items-center gap-1.5 text-[15px] font-medium">
             <span className="truncate">{item.entity.name[lang]}</span>
@@ -965,6 +1039,76 @@ export function ExploreExtensions({
     { id: 'needs_attention', label: t('explore.states.needs_attention', 'Needs attention') },
   ];
 
+  // Category navigation is a first-class, always-visible surface:
+  // a labelled filter button carrying the current selection, plus
+  // shortcut chips for the largest categories.
+  const TYPE_ORDER = ['latest', 'certified', 'community', 'interface', 'desktop'];
+  const axisValues = (axis: FacetAxis) => {
+    const values = [...facetCounts.entries()]
+      .filter(([key]) => key.startsWith(`${axis}:`))
+      .map(([key, count]) => [key.slice(axis.length + 1), count] as const)
+      .sort((a, b) => axis === 'type'
+        ? TYPE_ORDER.indexOf(a[0]) - TYPE_ORDER.indexOf(b[0])
+        : b[1] - a[1] || a[0].localeCompare(b[0]));
+    // A selected value stays listed (count may be 0 under the
+    // current search) so it can always be deselected in place.
+    const selected = facetFilters[axis];
+    if (selected && !values.some(([value]) => value === selected)) {
+      values.unshift([selected, 0]);
+    }
+    return values;
+  };
+  const scopedCount = items.filter((item) => (
+    facet === 'skills' ? item.forms.includes('instruction')
+      : facet === 'connectors'
+        ? item.forms.includes('connection') || item.forms.includes('protocol')
+        : true
+  )).length;
+  const stateCounts = new Map<string, number>();
+  for (const item of items) {
+    stateCounts.set(item.state, (stateCounts.get(item.state) ?? 0) + 1);
+  }
+  const selectedLabels = FACET_AXES
+    .filter((axis) => facetFilters[axis])
+    .map((axis) => t(
+      `explore.facet_values.${facetFilters[axis]}`,
+      (facetFilters[axis] as string).replace(/-/g, ' '),
+    ));
+  const filterSummary = [
+    ...selectedLabels,
+    ...(stateFilter !== 'all'
+      ? [stateFilters.find((filter) => filter.id === stateFilter)?.label]
+      : []),
+  ].filter(Boolean).join(' · ')
+    || t('explore.filters.all', 'All');
+  const categoryChips = (() => {
+    const top = (['object', 'department', 'industry', 'life'] as FacetAxis[])
+      .flatMap((axis) => axisValues(axis).slice(0, 6)
+        .map(([value, count]) => ({ axis, value, count })))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12);
+    for (const axis of FACET_AXES) {
+      const value = facetFilters[axis];
+      if (value && axis !== 'type' && axis !== 'subject'
+        && !top.some((chip) => chip.axis === axis && chip.value === value)) {
+        top.unshift({
+          axis, value,
+          count: facetCounts.get(`${axis}:${value}`) ?? 0,
+        });
+      }
+    }
+    return top;
+  })();
+  const toggleFacet = (axis: FacetAxis, value: string) =>
+    setFacetFilters((prev) => {
+      if (prev[axis] === value) {
+        const next = { ...prev };
+        delete next[axis];
+        return next;
+      }
+      return { ...prev, [axis]: value };
+    });
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background font-sans text-foreground">
       {!selected && (
@@ -977,9 +1121,12 @@ export function ExploreExtensions({
           className="shrink-0 border-b border-border/60 bg-background px-6 sm:px-10"
         >
         <div className="mx-auto w-full max-w-[1100px] pb-3 pt-6 sm:pt-10">
-        <h2 className="mb-5 text-2xl font-medium tracking-tight">
+        <h2 className="text-2xl font-medium tracking-tight">
           {t('explore.title', 'Explore')}
         </h2>
+        <p className="mb-5 mt-1 text-sm text-muted-foreground">
+          {t('explore.subtitle', 'Connect Ocean to the apps and data you use.')}
+        </p>
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-0 flex-1 basis-64">
@@ -1008,77 +1155,123 @@ export function ExploreExtensions({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label={t('explore.state_filter', 'Filter by state')}
+                data-testid="explore-filter-button"
+                aria-label={`${t('explore.filter', 'Filter:')} ${filterSummary}`}
                 className={cn(
-                  'inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary',
-                  stateFilter !== 'all' || Object.keys(facetFilters).length > 0
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground',
+                  'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary',
+                  selectedLabels.length > 0 || stateFilter !== 'all'
+                    ? 'bg-muted font-medium text-foreground'
+                    : 'bg-muted/60 text-muted-foreground',
                 )}
               >
-                <ListFilter className="size-4" />
+                {t('explore.filter', 'Filter:')}
+                <span className="max-w-[40vw] truncate font-medium text-foreground">
+                  {filterSummary}
+                </span>
+                <ChevronDown className="size-4" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" collisionPadding={8} className="max-h-[calc(100vh-16px)] w-64 max-w-[calc(100vw-16px)] overflow-y-auto">
+              <DropdownMenuItem onSelect={() => {
+                setFacetFilters({});
+                setStateFilter('all');
+                setSearchQuery('');
+              }}>
+                <span className="flex-1">
+                  {t('explore.filters.all_categories', 'All categories')}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {scopedCount}
+                </span>
+                {selectedLabels.length === 0 && stateFilter === 'all'
+                  && <Check className="size-4" />}
+              </DropdownMenuItem>
+              {(['object', 'department', 'industry', 'life', 'subject'] as FacetAxis[])
+                .map((axis) => {
+                  const values = axisValues(axis);
+                  if (values.length === 0) return null;
+                  return (
+                    <DropdownMenuSub key={axis}>
+                      <DropdownMenuSubTrigger>
+                        <span className="flex-1">
+                          {t(`explore.facet_axes.${axis}`, axis)}
+                          {facetFilters[axis]
+                            ? ` · ${t(`explore.facet_values.${facetFilters[axis]}`, facetFilters[axis])}`
+                            : ''}
+                        </span>
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent collisionPadding={8} className="max-h-[min(20rem,calc(100vh-16px))] w-64 max-w-[calc(100vw-16px)] overflow-y-auto">
+                        {values.map(([value, count]) => (
+                          <DropdownMenuItem
+                            key={value}
+                            onSelect={() => toggleFacet(axis, value)}
+                          >
+                            <span className="flex-1">
+                              {t(`explore.facet_values.${value}`,
+                                value.replace(/-/g, ' '))}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {count}
+                            </span>
+                            {facetFilters[axis] === value
+                              && <Check className="size-4" />}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  );
+                })}
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                {t('explore.facet_axes.type', 'Type')}
+              </div>
+              <DropdownMenuItem onSelect={() => setFacetFilters((prev) => {
+                const next = { ...prev };
+                delete next.type;
+                return next;
+              })}>
+                <span className="flex-1">
+                  {t('explore.filters.all', 'All')}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {scopedCount}
+                </span>
+                {!facetFilters.type && <Check className="size-4" />}
+              </DropdownMenuItem>
+              {axisValues('type').map(([value, count]) => (
+                <DropdownMenuItem
+                  key={value}
+                  onSelect={() => toggleFacet('type', value)}
+                >
+                  <span className="flex-1">
+                    {t(`explore.facet_values.${value}`,
+                      value.replace(/-/g, ' '))}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {count}
+                  </span>
+                  {facetFilters.type === value
+                    && <Check className="size-4" />}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                {t('explore.state', 'State')}
+              </div>
               {stateFilters.map((filter) => (
                 <DropdownMenuItem
                   key={filter.id}
                   onSelect={() => setStateFilter(filter.id)}
                 >
                   <span className="flex-1">{filter.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {filter.id === 'all'
+                      ? scopedCount
+                      : stateCounts.get(filter.id) ?? 0}
+                  </span>
                   {stateFilter === filter.id && <Check className="size-4" />}
                 </DropdownMenuItem>
               ))}
-              <DropdownMenuSeparator />
-              {FACET_AXES.map((axis) => {
-                const values = [...facetCounts.entries()]
-                  .filter(([key]) => key.startsWith(`${axis}:`))
-                  .map(([key, count]) => [key.slice(axis.length + 1), count] as const)
-                  .sort((a, b) => b[1] - a[1]);
-                if (values.length === 0) return null;
-                return (
-                  <DropdownMenuSub key={axis}>
-                    <DropdownMenuSubTrigger>
-                      <span className="flex-1">
-                        {t(`explore.facet_axes.${axis}`, axis)}
-                        {facetFilters[axis]
-                          ? ` · ${t(`explore.facet_values.${facetFilters[axis]}`, facetFilters[axis])}`
-                          : ''}
-                      </span>
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
-                      <DropdownMenuItem onSelect={() => setFacetFilters(
-                        (prev) => {
-                          const next = { ...prev };
-                          delete next[axis];
-                          return next;
-                        })}>
-                        <span className="flex-1">
-                          {t('explore.filters.all', 'All')}
-                        </span>
-                        {!facetFilters[axis] && <Check className="size-4" />}
-                      </DropdownMenuItem>
-                      {values.map(([value, count]) => (
-                        <DropdownMenuItem
-                          key={value}
-                          onSelect={() => setFacetFilters(
-                            (prev) => ({ ...prev, [axis]: value }))}
-                        >
-                          <span className="flex-1">
-                            {t(`explore.facet_values.${value}`,
-                              value.replace(/-/g, ' '))}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {count}
-                          </span>
-                          {facetFilters[axis] === value
-                            && <Check className="size-4" />}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                );
-              })}
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu>
@@ -1125,6 +1318,45 @@ export function ExploreExtensions({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        {(
+          <div
+            data-testid="explore-category-nav"
+            className="mt-3 flex min-h-8 gap-2 overflow-x-auto pb-1"
+          >
+            <button
+              type="button"
+              onClick={() => { setFacetFilters({}); setStateFilter('all'); setSearchQuery(''); }}
+              className={cn(
+                'shrink-0 rounded-full px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary',
+                selectedLabels.length === 0
+                  ? 'bg-foreground font-medium text-background'
+                  : 'bg-muted/60 text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {t('explore.filters.all_categories', 'All categories')}
+            </button>
+            {categoryChips.map(({ axis, value, count }) => (
+              <button
+                key={`${axis}:${value}`}
+                type="button"
+                aria-pressed={facetFilters[axis] === value}
+                onClick={() => toggleFacet(axis, value)}
+                className={cn(
+                  'shrink-0 rounded-full px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary',
+                  facetFilters[axis] === value
+                    ? 'bg-foreground font-medium text-background'
+                    : 'bg-muted/60 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t(`explore.facet_values.${value}`, value.replace(/-/g, ' '))}
+                <span className="ml-1 text-xs opacity-60">
+                  {t(`explore.facet_axes.${axis}`, axis)}
+                </span>
+                <span className="ml-1.5 text-xs opacity-70">{count}</span>
+              </button>
+            ))}
+          </div>
+        )}
         </div>
         </div>
         <div
@@ -1174,11 +1406,43 @@ export function ExploreExtensions({
               : SECTION_PAGE;
             const visible = section.entries.slice(0, limit);
             return (
-              <section key={section.id} className="mt-8 first:mt-4">
+              <section key={section.id} className="mt-8 [contain-intrinsic-size:auto_420px] [content-visibility:auto] first:mt-4">
+                {section.id === 'results' && (
+                  <div className="flex items-center justify-between gap-4">
+                    <h3 className="text-base font-semibold">
+                      {t('explore.results', 'Results')}
+                      <span className="ml-2 text-sm font-normal text-muted-foreground">
+                        {section.entries.length}
+                      </span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFacetFilters({});
+                        setStateFilter('all');
+                        setSearchQuery('');
+                      }}
+                      className="shrink-0 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      {t('explore.clear_filters', 'Clear filters')}
+                    </button>
+                  </div>
+                )}
                 {section.id !== 'results' && (
                   <div className="flex items-center justify-between gap-4">
                     <h3 className="text-base font-semibold">
-                      {t(`explore.sections.${section.id}`, section.id)}
+                      {section.axis && section.value
+                        && !['certified', 'community', 'latest'].includes(section.value)
+                        ? t(`explore.facet_values.${section.value}`,
+                            section.value.replace(/-/g, ' '))
+                        : t(`explore.sections.${section.id}`, section.id)}
+                      {section.axis && section.value
+                        && !['certified', 'community', 'latest'].includes(section.value)
+                        && (
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">
+                            {t(`explore.facet_axes.${section.axis}`, section.axis)}
+                          </span>
+                        )}
                       <span className="ml-2 text-sm font-normal text-muted-foreground">
                         {section.entries.length}
                       </span>
@@ -1186,9 +1450,23 @@ export function ExploreExtensions({
                     {section.entries.length > SECTION_PAGE && (
                       <button
                         type="button"
-                        onClick={() => setExpanded((prev) => ({
-                          ...prev, [section.id]: !prev[section.id],
-                        }))}
+                        onClick={() => {
+                          if (section.axis && section.value && !isExpanded) {
+                            setFacetFilters((prev) => ({
+                              ...prev,
+                              [section.axis as FacetAxis]: section.value,
+                            }));
+                            catalogScrollRef.current?.scrollTo({ top: 0 });
+                            return;
+                          }
+                          setExpanded((prev) => ({
+                            ...prev, [section.id]: !prev[section.id],
+                          }));
+                          setVisibleCounts((prev) => ({
+                            ...prev,
+                            [section.id]: section.entries.length,
+                          }));
+                        }}
                         className="shrink-0 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         {isExpanded
@@ -1201,7 +1479,7 @@ export function ExploreExtensions({
                 <div className="grid gap-x-10 sm:grid-cols-2">
                   {visible.map(entryRow)}
                 </div>
-                {visible.length < section.entries.length && (
+                {isExpanded && visible.length < section.entries.length && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1251,9 +1529,11 @@ export function ExploreExtensions({
             <span className="text-foreground">{selected.entity.name[lang]}</span>
           </nav>
           <div className="flex flex-wrap items-start gap-4">
-            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-muted text-2xl font-medium uppercase text-muted-foreground">
-              {selected.entity.name[lang].charAt(0)}
-            </div>
+            <EntryIcon
+              name={selected.entity.name[lang]}
+              icon={selected.entity.icon}
+              className="size-14 rounded-2xl text-2xl"
+            />
             <div className="min-w-0 flex-1">
               <h2 className="flex items-center gap-1.5 text-2xl font-semibold tracking-tight">
                 {selected.entity.name[lang]}
@@ -1399,9 +1679,11 @@ export function ExploreExtensions({
                   <ul className="divide-y divide-border/60">
                     {displayForms(selected.forms).map((form) => (
                       <li key={form} className="flex items-start gap-3 py-3">
-                        <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
-                          {selected.entity.name[lang].charAt(0)}
-                        </div>
+                        <EntryIcon
+                          name={selected.entity.name[lang]}
+                          icon={selected.entity.icon}
+                          className="size-10 rounded-[10px] text-base"
+                        />
                         <div className="min-w-0">
                           <p className="font-medium">
                             {selected.entity.name[lang]}

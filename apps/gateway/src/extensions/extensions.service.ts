@@ -12,7 +12,7 @@ import {
   type ExtensionAccessTier,
   type ExtensionEntity,
 } from '@ocean/contracts';
-import { PRESET_EXTENSIONS, presetByKey } from './extension-catalog';
+import { PRESET_EXTENSIONS, presetByKey , faviconFor } from './extension-catalog';
 import {
   loadCatalogEntities, snapshotMeta, syncCatalog,
   type CatalogSyncReport,
@@ -114,6 +114,7 @@ export class ExtensionsService {
       key: `mcp.${server.id}`,
       name: localized(server.name),
       summary: localized(server.description ?? server.name),
+      icon: faviconFor(server.url),
       publisher: 'Ocean',
       verified: server.approved === true,
       keywords: [],

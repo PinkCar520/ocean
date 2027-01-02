@@ -2128,7 +2128,10 @@
       "personal": "Personal",
       "recommended": "Recommended",
       "other_sources": "Other sources",
-      "catalog": "Catalog · Community"
+      "catalog": "Catalog · Community",
+      "certified": "Certified",
+      "community": "Community",
+      "more": "More"
     },
     "provided_by": "Provided by {{publisher}}",
     "custom_source": "Custom server",
@@ -2383,6 +2386,12 @@
       "monitor": "Monitor",
       "claude-history": "Conversation History",
       "claude-settings": "Conversation Settings"
-    }
+    },
+    "subtitle": "Connect Ocean to the apps and data you use.",
+    "filter": "Filter:",
+    "state": "State",
+    "show_more": "Show more",
+    "results": "Results",
+    "clear_filters": "Clear filters"
   }
 }

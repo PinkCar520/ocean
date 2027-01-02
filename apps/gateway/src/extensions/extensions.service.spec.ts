@@ -107,6 +107,15 @@ describe('ExtensionsService', () => {
     const presets = items.filter((i) => i.origin === 'preset');
     expect(presets.every((i) => (i.entity.examples?.length ?? 0) > 0)).toBe(true);
     expect(presets.every((i) => i.entity.description)).toBe(true);
+    // Icons: directory media icons mapped through, hand presets
+    // and community entries carry a provider-domain favicon; only
+    // entries with no homepage or endpoint fall back to initials.
+    const withIcon = items.filter((i) => i.entity.icon);
+    expect(withIcon.length).toBeGreaterThan(items.length * 0.95);
+    expect(items.find((i) => i.entity.key === 'official.github')
+      ?.entity.icon).toContain('github.com');
+    expect(community.filter((i) => i.entity.icon).length)
+      .toBeGreaterThan(community.length * 0.9);
     // Restricted entries read as needs_attention with the real reason;
     // unrestricted connection entries wait for authorization.
     const byKey = new Map(items.map((i) => [i.entity.key, i]));

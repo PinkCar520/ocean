@@ -2,6 +2,7 @@ import {
   extensionEntitySchema,
   type ExtensionEntity,
 } from '@ocean/contracts';
+import { faviconFor } from './extension-catalog';
 
 /**
  * Community catalog pipeline. Official presets are the first layer;
@@ -275,7 +276,7 @@ export function candidateEntity(
       'zh-CN': candidate.description.slice(0, 300),
       en: candidate.description.slice(0, 300),
     },
-    icon: candidate.icon,
+    icon: candidate.icon ?? faviconFor(candidate.homepage ?? candidate.endpoint),
     publisher,
     verified: false,
     catalogTier: 'community',

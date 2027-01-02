@@ -53,6 +53,8 @@ describe('ExploreExtensions surface', () => {
     expect(html).toContain('Connectors');
     expect(html).toContain('Skills');
     expect(html).toContain('Add');
+    expect(html).toContain('data-testid="explore-filter-button"');
+    expect(html).toContain('Filter');
     expect(html).not.toContain('Custom servers');
     expect(html).not.toContain('Catalog');
   });
@@ -82,6 +84,36 @@ describe('ExploreExtensions surface', () => {
     expect(html).not.toContain('transition-all');
   });
 
+  it('renders category sections, nav chips and entry icons', () => {
+    const entry = item({
+      key: 'official.stripe', origin: 'preset',
+      forms: ['protocol', 'connection'],
+    });
+    entry.entity.name = { 'zh-CN': 'Stripe', en: 'Stripe' };
+    entry.entity.icon = 'https://example.com/stripe.png';
+    entry.entity.verified = true;
+    entry.entity.catalogTier = 'official';
+    entry.entity.facets = { department: ['finance'], life: ['money'] };
+    const client: any = {
+      get: async () => ({ data: [], canWrite: true }),
+      post: async () => ({}), put: async () => ({}),
+      delete: async () => ({}),
+    };
+    const html = renderToStaticMarkup(
+      <ExploreExtensions resourceClient={client} initialItems={[entry]} />,
+    );
+    // Labelled filter button and category shortcut nav are visible.
+    expect(html).toContain('data-testid="explore-filter-button"');
+    expect(html).toContain('data-testid="explore-category-nav"');
+    expect(html).toContain('finance');
+    // Category section header carries axis label and count.
+    expect(html).toContain('department');
+    // Real icon image, not only the initial tile.
+    expect(html).toContain('src="https://example.com/stripe.png"');
+    expect(html).not.toContain('Catalog · Community');
+    expect(html).not.toContain('Other sources');
+  });
+
   it('keeps explore copy complete in both languages', () => {
     for (const locale of [en, zh]) {
       expect(locale.explore.title).toBeTruthy();
@@ -90,7 +122,10 @@ describe('ExploreExtensions surface', () => {
       expect(locale.explore.sections.yours).toBeTruthy();
       expect(locale.explore.sections.popular).toBeTruthy();
       expect(locale.explore.sections.latest).toBeTruthy();
-      expect(locale.explore.sections.system).toBeTruthy();
+      expect(locale.explore.sections.certified).toBeTruthy();
+      expect(locale.explore.sections.community).toBeTruthy();
+      expect(locale.explore.filter).toBeTruthy();
+      expect(locale.explore.subtitle).toBeTruthy();
       expect(locale.explore.combo.connection).toBeTruthy();
       expect(locale.explore.combo.instruction).toBeTruthy();
       expect(locale.explore.custom.delete_title).toBeTruthy();
@@ -182,7 +217,7 @@ describe('facet axes', () => {
     };
     expect(facetValuesOf(entry, 'department')).toEqual(['engineering']);
     expect(facetValuesOf(entry, 'type'))
-      .toEqual(['certified', 'desktop', 'latest']);
+      .toEqual(['certified', 'desktop', 'latest', 'interface']);
   });
 });
 
@@ -214,32 +249,58 @@ describe('buildExploreSections', () => {
       e.kind === 'item' ? e.item.entity.key : `local:${e.skill.name}`
     )));
 
-  it('sections yours/popular/latest with each entry exactly once', () => {
+  it('sections by category, not by source', () => {
+    const categorized = item({
+      key: 'official.stripe', origin: 'preset',
+      forms: ['protocol', 'connection'],
+      addedAt: '2027-01-02T00:00:00.000Z',
+    });
+    categorized.entity.verified = true;
+    categorized.entity.catalogTier = 'official';
+    categorized.entity.facets = {
+      department: ['finance'], industry: ['financial-services'],
+      life: ['money'], object: ['finances'],
+    };
     const sections = buildExploreSections(
-      [preset, authorizedPreset, custom, publicSkill], 'all',
+      [preset, authorizedPreset, custom, publicSkill, categorized], 'all',
       [{ name: 'Local One', description: 'd', source: 'user' }],
     );
-    expect(sections.map((s) => s.id)).toEqual(['yours', 'popular', 'latest']);
-    expect(keysOf(sections).sort()).toEqual([
-      'local:Local One', 'mcp.1', 'official.github',
-      'official.notion', 'skill.a',
-    ]);
+    const ids = sections.map((section) => section.id);
+    expect(ids.slice(0, 2)).toEqual(['yours', 'popular']);
+    expect(ids).toContain('cat:department:finance');
+    expect(ids).toContain('cat:industry:financial-services');
+    expect(ids).toContain('cat:life:money');
+    expect(ids).toContain('cat:object:finances');
+    expect(ids).toContain('certified');
+    expect(ids[ids.length - 1]).toBe('more');
+    expect(ids).not.toContain('catalog');
+    expect(ids).not.toContain('other_sources');
     expect(keysOf([sections[0]])).toContain('mcp.1');
-    expect(keysOf([sections[0]])).toContain('official.notion');
-    expect(keysOf([sections[1]])).toEqual(['official.github']);
-    expect(keysOf([sections[2]])).toEqual(['skill.a']);
+    expect(keysOf([sections[0]])).toContain('local:Local One');
+    // Uncovered entries surface under latest, never disappear.
+    expect(keysOf(sections)).toContain('skill.a');
+    const finance = sections.find(
+      (section) => section.id === 'cat:department:finance',
+    );
+    expect(finance?.axis).toBe('department');
+    expect(finance?.value).toBe('finance');
+    expect(keysOf([finance!])).toEqual(['official.stripe']);
   });
 
-  it('community catalog entries section separately from presets', () => {
+  it('community entries close as a type section, not a source shelf', () => {
     const community = item({
       key: 'catalog.io.github.example-server', origin: 'catalog',
       forms: ['protocol', 'connection', 'distribution'],
       addedAt: '2027-01-02T00:00:00.000Z',
     });
+    community.entity.catalogTier = 'community';
     const sections = buildExploreSections(
       [preset, community], 'connectors', [],
     );
-    expect(sections.map((s) => s.id)).toEqual(['popular', 'catalog']);
+    expect(sections.map((section) => section.id))
+      .toEqual(['popular', 'community']);
+    expect(sections[1].axis).toBe('type');
+    expect(sections[1].value).toBe('community');
     expect(keysOf([sections[1]]))
       .toEqual(['catalog.io.github.example-server']);
   });
@@ -252,30 +313,26 @@ describe('buildExploreSections', () => {
     expect(keysOf(sections)).toEqual(['official.github']);
   });
 
-  it('skills facet sections by real source and hides empty sections', () => {
-    const system = item({
-      key: 'skill.sys', origin: 'skill', forms: ['instruction'],
-      skill: { source: 'internal', owned: false, featured: false },
-    });
+  it('skills facet uses the same category sections', () => {
     const mine = item({
       key: 'skill.mine', origin: 'skill', forms: ['instruction'],
       skill: { source: 'local', owned: true, featured: false },
     });
-    const featured = item({
-      key: 'skill.hot', origin: 'skill', forms: ['instruction'],
+    const categorized = item({
+      key: 'skill.legal', origin: 'skill', forms: ['instruction'],
       skill: { source: 'git', owned: false, featured: true },
     });
+    categorized.entity.facets = { department: ['legal'] };
     const sections = buildExploreSections(
-      [system, mine, featured, publicSkill], 'skills',
-      [
-        { name: 'Proj', description: 'd', source: 'project' },
-        { name: 'Mine Local', description: 'd', source: 'user' },
-      ],
+      [mine, categorized, publicSkill], 'skills',
+      [{ name: 'Mine Local', description: 'd', source: 'user' }],
     );
-    expect(sections.map((s) => s.id)).toEqual([
-      'system', 'project', 'personal', 'recommended', 'other_sources',
-    ]);
-    expect(keysOf([sections[2]])).toEqual(['skill.mine', 'local:Mine Local']);
+    const ids = sections.map((section) => section.id);
+    expect(ids).toContain('cat:department:legal');
+    expect(ids).not.toContain('other_sources');
+    expect(ids).not.toContain('system');
+    expect(keysOf([sections[0]])).toEqual(['skill.mine', 'local:Mine Local']);
+    expect(keysOf(sections)).toContain('skill.a');
   });
 });
 

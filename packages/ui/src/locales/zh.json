@@ -2143,7 +2143,10 @@
       "personal": "个人",
       "recommended": "推荐",
       "other_sources": "其他来源",
-      "catalog": "目录 · 社区"
+      "catalog": "目录 · 社区",
+      "certified": "已认证",
+      "community": "社区",
+      "more": "更多"
     },
     "provided_by": "由 {{publisher}} 提供",
     "custom_source": "自定义服务器",
@@ -2398,6 +2401,12 @@
       "monitor": "监控",
       "claude-history": "对话历史",
       "claude-settings": "对话设置"
-    }
+    },
+    "subtitle": "将 Ocean 连接到您喜爱的应用和数据源。",
+    "filter": "筛选：",
+    "state": "状态",
+    "show_more": "显示更多",
+    "results": "结果",
+    "clear_filters": "清除筛选"
   }
 }

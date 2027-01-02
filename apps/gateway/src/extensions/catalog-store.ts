@@ -4,7 +4,7 @@ import {
 } from '@ocean/contracts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PRESET_EXTENSIONS } from './extension-catalog';
+import { PRESET_EXTENSIONS, faviconFor } from './extension-catalog';
 import {
   candidateEntity, fetchRegistryEntries, normalizeEndpoint, probeAll,
   screenEntries, selectByQuota, CATALOG_TARGET,
@@ -54,7 +54,15 @@ export function snapshotCatalog(): ExtensionEntity[] {
     const entries: ExtensionEntity[] = [];
     for (const raw of snapshotData.entries) {
       const parsed = extensionEntitySchema.safeParse(raw);
-      if (parsed.success) entries.push(parsed.data);
+      if (parsed.success) {
+        const entry = parsed.data;
+        entries.push(entry.icon ? entry : {
+          ...entry,
+          icon: faviconFor(
+            entry.homepage ?? entry.forms.protocol?.endpoint,
+          ),
+        });
+      }
     }
     snapshotCache = entries;
   }
@@ -88,6 +96,10 @@ export async function loadCatalogEntities(
           if (parsed.success) {
             entries.push({
               ...parsed.data,
+              icon: parsed.data.icon ?? faviconFor(
+                parsed.data.homepage
+                  ?? parsed.data.forms.protocol?.endpoint,
+              ),
               health: row.delisted ? 'offline' : row.health,
               lastCheckedAt: row.lastCheckedAt
                 ? new Date(row.lastCheckedAt).toISOString()

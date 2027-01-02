@@ -22,6 +22,25 @@ function preset(input: unknown): ExtensionEntity {
   return extensionEntitySchema.parse(input);
 }
 
+/** Provider-domain favicon as the icon source when an entry
+ * carries no explicit icon; the UI falls back to an initial
+ * tile if the image fails to load. */
+export function faviconFor(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const { hostname, protocol } = new URL(url);
+    if (protocol !== 'https:' && protocol !== 'http:') return undefined;
+    if (!hostname.includes('.') || hostname.endsWith('.invalid')) {
+      return undefined;
+    }
+    return 'https://t0.gstatic.com/faviconV2?client=SOCIAL'
+      + '&type=FAVICON&fallback_opts=TYPE,SIZE,URL'
+      + `&url=https://${hostname}&size=64`;
+  } catch {
+    return undefined;
+  }
+}
+
 interface RemotePresetInput {
   key: string;
   name: string;
@@ -57,6 +76,7 @@ function remotePreset(input: RemotePresetInput): ExtensionEntity {
     key: input.key,
     name: L(input.name, input.nameEn ?? input.name),
     summary: input.summary,
+    icon: faviconFor(input.homepage),
     publisher: input.publisher,
     verified: true,
     catalogTier: 'official',
@@ -206,6 +226,7 @@ function skillPackPreset(input: {
     key: input.key,
     name: L(input.name, input.name),
     summary: input.summary,
+    icon: faviconFor(input.homepage),
     publisher: input.publisher,
     verified: true,
     catalogTier: 'official',
@@ -1902,6 +1923,7 @@ interface DirectoryRow {
   k: string; n: string; p: string; s: string; d: string; c: string;
   e: string | null; a: string | null; r: string | null; f: string[];
   t: string[]; comp: string[]; tier: string; h: string | null;
+  i?: string | null;
   added: string | null; tax: Record<string, string[]>;
 }
 
@@ -1968,6 +1990,7 @@ function directoryPreset(row: DirectoryRow): ExtensionEntity {
     key: row.k,
     name: L(row.n, row.n),
     summary: L(row.s, row.s),
+    icon: row.i ?? faviconFor(row.h),
     publisher: row.p,
     verified: true,
     catalogTier: 'official',

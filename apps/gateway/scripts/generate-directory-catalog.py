@@ -77,6 +77,14 @@ def main():
         links = e.get('links') or {}
         home = links.get('documentation') or links.get('homepage') \
             or (e.get('publisher') or {}).get('url')
+        icons = (e.get('media') or {}).get('icons') or []
+        icon = icons[0].get('url') if icons else None
+        if not icon and (home or endpoint):
+            host = re.sub(r'https?://([^/]+).*', r'\1', home or endpoint)
+            if '.' in host and not host.endswith('.invalid'):
+                icon = ('https://t0.gstatic.com/faviconV2?client=SOCIAL'
+                        '&type=FAVICON&fallback_opts=TYPE,SIZE,URL'
+                        f'&url=https://{host}&size=64')
         rows.append({
             'k': f"official.dir-{slugify(e.get('slug') or e['name'])}-"
                  f"{hashlib.sha1(e['id'].encode()).hexdigest()[:6]}",
@@ -86,7 +94,7 @@ def main():
             'c': CATMAP.get((e.get('taxonomy') or {}).get('work_department'), 'work'),
             'e': endpoint, 'a': auth, 'r': restriction, 'f': types,
             't': tools, 'comp': [c['name'] for c in comps][:80],
-            'tier': e.get('verified_tier'), 'h': home,
+            'tier': e.get('verified_tier'), 'h': home, 'i': icon,
             'added': e.get('added_time'),
             'tax': {k: (v if isinstance(v, list) else [v] if v else [])
                     for k, v in (e.get('taxonomy') or {}).items()},
