@@ -927,7 +927,7 @@ export function ExploreExtensions({
           key={`local-${skill.source ?? ''}-${skill.name}`}
           className="flex min-w-0 items-start gap-3 border-b border-border/60 py-4"
         >
-          <EntryIcon name={skill.name} className="size-10 rounded-[10px] text-base" />
+          <EntryIcon name={skill.name} className="size-7 rounded-[7px] text-sm" />
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-[15px] font-medium">{skill.name}</h3>
             <p className="truncate text-sm text-muted-foreground">
@@ -967,7 +967,7 @@ export function ExploreExtensions({
         <EntryIcon
           name={item.entity.name[lang]}
           icon={item.entity.icon}
-          className="size-10 rounded-[10px] text-base"
+          className="size-7 rounded-[7px] text-sm"
         />
         <div className="min-w-0 flex-1">
           <h3 className="flex min-w-0 items-center gap-1.5 text-[15px] font-medium">
@@ -1682,7 +1682,7 @@ export function ExploreExtensions({
                         <EntryIcon
                           name={selected.entity.name[lang]}
                           icon={selected.entity.icon}
-                          className="size-10 rounded-[10px] text-base"
+                          className="size-7 rounded-[7px] text-sm"
                         />
                         <div className="min-w-0">
                           <p className="font-medium">
@@ -1700,7 +1700,7 @@ export function ExploreExtensions({
                       .map((endpoint: any) => (
                         <li key={endpoint.url}
                           className="flex items-start gap-3 py-3">
-                          <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
+                          <div className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-muted text-sm font-medium uppercase text-muted-foreground">
                             {endpoint.label[lang].charAt(0)}
                           </div>
                           <div className="min-w-0">

@@ -35,7 +35,7 @@ export function faviconFor(url: string | null | undefined): string | undefined {
     }
     return 'https://t0.gstatic.com/faviconV2?client=SOCIAL'
       + '&type=FAVICON&fallback_opts=TYPE,SIZE,URL'
-      + `&url=https://${hostname}&size=64`;
+      + `&url=https://${hostname}&size=128`;
   } catch {
     return undefined;
   }

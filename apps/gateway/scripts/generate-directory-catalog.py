@@ -79,12 +79,16 @@ def main():
             or (e.get('publisher') or {}).get('url')
         icons = (e.get('media') or {}).get('icons') or []
         icon = icons[0].get('url') if icons else None
+        if icon and 'faviconV2' in icon:
+            # Request a retina-sized source so list and detail
+            # rendering stay sharp on high-density displays.
+            icon = re.sub(r'([?&]size=)\d+', r'\g<1>128', icon)
         if not icon and (home or endpoint):
             host = re.sub(r'https?://([^/]+).*', r'\1', home or endpoint)
             if '.' in host and not host.endswith('.invalid'):
                 icon = ('https://t0.gstatic.com/faviconV2?client=SOCIAL'
                         '&type=FAVICON&fallback_opts=TYPE,SIZE,URL'
-                        f'&url=https://{host}&size=64')
+                        f'&url=https://{host}&size=128')
         rows.append({
             'k': f"official.dir-{slugify(e.get('slug') or e['name'])}-"
                  f"{hashlib.sha1(e['id'].encode()).hexdigest()[:6]}",
