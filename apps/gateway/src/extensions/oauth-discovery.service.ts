@@ -62,7 +62,15 @@ async function fetchJson(fetchFn: FetchFn, url: string): Promise<any> {
 
 @Injectable()
 export class OAuthDiscoveryService {
-  constructor(private readonly fetchFn: FetchFn = fetch) {}
+  // No constructor parameters: a function-typed parameter is read by
+  // Nest as a provider token (Function) and fails DI resolution at
+  // boot, even with a default value. Tests inject via setFetchFn.
+  private fetchFn: FetchFn = fetch;
+
+  /** Test seam: replace the fetch implementation. */
+  setFetchFn(fetchFn: FetchFn): void {
+    this.fetchFn = fetchFn;
+  }
 
   /** Protected-resource metadata URLs, path-aware first. */
   resourceMetadataUrls(serverUrl: string): string[] {

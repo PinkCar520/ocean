@@ -1,5 +1,11 @@
 import { OAuthDiscoveryService } from './oauth-discovery.service';
 
+function makeService(fetchFn: unknown) {
+  const service = new OAuthDiscoveryService();
+  service.setFetchFn(fetchFn as any);
+  return service;
+}
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -25,7 +31,7 @@ describe('OAuthDiscoveryService', () => {
         code_challenge_methods_supported: ['S256'],
       });
     });
-    const service = new OAuthDiscoveryService(fetchFn as any);
+    const service = makeService(fetchFn as any);
     const discovered = await service.discover('https://mcp.example.com/mcp');
     expect(discovered.authorizationUrl).toBe('https://auth.example.com/authorize');
     expect(discovered.scopes).toEqual(['read', 'write']);
@@ -40,7 +46,7 @@ describe('OAuthDiscoveryService', () => {
       scopes: [],
       codeChallengeMethods: ['S256'],
     };
-    const cimd = new OAuthDiscoveryService(jest.fn() as any);
+    const cimd = makeService(jest.fn() as any);
     await expect(cimd.registerClient({
       discovered: { ...base, clientIdMetadataDocumentSupported: true },
       redirectUri: 'https://ocean.example.com/api/mcp-oauth/callback',
@@ -51,7 +57,7 @@ describe('OAuthDiscoveryService', () => {
     });
 
     const fetchFn = jest.fn(async () => jsonResponse({ client_id: 'dyn-1' }, 201));
-    const dcr = new OAuthDiscoveryService(fetchFn as any);
+    const dcr = makeService(fetchFn as any);
     await expect(dcr.registerClient({
       discovered: {
         ...base,
@@ -77,7 +83,7 @@ describe('OAuthDiscoveryService', () => {
       }
       return jsonResponse({});
     });
-    const service = new OAuthDiscoveryService(fetchFn as any);
+    const service = makeService(fetchFn as any);
     await expect(service.discover('https://mcp.example.com/mcp'))
       .rejects.toThrow(/Unsafe/);
   });
