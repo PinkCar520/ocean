@@ -1549,15 +1549,33 @@ export class SessionStore {
   }
 
   private async readFile(filePath: string): Promise<StoredSession> {
-    const stats = await fs.lstat(filePath);
-    if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_SESSION_BYTES) {
-      throw new SessionFileUnreadableError(
-        'Session file is unsafe or too large.', 'too-large-or-unsafe');
+    // Open once without following symlinks and stat/read the same handle,
+    // so the checked file is the file that gets parsed.
+    const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+    let handle: Awaited<ReturnType<typeof fs.open>>;
+    try {
+      handle = await fs.open(filePath, fsConstants.O_RDONLY | noFollow);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+        throw new SessionFileUnreadableError(
+          'Session file is unsafe or too large.', 'too-large-or-unsafe');
+      }
+      throw error;
+    }
+    let text: string;
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) {
+        throw new SessionFileUnreadableError(
+          'Session file is unsafe or too large.', 'too-large-or-unsafe');
+      }
+      text = await handle.readFile('utf-8');
+    } finally {
+      await handle.close();
     }
     let parsed: StoredSession;
     try {
-      parsed = JSON.parse(
-        await fs.readFile(filePath, 'utf-8')) as StoredSession;
+      parsed = JSON.parse(text) as StoredSession;
     } catch (error) {
       if (error instanceof SyntaxError) {
         throw new SessionFileUnreadableError(
