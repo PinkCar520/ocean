@@ -8,6 +8,7 @@ import { createCipheriv, randomBytes } from 'node:crypto';
 import {
   deriveExtensionUserState,
   extensionEntitySchema,
+  isTemplateRestriction,
   type ExtensionAccessTier,
   type ExtensionEntity,
 } from '@ocean/contracts';
@@ -404,6 +405,11 @@ export class ExtensionsService {
     if (!item.entity.forms.connection) {
       throw new BadRequestException('Extension has no connection form');
     }
+    if (isTemplateRestriction(item.entity.setup?.restriction)) {
+      throw new BadRequestException(
+        'This entry connects through your own generated or tenant URL as a custom server, or its local package; it cannot connect directly.',
+      );
+    }
     if (!item.entity.forms.connection.authMethods.includes('token')) {
       throw new BadRequestException('Extension does not accept token connection');
     }
@@ -485,6 +491,11 @@ export class ExtensionsService {
   ) {
     const item = await this.detail(userId, key);
     this.assertTier(item, input.accessTier);
+    if (isTemplateRestriction(item.entity.setup?.restriction)) {
+      throw new BadRequestException(
+        'This entry connects through your own generated or tenant URL as a custom server, or its local package; it cannot connect directly.',
+      );
+    }
     const endpoint = item.entity.forms.protocol?.endpoint;
     if (!endpoint || !item.entity.forms.connection) {
       throw new BadRequestException('Extension has no remote connection form');

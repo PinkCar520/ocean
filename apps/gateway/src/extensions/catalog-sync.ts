@@ -14,7 +14,10 @@ import {
  * badge; health and last probe time stay visible.
  */
 
-export const CATALOG_TARGET = 500;
+/** Directory size floor, not a cap: official entries and probed-alive
+ * community entries are all kept; the catalog grows with syncs. */
+export const CATALOG_FLOOR = 500;
+export const CATALOG_TARGET = CATALOG_FLOOR;
 
 export const CATEGORY_QUOTAS: Record<string, number> = {
   code: 90,
@@ -206,9 +209,9 @@ export function screenEntries(
 }
 
 /**
- * Pick entries by category quota. Official presets already count
- * toward the target and their categories; shortfalls in one
- * category are filled from the remaining pool and reported.
+ * Order entries so category minimums are met first, then keep
+ * every remaining candidate: the floor is a minimum guarantee,
+ * never a cap that truncates alive entries.
  */
 export function selectByQuota(
   candidates: CatalogCandidate[],
@@ -218,7 +221,7 @@ export function selectByQuota(
 ): { selected: CatalogCandidate[]; byCategory: Record<string, number> } {
   const officialTotal = Object.values(officialByCategory)
     .reduce((sum, n) => sum + n, 0);
-  const need = Math.max(0, target - officialTotal);
+  const need = Math.max(target - officialTotal, candidates.length);
   const sorted = [...candidates].sort(
     (a, b) => b.updatedAt.localeCompare(a.updatedAt),
   );

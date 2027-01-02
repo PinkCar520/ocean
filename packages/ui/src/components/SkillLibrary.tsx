@@ -285,6 +285,14 @@ const STATE_STYLE: Record<ExtensionState, string> = {
 };
 
 const SECTION_PAGE = 6;
+/** Incremental render page: catalogs grow unbounded, never render all rows. */
+const RENDER_PAGE = 60;
+/** Template/generated/local entries never connect from detail. */
+const TEMPLATE_RESTRICTIONS = [
+  'generated_endpoint', 'tenant_endpoint', 'local_package', 'local_app',
+];
+const isTemplateEntry = (item: { entity: { setup?: { restriction?: string } } }) =>
+  TEMPLATE_RESTRICTIONS.includes(item.entity.setup?.restriction ?? '');
 const CATEGORIES = ['pm', 'cicd', 'vc', 'communication', 'data_science'];
 
 interface ServerDetail {
@@ -346,6 +354,7 @@ export function ExploreExtensions({
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(
     initialSelectedKey ?? null,
   );
@@ -1063,9 +1072,10 @@ export function ExploreExtensions({
         ) : (
           sections.map((section) => {
             const isExpanded = searching || expanded[section.id];
-            const visible = isExpanded
-              ? section.entries
-              : section.entries.slice(0, SECTION_PAGE);
+            const limit = isExpanded
+              ? (visibleCounts[section.id] ?? RENDER_PAGE)
+              : SECTION_PAGE;
+            const visible = section.entries.slice(0, limit);
             return (
               <section key={section.id} className="mt-8 first:mt-4">
                 {section.id !== 'results' && (
@@ -1091,6 +1101,23 @@ export function ExploreExtensions({
                 <div className="grid gap-x-10 sm:grid-cols-2">
                   {visible.map(entryRow)}
                 </div>
+                {visible.length < section.entries.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpanded((prev) => ({ ...prev, [section.id]: true }));
+                      setVisibleCounts((prev) => ({
+                        ...prev,
+                        [section.id]: (prev[section.id] ?? RENDER_PAGE)
+                          + RENDER_PAGE,
+                      }));
+                    }}
+                    className="mt-4 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    {t('explore.show_more', 'Show more')}
+                    {` (${visible.length}/${section.entries.length})`}
+                  </button>
+                )}
               </section>
             );
           })
@@ -1153,6 +1180,7 @@ export function ExploreExtensions({
               )}
               {entryMenu(selected)}
               {selected.origin !== 'custom-server'
+                && !isTemplateEntry(selected)
                 && selected.forms.includes('connection')
                 && selected.state !== 'authorized'
                 && (selected.entity.forms.connection.authMethods?.some(
@@ -1597,6 +1625,7 @@ export function ExploreExtensions({
                   <p role="alert" className="text-destructive">{actionError}</p>
                 )}
                 {selected.origin !== 'custom-server'
+                  && !isTemplateEntry(selected)
                   && selected.forms.includes('connection')
                   && selected.state !== 'authorized' && (
                   <div className="space-y-3">
@@ -1662,6 +1691,7 @@ export function ExploreExtensions({
                   </>
                 )}
                 {selected.origin !== 'custom-server'
+                  && !isTemplateEntry(selected)
                   && selected.forms.includes('connection')
                   && selected.state !== 'authorized' && (
                   <>

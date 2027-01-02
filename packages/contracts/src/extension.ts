@@ -129,18 +129,37 @@ export type ExtensionPermissions = z.infer<typeof extensionPermissionsSchema>;
 
 /**
  * Setup requirements that gate connection: pre-registered OAuth,
- * administrator approval, client review, or a local companion app.
+ * administrator approval, client review, a local companion app,
+a provider-generated endpoint, a tenant-templated endpoint, or
+an official local package.
  * A restricted entry reads as needs_attention until authorized;
  * it never pretends one-click connection works.
  */
 export const extensionSetupSchema = z.object({
   restriction: z.enum([
     'preregistered_oauth', 'admin_approval', 'client_review', 'local_app',
+    'generated_endpoint', 'tenant_endpoint', 'local_package',
   ]).optional(),
   steps: z.array(localizedTextSchema).max(12).default([]),
   note: localizedTextSchema.optional(),
 }).strict();
 export type ExtensionSetup = z.infer<typeof extensionSetupSchema>;
+
+/**
+ * Restrictions whose catalog endpoint is a template, generated
+ * per user, self-hosted, or a local package: the entry itself
+ * can never connect or inject; users connect their own URL as
+ * a custom server or install the local package instead.
+ */
+export const TEMPLATE_RESTRICTIONS = [
+  'generated_endpoint', 'tenant_endpoint', 'local_package', 'local_app',
+] as const;
+export function isTemplateRestriction(
+  restriction: string | undefined,
+): boolean {
+  return (TEMPLATE_RESTRICTIONS as readonly string[])
+    .includes(restriction ?? '');
+}
 
 export const extensionEntitySchema = z.object({
   /** Permanent identity key, shared by local, cloud and CLI. */

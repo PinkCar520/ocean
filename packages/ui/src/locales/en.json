@@ -2078,7 +2078,10 @@
       "preregistered_oauth": "Needs a pre-registered OAuth app before connecting",
       "admin_approval": "Needs administrator approval before connecting",
       "client_review": "Needs client review or allowlist approval before connecting",
-      "local_app": "Needs a local app running to connect"
+      "local_app": "Needs a local app running to connect",
+      "generated_endpoint": "Needs a provider-generated connection URL first",
+      "tenant_endpoint": "Needs your tenant endpoint to connect",
+      "local_package": "Needs the official local package installed"
     },
     "detail": {
       "publisher": "Publisher",

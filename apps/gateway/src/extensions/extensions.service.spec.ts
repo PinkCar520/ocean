@@ -76,8 +76,8 @@ describe('ExtensionsService', () => {
     const items = await service.list('user-1');
     // Official presets plus the community catalog snapshot fill
     // the directory to its 500-entry target.
-    expect(items.length).toBeGreaterThanOrEqual(500);
-    expect(PRESET_EXTENSIONS.length).toBeGreaterThanOrEqual(65);
+    expect(items.length).toBeGreaterThanOrEqual(500); // floor, no cap
+    expect(PRESET_EXTENSIONS.length).toBe(188);
     const community = items.filter(
       (i) => i.entity.catalogTier === 'community',
     );
@@ -95,10 +95,10 @@ describe('ExtensionsService', () => {
     ]) expect(keys).toContain(key);
     // Google Workspace products are separate entries, one identity each.
     const google = items.filter((i) => i.entity.key.startsWith('official.google-'));
-    expect(google).toHaveLength(9);
+    expect(google).toHaveLength(11);
     expect(new Set(google.map(
       (i) => i.entity.forms.protocol?.endpoint,
-    )).size).toBe(9);
+     )).size).toBe(11);
     // Every preset carries examples and a long description for detail.
     const presets = items.filter((i) => i.origin === 'preset');
     expect(presets.every((i) => (i.entity.examples?.length ?? 0) > 0)).toBe(true);
@@ -128,6 +128,36 @@ describe('ExtensionsService', () => {
     expect(byKey.get('official.paypal')?.entity.forms.protocol?.endpoint)
       .toBe('https://mcp.paypal.com/http');
     expect(methods('official.figma-local')).toEqual(['none']);
+    // Non-fixed official forms: generated, tenant, self-hosted and
+    // local-package entries are official but needs_attention.
+    for (const [key, reason] of [
+      ['official.spotify', 'preregistered_oauth'],
+      ['official.wps-yundoc', 'preregistered_oauth'],
+      ['official.dingtalk', 'generated_endpoint'],
+      ['official.wecom', 'generated_endpoint'],
+      ['official.zendesk', 'tenant_endpoint'],
+      ['official.snowflake', 'tenant_endpoint'],
+      ['official.databricks', 'tenant_endpoint'],
+      ['official.home-assistant', 'local_app'],
+      ['official.yuque', 'local_package'],
+      ['official.alipay', 'local_package'],
+    ] as const) {
+      expect(byKey.get(key)).toMatchObject({
+        state: 'needs_attention', stateReason: reason,
+      });
+      expect(byKey.get(key)?.entity.verified).toBe(true);
+      expect(byKey.get(key)?.entity.catalogTier).toBe('official');
+      expect((byKey.get(key)?.entity.setup?.steps.length ?? 0))
+        .toBeGreaterThan(0);
+    }
+    expect(items.length).toBe(623);
+    // Template entries cannot fake-connect with a pasted token.
+    await expect(service.connectWithToken('user-1', 'official.dingtalk', {
+      token: 'anything', accessTier: 'read',
+    })).rejects.toThrow(/custom server/);
+    await expect(service.connectWithToken('user-1', 'official.alipay', {
+      token: 'anything', accessTier: 'read',
+    })).rejects.toThrow(/custom server/);
   });
 
   it('token connect encrypts, authorizes, audits, and revoke clears', async () => {

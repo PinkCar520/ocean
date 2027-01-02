@@ -2093,7 +2093,10 @@
       "preregistered_oauth": "需预注册授权应用后连接",
       "admin_approval": "需管理员批准后连接",
       "client_review": "需客户端审核或名单批准后连接",
-      "local_app": "需本地应用配合连接"
+      "local_app": "需本地应用配合连接",
+      "generated_endpoint": "需先在服务方取得生成的连接地址",
+      "tenant_endpoint": "需按你的租户地址接入",
+      "local_package": "需安装官方本地包接入"
     },
     "detail": {
       "publisher": "发布者",

@@ -1,18 +1,18 @@
 {
  "generatedAt": "2027-01-02T08:04:04.924Z",
  "target": 500,
- "officialCount": 65,
+ "officialCount": 188,
  "communityCount": 435,
  "byCategory": {
-  "code": 97,
-  "work": 90,
-  "design": 29,
-  "data": 70,
-  "finance": 50,
-  "infra": 2,
-  "communication": 50,
-  "sales-marketing": 62,
-  "life": 50
+  "code": 109,
+  "work": 107,
+  "design": 35,
+  "data": 99,
+  "finance": 56,
+  "infra": 29,
+  "communication": 60,
+  "sales-marketing": 72,
+  "life": 56
  },
  "screenedOut": {
   "status:deprecated": 115,

@@ -87,7 +87,7 @@ describe('catalog screening', () => {
 });
 
 describe('quota selection', () => {
-  it('fills to target counting official presets toward quotas', () => {
+  it('keeps every candidate past the floor, quotas are minimums', () => {
     const pool = Array.from({ length: 600 }, (_, i) => candidate({
       registryName: `io.github.example/s${i}`,
       endpoint: `https://example.com/mcp/${i}`,
@@ -96,8 +96,8 @@ describe('quota selection', () => {
     const { selected, byCategory } = selectByQuota(
       pool, { code: 20, work: 9 }, 500,
     );
-    expect(selected).toHaveLength(471);
-    expect(Object.values(byCategory).reduce((a, b) => a + b, 0)).toBe(500);
+    expect(selected).toHaveLength(600);
+    expect(Object.values(byCategory).reduce((a, b) => a + b, 0)).toBe(629);
   });
 });
 

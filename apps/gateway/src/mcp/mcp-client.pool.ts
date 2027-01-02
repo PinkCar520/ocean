@@ -5,6 +5,7 @@ import { ModuleRef } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { createDecipheriv, createHash } from 'crypto';
 import { presetByKey } from '../extensions/extension-catalog';
+import { isTemplateRestriction } from '@ocean/contracts';
 import { loadCatalogEntities } from '../extensions/catalog-store';
 import { OAuthDiscoveryService } from '../extensions/oauth-discovery.service';
 import * as os from 'os';
@@ -207,6 +208,9 @@ export class MCPClientPool implements OnModuleDestroy {
         const endpoint = preset?.forms.protocol?.endpoint;
         if (!preset || !endpoint || disabled.has(grant.extensionKey)) continue;
         if (preset.health === 'offline') continue;
+        // Template/generated/local-package entries never inject:
+        // their catalog endpoint is not a real server address.
+        if (isTemplateRestriction(preset.setup?.restriction)) continue;
         const headers: Record<string, string> = {};
         let tokenQuery: { name: string; value: string } | undefined;
         if (grant.authMethod === 'token' && grant.tokenCiphertext) {
