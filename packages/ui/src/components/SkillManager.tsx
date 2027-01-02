@@ -127,6 +127,14 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
     }
   };
 
+  useEffect(() => {
+    if (localStorage.getItem('ocean_skill_create') === '1') {
+      localStorage.removeItem('ocean_skill_create');
+      handleCreate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleCreate = () => {
     if (hasUnsavedChanges) {
       setPendingNavigation('create');

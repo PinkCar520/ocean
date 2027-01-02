@@ -58,8 +58,6 @@
     "delete_project_desc": "确定删除「{{name}}」？此操作不可撤销。",
     "delete_document": "删除文档",
     "delete_document_desc": "确定删除「{{name}}」？此操作不可撤销。",
-    "delete_mcp": "删除 MCP 服务器",
-    "delete_mcp_desc": "确定删除「{{name}}」？此操作不可撤销。",
     "delete_failed": "删除失败，请重试。",
     "create_failed": "项目创建失败，请重试。",
     "local_picker_failed": "无法打开文件夹选择器，请确保 Ocean 本地助手已启动并登录。",
@@ -69,8 +67,6 @@
     "browse": "浏览",
     "local_hint": "选择本地工作文件夹作为项目目录。",
     "cloud_hint": "创建云端协作项目。",
-    "mcp_empty": "尚未配置 MCP 服务器",
-    "mcp_empty_hint": "添加服务器以开始使用。",
     "project_categories": {
       "Finance": "财务与审计",
       "HR": "人事与招聘",
@@ -2019,66 +2015,177 @@
     "load_failed": "资料库加载失败"
   },
   "explore": {
-      "local_skills": "本地技能",
-      "load_failed": "扩展加载失败",
-      "title": "探索",
-      "navigation": "探索导航",
-      "catalog": "目录",
-      "custom_servers": "自定义服务器",
-      "description": "在一处发现、连接与管理扩展。",
-      "search": "搜索扩展",
-      "count": "{{count}} 个扩展",
-      "verified": "已验证",
-      "connect": "连接",
-      "connect_token": "用令牌连接",
-      "connect_failed": "连接失败",
-      "revoke": "撤销授权",
-      "disable": "停用",
-      "enable": "启用",
-      "uninstall": "卸载",
-      "no_results": "没有匹配的扩展",
-      "empty": "暂无扩展",
-      "filters": {
-          "all": "全部",
-          "all_states": "全部状态"
+    "load_failed": "扩展加载失败",
+    "title": "探索",
+    "description": "在一处发现、连接与管理扩展。",
+    "search": "搜索扩展",
+    "connect": "连接",
+    "connect_token": "用令牌连接",
+    "connect_failed": "连接失败",
+    "revoke": "撤销授权",
+    "disable": "停用",
+    "enable": "启用",
+    "uninstall": "卸载",
+    "no_results": "没有匹配的扩展",
+    "empty": "暂无扩展",
+    "filters": {
+      "all": "全部",
+      "all_states": "全部状态"
+    },
+    "forms": {
+      "instruction": "技能",
+      "connection": "连接器",
+      "protocol": "协议",
+      "interface": "应用",
+      "distribution": "分发包"
+    },
+    "states": {
+      "authorized": "已授权",
+      "unlockable": "可解锁",
+      "pending_authorization": "待授权",
+      "needs_attention": "需要处理"
+    },
+    "tiers": {
+      "read": "只读",
+      "write": "读写",
+      "action": "读写与动作"
+    },
+    "reasons": {
+      "authorization_expired": "授权已过期，请重新连接。",
+      "authorization_pending": "授权未完成，请完成授权或重新连接。",
+      "connection_failed": "连接失败，请检查后重试。",
+      "sync_conflict": "同步冲突，请处理后重试。",
+      "disabled": "已停用，启用后恢复可用。"
+    },
+    "detail": {
+      "publisher": "发布者",
+      "version": "版本",
+      "state": "状态",
+      "forms": "形态",
+      "account": "账号",
+      "token": "令牌",
+      "permissions": "权限",
+      "read": "读取",
+      "write": "写入",
+      "access_tier": "访问级别",
+      "token_optional": "或粘贴令牌",
+      "open_editor": "打开编辑器",
+      "domains": "网络域名"
+    },
+    "add": "添加",
+    "add_custom_server": "添加自定义服务器",
+    "new_skill": "新建技能",
+    "import_skill": "导入技能",
+    "sync_server_config": "同步服务器配置",
+    "admin_only": "仅管理员可管理自定义服务器",
+    "show_all": "显示全部",
+    "show_less": "收起",
+    "state_filter": "状态筛选",
+    "sections": {
+      "yours": "您的",
+      "popular": "热门",
+      "latest": "最新添加",
+      "system": "系统",
+      "project": "项目",
+      "personal": "个人",
+      "recommended": "推荐",
+      "other_sources": "其他来源"
+    },
+    "provided_by": "由 {{publisher}} 提供",
+    "custom_source": "自定义服务器",
+    "local_source": "本地",
+    "form_combo": {
+      "and": "和"
+    },
+    "menu": {
+      "details": "查看详情",
+      "edit": "编辑",
+      "delete": "删除",
+      "check_health": "检查连接",
+      "enable_server": "启用服务器",
+      "disable_server": "停用服务器"
+    },
+    "custom": {
+      "title_new": "添加自定义服务器",
+      "title_edit": "编辑自定义服务器",
+      "name": "名称",
+      "description": "描述",
+      "category": "分类",
+      "transport": "传输方式",
+      "url": "端点 URL",
+      "headers": "请求头（JSON）",
+      "command": "命令",
+      "args": "参数（JSON）",
+      "env": "环境变量（JSON）",
+      "enabled": "启用",
+      "save": "保存",
+      "create": "创建",
+      "cancel": "取消",
+      "masked_hint": "已存值以掩码显示；保留掩码不变即保留原值。占位符只能引用 ${OCEAN_CONNECTOR_*} 网关变量。",
+      "status": "健康状态",
+      "last_check": "最近检查",
+      "endpoint": "端点",
+      "readonly": "只读：自定义服务器为全局配置，仅管理员可修改；你自己的 OAuth 连接仍可在此管理。",
+      "delete_title": "删除自定义服务器",
+      "delete_desc": "删除「{{name}}」？删除后会话立即不可用，且无法撤销。",
+      "delete_failed": "删除失败，请重试。",
+      "health_failed": "健康检查失败",
+      "oauth_connected": "OAuth 已连接",
+      "oauth_connect": "连接 OAuth",
+      "oauth_disconnect": "断开 OAuth",
+      "oauth_expired": "OAuth 已过期",
+      "oauth_not_registered": "OAuth 未注册",
+      "categories": {
+        "pm": "项目管理",
+        "cicd": "CI/CD",
+        "vc": "版本控制",
+        "communication": "沟通",
+        "data_science": "数据科学"
       },
-      "forms": {
-          "instruction": "技能",
-          "connection": "连接器",
-          "protocol": "协议",
-          "interface": "应用",
-          "distribution": "分发包"
-      },
-      "states": {
-          "authorized": "已授权",
-          "unlockable": "可解锁",
-          "pending_authorization": "待授权",
-          "needs_attention": "需要处理"
-      },
-      "tiers": {
-          "read": "只读",
-          "write": "读写",
-          "action": "读写与动作"
-      },
-      "reasons": {
-          "authorization_expired": "授权已过期，请重新连接。",
-          "authorization_pending": "授权未完成，请完成授权或重新连接。",
-          "connection_failed": "连接失败，请检查后重试。",
-          "sync_conflict": "同步冲突，请处理后重试。"
-      },
-      "detail": {
-          "publisher": "发布者",
-          "version": "版本",
-          "state": "状态",
-          "forms": "形态",
-          "account": "账号",
-          "token": "令牌",
-          "permissions": "权限",
-          "read": "读取",
-          "write": "写入",
-          "access_tier": "访问级别",
-          "token_optional": "或粘贴令牌",
-          "open_editor": "打开编辑器"
+      "errors": {
+        "name_required": "名称必填",
+        "url_required": "远程服务器需要端点 URL",
+        "url_invalid": "端点 URL 不是有效 URL",
+        "url_protocol": "端点 URL 必须使用 http 或 https",
+        "url_credentials": "端点 URL 不能内嵌凭证，请改用请求头",
+        "headers_json": "请求头不是有效 JSON",
+        "headers_object": "请求头必须是 JSON 对象",
+        "command_required": "本地进程服务器需要命令",
+        "args_json": "参数不是有效 JSON",
+        "args_array": "参数必须是 JSON 数组",
+        "env_json": "环境变量不是有效 JSON",
+        "env_object": "环境变量必须是 JSON 对象",
+        "save_failed": "保存失败"
       }
+    },
+    "import": {
+      "title": "导入技能",
+      "source": "来源",
+      "submit": "导入",
+      "failed": "导入失败",
+      "sources": {
+        "openclaw-hub": "技能注册表",
+        "claude-code": "本地技能目录",
+        "git": "Git 仓库",
+        "local": "粘贴 SKILL.md"
+      },
+      "labels": {
+        "skill_id": "技能标识",
+        "repo_url": "仓库 URL",
+        "local_path": "本地路径",
+        "content": "SKILL.md 内容"
+      }
+    },
+    "detail_extra": {
+      "domains": "网络域名"
+    },
+    "verified": "已验证",
+    "combo": {
+      "connection": "连接器",
+      "instruction": "skills",
+      "interface": "应用",
+      "protocol": "协议服务",
+      "distribution": "分发包"
+    }
   }
 }

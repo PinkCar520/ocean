@@ -1,32 +1,39 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, Loader2, Search, Server, LayoutGrid,
+  AlertTriangle, BadgeCheck, Check, ChevronDown, ListFilter, Loader2,
+  MoreHorizontal, Plus, Search,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
 import { api } from '../lib/api-client';
-import { MCPServerManager } from './MCPServerManager';
 import { useInstalledSkills } from '../lib/useInstalledSkills';
-import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
 import { SegmentedControl } from './ui/segmented-control';
 import { EmptyState } from './ui/empty-state';
+import { Switch } from './ui/switch';
+import { Textarea } from './ui/textarea';
+import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from './ui/dropdown-menu';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
   DialogFooter,
 } from './ui/dialog';
+import {
+  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
+} from './ui/select';
 
 type ExtensionState =
   | 'authorized' | 'unlockable' | 'pending_authorization' | 'needs_attention';
-type FormFilter = 'all' | 'instruction' | 'protocol' | 'interface'
-  | 'connection' | 'distribution';
+type Facet = 'all' | 'connectors' | 'skills';
 type StateFilter = 'all' | ExtensionState;
-type View = 'catalog' | 'custom';
 
 interface Localized { 'zh-CN': string; en: string }
 
-interface ExtensionItem {
+export interface ExtensionItem {
   entity: {
     key: string;
     name: Localized;
@@ -47,6 +54,13 @@ interface ExtensionItem {
   forms: string[];
   state: ExtensionState;
   stateReason?: string;
+  origin?: 'preset' | 'skill' | 'custom-server';
+  addedAt?: string;
+  skill?: { source: string; owned: boolean; featured: boolean };
+  customServer?: {
+    id: string; transport: string; status: string;
+    enabled: boolean; lastCheck?: string;
+  };
   sourceId?: string;
   grant?: {
     accountLabel?: string; accessTier: string; status: string;
@@ -55,12 +69,225 @@ interface ExtensionItem {
   install?: { enabled: boolean; health: string; syncState: string };
 }
 
+export interface LocalSkillEntry {
+  name: string;
+  description: string;
+  source?: string;
+}
+
+export type ExploreEntry =
+  | { kind: 'item'; item: ExtensionItem }
+  | { kind: 'local'; skill: LocalSkillEntry };
+
+export interface ExploreSection { id: string; entries: ExploreEntry[] }
+
+function isYours(item: ExtensionItem): boolean {
+  return item.origin === 'custom-server'
+    || item.state === 'authorized'
+    || item.state === 'needs_attention'
+    || item.skill?.owned === true;
+}
+
+/**
+ * Catalog sections. One entry appears in exactly one section:
+ * yours (authorized / installed / custom), popular (presets),
+ * latest (the rest by added time). The skills facet sections by
+ * real source; empty sections are dropped, never fabricated.
+ */
+export function buildExploreSections(
+  items: ExtensionItem[],
+  facet: Facet,
+  localSkills: LocalSkillEntry[] = [],
+): ExploreSection[] {
+  const wrap = (list: ExtensionItem[]): ExploreEntry[] =>
+    list.map((item) => ({ kind: 'item' as const, item }));
+  const nonEmpty = (sections: ExploreSection[]) =>
+    sections.filter((section) => section.entries.length > 0);
+
+  if (facet === 'skills') {
+    const skills = items.filter((item) => item.forms.includes('instruction'));
+    const system = skills.filter((item) => item.skill?.source === 'internal');
+    const personal = skills.filter(
+      (item) => !system.includes(item) && item.skill?.owned,
+    );
+    const recommended = skills.filter(
+      (item) => !system.includes(item) && !personal.includes(item)
+        && item.skill?.featured,
+    );
+    const other = skills.filter(
+      (item) => !system.includes(item) && !personal.includes(item)
+        && !recommended.includes(item),
+    );
+    const local = (source: string): ExploreEntry[] => localSkills
+      .filter((skill) => skill.source === source)
+      .map((skill) => ({ kind: 'local' as const, skill }));
+    const localOther: ExploreEntry[] = localSkills
+      .filter((skill) => skill.source !== 'project' && skill.source !== 'user')
+      .map((skill) => ({ kind: 'local' as const, skill }));
+    return nonEmpty([
+      { id: 'system', entries: wrap(system) },
+      { id: 'project', entries: local('project') },
+      { id: 'personal', entries: [...wrap(personal), ...local('user')] },
+      { id: 'recommended', entries: wrap(recommended) },
+      { id: 'other_sources', entries: [...wrap(other), ...localOther] },
+    ]);
+  }
+
+  const scoped = facet === 'connectors'
+    ? items.filter(
+      (item) => item.forms.includes('connection')
+        || item.forms.includes('protocol'),
+    )
+    : items;
+  const yours = scoped.filter(isYours);
+  const popular = scoped.filter(
+    (item) => !yours.includes(item) && item.origin === 'preset',
+  );
+  const latest = scoped
+    .filter((item) => !yours.includes(item) && !popular.includes(item))
+    .sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? ''));
+  const localEntries: ExploreEntry[] = facet === 'all'
+    ? localSkills.map((skill) => ({ kind: 'local' as const, skill }))
+    : [];
+  return nonEmpty([
+    { id: 'yours', entries: [...wrap(yours), ...localEntries] },
+    { id: 'popular', entries: wrap(popular) },
+    { id: 'latest', entries: wrap(latest) },
+  ]);
+}
+
+/**
+ * Form-combination label derived from the entity's form fields.
+ * A connection implies its protocol, and distribution is packaging,
+ * so neither is repeated next to a more specific form.
+ */
+export function displayForms(forms: string[]): string[] {
+  const shown: string[] = [];
+  if (forms.includes('connection')) shown.push('connection');
+  if (forms.includes('instruction')) shown.push('instruction');
+  if (forms.includes('interface')) shown.push('interface');
+  if (forms.includes('protocol') && !forms.includes('connection')) {
+    shown.push('protocol');
+  }
+  if (shown.length === 0 && forms.includes('distribution')) {
+    shown.push('distribution');
+  }
+  return shown;
+}
+
+export interface CustomServerForm {
+  name: string;
+  description: string;
+  category: string;
+  transport: string;
+  command: string;
+  args: string;
+  env: string;
+  url: string;
+  headers: string;
+  enabled: boolean;
+}
+
+export const emptyCustomServerForm: CustomServerForm = {
+  name: '', description: '', category: 'pm', transport: 'stdio',
+  command: '', args: '[]', env: '{}', url: '', headers: '{}',
+  enabled: true,
+};
+
+/** Explicit validation; nothing is silently coerced to empty. */
+export function customServerPayload(
+  form: CustomServerForm,
+): { payload: Record<string, unknown> } | { error: string } {
+  const remote = form.transport === 'sse' || form.transport === 'http';
+  const parseJson = (value: string, fallback: string) => {
+    try {
+      return { value: JSON.parse(value || fallback) };
+    } catch {
+      return { value: undefined };
+    }
+  };
+  if (!form.name.trim()) return { error: 'name_required' };
+  if (remote) {
+    const url = form.url.trim();
+    if (!url) return { error: 'url_required' };
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return { error: 'url_invalid' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { error: 'url_protocol' };
+    }
+    if (parsed.username || parsed.password) {
+      return { error: 'url_credentials' };
+    }
+    const headers = parseJson(form.headers, '{}');
+    if (headers.value === undefined) return { error: 'headers_json' };
+    if (!headers.value || typeof headers.value !== 'object'
+      || Array.isArray(headers.value)) {
+      return { error: 'headers_object' };
+    }
+    return {
+      payload: {
+        name: form.name.trim(), description: form.description,
+        category: form.category, transport: form.transport,
+        url, headers: headers.value, enabled: form.enabled,
+      },
+    };
+  }
+  if (!form.command.trim()) return { error: 'command_required' };
+  const args = parseJson(form.args, '[]');
+  if (args.value === undefined) return { error: 'args_json' };
+  if (!Array.isArray(args.value)) return { error: 'args_array' };
+  const env = parseJson(form.env, '{}');
+  if (env.value === undefined) return { error: 'env_json' };
+  if (!env.value || typeof env.value !== 'object'
+    || Array.isArray(env.value)) {
+    return { error: 'env_object' };
+  }
+  return {
+    payload: {
+      name: form.name.trim(), description: form.description,
+      category: form.category, transport: form.transport,
+      command: form.command.trim(), args: args.value, env: env.value,
+      enabled: form.enabled,
+    },
+  };
+}
+
 const STATE_STYLE: Record<ExtensionState, string> = {
   authorized: 'text-status-success',
   unlockable: 'text-muted-foreground',
   pending_authorization: 'text-muted-foreground',
   needs_attention: 'text-status-warning',
 };
+
+const SECTION_PAGE = 6;
+const CATEGORIES = ['pm', 'cicd', 'vc', 'communication', 'data_science'];
+
+interface ServerDetail {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  transport: string;
+  command: string | null;
+  args: unknown;
+  env: unknown;
+  url: string | null;
+  headers: unknown;
+  status: string;
+  lastCheck: string | null;
+  enabled: boolean;
+}
+
+interface OAuthStatus {
+  registered: boolean;
+  connected: boolean;
+  expired: boolean;
+  error?: string | null;
+}
 
 export function ExploreExtensions({
   resourceClient = api,
@@ -74,7 +301,7 @@ export function ExploreExtensions({
   onMainTabChange?: (tab: string) => void;
   initialSkills?: unknown;
   initialStats?: unknown;
-  localSkills?: Array<{ name: string; description: string; source?: string }>;
+  localSkills?: LocalSkillEntry[];
   skillActions?: {
     install: (id: string) => Promise<any>;
     uninstall: (id: string) => Promise<any>;
@@ -82,18 +309,29 @@ export function ExploreExtensions({
 }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language?.startsWith('zh') ? 'zh-CN' : 'en';
-  const [view, setView] = useState<View>('catalog');
   const [items, setItems] = useState<ExtensionItem[]>([]);
+  const [canWrite, setCanWrite] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [formFilter, setFormFilter] = useState<FormFilter>('all');
+  const [facet, setFacet] = useState<Facet>('all');
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [tokenValue, setTokenValue] = useState('');
   const [accessTier, setAccessTier] = useState<'read' | 'write' | 'action'>('read');
+  const [serverForm, setServerForm] = useState<CustomServerForm | null>(null);
+  const [editingServerId, setEditingServerId] = useState<string | null>(null);
+  const [serverFormError, setServerFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExtensionItem | null>(null);
+  const [serverDetail, setServerDetail] = useState<ServerDetail | null>(null);
+  const [oauthStatus, setOauthStatus] = useState<OAuthStatus | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importSource, setImportSource] = useState('openclaw-hub');
+  const [importValue, setImportValue] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
   const { fetchInstalledSkills } = useInstalledSkills(resourceClient);
 
   const reload = useCallback(async () => {
@@ -101,6 +339,7 @@ export function ExploreExtensions({
     try {
       const data = await resourceClient.get<any>('/api/extensions');
       setItems(data.data ?? []);
+      setCanWrite(data.canWrite === true);
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
@@ -117,18 +356,67 @@ export function ExploreExtensions({
   }, [reload]);
 
   const selected = items.find((item) => item.entity.key === selectedKey);
+  const selectedServerId = selected?.customServer?.id;
+  const selectedTransport = selected?.customServer?.transport;
 
-  const filtered = useMemo(() => items.filter((item) => {
-    if (formFilter !== 'all' && !item.forms.includes(formFilter)) return false;
-    if (stateFilter !== 'all' && item.state !== stateFilter) return false;
+  // Custom-server detail (masked endpoint/headers, OAuth state) is
+  // managed inside the entry detail; there is no second manager.
+  useEffect(() => {
+    setServerDetail(null);
+    setOauthStatus(null);
+    if (!selectedServerId) return;
+    let active = true;
+    void (async () => {
+      try {
+        const data = await resourceClient.get<any>(
+          `/api/mcp-servers/${selectedServerId}`,
+        );
+        if (active) setServerDetail(data.data ?? null);
+      } catch (err) {
+        if (active) {
+          setActionError(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (selectedTransport === 'sse' || selectedTransport === 'http') {
+        try {
+          const status = await resourceClient.get<any>(
+            `/api/mcp-oauth/${selectedServerId}/status`,
+          );
+          if (active) setOauthStatus(status.data ?? status);
+        } catch {
+          // Unknown OAuth state reads as unknown, never connected.
+          if (active) setOauthStatus(null);
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [resourceClient, selectedServerId, selectedTransport]);
+
+  const searching = searchQuery.trim() !== '' || stateFilter !== 'all';
+  const sections = useMemo(() => {
+    if (!searching) {
+      return buildExploreSections(items, facet, localSkills ?? []);
+    }
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return [
-      item.entity.key, item.entity.name['zh-CN'], item.entity.name.en,
-      item.entity.summary['zh-CN'], item.entity.summary.en,
-      ...item.entity.keywords,
-    ].join(' ').toLowerCase().includes(q);
-  }), [items, formFilter, stateFilter, searchQuery]);
+    const matched = buildExploreSections(items, facet, localSkills ?? [])
+      .flatMap((section) => section.entries)
+      .filter((entry) => {
+        if (entry.kind === 'local') {
+          return stateFilter === 'all'
+            && (!q || `${entry.skill.name} ${entry.skill.description}`
+              .toLowerCase().includes(q));
+        }
+        const { item } = entry;
+        if (stateFilter !== 'all' && item.state !== stateFilter) return false;
+        if (!q) return true;
+        return [
+          item.entity.key, item.entity.name['zh-CN'], item.entity.name.en,
+          item.entity.summary['zh-CN'], item.entity.summary.en,
+          item.entity.publisher, ...item.entity.keywords,
+        ].join(' ').toLowerCase().includes(q);
+      });
+    return matched.length > 0 ? [{ id: 'results', entries: matched }] : [];
+  }, [items, facet, localSkills, searching, searchQuery, stateFilter]);
 
   const run = async (key: string, action: () => Promise<void>) => {
     if (busyKey) return;
@@ -196,13 +484,344 @@ export function ExploreExtensions({
     fetchInstalledSkills();
   });
 
-  const formFilters: Array<{ id: FormFilter; label: string }> = [
-    { id: 'all', label: t('explore.filters.all', 'All') },
-    { id: 'instruction', label: t('explore.forms.instruction', 'Skills') },
-    { id: 'connection', label: t('explore.forms.connection', 'Connectors') },
-    { id: 'protocol', label: t('explore.forms.protocol', 'Protocol') },
-    { id: 'distribution', label: t('explore.forms.distribution', 'Packages') },
-  ];
+  const openDetail = (item: ExtensionItem) => {
+    setSelectedKey(item.entity.key);
+    setActionError(null);
+    setTokenValue('');
+    setAccessTier('read');
+  };
+
+  const openNewServer = () => {
+    setEditingServerId(null);
+    setServerFormError(null);
+    setServerForm({ ...emptyCustomServerForm });
+  };
+
+  const openEditServer = (detail: ServerDetail) => {
+    setEditingServerId(detail.id);
+    setServerFormError(null);
+    setServerForm({
+      name: detail.name,
+      description: detail.description ?? '',
+      category: detail.category ?? 'pm',
+      transport: detail.transport,
+      command: detail.command ?? '',
+      args: JSON.stringify(detail.args ?? [], null, 2),
+      env: JSON.stringify(detail.env ?? {}, null, 2),
+      url: detail.url ?? '',
+      headers: JSON.stringify(detail.headers ?? {}, null, 2),
+      enabled: detail.enabled,
+    });
+  };
+
+  const saveServer = async () => {
+    if (!serverForm) return;
+    const result = customServerPayload(serverForm);
+    if ('error' in result) {
+      setServerFormError(
+        t(`explore.custom.errors.${result.error}`, result.error),
+      );
+      return;
+    }
+    try {
+      if (editingServerId) {
+        await resourceClient.put<any>(
+          `/api/mcp-servers/${editingServerId}`, result.payload,
+        );
+      } else {
+        await resourceClient.post<any>('/api/mcp-servers', result.payload);
+      }
+      setServerForm(null);
+      setServerFormError(null);
+      await reload();
+      if (editingServerId) {
+        const data = await resourceClient.get<any>(
+          `/api/mcp-servers/${editingServerId}`,
+        );
+        setServerDetail(data.data ?? null);
+      }
+    } catch (err) {
+      setServerFormError(
+        err instanceof Error
+          ? err.message
+          : t('explore.custom.errors.save_failed', 'Save failed'),
+      );
+    }
+  };
+
+  const toggleServerEnabled = (item: ExtensionItem) => {
+    if (!item.customServer) return;
+    const { id, enabled } = item.customServer;
+    void run(item.entity.key, async () => {
+      await resourceClient.put<any>(`/api/mcp-servers/${id}`, {
+        enabled: !enabled,
+      });
+      if (selectedServerId === id) {
+        const data = await resourceClient.get<any>(`/api/mcp-servers/${id}`);
+        setServerDetail(data.data ?? null);
+      }
+    });
+  };
+
+  const checkServerHealth = (item: ExtensionItem) => {
+    if (!item.customServer) return;
+    const { id } = item.customServer;
+    void run(item.entity.key, async () => {
+      const data = await resourceClient.get<any>(
+        `/api/mcp-servers/${id}/health`,
+      );
+      if (data.data?.error) throw new Error(data.data.error);
+      const detail = await resourceClient.get<any>(`/api/mcp-servers/${id}`);
+      setServerDetail(detail.data ?? null);
+    });
+  };
+
+  const connectServerOAuth = (item: ExtensionItem) => {
+    if (!item.customServer) return;
+    const { id } = item.customServer;
+    void run(item.entity.key, async () => {
+      const data = await resourceClient.post<any>(
+        `/api/mcp-oauth/${id}/authorize`,
+      );
+      const url = data?.authorizationUrl ?? data?.data?.authorizationUrl;
+      if (!url) throw new Error(t('explore.connect_failed', 'Connection failed'));
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
+  };
+
+  const disconnectServerOAuth = (item: ExtensionItem) => {
+    if (!item.customServer) return;
+    const { id } = item.customServer;
+    void run(item.entity.key, async () => {
+      await resourceClient.delete<any>(`/api/mcp-oauth/${id}`);
+      setOauthStatus((prev) => (prev
+        ? { ...prev, connected: false, expired: false }
+        : prev));
+    });
+  };
+
+  const syncServerConfig = () => void run('sync', async () => {
+    await resourceClient.post<any>('/api/mcp-servers/sync');
+  });
+
+  const importSkill = async () => {
+    const payload: Record<string, unknown> = { source: importSource };
+    if (importSource === 'openclaw-hub') payload.skillId = importValue;
+    else if (importSource === 'git') payload.url = importValue;
+    else if (importSource === 'claude-code') payload.skillPath = importValue;
+    else payload.fileContent = importValue;
+    try {
+      await resourceClient.post<any>('/api/skills/import', payload);
+      setImportOpen(false);
+      setImportValue('');
+      setImportError(null);
+      await reload();
+    } catch (err) {
+      setImportError(
+        err instanceof Error
+          ? err.message
+          : t('explore.import.failed', 'Import failed'),
+      );
+    }
+  };
+
+  const comboLabel = (item: ExtensionItem) => displayForms(item.forms)
+    .map((form) => t(`explore.combo.${form}`, form))
+    .join(` ${t('explore.form_combo.and', 'and')} `);
+
+  const sourceLabel = (item: ExtensionItem) => {
+    if (item.origin === 'custom-server') {
+      return t('explore.custom_source', 'Custom server');
+    }
+    return t('explore.provided_by', 'Provided by {{publisher}}', {
+      publisher: item.entity.publisher,
+    });
+  };
+
+  const entryMenu = (item: ExtensionItem) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${item.entity.name[lang]}: ${t('explore.menu.details', 'View details')}`}
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <MoreHorizontal className="size-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => openDetail(item)}>
+          {t('explore.menu.details', 'View details')}
+        </DropdownMenuItem>
+        {item.origin === 'custom-server' && canWrite && (
+          <>
+            <DropdownMenuItem
+              onSelect={() => {
+                openDetail(item);
+                if (serverDetail && serverDetail.id === item.customServer?.id) {
+                  openEditServer(serverDetail);
+                } else if (item.customServer) {
+                  void resourceClient
+                    .get<any>(`/api/mcp-servers/${item.customServer.id}`)
+                    .then((data) => {
+                      if (data.data) openEditServer(data.data);
+                    })
+                    .catch((err) => setActionError(
+                      err instanceof Error ? err.message : String(err),
+                    ));
+                }
+              }}
+            >
+              {t('explore.menu.edit', 'Edit')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => checkServerHealth(item)}>
+              {t('explore.menu.check_health', 'Check connection')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => toggleServerEnabled(item)}>
+              {item.customServer?.enabled
+                ? t('explore.menu.disable_server', 'Disable server')
+                : t('explore.menu.enable_server', 'Enable server')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-destructive"
+              onSelect={() => setDeleteTarget(item)}
+            >
+              {t('explore.menu.delete', 'Delete')}
+            </DropdownMenuItem>
+          </>
+        )}
+        {item.origin !== 'custom-server'
+          && item.forms.includes('instruction') && item.sourceId
+          && item.state === 'authorized' && (
+          <DropdownMenuItem onSelect={() => void toggleSkill(item)}>
+            {t('explore.uninstall', 'Uninstall')}
+          </DropdownMenuItem>
+        )}
+        {item.origin !== 'custom-server'
+          && item.forms.includes('connection')
+          && item.state === 'authorized' && (
+          <DropdownMenuItem onSelect={() => void revoke(item)}>
+            {t('explore.revoke', 'Revoke authorization')}
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const entryRow = (entry: ExploreEntry) => {
+    if (entry.kind === 'local') {
+      const { skill } = entry;
+      return (
+        <div
+          key={`local-${skill.source ?? ''}-${skill.name}`}
+          className="flex min-w-0 items-start gap-3 border-b border-border/60 py-4"
+        >
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
+            {skill.name.charAt(0)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[15px] font-medium">{skill.name}</h3>
+            <p className="truncate text-sm text-muted-foreground">
+              {skill.description}
+            </p>
+            <p className="truncate text-[13px] text-muted-foreground">
+              {t('explore.combo.instruction', 'skills')}
+              {' · '}
+              {t('explore.local_source', 'Local')}
+              {skill.source ? ` · ${skill.source}` : ''}
+            </p>
+          </div>
+          <Check
+            aria-label={t('explore.states.authorized', 'Authorized')}
+            className="mt-1 size-4 shrink-0 text-muted-foreground"
+          />
+        </div>
+      );
+    }
+    const { item } = entry;
+    const busy = busyKey === item.entity.key;
+    const installed = isYours(item);
+    return (
+      <div
+        key={item.entity.key}
+        role="button"
+        tabIndex={0}
+        onClick={() => openDetail(item)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openDetail(item);
+          }
+        }}
+        className="flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border-b border-border/60 px-2 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-primary"
+      >
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
+          {item.entity.name[lang].charAt(0)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="flex min-w-0 items-center gap-1.5 text-[15px] font-medium">
+            <span className="truncate">{item.entity.name[lang]}</span>
+            {item.entity.verified && (
+              <BadgeCheck
+                aria-label={t('explore.verified', 'Verified')}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+            )}
+          </h3>
+          <p className="truncate text-sm text-muted-foreground">
+            {item.entity.summary[lang]}
+          </p>
+          <p className="truncate text-[13px] text-muted-foreground">
+            {comboLabel(item)}
+            {' · '}
+            {sourceLabel(item)}
+          </p>
+          {item.state === 'needs_attention' && item.stateReason && (
+            <p className="mt-0.5 flex items-center gap-1 text-[13px] text-status-warning">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              {t(`explore.reasons.${item.stateReason}`, item.stateReason)}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {busy ? (
+            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+          ) : installed ? (
+            <>
+              {item.state === 'authorized' && (
+                <Check
+                  aria-label={t('explore.states.authorized', 'Authorized')}
+                  className="size-4 text-muted-foreground"
+                />
+              )}
+              {entryMenu(item)}
+            </>
+          ) : (
+            <button
+              type="button"
+              aria-label={`${item.entity.name[lang]}: ${item.forms.includes('instruction')
+                ? t('library.common.install', 'Install')
+                : t('explore.connect', 'Connect')}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (item.forms.includes('instruction') && item.sourceId) {
+                  void toggleSkill(item);
+                } else {
+                  openDetail(item);
+                }
+              }}
+              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Plus className="size-4" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const stateFilters: Array<{ id: StateFilter; label: string }> = [
     { id: 'all', label: t('explore.filters.all_states', 'All states') },
     { id: 'authorized', label: t('explore.states.authorized', 'Authorized') },
@@ -211,231 +830,183 @@ export function ExploreExtensions({
     { id: 'needs_attention', label: t('explore.states.needs_attention', 'Needs attention') },
   ];
 
-  const primaryAction = (item: ExtensionItem) => {
-    const busy = busyKey === item.entity.key;
-    if (busy) return <Loader2 className="size-4 animate-spin" />;
-    if (item.forms.includes('instruction') && item.sourceId) {
-      return item.state === 'authorized'
-        ? t('library.actions.installed', 'Installed')
-        : t('library.common.install', 'Install');
-    }
-    if (item.state === 'authorized') {
-      return (
-        <span className="inline-flex items-center gap-1">
-          <CheckCircle2 className="size-4" />
-          {t('explore.states.authorized', 'Authorized')}
-        </span>
-      );
-    }
-    if (item.state === 'needs_attention') {
-      return (
-        <span className="inline-flex items-center gap-1">
-          <AlertTriangle className="size-4" />
-          {t('explore.states.needs_attention', 'Needs attention')}
-        </span>
-      );
-    }
-    return t('explore.connect', 'Connect');
-  };
-
   return (
     <div className="flex-1 overflow-y-auto bg-background p-6 font-sans text-foreground sm:p-10">
-      <div className="mx-auto w-full max-w-[1400px]">
-        <section className="mb-6">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <h2 className="text-2xl font-medium tracking-tight">
-              {t('explore.title', 'Explore')}
-            </h2>
-            <SegmentedControl<View>
-              variant="content"
-              aria-label={t('explore.navigation', 'Explore navigation')}
-              value={view}
-              options={[
-                {
-                  value: 'catalog',
-                  label: <><LayoutGrid className="size-4 shrink-0" />{t('explore.catalog', 'Catalog')}</>,
-                },
-                {
-                  value: 'custom',
-                  label: <><Server className="size-4 shrink-0" />{t('explore.custom_servers', 'Custom servers')}</>,
-                },
-              ]}
-              onValueChange={setView}
+      <div className="mx-auto w-full max-w-[1100px]">
+        <h2 className="mb-5 text-2xl font-medium tracking-tight">
+          {t('explore.title', 'Explore')}
+        </h2>
+
+        <div className="mb-2 flex flex-wrap items-center gap-3">
+          <div className="relative min-w-0 flex-1 basis-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              aria-label={t('explore.search', 'Search extensions')}
+              placeholder={t('explore.search', 'Search extensions')}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-9 rounded-xl bg-muted/60 pl-9 pr-4"
             />
           </div>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            {t('explore.description', 'Discover, connect and manage extensions in one place.')}
-          </p>
-        </section>
-
-        {view === 'custom' ? (
-          <MCPServerManager token={token} hideHeader />
-        ) : (
-          <>
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-              <div className="relative min-w-0 flex-1 sm:max-w-sm">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  type="text"
-                  aria-label={t('explore.search', 'Search extensions')}
-                  placeholder={t('explore.search', 'Search extensions')}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 rounded-xl pl-9 pr-4"
-                />
-              </div>
-              <span className="text-xs text-muted-foreground">
-                {t('explore.count', '{{count}} extensions', { count: filtered.length })}
-              </span>
-            </div>
-            <div className="mb-2 flex flex-wrap gap-2">
-              {formFilters.map((filter) => (
-                <button
-                  key={filter.id}
-                  type="button"
-                  aria-pressed={formFilter === filter.id}
-                  onClick={() => setFormFilter(filter.id)}
-                  className={cn(
-                    'inline-flex h-8 items-center rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-primary',
-                    formFilter === filter.id
-                      ? 'bg-muted font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                  )}
-                >
-                  {filter.label}
-                </button>
-              ))}
-            </div>
-            <div className="mb-5 flex flex-wrap gap-2">
+          <SegmentedControl<Facet>
+            variant="content"
+            aria-label={t('explore.title', 'Explore')}
+            value={facet}
+            options={[
+              { value: 'all', label: t('explore.filters.all', 'All') },
+              { value: 'connectors', label: t('explore.forms.connection', 'Connectors') },
+              { value: 'skills', label: 'Skills' },
+            ]}
+            onValueChange={setFacet}
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('explore.state_filter', 'Filter by state')}
+                className={cn(
+                  'inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary',
+                  stateFilter !== 'all'
+                    ? 'bg-muted text-foreground'
+                    : 'text-muted-foreground',
+                )}
+              >
+                <ListFilter className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
               {stateFilters.map((filter) => (
-                <button
+                <DropdownMenuItem
                   key={filter.id}
-                  type="button"
-                  aria-pressed={stateFilter === filter.id}
-                  onClick={() => setStateFilter(filter.id)}
-                  className={cn(
-                    'inline-flex h-8 items-center rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-primary',
-                    stateFilter === filter.id
-                      ? 'bg-muted font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                  )}
+                  onSelect={() => setStateFilter(filter.id)}
                 >
-                  {filter.label}
-                </button>
+                  <span className="flex-1">{filter.label}</span>
+                  {stateFilter === filter.id && <Check className="size-4" />}
+                </DropdownMenuItem>
               ))}
-            </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-sm font-medium text-background hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                {t('explore.add', 'Add')}
+                <ChevronDown className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                disabled={!canWrite}
+                title={canWrite
+                  ? undefined
+                  : t('explore.admin_only', 'Only administrators can manage custom servers')}
+                onSelect={openNewServer}
+              >
+                {t('explore.add_custom_server', 'Add custom server')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  localStorage.setItem('ocean_skill_create', '1');
+                  onMainTabChange?.('skill_studio');
+                }}
+              >
+                {t('explore.new_skill', 'New skill')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setImportError(null);
+                  setImportOpen(true);
+                }}
+              >
+                {t('explore.import_skill', 'Import skill')}
+              </DropdownMenuItem>
+              {canWrite && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={syncServerConfig}>
+                    {t('explore.sync_server_config', 'Sync server configuration')}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {!canWrite && !loading && (
+          <p role="status" className="mb-2 text-[13px] text-muted-foreground">
+            {t('explore.admin_only', 'Only administrators can manage custom servers')}
+          </p>
+        )}
 
-            {loadError && !loading && (
-              <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                <span>{t('explore.load_failed', 'Failed to load extensions')}: {loadError}</span>
-                <button type="button" className="shrink-0 underline" onClick={() => void reload()}>
-                  {t('app_status.retry', 'Retry')}
-                </button>
-              </div>
-            )}
-            {actionError && (
-              <div role="alert" className="mb-5 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                {actionError}
-              </div>
-            )}
+        {loadError && !loading && (
+          <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+            <span>{t('explore.load_failed', 'Failed to load extensions')}: {loadError}</span>
+            <button type="button" className="shrink-0 underline" onClick={() => void reload()}>
+              {t('app_status.retry', 'Retry')}
+            </button>
+          </div>
+        )}
+        {actionError && !selected && (
+          <div role="alert" className="mb-5 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+            {actionError}
+          </div>
+        )}
 
-            {(localSkills?.length ?? 0) > 0 && (
-              <section className="mb-5">
-                <h3 className="mb-3 text-sm font-medium text-muted-foreground">
-                  {t('explore.local_skills', 'Local skills')}
-                </h3>
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-4">
-                  {localSkills!.map((skill) => (
-                    <Card key={skill.name} className="p-4">
-                      <h4 className="truncate text-base font-medium">{skill.name}</h4>
-                      <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-muted-foreground">
-                        {skill.description}
-                      </p>
-                      <span className="mt-3 inline-block text-xs text-muted-foreground">
-                        {t('library.source_labels.local', 'Local')}
-                        {skill.source ? ` · ${skill.source}` : ''}
-                      </span>
-                    </Card>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {loading ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-4">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <Card key={i} className="p-4">
-                    <Skeleton className="h-4 w-1/2 rounded" />
-                    <Skeleton className="mt-3 h-3 w-full rounded" />
-                    <Skeleton className="mt-2 h-3 w-3/4 rounded" />
-                  </Card>
-                ))}
+        {loading ? (
+          <div className="grid gap-x-10 sm:grid-cols-2" aria-busy="true">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="border-b border-border/60 py-4">
+                <Skeleton className="h-4 w-1/2 rounded" />
+                <Skeleton className="mt-2 h-3 w-full rounded" />
+                <Skeleton className="mt-2 h-3 w-2/3 rounded" />
               </div>
-            ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-4">
-                {filtered.map((item) => (
-                  <Card
-                    key={item.entity.key}
-                    className="flex h-full cursor-pointer flex-col p-4 transition-colors hover:border-muted-foreground/40"
-                    onClick={() => { setSelectedKey(item.entity.key); setActionError(null); setTokenValue(''); setAccessTier('read'); }}
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-base font-medium uppercase text-muted-foreground">
-                        {item.entity.name[lang].charAt(0)}
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="truncate text-base font-medium">
-                          {item.entity.name[lang]}
-                        </h3>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {item.entity.publisher}
-                          {item.entity.verified ? ` · ${t('explore.verified', 'Verified')}` : ''}
-                          {` · v${item.entity.version}`}
-                        </p>
-                      </div>
-                    </div>
-                    <p className="mt-3 line-clamp-2 min-h-[2.5rem] flex-1 text-[13px] leading-5 text-muted-foreground">
-                      {item.entity.summary[lang]}
-                    </p>
-                    {item.state === 'needs_attention' && item.stateReason && (
-                      <p className="mt-2 text-xs text-status-warning">
-                        {t(`explore.reasons.${item.stateReason}`, item.stateReason)}
-                      </p>
-                    )}
-                    <div className="mt-4 flex items-center justify-between gap-2">
-                      <span className={cn('text-xs', STATE_STYLE[item.state])}>
-                        {t(`explore.states.${item.state}`, item.state)}
-                      </span>
+            ))}
+          </div>
+        ) : sections.length === 0 ? (
+          !loadError && (
+            <EmptyState
+              icon={<Search />}
+              title={searching
+                ? t('explore.no_results', 'No matching extensions')
+                : t('explore.empty', 'No extensions yet')}
+            />
+          )
+        ) : (
+          sections.map((section) => {
+            const isExpanded = searching || expanded[section.id];
+            const visible = isExpanded
+              ? section.entries
+              : section.entries.slice(0, SECTION_PAGE);
+            return (
+              <section key={section.id} className="mt-8 first:mt-4">
+                {section.id !== 'results' && (
+                  <div className="flex items-center justify-between gap-4">
+                    <h3 className="text-base font-semibold">
+                      {t(`explore.sections.${section.id}`, section.id)}
+                    </h3>
+                    {section.entries.length > SECTION_PAGE && (
                       <button
                         type="button"
-                        disabled={busyKey === item.entity.key}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (item.forms.includes('instruction') && item.sourceId) {
-                            void toggleSkill(item);
-                          } else {
-                            setSelectedKey(item.entity.key);
-                          }
-                        }}
-                        className="inline-flex min-h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-muted px-2 text-xs font-medium text-foreground enabled:hover:bg-muted-foreground/15 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-primary"
+                        onClick={() => setExpanded((prev) => ({
+                          ...prev, [section.id]: !prev[section.id],
+                        }))}
+                        className="shrink-0 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                       >
-                        {primaryAction(item)}
+                        {isExpanded
+                          ? t('explore.show_less', 'Show less')
+                          : `${t('explore.show_all', 'Show all')} →`}
                       </button>
-                    </div>
-                  </Card>
-                ))}
-                {filtered.length === 0 && !loadError && (
-                  <EmptyState
-                    className="col-span-full"
-                    icon={<Search />}
-                    title={searchQuery
-                      ? t('explore.no_results', 'No matching extensions')
-                      : t('explore.empty', 'No extensions yet')}
-                  />
+                    )}
+                  </div>
                 )}
-              </div>
-            )}
-          </>
+                <div className="grid gap-x-10 sm:grid-cols-2">
+                  {visible.map(entryRow)}
+                </div>
+              </section>
+            );
+          })
         )}
       </div>
 
@@ -447,7 +1018,15 @@ export function ExploreExtensions({
           {selected && (
             <>
               <DialogHeader>
-                <DialogTitle>{selected.entity.name[lang]}</DialogTitle>
+                <DialogTitle className="flex items-center gap-1.5">
+                  {selected.entity.name[lang]}
+                  {selected.entity.verified && (
+                    <BadgeCheck
+                      aria-label={t('explore.verified', 'Verified')}
+                      className="size-4 text-muted-foreground"
+                    />
+                  )}
+                </DialogTitle>
                 <DialogDescription>
                   {selected.entity.summary[lang]}
                 </DialogDescription>
@@ -464,7 +1043,9 @@ export function ExploreExtensions({
                 <dl className="space-y-2">
                   <div className="flex justify-between gap-4">
                     <dt className="text-muted-foreground">{t('explore.detail.publisher', 'Publisher')}</dt>
-                    <dd>{selected.entity.publisher}</dd>
+                    <dd>{selected.origin === 'custom-server'
+                      ? t('explore.custom_source', 'Custom server')
+                      : selected.entity.publisher}</dd>
                   </div>
                   <div className="flex justify-between gap-4">
                     <dt className="text-muted-foreground">{t('explore.detail.version', 'Version')}</dt>
@@ -527,6 +1108,146 @@ export function ExploreExtensions({
                     )}
                   </div>
                 )}
+
+                {selected.origin === 'custom-server' && selected.customServer && (
+                  <div className="space-y-3 border-t border-border pt-3">
+                    {!canWrite && (
+                      <p role="status" className="text-muted-foreground">
+                        {t('explore.custom.readonly', 'Read-only: custom servers are global configuration and only administrators can change them.')}
+                      </p>
+                    )}
+                    <dl className="space-y-2">
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">{t('explore.custom.transport', 'Transport')}</dt>
+                        <dd>{selected.customServer.transport}</dd>
+                      </div>
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">{t('explore.custom.status', 'Health')}</dt>
+                        <dd>{serverDetail?.status ?? selected.customServer.status}</dd>
+                      </div>
+                      {(serverDetail?.lastCheck ?? selected.customServer.lastCheck) && (
+                        <div className="flex justify-between gap-4">
+                          <dt className="text-muted-foreground">{t('explore.custom.last_check', 'Last checked')}</dt>
+                          <dd>{new Date(
+                            serverDetail?.lastCheck
+                              ?? selected.customServer.lastCheck!,
+                          ).toLocaleString()}</dd>
+                        </div>
+                      )}
+                      {serverDetail?.url && (
+                        <div className="flex justify-between gap-4">
+                          <dt className="shrink-0 text-muted-foreground">{t('explore.custom.endpoint', 'Endpoint')}</dt>
+                          <dd className="min-w-0 truncate font-mono text-[13px]">{serverDetail.url}</dd>
+                        </div>
+                      )}
+                      {serverDetail?.command && (
+                        <div className="flex justify-between gap-4">
+                          <dt className="shrink-0 text-muted-foreground">{t('explore.custom.command', 'Command')}</dt>
+                          <dd className="min-w-0 truncate font-mono text-[13px]">
+                            {serverDetail.command}
+                            {Array.isArray(serverDetail.args)
+                              && serverDetail.args.length > 0
+                              ? ` ${(serverDetail.args as string[]).join(' ')}`
+                              : ''}
+                          </dd>
+                        </div>
+                      )}
+                      {serverDetail?.headers != null
+                        && typeof serverDetail.headers === 'object'
+                        && Object.keys(serverDetail.headers as object).length > 0 && (
+                        <div className="flex justify-between gap-4">
+                          <dt className="shrink-0 text-muted-foreground">{t('explore.custom.headers', 'Headers (JSON)')}</dt>
+                          <dd className="min-w-0 truncate font-mono text-[13px]">
+                            {Object.keys(serverDetail.headers as object).join(', ')}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                    {(selected.customServer.transport === 'sse'
+                      || selected.customServer.transport === 'http') && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {oauthStatus?.connected ? (
+                          <>
+                            <span className="text-status-success">
+                              {t('explore.custom.oauth_connected', 'OAuth connected')}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busyKey === selected.entity.key}
+                              onClick={() => disconnectServerOAuth(selected)}
+                              className="rounded-lg bg-muted px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                            >
+                              {t('explore.custom.oauth_disconnect', 'Disconnect OAuth')}
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {oauthStatus?.expired && (
+                              <span className="text-status-warning">
+                                {t('explore.custom.oauth_expired', 'OAuth expired')}
+                              </span>
+                            )}
+                            {oauthStatus?.error && (
+                              <span role="alert" className="text-destructive">
+                                {oauthStatus.error}
+                              </span>
+                            )}
+                            {oauthStatus && !oauthStatus.registered && (
+                              <span className="text-muted-foreground">
+                                {t('explore.custom.oauth_not_registered', 'OAuth not registered')}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busyKey === selected.entity.key}
+                              onClick={() => connectServerOAuth(selected)}
+                              className="rounded-lg bg-muted px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                            >
+                              {t('explore.custom.oauth_connect', 'Connect OAuth')}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {canWrite && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-2">
+                          <Switch
+                            aria-label={`${selected.entity.name[lang]}: ${t('explore.custom.enabled', 'Enabled')}`}
+                            checked={selected.customServer.enabled}
+                            onCheckedChange={() => toggleServerEnabled(selected)}
+                          />
+                          <span>{t('explore.custom.enabled', 'Enabled')}</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busyKey === selected.entity.key || !serverDetail}
+                          onClick={() => serverDetail && openEditServer(serverDetail)}
+                          className="rounded-lg bg-muted px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                        >
+                          {t('explore.menu.edit', 'Edit')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey === selected.entity.key}
+                          onClick={() => checkServerHealth(selected)}
+                          className="rounded-lg bg-muted px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                        >
+                          {t('explore.menu.check_health', 'Check connection')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey === selected.entity.key}
+                          onClick={() => setDeleteTarget(selected)}
+                          className="rounded-lg bg-muted px-3 py-1.5 text-sm font-medium text-destructive disabled:opacity-60"
+                        >
+                          {t('explore.menu.delete', 'Delete')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {selected.stateReason && (
                   <p role="alert" className="text-status-warning">
                     {t(`explore.reasons.${selected.stateReason}`, selected.stateReason)}
@@ -535,7 +1256,8 @@ export function ExploreExtensions({
                 {actionError && (
                   <p role="alert" className="text-destructive">{actionError}</p>
                 )}
-                {selected.forms.includes('connection')
+                {selected.origin !== 'custom-server'
+                  && selected.forms.includes('connection')
                   && selected.state !== 'authorized' && (
                   <div className="space-y-3">
                     <label className="block">
@@ -552,17 +1274,19 @@ export function ExploreExtensions({
                         <option value="action">{t('explore.tiers.action', 'Read, write and actions')}</option>
                       </select>
                     </label>
-                    <label className="block">
-                      <span className="mb-1 block text-muted-foreground">
-                        {t('explore.detail.token_optional', 'Or paste a token')}
-                      </span>
-                      <Input
-                        type="password"
-                        value={tokenValue}
-                        onChange={(e) => setTokenValue(e.target.value)}
-                        autoComplete="off"
-                      />
-                    </label>
+                    {selected.entity.forms.connection.authMethods?.includes('token') && (
+                      <label className="block">
+                        <span className="mb-1 block text-muted-foreground">
+                          {t('explore.detail.token_optional', 'Or paste a token')}
+                        </span>
+                        <Input
+                          type="password"
+                          value={tokenValue}
+                          onChange={(e) => setTokenValue(e.target.value)}
+                          autoComplete="off"
+                        />
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
@@ -593,18 +1317,19 @@ export function ExploreExtensions({
                     </button>
                   </>
                 )}
-                {selected.forms.includes('connection')
+                {selected.origin !== 'custom-server'
+                  && selected.forms.includes('connection')
                   && selected.state !== 'authorized' && (
                   <>
                     {selected.entity.forms.connection.authMethods?.includes('token') && (
-                    <button
-                      type="button"
-                      disabled={busyKey === selected.entity.key || !tokenValue}
-                      className="rounded-lg bg-muted px-3 py-2 text-sm font-medium disabled:opacity-60"
-                      onClick={() => void connectToken(selected)}
-                    >
-                      {t('explore.connect_token', 'Connect with token')}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={busyKey === selected.entity.key || !tokenValue}
+                        className="rounded-lg bg-muted px-3 py-2 text-sm font-medium disabled:opacity-60"
+                        onClick={() => void connectToken(selected)}
+                      >
+                        {t('explore.connect_token', 'Connect with token')}
+                      </button>
                     )}
                     <button
                       type="button"
@@ -616,7 +1341,8 @@ export function ExploreExtensions({
                     </button>
                   </>
                 )}
-                {selected.state === 'authorized'
+                {selected.origin !== 'custom-server'
+                  && selected.state === 'authorized'
                   && selected.forms.includes('connection') && (
                   <button
                     type="button"
@@ -627,21 +1353,299 @@ export function ExploreExtensions({
                     {t('explore.revoke', 'Revoke authorization')}
                   </button>
                 )}
+                {selected.origin !== 'custom-server' && (
+                  <button
+                    type="button"
+                    disabled={busyKey === selected.entity.key}
+                    className="rounded-lg bg-muted px-3 py-2 text-sm font-medium disabled:opacity-60"
+                    onClick={() => void toggleInstall(selected)}
+                  >
+                    {(selected.install?.enabled ?? true)
+                      ? t('explore.disable', 'Disable')
+                      : t('explore.enable', 'Enable')}
+                  </button>
+                )}
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={serverForm !== null}
+        onOpenChange={(open) => { if (!open) setServerForm(null); }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          {serverForm && (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {editingServerId
+                    ? t('explore.custom.title_edit', 'Edit custom server')
+                    : t('explore.custom.title_new', 'Add custom server')}
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 text-sm">
+                <label className="block">
+                  <span className="mb-1 block font-medium">
+                    {t('explore.custom.name', 'Name')} *
+                  </span>
+                  <Input
+                    value={serverForm.name}
+                    onChange={(e) => setServerForm({ ...serverForm, name: e.target.value })}
+                    className="h-10 rounded-xl"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium">
+                    {t('explore.custom.description', 'Description')}
+                  </span>
+                  <Textarea
+                    value={serverForm.description}
+                    onChange={(e) => setServerForm({ ...serverForm, description: e.target.value })}
+                    rows={2}
+                  />
+                </label>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block font-medium">
+                      {t('explore.custom.category', 'Category')}
+                    </span>
+                    <Select
+                      value={serverForm.category}
+                      onValueChange={(value) => setServerForm({ ...serverForm, category: value })}
+                    >
+                      <SelectTrigger aria-label={t('explore.custom.category', 'Category')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="start">
+                        {CATEGORIES.map((category) => (
+                          <SelectItem key={category} value={category}>
+                            {t(`explore.custom.categories.${category}`, category)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-medium">
+                      {t('explore.custom.transport', 'Transport')}
+                    </span>
+                    <Select
+                      value={serverForm.transport}
+                      onValueChange={(value) => setServerForm({ ...serverForm, transport: value })}
+                    >
+                      <SelectTrigger aria-label={t('explore.custom.transport', 'Transport')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="start">
+                        <SelectItem value="stdio">stdio</SelectItem>
+                        <SelectItem value="sse">sse</SelectItem>
+                        <SelectItem value="http">http</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                </div>
+                {(serverForm.transport === 'sse'
+                  || serverForm.transport === 'http') ? (
+                  <>
+                    <label className="block">
+                      <span className="mb-1 block font-medium">
+                        {t('explore.custom.url', 'Endpoint URL')} *
+                      </span>
+                      <Input
+                        value={serverForm.url}
+                        onChange={(e) => setServerForm({ ...serverForm, url: e.target.value })}
+                        className="h-10 rounded-xl font-mono"
+                        placeholder={serverForm.transport === 'sse'
+                          ? 'https://mcp.example.com/sse'
+                          : 'https://mcp.example.com/mcp'}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-medium">
+                        {t('explore.custom.headers', 'Headers (JSON)')}
+                      </span>
+                      <Textarea
+                        value={serverForm.headers}
+                        onChange={(e) => setServerForm({ ...serverForm, headers: e.target.value })}
+                        className="font-mono"
+                        rows={3}
+                      />
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {t('explore.custom.masked_hint', 'Stored values are masked; leave the mask unchanged to keep a value.')}
+                      </span>
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label className="block">
+                      <span className="mb-1 block font-medium">
+                        {t('explore.custom.command', 'Command')} *
+                      </span>
+                      <Input
+                        value={serverForm.command}
+                        onChange={(e) => setServerForm({ ...serverForm, command: e.target.value })}
+                        className="h-10 rounded-xl font-mono"
+                        placeholder="node"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-medium">
+                        {t('explore.custom.args', 'Args (JSON)')}
+                      </span>
+                      <Textarea
+                        value={serverForm.args}
+                        onChange={(e) => setServerForm({ ...serverForm, args: e.target.value })}
+                        className="font-mono"
+                        rows={2}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-medium">
+                        {t('explore.custom.env', 'Environment (JSON)')}
+                      </span>
+                      <Textarea
+                        value={serverForm.env}
+                        onChange={(e) => setServerForm({ ...serverForm, env: e.target.value })}
+                        className="font-mono"
+                        rows={3}
+                      />
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {t('explore.custom.masked_hint', 'Stored values are masked; leave the mask unchanged to keep a value.')}
+                      </span>
+                    </label>
+                  </>
+                )}
+                <label className="flex items-center gap-2">
+                  <Switch
+                    aria-label={t('explore.custom.enabled', 'Enabled')}
+                    checked={serverForm.enabled}
+                    onCheckedChange={(enabled) => setServerForm({ ...serverForm, enabled })}
+                  />
+                  <span>{t('explore.custom.enabled', 'Enabled')}</span>
+                </label>
+                {serverFormError && (
+                  <p role="alert" className="text-destructive">{serverFormError}</p>
+                )}
+              </div>
+              <DialogFooter className="gap-2">
                 <button
                   type="button"
-                  disabled={busyKey === selected.entity.key}
-                  className="rounded-lg bg-muted px-3 py-2 text-sm font-medium disabled:opacity-60"
-                  onClick={() => void toggleInstall(selected)}
+                  onClick={() => setServerForm(null)}
+                  className="rounded-lg bg-muted px-3 py-2 text-sm font-medium"
                 >
-                  {(selected.install?.enabled ?? true)
-                    ? t('explore.disable', 'Disable')
-                    : t('explore.enable', 'Enable')}
+                  {t('explore.custom.cancel', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveServer()}
+                  className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+                >
+                  {editingServerId
+                    ? t('explore.custom.save', 'Save')
+                    : t('explore.custom.create', 'Create')}
                 </button>
               </DialogFooter>
             </>
           )}
         </DialogContent>
       </Dialog>
+
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('explore.import.title', 'Import skill')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 text-sm">
+            <label className="block">
+              <span className="mb-1 block font-medium">
+                {t('explore.import.source', 'Source')}
+              </span>
+              <Select value={importSource} onValueChange={setImportSource}>
+                <SelectTrigger aria-label={t('explore.import.source', 'Source')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="start">
+                  {['openclaw-hub', 'claude-code', 'git', 'local'].map((source) => (
+                    <SelectItem key={source} value={source}>
+                      {t(`explore.import.sources.${source}`, source)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block font-medium">
+                {importSource === 'git'
+                  ? t('explore.import.labels.repo_url', 'Repository URL')
+                  : importSource === 'local'
+                    ? t('explore.import.labels.content', 'SKILL.md content')
+                    : importSource === 'openclaw-hub'
+                      ? t('explore.import.labels.skill_id', 'Skill ID')
+                      : t('explore.import.labels.local_path', 'Local path')}
+              </span>
+              {importSource === 'local' ? (
+                <Textarea
+                  value={importValue}
+                  onChange={(e) => setImportValue(e.target.value)}
+                  className="font-mono"
+                  rows={6}
+                />
+              ) : (
+                <Input
+                  value={importValue}
+                  onChange={(e) => setImportValue(e.target.value)}
+                />
+              )}
+            </label>
+            {importError && (
+              <p role="alert" className="text-destructive">{importError}</p>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen(false)}
+              className="rounded-lg bg-muted px-3 py-2 text-sm font-medium"
+            >
+              {t('explore.custom.cancel', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={!importValue.trim()}
+              onClick={() => void importSkill()}
+              className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
+            >
+              {t('explore.import.submit', 'Import')}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AsyncConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+        title={t('explore.custom.delete_title', 'Delete custom server')}
+        description={t('explore.custom.delete_desc', {
+          name: deleteTarget?.entity.name[lang] ?? '',
+          defaultValue: 'Delete "{{name}}"? Sessions lose it immediately and this cannot be undone.',
+        })}
+        cancelLabel={t('common.cancel', 'Cancel')}
+        confirmLabel={t('common.delete', 'Delete')}
+        errorMessage={t('explore.custom.delete_failed', 'Deletion failed. Please try again.')}
+        onConfirm={async () => {
+          if (!deleteTarget?.customServer) return;
+          const result = await resourceClient.delete<any>(
+            `/api/mcp-servers/${deleteTarget.customServer.id}`,
+          );
+          if (result?.success === false) {
+            throw new Error(t('explore.custom.delete_failed', 'Deletion failed.'));
+          }
+          setSelectedKey(null);
+          await reload();
+        }}
+      />
     </div>
   );
 }

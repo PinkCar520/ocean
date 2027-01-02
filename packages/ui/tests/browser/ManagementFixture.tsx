@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { Textarea, SegmentedControl, Toast, TooltipProvider, Button, Popover, PopoverTrigger, PopoverContent, PopoverClose } from '../../src/index'
 import { ConversationHeader } from '../../src/components/chat/ConversationHeader'
-import { MCPServerManager } from '../../src/components/MCPServerManager'
+import { ExploreExtensions } from '../../src/components/SkillLibrary'
 import { ProjectCreateModal } from '../../src/components/ProjectCreateModal'
 
 export function ManagementFixture() {
@@ -26,7 +26,10 @@ export function ManagementFixture() {
     <TooltipProvider delayDuration={0}>
       <div className="flex items-center justify-between"><ConversationHeader sessionId="ui-fixture-share" shareLeafId="fixture-leaf" link={() => 'https://example.invalid/app/chat/ui-fixture-share'} /></div>
     </TooltipProvider>
-    <MCPServerManager hideHeader token="fixture" />
+    <ExploreExtensions resourceClient={{
+      get: async () => ({ data: [], canWrite: true }),
+      post: async () => ({}), put: async () => ({}), delete: async () => ({}),
+    } as any} />
     <Button onClick={() => setProjectOpen(true)}>Create fixture project</Button>
     <ProjectCreateModal isOpen={projectOpen} onClose={() => setProjectOpen(false)} onCreated={project => setCreatedProjectId(project.id)} />
     <output aria-label="Created project ID">{createdProjectId}</output>

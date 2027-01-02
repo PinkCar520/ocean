@@ -27,6 +27,18 @@ export interface ExtensionListItem {
   forms: string[];
   state: string;
   stateReason?: string;
+  /** Where the entry comes from; drives catalog sections. */
+  origin: 'preset' | 'skill' | 'custom-server';
+  /** When the entry joined the catalog (ISO); latest-section order. */
+  addedAt: string;
+  skill?: { source: string; owned: boolean; featured: boolean };
+  customServer?: {
+    id: string;
+    transport: string;
+    status: string;
+    enabled: boolean;
+    lastCheck?: string;
+  };
   grant?: {
     accountLabel?: string;
     accessTier: string;
@@ -173,15 +185,23 @@ export class ExtensionsService {
 
     const project = (rows: any[], fn: (row: any) => ExtensionEntity) =>
       rows.flatMap((row) => {
-        try { return [fn(row)]; } catch { return []; }
+        try { return [{ entity: fn(row), row }]; } catch { return []; }
       });
-    const entities: ExtensionEntity[] = [
-      ...PRESET_EXTENSIONS,
-      ...project(skills, (s: any) => this.skillEntity(s)),
-      ...project(servers, (s: any) => this.serverEntity(s)),
+    const entries: Array<{
+      entity: ExtensionEntity;
+      origin: ExtensionListItem['origin'];
+      row?: any;
+    }> = [
+      ...PRESET_EXTENSIONS.map((entity) => ({ entity, origin: 'preset' as const })),
+      ...project(skills, (s: any) => this.skillEntity(s))
+        .map(({ entity, row }) => ({ entity, origin: 'skill' as const, row })),
+      ...project(servers, (s: any) => this.serverEntity(s))
+        .map(({ entity, row }) => ({
+          entity, origin: 'custom-server' as const, row,
+        })),
     ];
 
-    const items = entities.map((entity) => {
+    const items = entries.map(({ entity, origin, row }) => {
       const grant = grantByKey.get(entity.key);
       const install = installByKey.get(entity.key);
       const skillId = entity.key.startsWith('skill.')
@@ -219,11 +239,36 @@ export class ExtensionsService {
             }
           : undefined,
       });
+      // A disabled custom server is unavailable in sessions; say so
+      // in the one state口径 instead of reading as merely unlockable.
+      const serverDisabled = origin === 'custom-server' && row?.enabled === false;
       return {
         entity,
         forms: Object.keys(entity.forms),
-        state: derived.state,
-        stateReason: derived.reason,
+        state: serverDisabled ? 'needs_attention' : derived.state,
+        stateReason: serverDisabled ? 'disabled' : derived.reason,
+        origin,
+        addedAt: row?.createdAt
+          ? new Date(row.createdAt).toISOString()
+          : entity.updatedAt,
+        skill: origin === 'skill' && row
+          ? {
+              source: row.source ?? 'internal',
+              owned: row.userId === userId,
+              featured: row.isFeatured === true,
+            }
+          : undefined,
+        customServer: origin === 'custom-server' && row
+          ? {
+              id: row.id,
+              transport: row.transport,
+              status: row.status ?? 'unknown',
+              enabled: row.enabled !== false,
+              lastCheck: row.lastCheck
+                ? new Date(row.lastCheck).toISOString()
+                : undefined,
+            }
+          : undefined,
         grant: grant
           ? {
               accountLabel: grant.accountLabel ?? undefined,

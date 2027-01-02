@@ -2,14 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { ExtensionsService } from './extensions.service';
 import { PRESET_EXTENSIONS } from './extension-catalog';
 
-function fakePrisma() {
+function fakePrisma(rows: { skills?: any[]; servers?: any[] } = {}) {
   const grants: any[] = [];
   const installs: any[] = [];
   const audits: any[] = [];
   return {
     grants, installs, audits,
-    skill: { findMany: async () => [] },
-    mCPServer: { findMany: async () => [] },
+    skill: { findMany: async () => rows.skills ?? [] },
+    mCPServer: { findMany: async () => rows.servers ?? [] },
     skillInstallation: { findMany: async () => [] },
     extensionGrant: {
       findMany: async ({ where }: any) =>
@@ -110,5 +110,57 @@ describe('ExtensionsService', () => {
     await expect(service.connectWithToken('user-1', 'official.github', {
       token: 'secret-token-1234',
     })).rejects.toThrow(/refusing plaintext/);
+  });
+
+  it('projects custom servers and skills with origin and section metadata', async () => {
+    const server = {
+      id: 'srv-1', name: 'Internal Tracker', description: 'Issues',
+      category: 'pm', transport: 'http',
+      url: 'https://tracker.example.com/mcp', approved: false,
+      approvalConfig: null, status: 'online', enabled: true,
+      lastCheck: new Date('2027-01-02T00:00:00Z'),
+      createdAt: new Date('2027-01-01T00:00:00Z'),
+      updatedAt: new Date('2027-01-02T00:00:00Z'),
+    };
+    const rows = {
+      servers: [server],
+      skills: [{
+        id: 'sk-1', slug: 'mine', name: 'Mine', description: 'd',
+        source: 'local', author: null, version: '1.0.0', category: null,
+        tags: [], triggerKws: [], icon: null, license: null,
+        compatibility: null, userId: 'user-1', isFeatured: true,
+        createdAt: new Date('2027-01-01T12:00:00Z'),
+        updatedAt: new Date('2027-01-02T00:00:00Z'),
+      }],
+    };
+    const service = new ExtensionsService(
+      fakePrisma(rows) as any, {} as any, oauth,
+    );
+    let items = await service.list('user-1');
+    const custom = items.find((i) => i.entity.key === 'mcp.srv-1');
+    expect(custom?.origin).toBe('custom-server');
+    expect(custom?.addedAt).toBe('2027-01-01T00:00:00.000Z');
+    expect(custom?.customServer).toEqual(expect.objectContaining({
+      id: 'srv-1', transport: 'http', status: 'online', enabled: true,
+    }));
+    expect(custom?.forms).toContain('protocol');
+    const skill = items.find((i) => i.entity.key === 'skill.mine');
+    expect(skill?.origin).toBe('skill');
+    expect(skill?.skill).toEqual({
+      source: 'local', owned: true, featured: true,
+    });
+    expect(items.find((i) => i.entity.key === 'official.github')?.origin)
+      .toBe('preset');
+
+    // Disabling the server surfaces in the one state口径; deleting
+    // the row removes the catalog entry entirely.
+    server.enabled = false;
+    items = await service.list('user-1');
+    const disabled = items.find((i) => i.entity.key === 'mcp.srv-1');
+    expect(disabled?.state).toBe('needs_attention');
+    expect(disabled?.stateReason).toBe('disabled');
+    rows.servers = [];
+    items = await service.list('user-1');
+    expect(items.some((i) => i.entity.key === 'mcp.srv-1')).toBe(false);
   });
 });

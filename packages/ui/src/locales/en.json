@@ -62,8 +62,6 @@
     "delete_project_desc": "Delete \"{{name}}\"? This cannot be undone.",
     "delete_document": "Delete document",
     "delete_document_desc": "Delete \"{{name}}\"? This cannot be undone.",
-    "delete_mcp": "Delete MCP server",
-    "delete_mcp_desc": "Delete \"{{name}}\"? This cannot be undone.",
     "delete_failed": "Deletion failed. Please try again.",
     "create_failed": "Project creation failed. Please try again.",
     "local_picker_failed": "Unable to open the folder picker. Ensure the Ocean local assistant is running and signed in.",
@@ -73,8 +71,6 @@
     "browse": "Browse",
     "local_hint": "Use a local workspace folder as the project directory.",
     "cloud_hint": "Create a cloud collaboration project.",
-    "mcp_empty": "No MCP servers configured",
-    "mcp_empty_hint": "Add a server to get started.",
     "project_categories": {
       "Finance": "Finance & Audit",
       "HR": "HR & Recruiting",
@@ -2004,66 +2000,177 @@
     "load_failed": "Failed to load library"
   },
   "explore": {
-      "local_skills": "Local skills",
-      "load_failed": "Failed to load extensions",
-      "title": "Explore",
-      "navigation": "Explore navigation",
-      "catalog": "Catalog",
-      "custom_servers": "Custom servers",
-      "description": "Discover, connect and manage extensions in one place.",
-      "search": "Search extensions",
-      "count": "{{count}} extensions",
-      "verified": "Verified",
-      "connect": "Connect",
-      "connect_token": "Connect with token",
-      "connect_failed": "Connection failed",
-      "revoke": "Revoke authorization",
-      "disable": "Disable",
-      "enable": "Enable",
-      "uninstall": "Uninstall",
-      "no_results": "No matching extensions",
-      "empty": "No extensions yet",
-      "filters": {
-          "all": "All",
-          "all_states": "All states"
+    "load_failed": "Failed to load extensions",
+    "title": "Explore",
+    "description": "Discover, connect and manage extensions in one place.",
+    "search": "Search extensions",
+    "connect": "Connect",
+    "connect_token": "Connect with token",
+    "connect_failed": "Connection failed",
+    "revoke": "Revoke authorization",
+    "disable": "Disable",
+    "enable": "Enable",
+    "uninstall": "Uninstall",
+    "no_results": "No matching extensions",
+    "empty": "No extensions yet",
+    "filters": {
+      "all": "All",
+      "all_states": "All states"
+    },
+    "forms": {
+      "instruction": "Skills",
+      "connection": "Connectors",
+      "protocol": "Protocol",
+      "interface": "Apps",
+      "distribution": "Packages"
+    },
+    "states": {
+      "authorized": "Authorized",
+      "unlockable": "Available",
+      "pending_authorization": "Needs authorization",
+      "needs_attention": "Needs attention"
+    },
+    "tiers": {
+      "read": "Read only",
+      "write": "Read and write",
+      "action": "Read, write and actions"
+    },
+    "reasons": {
+      "authorization_expired": "Authorization expired. Reconnect to continue.",
+      "authorization_pending": "Authorization is incomplete. Finish or reconnect.",
+      "connection_failed": "Connection failed. Check and retry.",
+      "sync_conflict": "Sync conflict. Resolve and retry.",
+      "disabled": "Disabled. Enable it to restore availability."
+    },
+    "detail": {
+      "publisher": "Publisher",
+      "version": "Version",
+      "state": "State",
+      "forms": "Forms",
+      "account": "Account",
+      "token": "Token",
+      "permissions": "Permissions",
+      "read": "Reads",
+      "write": "Writes",
+      "access_tier": "Access level",
+      "token_optional": "Or paste a token",
+      "open_editor": "Open editor",
+      "domains": "Network domains"
+    },
+    "add": "Add",
+    "add_custom_server": "Add custom server",
+    "new_skill": "New skill",
+    "import_skill": "Import skill",
+    "sync_server_config": "Sync server configuration",
+    "admin_only": "Only administrators can manage custom servers",
+    "show_all": "Show all",
+    "show_less": "Show less",
+    "state_filter": "Filter by state",
+    "sections": {
+      "yours": "Yours",
+      "popular": "Popular",
+      "latest": "Recently added",
+      "system": "System",
+      "project": "Project",
+      "personal": "Personal",
+      "recommended": "Recommended",
+      "other_sources": "Other sources"
+    },
+    "provided_by": "Provided by {{publisher}}",
+    "custom_source": "Custom server",
+    "local_source": "Local",
+    "form_combo": {
+      "and": "and"
+    },
+    "menu": {
+      "details": "View details",
+      "edit": "Edit",
+      "delete": "Delete",
+      "check_health": "Check connection",
+      "enable_server": "Enable server",
+      "disable_server": "Disable server"
+    },
+    "custom": {
+      "title_new": "Add custom server",
+      "title_edit": "Edit custom server",
+      "name": "Name",
+      "description": "Description",
+      "category": "Category",
+      "transport": "Transport",
+      "url": "Endpoint URL",
+      "headers": "Headers (JSON)",
+      "command": "Command",
+      "args": "Args (JSON)",
+      "env": "Environment (JSON)",
+      "enabled": "Enabled",
+      "save": "Save",
+      "create": "Create",
+      "cancel": "Cancel",
+      "masked_hint": "Stored values are masked; leave the mask unchanged to keep a value. Placeholders may only reference ${OCEAN_CONNECTOR_*} gateway variables.",
+      "status": "Health",
+      "last_check": "Last checked",
+      "endpoint": "Endpoint",
+      "readonly": "Read-only: custom servers are global configuration and only administrators can change them. Your own OAuth connection can still be managed here.",
+      "delete_title": "Delete custom server",
+      "delete_desc": "Delete \"{{name}}\"? Sessions lose it immediately and this cannot be undone.",
+      "delete_failed": "Deletion failed. Please try again.",
+      "health_failed": "Health check failed",
+      "oauth_connected": "OAuth connected",
+      "oauth_connect": "Connect OAuth",
+      "oauth_disconnect": "Disconnect OAuth",
+      "oauth_expired": "OAuth expired",
+      "oauth_not_registered": "OAuth not registered",
+      "categories": {
+        "pm": "Project Management",
+        "cicd": "CI/CD",
+        "vc": "Version Control",
+        "communication": "Communication",
+        "data_science": "Data Science"
       },
-      "forms": {
-          "instruction": "Skills",
-          "connection": "Connectors",
-          "protocol": "Protocol",
-          "interface": "Apps",
-          "distribution": "Packages"
-      },
-      "states": {
-          "authorized": "Authorized",
-          "unlockable": "Available",
-          "pending_authorization": "Needs authorization",
-          "needs_attention": "Needs attention"
-      },
-      "tiers": {
-          "read": "Read only",
-          "write": "Read and write",
-          "action": "Read, write and actions"
-      },
-      "reasons": {
-          "authorization_expired": "Authorization expired. Reconnect to continue.",
-          "authorization_pending": "Authorization is incomplete. Finish or reconnect.",
-          "connection_failed": "Connection failed. Check and retry.",
-          "sync_conflict": "Sync conflict. Resolve and retry."
-      },
-      "detail": {
-          "publisher": "Publisher",
-          "version": "Version",
-          "state": "State",
-          "forms": "Forms",
-          "account": "Account",
-          "token": "Token",
-          "permissions": "Permissions",
-          "read": "Reads",
-          "write": "Writes",
-          "access_tier": "Access level",
-          "token_optional": "Or paste a token",
-          "open_editor": "Open editor"
+      "errors": {
+        "name_required": "Name is required",
+        "url_required": "A remote server requires an endpoint URL",
+        "url_invalid": "Endpoint URL is not a valid URL",
+        "url_protocol": "Endpoint URL must use http or https",
+        "url_credentials": "Endpoint URL must not embed credentials; use headers instead",
+        "headers_json": "Headers is not valid JSON",
+        "headers_object": "Headers must be a JSON object",
+        "command_required": "A local-process server requires a command",
+        "args_json": "Args is not valid JSON",
+        "args_array": "Args must be a JSON array",
+        "env_json": "Environment is not valid JSON",
+        "env_object": "Environment must be a JSON object",
+        "save_failed": "Save failed"
       }
+    },
+    "import": {
+      "title": "Import skill",
+      "source": "Source",
+      "submit": "Import",
+      "failed": "Import failed",
+      "sources": {
+        "openclaw-hub": "Skill registry",
+        "claude-code": "Local skill directory",
+        "git": "Git repository",
+        "local": "Paste SKILL.md"
+      },
+      "labels": {
+        "skill_id": "Skill ID",
+        "repo_url": "Repository URL",
+        "local_path": "Local path",
+        "content": "SKILL.md content"
+      }
+    },
+    "detail_extra": {
+      "domains": "Network domains"
+    },
+    "verified": "Verified",
+    "combo": {
+      "connection": "Connector",
+      "instruction": "skills",
+      "interface": "app",
+      "protocol": "protocol service",
+      "distribution": "package"
+    }
   }
 }

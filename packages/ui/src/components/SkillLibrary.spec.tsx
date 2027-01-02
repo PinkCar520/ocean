@@ -1,6 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
-import { ExploreExtensions } from './SkillLibrary';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ExploreExtensions, buildExploreSections, customServerPayload,
+  displayForms, emptyCustomServerForm, type ExtensionItem,
+} from './SkillLibrary';
 import en from '../locales/en.json';
 import zh from '../locales/zh.json';
 
@@ -11,29 +14,200 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-it('renders one unified catalog entry with search and filters', () => {
-  const client: any = {
-    get: async () => ({ data: [] }),
-    post: async () => ({}),
-    put: async () => ({}),
-    delete: async () => ({}),
-  };
-  const html = renderToStaticMarkup(
-    <ExploreExtensions resourceClient={client} />,
-  );
-  expect(html).toContain('Explore');
-  expect(html).toContain('Catalog');
-  expect(html).toContain('Custom servers');
-  expect(html).toContain('Search extensions');
+function item(partial: Partial<ExtensionItem> & { key: string }): ExtensionItem {
+  const { key, ...rest } = partial;
+  return {
+    entity: {
+      key,
+      name: { 'zh-CN': key, en: key },
+      summary: { 'zh-CN': key, en: key },
+      publisher: 'Ocean',
+      verified: false,
+      version: '1.0.0',
+      keywords: [],
+      purpose: { 'zh-CN': key, en: key },
+      permissions: {
+        dataScopes: [], read: [], write: [], actions: [], networkDomains: [],
+      },
+      forms: {},
+    },
+    forms: [],
+    state: 'pending_authorization',
+    ...rest,
+  } as ExtensionItem;
+}
+
+describe('ExploreExtensions surface', () => {
+  it('renders search, facet tabs and the add menu, with no MCP tab', () => {
+    const client: any = {
+      get: async () => ({ data: [], canWrite: true }),
+      post: async () => ({}),
+      put: async () => ({}),
+      delete: async () => ({}),
+    };
+    const html = renderToStaticMarkup(
+      <ExploreExtensions resourceClient={client} />,
+    );
+    expect(html).toContain('Explore');
+    expect(html).toContain('Search extensions');
+    expect(html).toContain('Connectors');
+    expect(html).toContain('Skills');
+    expect(html).toContain('Add');
+    expect(html).not.toContain('Custom servers');
+    expect(html).not.toContain('Catalog');
+  });
+
+  it('keeps explore copy complete in both languages', () => {
+    for (const locale of [en, zh]) {
+      expect(locale.explore.title).toBeTruthy();
+      expect(locale.explore.add).toBeTruthy();
+      expect(locale.explore.add_custom_server).toBeTruthy();
+      expect(locale.explore.sections.yours).toBeTruthy();
+      expect(locale.explore.sections.popular).toBeTruthy();
+      expect(locale.explore.sections.latest).toBeTruthy();
+      expect(locale.explore.sections.system).toBeTruthy();
+      expect(locale.explore.combo.connection).toBeTruthy();
+      expect(locale.explore.combo.instruction).toBeTruthy();
+      expect(locale.explore.custom.delete_title).toBeTruthy();
+      expect(locale.explore.custom.errors.url_credentials).toBeTruthy();
+      expect(locale.explore.reasons.disabled).toBeTruthy();
+      expect(locale.explore.states.authorized).toBeTruthy();
+      expect(locale.explore.detail.permissions).toBeTruthy();
+    }
+    expect(Object.keys(zh.explore)).toEqual(Object.keys(en.explore));
+  });
 });
 
-it('keeps explore copy complete in both languages', () => {
-  for (const locale of [en, zh]) {
-    expect(locale.explore.title).toBeTruthy();
-    expect(locale.explore.states.authorized).toBeTruthy();
-    expect(locale.explore.states.needs_attention).toBeTruthy();
-    expect(locale.explore.forms.connection).toBeTruthy();
-    expect(locale.explore.detail.permissions).toBeTruthy();
-    expect(locale.explore.reasons.authorization_expired).toBeTruthy();
-  }
+describe('buildExploreSections', () => {
+  const preset = item({
+    key: 'official.github', origin: 'preset',
+    forms: ['protocol', 'connection', 'distribution'],
+    addedAt: '2027-01-02T00:00:00.000Z',
+  });
+  const authorizedPreset = item({
+    key: 'official.notion', origin: 'preset', state: 'authorized',
+    forms: ['protocol', 'connection'],
+    addedAt: '2027-01-02T00:00:00.000Z',
+  });
+  const custom = item({
+    key: 'mcp.1', origin: 'custom-server', forms: ['protocol'],
+    state: 'unlockable', addedAt: '2027-01-01T00:00:00.000Z',
+    customServer: {
+      id: '1', transport: 'stdio', status: 'unknown', enabled: true,
+    },
+  });
+  const publicSkill = item({
+    key: 'skill.a', origin: 'skill', forms: ['instruction'],
+    state: 'unlockable', addedAt: '2027-01-03T00:00:00.000Z',
+    skill: { source: 'git', owned: false, featured: false },
+  });
+  const keysOf = (sections: ReturnType<typeof buildExploreSections>) =>
+    sections.flatMap((s) => s.entries.map((e) => (
+      e.kind === 'item' ? e.item.entity.key : `local:${e.skill.name}`
+    )));
+
+  it('sections yours/popular/latest with each entry exactly once', () => {
+    const sections = buildExploreSections(
+      [preset, authorizedPreset, custom, publicSkill], 'all',
+      [{ name: 'Local One', description: 'd', source: 'user' }],
+    );
+    expect(sections.map((s) => s.id)).toEqual(['yours', 'popular', 'latest']);
+    expect(keysOf(sections).sort()).toEqual([
+      'local:Local One', 'mcp.1', 'official.github',
+      'official.notion', 'skill.a',
+    ]);
+    expect(keysOf([sections[0]])).toContain('mcp.1');
+    expect(keysOf([sections[0]])).toContain('official.notion');
+    expect(keysOf([sections[1]])).toEqual(['official.github']);
+    expect(keysOf([sections[2]])).toEqual(['skill.a']);
+  });
+
+  it('connectors facet excludes pure skills and local skills', () => {
+    const sections = buildExploreSections(
+      [preset, publicSkill], 'connectors',
+      [{ name: 'Local One', description: 'd', source: 'user' }],
+    );
+    expect(keysOf(sections)).toEqual(['official.github']);
+  });
+
+  it('skills facet sections by real source and hides empty sections', () => {
+    const system = item({
+      key: 'skill.sys', origin: 'skill', forms: ['instruction'],
+      skill: { source: 'internal', owned: false, featured: false },
+    });
+    const mine = item({
+      key: 'skill.mine', origin: 'skill', forms: ['instruction'],
+      skill: { source: 'local', owned: true, featured: false },
+    });
+    const featured = item({
+      key: 'skill.hot', origin: 'skill', forms: ['instruction'],
+      skill: { source: 'git', owned: false, featured: true },
+    });
+    const sections = buildExploreSections(
+      [system, mine, featured, publicSkill], 'skills',
+      [
+        { name: 'Proj', description: 'd', source: 'project' },
+        { name: 'Mine Local', description: 'd', source: 'user' },
+      ],
+    );
+    expect(sections.map((s) => s.id)).toEqual([
+      'system', 'project', 'personal', 'recommended', 'other_sources',
+    ]);
+    expect(keysOf([sections[2]])).toEqual(['skill.mine', 'local:Mine Local']);
+  });
+});
+
+describe('displayForms', () => {
+  it('derives the combination label without repeating implied forms', () => {
+    expect(displayForms(['protocol', 'connection', 'distribution']))
+      .toEqual(['connection']);
+    expect(displayForms(['connection', 'instruction']))
+      .toEqual(['connection', 'instruction']);
+    expect(displayForms(['protocol'])).toEqual(['protocol']);
+    expect(displayForms(['instruction', 'distribution']))
+      .toEqual(['instruction']);
+    expect(displayForms(['distribution'])).toEqual(['distribution']);
+  });
+});
+
+describe('customServerPayload', () => {
+  it('accepts a stdio server and a remote server', () => {
+    expect(customServerPayload({
+      ...emptyCustomServerForm, name: 'Local', command: 'node',
+      args: '["server.js"]', env: '{"A":"b"}',
+    })).toEqual({
+      payload: expect.objectContaining({
+        name: 'Local', transport: 'stdio', command: 'node',
+        args: ['server.js'], env: { A: 'b' },
+      }),
+    });
+    expect(customServerPayload({
+      ...emptyCustomServerForm, name: 'Remote', transport: 'http',
+      url: 'https://mcp.example.com/mcp', headers: '{"X":"y"}',
+    })).toEqual({
+      payload: expect.objectContaining({
+        transport: 'http', url: 'https://mcp.example.com/mcp',
+        headers: { X: 'y' },
+      }),
+    });
+  });
+
+  it('rejects invalid input explicitly instead of coercing', () => {
+    expect(customServerPayload({ ...emptyCustomServerForm }))
+      .toEqual({ error: 'name_required' });
+    expect(customServerPayload({
+      ...emptyCustomServerForm, name: 'X', transport: 'http',
+      url: 'https://user:pass@mcp.example.com/mcp',
+    })).toEqual({ error: 'url_credentials' });
+    expect(customServerPayload({
+      ...emptyCustomServerForm, name: 'X', transport: 'http',
+      url: 'https://mcp.example.com/mcp', headers: '[]',
+    })).toEqual({ error: 'headers_object' });
+    expect(customServerPayload({
+      ...emptyCustomServerForm, name: 'X', command: 'node', args: '{}',
+    })).toEqual({ error: 'args_array' });
+    expect(customServerPayload({
+      ...emptyCustomServerForm, name: 'X',
+    })).toEqual({ error: 'command_required' });
+  });
 });

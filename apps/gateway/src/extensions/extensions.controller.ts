@@ -1,6 +1,8 @@
 import {
   Body,
   Controller,
+  Inject,
+  Optional,
   Delete,
   Get,
   Param,
@@ -13,6 +15,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
+import { isAdministrator } from '../auth/admin';
 import { ExtensionsService } from './extensions.service';
 import { OAuthDiscoveryService } from './oauth-discovery.service';
 
@@ -21,6 +24,7 @@ export class ExtensionsController {
   constructor(
     private readonly extensions: ExtensionsService,
     private readonly discovery: OAuthDiscoveryService,
+    @Optional() @Inject('PRISMA_CLIENT') private readonly prisma?: any,
   ) {}
 
   private origin(request: any): string {
@@ -58,7 +62,10 @@ export class ExtensionsController {
     const data = await this.extensions.list(this.principal(request), {
       q, form, state, category,
     });
-    return { success: true, data };
+    // Custom-server writes stay administrator-only; the catalog
+    // surfaces that boundary instead of offering a dead entry.
+    const canWrite = await isAdministrator(request.user, this.prisma);
+    return { success: true, data, canWrite };
   }
 
   /** Client ID metadata document; the URL itself is the client_id. */
