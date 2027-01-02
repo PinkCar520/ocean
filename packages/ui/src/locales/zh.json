@@ -2413,6 +2413,7 @@
     "featured_next": "下一张精选",
     "featured_pause": "暂停轮播",
     "featured_play": "继续轮播",
-    "featured_count": "{{count}} 个条目"
+    "featured_count": "{{count}} 个条目",
+    "featured_explore": "探索"
   }
 }

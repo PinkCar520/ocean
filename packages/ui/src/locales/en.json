@@ -2398,6 +2398,7 @@
     "featured_next": "Next featured",
     "featured_pause": "Pause carousel",
     "featured_play": "Resume carousel",
-    "featured_count": "{{count}} entries"
+    "featured_count": "{{count}} entries",
+    "featured_explore": "Explore"
   }
 }

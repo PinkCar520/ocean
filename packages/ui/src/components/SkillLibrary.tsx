@@ -501,42 +501,49 @@ function FeaturedCarousel({ slides, lang, onOpen }: {
               aria-hidden={i !== index}
               tabIndex={i === index ? 0 : -1}
               onClick={() => onOpen(slide)}
-              className="flex w-[92%] shrink-0 flex-col gap-4 rounded-2xl border border-border/60 bg-muted/40 p-6 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary sm:flex-row sm:items-center sm:justify-between sm:p-8"
+              className="flex w-[92%] shrink-0 flex-col items-center gap-3 rounded-3xl border border-border/40 bg-gradient-to-b from-muted/70 via-muted/30 to-background px-6 py-8 text-center hover:from-muted focus-visible:outline-2 focus-visible:outline-primary sm:px-10 sm:py-10"
             >
-              <span className="min-w-0">
-                <span className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t('explore.featured', 'Featured')}
-                  {' · '}
-                  {t(`explore.facet_axes.${slide.axis}`, slide.axis)}
-                </span>
-                <span className="mt-2 block truncate text-2xl font-semibold tracking-tight">
-                  {t(`explore.facet_values.${slide.value}`,
-                    slide.value.replace(/-/g, ' '))}
-                </span>
-                <span className="mt-1 block text-sm text-muted-foreground">
-                  {t('explore.featured_count', '{{count}} entries',
-                    { count: slide.count })}
-                  {' · '}
-                  {slide.entries
-                    .map((item) => item.entity.name[lang]).join(' · ')}
-                </span>
+              <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
+                {t('explore.featured', 'Featured')}
+                {' · '}
+                {t(`explore.facet_axes.${slide.axis}`, slide.axis)}
               </span>
-              <span className="flex shrink-0 -space-x-3" aria-hidden="true">
-                {slide.entries.map((item) => (
+              <span className="max-w-full truncate text-3xl font-semibold tracking-tight">
+                {t(`explore.facet_values.${slide.value}`,
+                  slide.value.replace(/-/g, ' '))}
+              </span>
+              <span className="max-w-xl text-sm text-muted-foreground">
+                {t('explore.featured_count', '{{count}} entries',
+                  { count: slide.count })}
+                {' · '}
+                {slide.entries
+                  .map((item) => item.entity.name[lang]).join(' · ')}
+              </span>
+              <span className="mt-2 flex items-end justify-center gap-3" aria-hidden="true">
+                {slide.entries.map((item, iconIndex) => (
                   <EntryIcon
                     key={item.entity.key}
                     name={item.entity.name[lang]}
                     icon={item.entity.icon}
-                    className="size-10 rounded-xl text-base ring-2 ring-background sm:size-14 sm:rounded-2xl sm:text-xl"
+                    className={cn(
+                      'rounded-2xl shadow-sm ring-1 ring-border/50',
+                      iconIndex === Math.floor(slide.entries.length / 2)
+                        ? 'size-16 text-2xl'
+                        : iconIndex % 2 === 0
+                          ? 'size-11 text-base' : 'size-14 text-xl',
+                    )}
                   />
                 ))}
+              </span>
+              <span className="mt-3 inline-flex items-center rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background">
+                {t('explore.featured_explore', 'Explore')}
               </span>
             </button>
           ))}
         </div>
       </div>
       {count > 1 && (
-        <div className="mt-3 flex items-center justify-between">
+        <div className="relative mt-3 flex items-center justify-center">
           <div className="flex gap-1.5" role="tablist"
             aria-label={t('explore.featured', 'Featured')}>
             {slides.map((slide, i) => (
@@ -563,7 +570,7 @@ function FeaturedCarousel({ slides, lang, onOpen }: {
                 : t('explore.featured_pause', 'Pause carousel')}
               aria-pressed={manualPaused}
               onClick={() => setManualPaused((prev) => !prev)}
-              className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              className="absolute right-12 rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
               {manualPaused ? <Play className="size-4" /> : <Pause className="size-4" />}
             </button>
@@ -571,7 +578,7 @@ function FeaturedCarousel({ slides, lang, onOpen }: {
               type="button"
               aria-label={t('explore.featured_prev', 'Previous featured')}
               onClick={() => go(index - 1)}
-              className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              className="absolute left-0 rounded-full border border-border/60 bg-background p-2 text-muted-foreground shadow-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
               <ChevronLeft className="size-4" />
             </button>
@@ -579,7 +586,7 @@ function FeaturedCarousel({ slides, lang, onOpen }: {
               type="button"
               aria-label={t('explore.featured_next', 'Next featured')}
               onClick={() => go(index + 1)}
-              className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              className="absolute right-0 rounded-full border border-border/60 bg-background p-2 text-muted-foreground shadow-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
               <ChevronRight className="size-4" />
             </button>
