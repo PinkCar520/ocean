@@ -179,3 +179,46 @@ describe('session reliability repair rules (docs/specs/session-reliability.md)',
     })).toBe('fetch');
   });
 });
+
+describe('one title source (docs/specs/session-reliability.md §3)', () => {
+  it('local auto title enters the merged row while the server title is default', () => {
+    const merged = mergeConversationLists(
+      [serverRow('auto', {
+        title: '新对话', executionEnvironment: 'local',
+      })],
+      [localRow('auto', { title: 'New session' })],
+      { auto: '修复登录闪退' },
+    );
+    expect(merged.active[0].title).toBe('修复登录闪退');
+  });
+
+  it('stored local file title enters the merged row; manual rename wins', () => {
+    const fromFile = mergeConversationLists(
+      [serverRow('cli', {
+        title: 'New Chat', executionEnvironment: 'local',
+      })],
+      [localRow('cli', { title: 'Fix the build' })],
+    );
+    expect(fromFile.active[0].title).toBe('Fix the build');
+
+    const renamed = mergeConversationLists(
+      [serverRow('cli', {
+        title: '手动改名', executionEnvironment: 'local',
+      })],
+      [localRow('cli', { title: 'Fix the build' })],
+      { cli: '自动命名' },
+    );
+    expect(renamed.active[0].title).toBe('手动改名');
+  });
+
+  it('cloud rows keep the server title even with a local overlay', () => {
+    const merged = mergeConversationLists(
+      [serverRow('cloud', {
+        title: '新对话', executionEnvironment: 'cloud',
+      })],
+      [],
+      { cloud: '不该出现' },
+    );
+    expect(merged.active[0].title).toBe('新对话');
+  });
+});

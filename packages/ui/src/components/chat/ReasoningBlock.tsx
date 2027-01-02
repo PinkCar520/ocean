@@ -14,6 +14,30 @@ export function ThinkingIndicator({ t }: { t: any }) {
 }
 
 /**
+ * Whether the reasoning part at `index` is the segment still being
+ * written. A turn streaming as a whole does not make every reasoning
+ * stretch in it current: once text, a tool call or a later reasoning
+ * stretch follows, this segment has ended and reads as finished
+ * thinking (docs/specs/composer-message-flow.md §8).
+ */
+export function isActiveReasoningPart(
+  parts: readonly any[], index: number, turnStreaming: boolean,
+): boolean {
+  if (!turnStreaming) return false;
+  const part = parts[index];
+  if (!part || part.type !== 'reasoning') return false;
+  if (part.state === 'done') return false;
+  if (part.state === 'streaming') return true;
+  return !parts.slice(index + 1).some((later) => {
+    if (!later) return false;
+    if (later.type === 'text' || later.type === 'reasoning') {
+      return Boolean(String(later.text ?? '').trim());
+    }
+    return true;
+  });
+}
+
+/**
  * One folded line for the model's reasoning: the transcript keeps the fact
  * that the model thought (and in what order) without spending the answer's
  * space on the text. The full reasoning is one click away, verbatim — it is

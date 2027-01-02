@@ -4,7 +4,9 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { api } from './api-client';
-import { usePersistedDraft } from './usePersistedDraft';
+import {
+  clearPersistedDraftIfMatches, usePersistedDraft, writePersistedDraft,
+} from './usePersistedDraft';
 import { wireModelId } from './model-selection';
 import {
   isCloudFileMentionId, judgeAttachmentBatch,
@@ -55,6 +57,144 @@ export interface ComposerSnapshot {
   /** Generative-UI context captured with the draft, so a queued
    *  send carries the context that was current when it was queued. */
   uiContext?: string | null;
+  /** First-send snapshot (§7): failure restores the draft like an
+   *  immediate send, unlike a queued entry which stays queued. */
+  restoreOnFailure?: boolean;
+  /** Session this first-send snapshot created. */
+  firstSendSessionId?: string;
+  /** Draft scope the snapshot was consumed from (storage cleanup). */
+  firstSendDraftScope?: string | null;
+}
+
+export type FirstSendPhase = 'creating' | 'pending-send';
+
+/**
+ * First-send guard (§7): one draft submission creates at most
+ * one session and sends at most once. While creation is in
+ * flight, duplicate submits (Enter, send button) are refused
+ * and edits merge into the snapshot taken at creation success;
+ * the created snapshot is then taken exactly once by the
+ * auto-submit in the new session. Queued snapshots wait for
+ * the first send to settle instead of overtaking it.
+ */
+export class FirstSendGate {
+  phase: FirstSendPhase | null = null;
+  private pending: ComposerSnapshot | null = null;
+  private settleWaiters: Array<() => void> = [];
+
+  get pendingSessionId(): string | null {
+    return this.pending?.firstSendSessionId ?? null;
+  }
+
+  beginCreate(): boolean {
+    if (this.phase !== null) return false;
+    this.phase = 'creating';
+    return true;
+  }
+
+  failCreate(): void {
+    if (this.phase === 'creating') this.phase = null;
+    this.flushWaiters();
+  }
+
+  markPending(snapshot: ComposerSnapshot): void {
+    this.pending = snapshot;
+    this.phase = 'pending-send';
+  }
+
+  takePending(sessionId: string): ComposerSnapshot | null {
+    if (!this.pending
+        || this.pending.firstSendSessionId !== sessionId) return null;
+    const snapshot = this.pending;
+    this.pending = null;
+    return snapshot;
+  }
+
+  completePending(): void {
+    this.pending = null;
+    this.phase = null;
+    this.flushWaiters();
+  }
+
+  /** User switched away before the auto-submit ran: drop the
+   *  in-memory send; the persisted draft backup stays under the
+   *  created session's scope and loads on return. */
+  abandonPendingForOther(sessionId: string): boolean {
+    if (this.phase !== 'pending-send'
+        || this.pendingSessionId === sessionId) return false;
+    this.completePending();
+    return true;
+  }
+
+  waitSettled(): Promise<void> {
+    if (this.phase === null) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.settleWaiters.push(resolve);
+    });
+  }
+
+  private flushWaiters(): void {
+    const waiters = this.settleWaiters;
+    this.settleWaiters = [];
+    waiters.forEach((resolve) => resolve());
+  }
+}
+
+export type FirstSendBlocker =
+  | 'empty' | 'uploading' | 'failed-attachments';
+
+/**
+ * Merge the attachments resolved at submit time with the
+ * composer's latest cards (§7): edits while session creation is
+ * in flight win — a card deleted meanwhile is not sent, a card
+ * added meanwhile joins the snapshot, and a surviving card keeps
+ * its latest state plus the upload identity resolution gave it.
+ */
+export function mergeFirstSendAttachments(
+  resolved: PendingAttachment[],
+  current: PendingAttachment[],
+): PendingAttachment[] {
+  const resolvedById = new Map(resolved.map((att) => [att.id, att]));
+  return current.map((att) => {
+    const before = resolvedById.get(att.id);
+    if (!before) return att;
+    return {
+      ...before,
+      ...att,
+      attachmentId: att.attachmentId ?? before.attachmentId,
+      url: att.url ?? before.url,
+      sizeBytes: att.sizeBytes ?? before.sizeBytes,
+    };
+  });
+}
+
+/**
+ * Why a first-send snapshot cannot send yet, or null when it can.
+ * A card still uploading (or ready with no uploaded/read bytes
+ * behind it) and a failed card block; a reference card that
+ * failed its read may retry through the send itself when
+ * `allowReferenceRetry` (the auto-submit of a snapshot), matching
+ * the send paths' existing exception. An emptied draft (text
+ * cleared and every card deleted in flight) is its own outcome:
+ * nothing sends and nothing is resurrected.
+ */
+export function firstSendBlocker(
+  draft: { text: string; attachments: PendingAttachment[] },
+  allowReferenceRetry = false,
+): FirstSendBlocker | null {
+  if (draft.attachments.some((att) => att.status === 'uploading'
+      || (att.status === 'ready' && !att.attachmentId
+        && !att.referencePath && !att.localDataBase64))) {
+    return 'uploading';
+  }
+  if (draft.attachments.some((att) => att.status === 'failed'
+      && !(allowReferenceRetry && att.errorReason === 'reference'))) {
+    return 'failed-attachments';
+  }
+  if (!draft.text.trim() && draft.attachments.length === 0) {
+    return 'empty';
+  }
+  return null;
 }
 
 /** Cloud @ reference resolution: read one bound-repository file.
@@ -148,6 +288,24 @@ export function useChatInput({
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const attachmentsRef = useRef<PendingAttachment[]>([]);
   attachmentsRef.current = attachments;
+  const localInputRef = useRef('');
+  localInputRef.current = localInput;
+  const selectedSkillRef = useRef(selectedSkill);
+  selectedSkillRef.current = selectedSkill;
+  const draftScopeRef = useRef(draftScope);
+  draftScopeRef.current = draftScope;
+  const searchRef = useRef(isSearchMode);
+  searchRef.current = isSearchMode;
+  const knowledgeRef = useRef(isKnowledgeMode);
+  knowledgeRef.current = isKnowledgeMode;
+  // First-send guard (§7), reactive phase for queue busy state.
+  const firstSendGateRef = useRef<FirstSendGate | null>(null);
+  firstSendGateRef.current ??= new FirstSendGate();
+  const [firstSendPhase, setFirstSendPhase] =
+    useState<FirstSendPhase | null>(null);
+  const syncFirstSendPhase = useCallback(() => {
+    setFirstSendPhase(firstSendGateRef.current!.phase);
+  }, []);
   const [ghostText, setGhostText] = useState<string>('');
   const [isPredicting, setIsPredicting] = useState<boolean>(false);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -162,6 +320,12 @@ export function useChatInput({
     skill: selectedSkill,
     setSkill: (skill) => setSelectedSkill(
       skill ? { name: skill.name, provider: skill.provider } : null),
+    // The migrated draft under the new session is the backup of
+    // the first-send snapshot, not a draft to resurrect into
+    // the composer (§7); it loads again only if the pending
+    // send is abandoned.
+    suppressLoad: (scope) =>
+      firstSendGateRef.current!.pendingSessionId === scope,
   });
 
   useEffect(() => {
@@ -453,6 +617,62 @@ export function useChatInput({
     return snapshot;
   }, [consumePendingUiContext, isKnowledgeMode, isSearchMode, localInput, onNotice, selectedSkill]);
 
+  /** §7 failure restore: text, attachments and skill chip come
+   *  back; anything typed or picked meanwhile wins. */
+  const restoreDraft = useCallback((draft: ComposerSnapshot) => {
+    setLocalInput((previous) => previous || draft.text);
+    if (draft.attachments.length) restoreAttachments(draft.attachments);
+    if (draft.skill) {
+      setSelectedSkill((previous) => previous ?? draft.skill);
+    }
+  }, [restoreAttachments]);
+
+  /** Drop the persisted first-send backup after success (§7) —
+   *  only the backup itself: a draft typed while the first send
+   *  was in flight keeps its persisted copy. When the composer
+   *  still shows that scope, its current draft is written over
+   *  the slot so no sent text can resurrect on refresh; a scope
+   *  the composer has left is cleared only while its stored
+   *  draft still matches the sent snapshot. */
+  const clearFirstSendDraft = useCallback(
+    (snapshot: ComposerSnapshot) => {
+      const composerDraft = {
+        text: localInputRef.current,
+        skill: selectedSkillRef.current,
+      };
+      const composerHasDraft = composerDraft.text !== ''
+        || composerDraft.skill !== null;
+      const scopes = [...new Set([
+        snapshot.firstSendDraftScope,
+        snapshot.firstSendSessionId,
+      ])];
+      for (const scope of scopes) {
+        if (scope && draftScopeRef.current === scope
+            && composerHasDraft) {
+          writePersistedDraft(scope, composerDraft);
+        } else {
+          clearPersistedDraftIfMatches(scope, snapshot);
+        }
+      }
+    }, []);
+
+  const takePendingFirstSend = useCallback((sessionId: string) => {
+    const snapshot = firstSendGateRef.current!.takePending(sessionId);
+    syncFirstSendPhase();
+    return snapshot;
+  }, [syncFirstSendPhase]);
+
+  const completePendingFirstSend = useCallback(() => {
+    firstSendGateRef.current!.completePending();
+    syncFirstSendPhase();
+  }, [syncFirstSendPhase]);
+
+  const abandonPendingFirstSend = useCallback((sessionId: string) => {
+    if (firstSendGateRef.current!.abandonPendingForOther(sessionId)) {
+      syncFirstSendPhase();
+    }
+  }, [syncFirstSendPhase]);
+
   /**
    * Cloud send. With no snapshot it sends the current draft (and
    * restores it on failure); with a snapshot it sends that queued
@@ -463,6 +683,16 @@ export function useChatInput({
     e?: any, snapshot?: ComposerSnapshot,
   ): Promise<boolean> => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    // First-send guard (§7): duplicate submits while creation is
+    // in flight neither create nor send again (edits merge into
+    // the snapshot); a queued snapshot waits for the first send
+    // to settle instead of overtaking it. The first-send
+    // snapshot itself is exempt — it is the send being waited on.
+    const gate = firstSendGateRef.current!;
+    if (gate.phase !== null && !snapshot?.restoreOnFailure) {
+      if (!snapshot) return gate.phase === 'creating';
+      await gate.waitSettled();
+    }
     const draft: ComposerSnapshot = snapshot ?? {
       text: localInput,
       attachments,
@@ -470,17 +700,24 @@ export function useChatInput({
       search: isSearchMode,
       knowledge: isKnowledgeMode,
     };
-    if (draft.attachments.some(a => a.status === 'uploading')) {
-      onNotice?.('uploading');
+    const blocker = firstSendBlocker(draft, Boolean(snapshot));
+    if (blocker === 'uploading' || blocker === 'failed-attachments') {
+      onNotice?.(blocker);
+      // A first-send snapshot refused here goes back to the
+      // composer (§7); releasing the gate must not eat it.
+      if (snapshot?.restoreOnFailure) {
+        restoreDraft(snapshot);
+        setIsLocalThinking(false);
+      }
       return false;
     }
-    if (draft.attachments.some(a => a.status === 'failed'
-        && !(snapshot && a.errorReason === 'reference'))) {
-      onNotice?.('failed-attachments');
+    if (blocker === 'empty' || (!snapshot && isLoading)) {
+      if (snapshot?.restoreOnFailure) {
+        restoreDraft(snapshot);
+        setIsLocalThinking(false);
+      }
       return false;
     }
-    if ((!draft.text.trim() && draft.attachments.length === 0)
-        || (!snapshot && isLoading)) return false;
 
     // Cloud @ references resolve before anything is consumed: read
     // the bound-repository file and upload it through the same
@@ -522,6 +759,9 @@ export function useChatInput({
         if (snapshot) {
           snapshot.attachments = resolved.map(
             (entry, entryIndex) => entryIndex === index ? failed : entry);
+          if (snapshot.restoreOnFailure) {
+            restoreDraft({ ...snapshot, attachments: snapshot.attachments });
+          }
         } else {
           patchAttachment(att.id, {
             status: 'failed', errorReason: 'reference',
@@ -536,18 +776,94 @@ export function useChatInput({
 
     let activeSessionId = sessionIdRef.current;
     if (!activeSessionId && !incognito) {
-      setIsLocalThinking(true);
-      const newId = await createSession(workspacePath);
-      if (!newId) {
-        setIsLocalThinking(false);
-        console.error('[ChatSession] Failed to create session');
-        return false;
+      if (!gate.beginCreate()) {
+        // Lost the race with a concurrent first submit (§7).
+        if (!snapshot) return true;
+        await gate.waitSettled();
+        activeSessionId = sessionIdRef.current;
+        if (!activeSessionId) return false;
+      } else {
+        syncFirstSendPhase();
+        setIsLocalThinking(true);
+        let autoSubmit = true;
+        let newId: string | null = null;
+        try {
+          newId = await createSession(workspacePath);
+        } catch {
+          newId = null;
+        }
+        if (!newId) {
+          // Creation failed: the draft was never consumed.
+          gate.failCreate();
+          syncFirstSendPhase();
+          setIsLocalThinking(false);
+          console.error('[ChatSession] Failed to create session');
+          return false;
+        }
+        if (!snapshot) {
+          // Snapshot the latest state (§7): edits during creation
+          // merge in with the latest edit winning — deletions
+          // take effect, additions join.
+          const pending: ComposerSnapshot = {
+            text: localInputRef.current,
+            attachments: mergeFirstSendAttachments(
+              resolved, attachmentsRef.current),
+            skill: selectedSkillRef.current,
+            search: searchRef.current,
+            knowledge: knowledgeRef.current,
+            uiContext: consumePendingUiContext?.() ?? null,
+            restoreOnFailure: true,
+            firstSendSessionId: newId,
+            firstSendDraftScope: draftScope,
+          };
+          const blocker = firstSendBlocker(pending);
+          if (blocker) {
+            // Not consumed: an emptied draft sends nothing and is
+            // not resurrected; a card added in flight that is
+            // still uploading or failed keeps the whole draft in
+            // the composer of the created session, notice shown,
+            // to send once ready / retried / removed — the first
+            // send never silently falls through. Persist the
+            // latest text/skill under the new session so the
+            // scope-change load cannot wipe it with a stale
+            // backup; attachment cards stay in composer state.
+            gate.completePending();
+            // No auto-submit: the kept draft must not be
+            // resubmitted (or read as a system command) by the
+            // navigation effect.
+            autoSubmit = false;
+            writePersistedDraft(newId, pending);
+            setIsLocalThinking(false);
+            if (blocker !== 'empty') onNotice?.(blocker);
+          } else {
+            // Consume the draft now: clear the composer and let
+            // the auto-submit in the new session send the
+            // snapshot — draft migration must not carry sent
+            // text back into the input.
+            gate.markPending(pending);
+            setLocalInput('');
+            setSelectedSkill(null);
+            setAttachments([]);
+          }
+        } else {
+          // A queued snapshot started creation: it becomes the
+          // pending first send, failure restoring it (§7)
+          // instead of dropping it with the queue entry.
+          gate.markPending({
+            ...snapshot,
+            attachments: resolved,
+            restoreOnFailure: true,
+            firstSendSessionId: newId,
+            firstSendDraftScope: draftScope,
+          });
+        }
+        syncFirstSendPhase();
+        sessionIdRef.current = newId;
+        onSessionCreated?.(newId);
+        navigate(`/chat/${newId}`,
+          autoSubmit ? { state: { autoSubmit: true } } : undefined);
+        return true;
       }
-      activeSessionId = newId;
-      sessionIdRef.current = newId;
-      onSessionCreated?.(newId);
-      navigate(`/chat/${newId}`, { state: { autoSubmit: true } });
-      return true;
     }
 
     setIsLocalThinking(true);
@@ -604,19 +920,16 @@ export function useChatInput({
         }
       });
       resolved.forEach(revokePreview);
+      if (snapshot?.restoreOnFailure) clearFirstSendDraft(snapshot);
       return true;
     } catch (err) {
       console.error(err);
       setIsLocalThinking(false);
-      if (!snapshot) {
-        setLocalInput((previous) => previous || val);
-        restoreAttachments(resolved);
-        // Issue 12: a failed send keeps the skill chip selection so
-        // resending does not require picking the skill again. A newer
-        // pick made while sending wins over the restored one.
-        if (currentSkill) {
-          setSelectedSkill((previous) => previous ?? currentSkill);
-        }
+      if (!snapshot || snapshot.restoreOnFailure) {
+        restoreDraft({
+          ...draft, text: val, attachments: resolved,
+          skill: currentSkill,
+        });
       }
       return false;
     }
@@ -645,6 +958,10 @@ export function useChatInput({
     restoreAttachments,
     uploadFile,
     consumePendingUiContext,
+    draftScope,
+    syncFirstSendPhase,
+    restoreDraft,
+    clearFirstSendDraft,
   ]);
 
   // Handle auto-resize
@@ -669,6 +986,11 @@ export function useChatInput({
     restoreAttachments,
     removeFile,
     takeSnapshot,
+    firstSendPhase,
+    takePendingFirstSend,
+    completePendingFirstSend,
+    abandonPendingFirstSend,
+    clearFirstSendDraft,
     textAreaRef,
     onFormSubmit,
     uploadFile,

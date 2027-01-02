@@ -48,3 +48,66 @@ describe('turnHasVisibleContent', () => {
     expect(turnHasVisibleContent([{ type: 'text', text: '  ' }])).toBe(false);
   });
 });
+
+describe('not-run tool calls', () => {
+  const call = (over: Record<string, unknown>) => describeToolPart({
+    type: 'tool-invocation', toolName: 'bash',
+    input: { command: 'rm x', description: '删除 x' }, ...over,
+  });
+
+  it('refusals and unexecuted calls are not-run, never failed or done', () => {
+    expect(call({ state: 'output-denied' }).status).toBe('not-run');
+    expect(call({ state: 'input-error' }).status).toBe('not-run');
+    expect(call({
+      state: 'output-error',
+      output: { error: 'Permission denied by user' },
+    }).status).toBe('not-run');
+    expect(call({
+      state: 'output-error',
+      output: { error: 'approval required' },
+    }).status).toBe('not-run');
+    expect(call({
+      state: 'output-error',
+      output: { error: 'Command exited with code 1' },
+    }).status).toBe('failed');
+  });
+
+  it('counts not-run separately and keeps the first failure', () => {
+    const summary = summarizeToolActivity([
+      call({ state: 'output-denied' }),
+      call({
+        state: 'output-error',
+        output: { error: 'Command exited with code 1' },
+      }),
+      call({
+        state: 'output-error', output: { error: 'ENOENT: no such file' },
+      }),
+    ]);
+    expect(summary.failedCount).toBe(2);
+    expect(summary.notRunCount).toBe(1);
+    expect(summary.doneCount).toBe(0);
+    expect(summary.outcome).toBe('failed');
+    expect(summary.firstFailed?.errorText).toContain('exited with code');
+  });
+
+  it('a group where nothing ran is not-run, not done or failed', () => {
+    const summary = summarizeToolActivity([
+      call({ state: 'output-denied' }),
+      call({ state: 'input-error' }),
+    ]);
+    expect(summary.outcome).toBe('not-run');
+    expect(summary.failedCount).toBe(0);
+    expect(summary.doneCount).toBe(0);
+    expect(summary.notRunCount).toBe(2);
+  });
+
+  it('success plus refusal stays done with the refusal counted apart', () => {
+    const summary = summarizeToolActivity([
+      describeToolPart(part({ output: 'ok' })),
+      call({ state: 'output-denied' }),
+    ]);
+    expect(summary.outcome).toBe('done');
+    expect(summary.doneCount).toBe(1);
+    expect(summary.notRunCount).toBe(1);
+  });
+});

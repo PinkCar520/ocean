@@ -1,6 +1,27 @@
 import { bashPermissionDecision } from '@ocean/local-tools/tools/bash-approval.js';
 import { debugCaptureToken, recordPermissionDenial, type PermissionDenialStage } from '../observability/debugLog.js';
-import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
+import type { ToolAuthorization, SkillActivationApproval, SkillBinding, PermissionNotice } from '@ocean/core';
+
+/** Structured path-check outcome (docs/specs/permissions-and-approval.md).
+ * A restriction ask hit a real limit (explicit rule, sensitive,
+ * protected or credential path, planning) and always cards; an
+ * unproven ask only means read-only could not be proven, so Auto
+ * sends it to the classifier and Manual still cards it. */
+export interface AdditionalPermissionRestriction {
+  action: 'deny' | 'ask';
+  kind: 'restriction' | 'unproven';
+  notice?: PermissionNotice;
+  reason?: string;
+}
+export type AdditionalPermissionDecision =
+  | 'deny' | 'ask' | undefined | AdditionalPermissionRestriction;
+
+export function additionalPermissionAction(
+  decision: AdditionalPermissionDecision,
+): 'deny' | 'ask' | undefined {
+  return decision && typeof decision === 'object'
+    ? decision.action : decision;
+}
 import type { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import type { DenialEvent } from '../utils/permissions/recentDenials.js';
 import type { ClassifyFn } from '@ocean/core/auto-classifier';
@@ -19,7 +40,7 @@ export interface CliToolGate {
   commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
   permissionServer?: string;
   permissionSuggestions?: (input: unknown) => Promise<readonly import('@ocean/core').FilesystemPermissionSuggestion[]>;
-  additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
+  additionalPermission?: (input: unknown) => Promise<AdditionalPermissionDecision>;
   /** The ask is a plain default ask (exempt launch configuration):
    * Auto classifies it, bypass passes it, Manual still cards it —
    * the same tiers as an ordinary file write (docs/specs/permissions-and-approval.md). */
@@ -65,6 +86,29 @@ export function createCliToolAuthorization(
         classifierNotices.keys().next().value as string);
     }
   };
+  // Path-check reason per invocation, handed to the approval card
+  // through approve() and to the denial surface through
+  // denialNotice(); never part of model input.
+  const permissionNotices = new Map<string, {
+    notice: PermissionNotice;
+    at: number;
+  }>();
+  const rememberPermissionNotice = (
+    invocationId: string,
+    notice: PermissionNotice | undefined,
+  ): void => {
+    if (!notice) return;
+    const now = Date.now();
+    for (const [key, entry] of permissionNotices) {
+      if (now - entry.at > 5 * 60_000) permissionNotices.delete(key);
+    }
+    permissionNotices.delete(invocationId);
+    permissionNotices.set(invocationId, { notice, at: now });
+    while (permissionNotices.size > 128) {
+      permissionNotices.delete(
+        permissionNotices.keys().next().value as string);
+    }
+  };
   return {
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
@@ -75,29 +119,99 @@ export function createCliToolAuthorization(
           ? await tool.evaluateBashPermission(input).catch(()=>'deny' as const)
           : bashPermissionDecision(input, policy, await tool?.verifyBashDefaultCwd?.(input).catch(() => false), await tool?.verifyBashScopedRead?.(input).catch(() => false))
         : policy.evaluate(context.toolName, input, tool?.permissionServer);
-      const denied = (reason: string, stage:PermissionDenialStage) => {
+      const denied = (reason: string, stage:PermissionDenialStage, notice?: PermissionNotice) => {
+        rememberPermissionNotice(context.invocationId,
+          notice ?? 'restriction-denied');
         try { recordPermissionDenial(capture,context.invocationId,context.toolName,stage); } catch { /* diagnostics cannot change authorization */ }
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }
         return 'deny' as const;
       };
+      const noticeForReason = (reason: string): PermissionNotice =>
+        /plan mode/i.test(reason) ? 'planning-denied'
+        : /credential|environment file|\.env\b|private.key/i.test(reason)
+          ? 'credential-denied'
+        : /protected/i.test(reason) ? 'protected-denied'
+        : /outside (?:the )?workspace|outside allowed/i.test(reason)
+          ? 'outside-workspace-denied'
+        : /rule/i.test(reason) ? 'rule-denied'
+        : 'restriction-denied';
+      // Structured notice from the policy engine decision itself, for
+      // asks/denies the tool path check did not label (explicit rule,
+      // planning): the surface names the real reason instead of a
+      // generic restriction.
+      const detailNotice = (
+        action: 'ask' | 'deny',
+      ): PermissionNotice | undefined => {
+        try {
+          const detail = policy.evaluateDecision(
+            context.toolName, input, tool?.permissionServer);
+          if (detail.action !== action) return undefined;
+          if (detail.source === 'plan') {
+            return action === 'deny' ? 'planning-denied' : 'restriction-ask';
+          }
+          if (detail.source === 'rule' || detail.source === 'deny-rule') {
+            return action === 'deny' ? 'rule-denied' : 'rule-ask';
+          }
+          const byReason = noticeForReason(detail.reason);
+          if (byReason !== 'restriction-denied') {
+            return action === 'deny' ? byReason : 'restriction-ask';
+          }
+          return undefined;
+        } catch {
+          return undefined;
+        }
+      };
       // Auto classifier reviews only a plain default ask; tool-specific
       // guards (beforeApproval/additional/requiresApproval) still win below.
-      const classifyAsk = async (): Promise<'allow' | 'ask' | 'deny'> => {
+      const classifyAsk = async (
+        unprovenReason?: string,
+      ): Promise<'allow' | 'ask' | 'deny'> => {
         // Adapters without the Auto resolver keep the plain ask; a
         // synchronous throw must not escape evaluate().
         if (typeof policy.resolveAutoDecision !== 'function') return 'ask';
-        const resolved = await policy.resolveAutoDecision(context.toolName, input, tool?.permissionServer, undefined, {
+        // An unproven path ask (symlink alias, unverified identity)
+        // can sit on an underlying allow — an in-workspace read, an
+        // Auto workspace edit — which the classifier layer would
+        // otherwise never review. Present it as the plain default
+        // ask it is; an explicit ask/deny rule still wins outright
+        // and planning/dontAsk still gate inside the resolver.
+        let decisionOverride:
+          Parameters<PermissionPolicy['resolveAutoDecision']>[3];
+        if (unprovenReason) {
+          const detail = policy.evaluateDecision(
+            context.toolName, input, tool?.permissionServer);
+          if (detail.action === 'deny') {
+            return denied(detail.reason, 'policy',
+              detailNotice('deny'));
+          }
+          if (detail.action === 'ask' && detail.source !== 'default') {
+            rememberPermissionNotice(
+              context.invocationId, detailNotice('ask'));
+            return 'ask';
+          }
+          decisionOverride = {
+            action: 'ask', source: 'default', reason: unprovenReason,
+            policyVersion: detail.policyVersion,
+          };
+        }
+        const resolved = await policy.resolveAutoDecision(context.toolName, input, tool?.permissionServer, decisionOverride, {
           classify: classifier?.classify,
           userRequest: classifier?.userRequest?.(),
         }).catch(() => undefined);
         if (!resolved || resolved.action === 'ask') {
+          rememberPermissionNotice(
+            context.invocationId, detailNotice('ask'));
           if (resolved?.classifierNotice) {
             rememberNotice(context.invocationId, resolved.classifierNotice);
           }
           return 'ask';
         }
         classifierNotices.delete(context.invocationId);
-        if (resolved.action === 'deny') return denied(resolved.reason, 'policy');
+        if (resolved.action === 'deny') {
+          return denied(resolved.reason, 'policy',
+            resolved.source === 'classifier'
+              ? 'classifier-denied' : noticeForReason(resolved.reason));
+        }
         // Only a classifier verdict may lift the host ask. The policy
         // re-evaluation alone (e.g. a read-only segment allow) must not
         // override host evidence: explicit Git asks, unverified cwd and
@@ -108,14 +222,28 @@ export function createCliToolAuthorization(
       if(planFileDecision!==undefined){
         const decision=policy.evaluateDecision(context.toolName,input,tool?.permissionServer);
         if(planFileDecision==='deny'||decision.managedRulesOnly||decision.action==='ask'||decision.action==='deny'&&decision.source!=='plan')
-          return denied('Plan file denied by active permission policy','plan_guard');
+          return denied('Plan file denied by active permission policy','plan_guard','planning-denied');
         return 'allow';
       }
-      if (policyDecision === 'deny') return denied('Denied by active permission policy','policy');
+      if (policyDecision === 'deny') {
+        // The engine decision carries no reason; the tool's own path
+        // check classifies the hard denial (credential, protected,
+        // outside, explicit rule) for the activity surface. It only
+        // labels the denial, it cannot lift it.
+        const probe = await tool?.additionalPermission?.(input)
+          .catch(() => undefined);
+        const notice = probe && typeof probe === 'object'
+          && probe.action === 'deny' ? probe.notice : undefined;
+        return denied('Denied by active permission policy','policy',
+          notice ?? detailNotice('deny'));
+      }
       const blocked = await tool?.beforeApproval?.(input);
-      if (blocked) return denied(blocked,blocked.startsWith('Plan mode ') ? 'plan_guard':'tool_guard');
+      if (blocked) return denied(blocked,blocked.startsWith('Plan mode ') ? 'plan_guard':'tool_guard',noticeForReason(blocked));
       const additional = await tool?.additionalPermission?.(input);
-      if (additional === 'deny') {
+      const additionalAction = additionalPermissionAction(additional);
+      const additionalNotice = additional && typeof additional === 'object'
+        ? additional.notice : undefined;
+      if (additionalAction === 'deny') {
         // The PowerShell path-evidence layer denies creating the
         // launch parent directory as a protected write; the host's
         // classifier-eligible check has already proven the command
@@ -132,15 +260,37 @@ export function createCliToolAuthorization(
           if (mode === 'auto') return classifyAsk();
           return 'ask';
         }
-        return denied('Denied by tool-specific permission checks','additional_permission');
+        return denied(
+          additional && typeof additional === 'object' && additional.reason
+            ? additional.reason
+            : 'Denied by tool-specific permission checks',
+          'additional_permission', additionalNotice);
       }
-      if (additional === 'ask') {
+      if (additionalAction === 'ask') {
+        rememberPermissionNotice(context.invocationId, additionalNotice);
         if (await tool?.classifierEligibleAsk?.(input).catch(() => false)) {
           const mode = (() => {
             try { return policy.getSelectedMode(); } catch { return undefined; }
           })();
           if (mode === 'bypass') return 'allow';
           if (mode === 'auto') return classifyAsk();
+          return 'ask';
+        }
+        // Only an ask that merely could not prove read-only goes to
+        // the Auto classifier; a restriction ask (explicit rule,
+        // sensitive/protected/credential path, planning) cards in
+        // every tier and the classifier cannot overturn it
+        // (docs/specs/permissions-and-approval.md).
+        if (additional && typeof additional === 'object'
+          && additional.kind === 'unproven') {
+          const mode = (() => {
+            try { return policy.getSelectedMode(); } catch { return undefined; }
+          })();
+          if (mode === 'auto') {
+            return classifyAsk(
+              (additional as AdditionalPermissionRestriction).reason
+              ?? 'The path could not be proven ordinary.');
+          }
         }
         return 'ask';
       }
@@ -153,13 +303,17 @@ export function createCliToolAuthorization(
             try { return policy.getSelectedMode(); } catch { return undefined; }
           })();
           if (mode === 'bypass') return 'allow';
-          if (mode === 'manual') return 'ask';
+          if (mode === 'manual') {
+            rememberPermissionNotice(
+              context.invocationId, detailNotice('ask'));
+            return 'ask';
+          }
         }
         return classifyAsk();
       }
       if (tool?.internalResourcePermission) {
         const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
-        if (decision.action === 'deny') return denied(decision.reason,'internal_resource');
+        if (decision.action === 'deny') return denied(decision.reason,'internal_resource',noticeForReason(decision.reason));
         if (!decision.managedRulesOnly && (decision.action === 'allow' || decision.source === 'default') &&
             await tool.internalResourcePermission(input)) return 'allow';
       }
@@ -183,7 +337,11 @@ export function createCliToolAuthorization(
         if (mode === 'bypass') return 'allow';
         if (mode === 'auto') return classifyAsk();
       }
-      return policyDecision === 'ask' || requiresApproval ? 'ask' : 'allow';
+      if (policyDecision === 'ask' || requiresApproval) {
+        rememberPermissionNotice(context.invocationId, detailNotice('ask'));
+        return 'ask';
+      }
+      return 'allow';
     },
     canReuseCommandGrant: async context => {
       const input = context.input as Record<string, unknown>;
@@ -215,14 +373,18 @@ export function createCliToolAuthorization(
     },
     verifySkillBinding: async binding => !!tools.activate_skill?.verifySkillBinding?.(binding),
     policyVersion: async context => policy.getPolicyVersion(context?.toolName),
+    denialNotice: async context =>
+      permissionNotices.get(context.invocationId)?.notice,
     approve: approve ? async context => {
       let permissionSuggestions: readonly import('@ocean/core').FilesystemPermissionSuggestion[] = [];
       try { permissionSuggestions = await tools[context.toolName]?.permissionSuggestions?.(context.input) ?? []; }
       catch { /* Suggestions are advisory; an error cannot grant permission. */ }
       const classifierNotice = classifierNotices.get(context.invocationId)?.notice;
       classifierNotices.delete(context.invocationId);
+      const permissionNotice = permissionNotices.get(context.invocationId)?.notice;
       const result = await approve({ ...context, permissionSuggestions,
-        ...(classifierNotice ? { classifierNotice } : {}) });
+        ...(classifierNotice ? { classifierNotice } : {}),
+        ...(permissionNotice ? { permissionNotice } : {}) });
       // Approving the action the paused Auto classifier popped resumes
       // Auto (issue 6); resume() is a no-op when not paused, and an
       // explicit denial never resumes.

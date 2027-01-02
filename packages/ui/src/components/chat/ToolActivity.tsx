@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle, BookOpen, Check, ChevronRight, Copy, Eye, FilePlus, GitBranch,
+  AlertTriangle, BookOpen, Check, ChevronRight, CircleSlash, Copy, Eye, FilePlus, GitBranch,
   Globe, Loader2, Pencil, Search, ShieldAlert, Sparkles, SquareTerminal, Wrench, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getFriendlyToolName } from '../../lib/chat-utils';
 import {
-  isApprovalRefusal, parseHardDenial, toolErrorKey,
+  isApprovalRefusal, parseHardDenial,
 } from '../../lib/approval-presentation';
 import {
-  describeToolPart, summarizeToolActivity, type ToolPartInfo,
+  describeToolPart, summarizeToolActivity, toolPartReasonKey,
+  toolPartShortReasonKey, type ToolPartInfo,
 } from '../../lib/tool-activity';
 import { ToolInvocationRenderer } from './ToolInvocationRenderer';
 import { diffCardFromToolResult } from '../../lib/diff-card';
@@ -33,6 +34,15 @@ function fileList(files: string[]): string {
   return files.length <= 3 ? files.join('、') : `${files.slice(0, 3).join('、')}…`;
 }
 
+/** Human title for the folded summary: the call's own description, else
+ *  the localized tool name and its target — never the raw command. */
+function toolPartTitle(info: ToolPartInfo, t: any, getLocalizedName: any): string {
+  if (info.presentation.description) return info.presentation.description;
+  const name = getFriendlyToolName(info.part, t, getLocalizedName);
+  const target = info.presentation.target;
+  return target && !name.includes(target) ? `${name} ${target}` : name;
+}
+
 export function ToolActivity({
   parts, t, getLocalizedName, isStreaming, onOpenSidebar, client,
   sendMessage, setPreviewAttachment, onExtract, onRevertCheckpoint,
@@ -48,47 +58,63 @@ export function ToolActivity({
     && infos.some((info) => info.status === 'running');
   const failed = summary.outcome === 'failed' && !running && !unfinished;
   const mixed = summary.outcome === 'mixed' && !running;
+  const notRunOnly = summary.outcome === 'not-run' && !running && !unfinished;
 
-  const segments: string[] = [];
+  // Only the failure count is red; titles, reasons and successes keep
+  // the summary's normal tone (DESIGN.md §4.4).
+  const segments: Array<{ text: string; tone?: 'danger' | 'warning' }> = [];
+  const push = (text: string, tone?: 'danger' | 'warning') => {
+    segments.push({ text, tone });
+  };
   if (running) {
     const { kind, target } = running.presentation;
-    if (kind === 'edit' && target) segments.push(t('chat.tool_activity.running_edit', { target }));
-    else if (kind === 'write' && target) segments.push(t('chat.tool_activity.running_write', { target }));
-    else if (kind === 'read' && target) segments.push(t('chat.tool_activity.running_read', { target }));
+    if (kind === 'edit' && target) push(t('chat.tool_activity.running_edit', { target }));
+    else if (kind === 'write' && target) push(t('chat.tool_activity.running_write', { target }));
+    else if (kind === 'read' && target) push(t('chat.tool_activity.running_read', { target }));
     else if (kind === 'command') {
-      segments.push(running.presentation.description
+      push(running.presentation.description
         ?? t('chat.tool_activity.running_command'));
     }
-    else segments.push(t('chat.tool_activity.running_generic'));
+    else push(t('chat.tool_activity.running_generic'));
   }
   if (summary.editedFiles.length) {
-    segments.push(t('chat.tool_activity.edited', { files: fileList(summary.editedFiles) }));
+    push(t('chat.tool_activity.edited', { files: fileList(summary.editedFiles) }));
   }
   if (summary.writtenFiles.length) {
-    segments.push(t('chat.tool_activity.written', { files: fileList(summary.writtenFiles) }));
+    push(t('chat.tool_activity.written', { files: fileList(summary.writtenFiles) }));
   }
   if (summary.commandCount) {
-    segments.push(t('chat.tool_activity.commands', { count: summary.commandCount }));
+    push(t('chat.tool_activity.commands', { count: summary.commandCount }));
   }
   if (summary.readCount) {
-    segments.push(t('chat.tool_activity.read', { count: summary.readCount }));
+    push(t('chat.tool_activity.read', { count: summary.readCount }));
   }
   if (summary.searchCount) {
-    segments.push(t('chat.tool_activity.searches', { count: summary.searchCount }));
+    push(t('chat.tool_activity.searches', { count: summary.searchCount }));
   }
   if (summary.otherCount) {
-    segments.push(t('chat.tool_activity.other', { count: summary.otherCount }));
+    push(t('chat.tool_activity.other', { count: summary.otherCount }));
   }
-  if (mixed) {
-    segments.push(t('chat.tool_activity.failed_count', { count: summary.failedCount }));
+  if (!running && summary.failedCount > 0) {
+    push(t('chat.tool_activity.failed_count', { count: summary.failedCount }),
+      'danger');
+    if (summary.doneCount === 0 && summary.firstFailed) {
+      push(`${toolPartTitle(summary.firstFailed, t, getLocalizedName)} · ${
+        t(toolPartShortReasonKey(summary.firstFailed))}`);
+      if (summary.failedCount > 1) {
+        push(t('chat.tool_activity.failed_rest',
+          { count: summary.failedCount - 1 }), 'danger');
+      }
+    }
+  }
+  if (!running && summary.notRunCount > 0) {
+    push(t('chat.tool_activity.not_run_count', { count: summary.notRunCount }));
   }
   if (unfinished) {
-    segments.push(t('chat.tool_activity.status_unfinished'));
+    push(t('chat.tool_activity.status_unfinished'), 'warning');
   }
   if (segments.length === 0) {
-    segments.push(failed
-      ? t('chat.tool_activity.status_failed')
-      : t('chat.tool_activity.status_done'));
+    push(t('chat.tool_activity.status_done'));
   }
   const delta = summary.additions > 0 || summary.deletions > 0
     ? `+${summary.additions} −${summary.deletions}` : undefined;
@@ -103,9 +129,18 @@ export function ToolActivity({
         onClick={() => setExpanded(open => !open)}
         className="flex max-w-full items-center gap-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span className={cn('truncate', failed && 'text-destructive',
-          (mixed || unfinished) && 'text-status-warning')}>
-          {segments.join('，')}
+        <span className="truncate">
+          {segments.map((segment, index) => (
+            <React.Fragment key={index}>
+              {index > 0 && '，'}
+              <span className={cn(
+                segment.tone === 'danger' && 'text-destructive',
+                segment.tone === 'warning' && 'text-status-warning',
+              )}>
+                {segment.text}
+              </span>
+            </React.Fragment>
+          ))}
         </span>
         {delta && (
           <span className="shrink-0 font-mono text-xs">
@@ -122,6 +157,8 @@ export function ToolActivity({
           <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
         ) : mixed || unfinished ? (
           <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
+        ) : notRunOnly ? (
+          <CircleSlash className="size-3.5 shrink-0 text-muted-foreground/70" />
         ) : (
           <ChevronRight className={cn(
             'size-3.5 shrink-0 text-muted-foreground/50 transition-transform',
@@ -169,7 +206,7 @@ const TOOL_KIND_ICONS = {
   other: Wrench,
 };
 
-function ToolActivityRow({
+export function ToolActivityRow({
   info, t, getLocalizedName, onOpenSidebar, client, sendMessage,
   setPreviewAttachment, onExtract, onRevertCheckpoint, revertUnavailable,
 }: {
@@ -191,7 +228,7 @@ function ToolActivityRow({
     ?? presentation.path ?? presentation.url ?? presentation.query
       ?? getFriendlyToolName(info.part, t, getLocalizedName);
   const hardDenial = parseHardDenial(errorText);
-  const errorKey = toolErrorKey(errorText);
+  const errorKey = toolPartReasonKey(info);
   const skillContent = info.toolName === 'activate_skill'
     && info.result && typeof info.result === 'object'
     ? (info.result as { skill_content?: unknown }).skill_content : undefined;
@@ -260,13 +297,19 @@ function ToolActivityRow({
           <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
         ) : status === 'failed' ? (
           <X className="size-3.5 shrink-0 text-destructive" strokeWidth={3} />
+        ) : status === 'not-run' ? (
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {t('chat.tool_activity.status_not_run')}
+          </span>
         ) : info.warning ? (
           <AlertTriangle className="size-3.5 shrink-0 text-status-warning" />
         ) : null}
         {/* The word is gone from the row, so keep it for screen readers. */}
         <span className="sr-only">{t(info.warning && status === 'done'
           ? 'chat.tool_activity.status_warning'
-          : `chat.tool_activity.status_${status}`)}</span>
+          : status === 'not-run'
+            ? 'chat.tool_activity.status_not_run'
+            : `chat.tool_activity.status_${status}`)}</span>
         {typeof skillContent === 'string' && onOpenSidebar && (
           <button
             type="button"
@@ -346,12 +389,14 @@ function ToolActivityRow({
           )}
         </div>
       )}
-      {status === 'failed' && (
+      {(status === 'failed' || status === 'not-run') && (
         <div className="mt-1 space-y-1">
-          <p className="flex items-start gap-1.5 text-xs text-destructive">
+          <p className={cn('flex items-start gap-1.5 text-xs',
+            status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
             {hardDenial && <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />}
             <span>
               {hardDenial?.ruleId
+                  && (!hardDenial.notice || hardDenial.notice === 'rule-denied')
                 ? t('chat.tool_activity.error_hard_denied_rule', { rule: hardDenial.ruleId })
                 : t(errorKey)}
             </span>
@@ -366,7 +411,8 @@ function ToolActivityRow({
               </pre>
             </details>
           )}
-          {!hardDenial && isApprovalRefusal(errorText) && (
+          {!hardDenial && (isApprovalRefusal(errorText)
+            || info.part?.state === 'output-denied') && (
             <button
               type="button"
               title={t('chat.tool_activity.reapprove_hint')}

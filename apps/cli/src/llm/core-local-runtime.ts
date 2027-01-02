@@ -96,6 +96,12 @@ type CoreLocalOptions = {
   onReasoning?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
   onAssistantMessage?: (message: ModelMessage) => void;
+  /** Provider-measured usage of the latest model request
+   *  (input includes system prompt and tool definitions);
+   *  observational only, never affects execution. */
+  onContextUsage?: (usage: {
+    inputTokens: number; outputTokens?: number;
+  }) => void;
   onTranscript?: (messages: readonly ModelMessage[]) => void;
   onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
   onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
@@ -619,7 +625,18 @@ async function executeCoreLocal(
         // cancelled, scoped or synthetic call may anchor the next request.
         let observed: ProviderContextAnchor | undefined;
         const onUsage = (usage: unknown, request: readonly ModelMessage[]) => {
-          try { observed = captureProviderContext(usage, request, requestSystemPrompt); }
+          try {
+            observed = captureProviderContext(usage, request, requestSystemPrompt);
+            if (observed) {
+              try {
+                options.onContextUsage?.({
+                  inputTokens: observed.inputTokens,
+                  ...(observed.outputTokens !== undefined
+                    ? { outputTokens: observed.outputTokens } : {}),
+                });
+              } catch { /* display only */ }
+            }
+          }
           catch { observed = undefined; } // Usage accounting cannot invalidate a completed response.
         };
         const modelPort = options.streaming

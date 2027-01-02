@@ -49,6 +49,10 @@ export interface ApprovalCardProps {
    * the host did not carry it (never fabricated). */
   classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
     | 'disabled' | 'shadow' | 'paused';
+  /** Path-check reason for this ask; absent when the host did not
+   * carry one (never fabricated). */
+  permissionNotice?: 'symlink-alias' | 'unproven-read-only'
+    | 'validation-failed' | 'rule-ask' | 'restriction-ask';
   onReject?: (feedback?: string) => void;
   /** Epoch ms when the host auto-denies; renders a muted countdown. */
   expiresAt?: number;
@@ -62,7 +66,7 @@ export interface ApprovalCardProps {
 export function ApprovalCard({
   toolName, args, status, onApprove, onApproveAuto, onApproveAlways,
   rulePattern, ruleUnavailableScopes, scopeUnavailableReason, workspacePath,
-  classifierNotice, onReject, expiresAt,
+  classifierNotice, permissionNotice, onReject, expiresAt,
   expiredLabel, countdownLabel, submitting, responseError, className,
 }: ApprovalCardProps) {
   const { t } = useTranslation();
@@ -181,6 +185,12 @@ export function ApprovalCard({
         <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
           {t(approvalConsequenceKey(presentation.kind))}
         </p>
+        {permissionNotice && isPending && (
+          <p className="mt-1 flex items-start gap-1.5 text-xs leading-relaxed text-status-warning">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
+            {t(`approval.permission.${permissionNotice}`)}
+          </p>
+        )}
         {classifierNotice && isPending && (
           <p className="mt-1 flex items-start gap-1.5 text-xs leading-relaxed text-status-warning">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />

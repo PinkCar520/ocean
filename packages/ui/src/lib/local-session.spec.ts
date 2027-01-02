@@ -647,3 +647,26 @@ describe('local reasoning stream', () => {
       .toEqual(['reasoning', 'text']);
   });
 });
+
+describe('measured local context usage (docs/specs/composer-message-flow.md §8)', () => {
+  it('completed event carries measured usage into run state', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, {
+      type: 'completed', text: 'done',
+      model: { id: 'deepseek-flash', provider: 'deepseek' },
+      priceTier: 'offPeak',
+      usage: { inputTokens: 18234, outputTokens: 512 },
+    });
+    expect(state.usage).toEqual({ inputTokens: 18234, outputTokens: 512 });
+  });
+
+  it('a new run does not inherit the previous measured usage', () => {
+    let state = applyLocalEvent(initialLocalRunState, {
+      type: 'completed', text: 'done',
+      model: { id: 'm', provider: 'p' }, priceTier: 'peak',
+      usage: { inputTokens: 100, outputTokens: 10 },
+    });
+    state = applyLocalEvent(state, started);
+    expect(state.usage).toBeUndefined();
+  });
+});

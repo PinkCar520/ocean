@@ -12,7 +12,9 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { api } from './api-client';
 import { NEW_SESSION_SPACE_ID } from './space-filter';
-import type { LocalSessionBridge } from './local-session';
+import {
+  loadLocalTitles, type LocalSessionBridge,
+} from './local-session';
 import {
   cloudSessionGate,
   downloadMarkdownExport,
@@ -166,9 +168,12 @@ export function useConversations({
   useEffect(() => { onUserProfileRef.current = onUserProfile; }, [onUserProfile]);
 
   const applyMerge = useCallback(() => {
+    // One title source (§3): the local auto-title overlay enters
+    // the merged rows here, so sidebar and header agree.
     const merged = mergeConversationLists(
       serverRowsRef.current,
       localRowsRef.current,
+      loadLocalTitles(),
     );
     setConversations(merged.active);
     setArchivedConversations(merged.archived);
@@ -194,6 +199,7 @@ export function useConversations({
   const listErrorRef = useRef<SessionListError>({
     serverFailed: false, localFailed: false,
     localUnreadableCount: 0, sideUnreadableCount: 0,
+    unreadableFiles: [],
   });
   const applyListError = useCallback(() => {
     const error = listErrorRef.current;
@@ -258,6 +264,8 @@ export function useConversations({
             value.unreadableCount;
           listErrorRef.current.sideUnreadableCount =
             value.sideUnreadableCount ?? 0;
+          listErrorRef.current.unreadableFiles =
+            value.unreadableFiles ?? [];
         } else {
           setScan('absent');
         }

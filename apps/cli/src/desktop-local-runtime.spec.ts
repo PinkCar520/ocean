@@ -182,6 +182,33 @@ describe('desktop local runtime', () => {
     expect(router.getModel).toHaveBeenCalledWith(undefined, 'agent', 'max');
   });
 
+  test('measured provider usage rides the completed event (§8)', async () => {
+    const runtime = await createDesktopLocalRuntime({
+      env: {},
+      router: fakeRouter(),
+      classify: vi.fn(async () => 'allow'),
+      runEphemeral: vi.fn(async (options: {
+        onText?: (delta: string) => void;
+        onContextUsage?: (usage: {
+          inputTokens: number; outputTokens?: number;
+        }) => void;
+      }) => {
+        options.onContextUsage?.({ inputTokens: 18234, outputTokens: 512 });
+        options.onText?.('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      }) as never,
+      now: () => OFF_PEAK,
+    });
+    const events: DesktopLocalChatEvent[] = [];
+    const result = await runtime.runChat(
+      { prompt: 'hi' }, event => events.push(event));
+    expect(result.usage).toEqual({ inputTokens: 18234, outputTokens: 512 });
+    expect(events.at(-1)).toMatchObject({
+      type: 'completed',
+      usage: { inputTokens: 18234, outputTokens: 512 },
+    });
+  });
+
   test('off-peak tier outside peak windows', async () => {
     const runtime = await createDesktopLocalRuntime({
       env: {},
@@ -296,10 +323,10 @@ describe('desktop local host message dispatch', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -1574,10 +1601,10 @@ describe('desktop local host approval and branch protocol', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -1657,10 +1684,10 @@ describe('desktop local host approval and branch protocol', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -2115,10 +2142,10 @@ describe('desktop local rewind (#5)', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),

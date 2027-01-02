@@ -10,6 +10,8 @@ export interface SessionTokenUsage {
     promptTokens: number;
     estimatedTokens: number;
     contextWindow: number | null;
+    /** Provider-reported, not estimated: no ~ prefix. */
+    measured?: boolean;
     breakdown?: { systemTokens: number; toolTokens: number; messageTokens: number };
   } | null;
   totals: {
@@ -88,7 +90,7 @@ export function TokenUsageIndicators({ usage, t }: {
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 font-medium transition-colors hover:bg-foreground/5 focus-visible:outline focus-visible:outline-primary">
             <CircleGauge className="size-4 shrink-0" aria-hidden="true" />
             <span className="tabular-nums">
-              {ratio !== undefined ? percent(ratio) : context ? `~${compact(context.estimatedTokens)} tok` : '—'}
+              {ratio !== undefined ? percent(ratio) : context ? `${context.measured ? '' : '~'}${compact(context.estimatedTokens)} tok` : '—'}
             </span>
           </button>
         </TooltipTrigger>
@@ -104,7 +106,7 @@ export function TokenUsageIndicators({ usage, t }: {
           <div className={cn(OVERLAY_TITLE, "flex items-center justify-between gap-3 leading-5")}>
             <span>{t('chat.meta.context_usage')}</span>
             <span className="shrink-0 tabular-nums">{context
-              ? `~${compact(context.estimatedTokens)}${context.contextWindow ? ` / ${compact(context.contextWindow)}` : ''}`
+              ? `${context.measured ? '' : '~'}${compact(context.estimatedTokens)}${context.contextWindow ? ` / ${compact(context.contextWindow)}` : ''}`
               : '—'}</span>
           </div>
           {ratio !== undefined && (

@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { join, posix, sep, resolve } from 'node:path';
 import ignore from 'ignore';
-import type { AutoPolicies, PermissionMode, PermissionRuleOrigin } from '../permission-policy.js';
+import type { AutoPolicies, PermissionMode, PermissionNotice, PermissionRuleOrigin } from '../permission-policy.js';
 import { containsVulnerableUncPath } from '../shell/readOnlyValidation.js';
 import {
   isExemptLaunchTarget, isProtectedWriteTarget,
@@ -559,6 +559,13 @@ export interface FilesystemToolPermissionContext extends FilesystemPermissionCon
   explicitEditAllowed?: boolean;
   /** Host metadata proof: the requested path is itself an existing directory. */
   targetIsDirectory?: boolean;
+  /** Host path-alias evidence (docs/specs/permissions-and-approval.md):
+   * the lexical path reaches its target through a symbolic link, or
+   * its identity could not be verified. Such a path never earns a
+   * deterministic allow or a plain default ask; an otherwise
+   * ordinary in-workspace target downgrades to an unproven ask.
+   * Hard denies and real restriction asks keep their own reason. */
+  aliasNotice?: 'symlink-alias' | 'validation-failed';
   /** Fresh Host-owned resource evidence, never constructed from tool arguments. */
   internalResources?: readonly InternalPathResource[];
 }
@@ -573,6 +580,12 @@ export type FilesystemToolPermissionResult = {
    * boundary restriction produced it, so Auto may classify it and
    * bypass may pass it like any ordinary default ask. */
   defaultAsk?: true;
+  /** Structured real reason for an ask/deny, for localized surfaces. */
+  notice?: PermissionNotice;
+  /** The ask only means the path could not be proven ordinary
+   * (symbolic-link alias or unverified identity): Manual cards it,
+   * Auto sends it to the classifier. Restriction asks never set it. */
+  unproven?: true;
   suggestions?: readonly FilesystemPermissionSuggestion[];
 };
 
@@ -642,7 +655,14 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   }
   const decisions = pathsToCheck.map(evaluate);
   const denied = decisions.find(result => result.action === 'deny');
-  if (denied) return { behavior: 'deny', reason: denied.reason };
+  if (denied) {
+    return {
+      behavior: 'deny', reason: denied.reason,
+      notice: denied.source === 'plan' ? 'planning-denied'
+        : denied.source === 'deny-rule' || denied.source === 'rule'
+          ? 'rule-denied' : 'restriction-denied',
+    };
+  }
   // Protected write targets hard-deny at evaluate time (docs/specs/permissions-and-approval.md): no approval card, no allow entry, in every mode. The
   // lexical and resolved forms both count, so a symlink into the
   // protected tree denies exactly like naming it directly. Host
@@ -652,7 +672,7 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
     if (pathsToCheck.some(candidate =>
       isProtectedWriteTarget(candidate, roots))) {
       return {
-        behavior: 'deny',
+        behavior: 'deny', notice: 'protected-denied',
         reason: 'Protected configuration cannot be written through file tools. '
           + 'Use the settings interface; only a working root\'s '
           + '.ocean/launch.json is writable.',
@@ -663,13 +683,21 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   const resolved = pathsToCheck.slice(1);
   const restricted = decisions.find(result => result.action === 'ask' && result.source !== 'default');
   if (restricted) {
-    return { behavior: 'ask', reason: restricted.reason, requiresResolvedApproval: request !== resolved[0], requiresWorkingDirectory: context.outsideWorkingDirectory };
+    // A real restriction ask outranks the alias downgrade: it cards
+    // in every tier and the classifier cannot overturn it.
+    return {
+      behavior: 'ask', reason: restricted.reason,
+      notice: restricted.source === 'rule' ? 'rule-ask' : 'restriction-ask',
+      requiresResolvedApproval: request !== resolved[0],
+      requiresWorkingDirectory: context.outsideWorkingDirectory,
+    };
   }
   const suspicious = pathsToCheck.some(hasSuspiciousWindowsPathPattern);
   const safety = operation === 'write' ? checkPathSafetyForAutoEdit(request, resolved, context) : { safe: true as const };
   if (suspicious || !safety.safe) {
     return {
       behavior: dontAsk ? 'deny' : 'ask',
+      notice: dontAsk ? 'restriction-denied' : 'restriction-ask',
       reason: !safety.safe ? safety.message : 'Suspicious filesystem path requires manual verification.',
       requiresResolvedApproval: request !== resolved[0], requiresWorkingDirectory: context.outsideWorkingDirectory,
     };
@@ -690,11 +718,24 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   if (outside) {
     if (operation === 'read' && context.explicitReadAllowed) return { behavior: 'allow', reason: 'Read or Edit rule authorizes the resolved target.' };
     if (operation === 'write' && context.explicitEditAllowed) return { behavior: 'allow', reason: 'Explicit Edit rule authorizes the resolved target.' };
-    if (dontAsk || decisions.some(result => result.managedRulesOnly)) return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
+    if (dontAsk || decisions.some(result => result.managedRulesOnly)) return { behavior: 'deny', notice: 'outside-workspace-denied', reason: 'Path is outside allowed working directories.' };
     return {
-      behavior: 'ask', reason: 'Path is outside allowed working directories.',
+      behavior: 'ask', notice: 'restriction-ask', reason: 'Path is outside allowed working directories.',
       requiresWorkingDirectory: true, requiresResolvedApproval: request !== resolved[0],
       suggestions: generateSuggestions(context, operation),
+    };
+  }
+  // A symbolic-link alias (or unverified path identity) to an
+  // ordinary in-workspace target never earns the deterministic
+  // allow or the plain default ask above it: it downgrades to an
+  // unproven ask naming the real reason, with no rule/policy
+  // suggestion that could launder it (docs/specs/permissions-and-approval.md).
+  if (context.aliasNotice) {
+    return {
+      behavior: 'ask', unproven: true, notice: context.aliasNotice,
+      reason: context.aliasNotice === 'symlink-alias'
+        ? 'The path goes through a symbolic link, so it needs confirmation.'
+        : 'The path identity could not be verified.',
     };
   }
   const ask = decisions.find(result => result.action === 'ask');

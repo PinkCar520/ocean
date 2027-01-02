@@ -68,6 +68,8 @@ export type LocalChatEvent =
       rulePattern?: string
       classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
         | 'disabled' | 'shadow' | 'paused'
+      permissionNotice?: 'symlink-alias' | 'unproven-read-only' | 'validation-failed'
+        | 'rule-ask' | 'restriction-ask'
     }
   | {
       type: 'classifier';
@@ -88,7 +90,7 @@ export type LocalChatEvent =
   | { type: 'warning'; message: string }
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
-  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
+  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak'; usage?: { inputTokens: number; outputTokens?: number } }
   | { type: 'error'; message: string; referencePath?: string }
 
 export interface LocalAttachment {
@@ -146,6 +148,15 @@ export interface LocalSessionSummary {
 export interface LocalSessionSearchHit extends LocalSessionSummary {
   snippet: string
   matchIn: 'title' | 'body'
+}
+
+/** One unreadable local session file with its reason category
+ *  (docs/specs/session-reliability.md §2); retry does not fix it. */
+export interface LocalUnreadableFile {
+  fileName: string
+  reason: 'too-large-or-unsafe' | 'invalid-json'
+    | 'invalid-format' | 'invalid-record'
+  child: boolean
 }
 
 export interface LocalSideChat {
@@ -307,10 +318,10 @@ const api = {
   ): Promise<LocalHistoryResult> =>
     ipcRenderer.invoke('workspace-host-local-history', { sessionId, workspace }),
   listLocalSessions: (): Promise<{
-    sessions: LocalSessionSummary[]; unreadableCount: number; sideUnreadableCount?: number
+    sessions: LocalSessionSummary[]; unreadableCount: number; sideUnreadableCount?: number; unreadableFiles?: LocalUnreadableFile[]
   }> => ipcRenderer.invoke('workspace-host-local-sessions', { action: 'list' }),
   searchLocalSessions: (query: string): Promise<{
-    hits: LocalSessionSearchHit[]; unreadableCount: number; sideUnreadableCount?: number; truncated?: boolean
+    hits: LocalSessionSearchHit[]; unreadableCount: number; sideUnreadableCount?: number; unreadableFiles?: LocalUnreadableFile[]; truncated?: boolean
   }> => ipcRenderer.invoke('workspace-host-local-sessions', { action: 'search', query }),
   setLocalSessionArchived: (id: string, archived: boolean): Promise<boolean> =>
     ipcRenderer.invoke('workspace-host-local-sessions', { action: 'archive', id, archived }),

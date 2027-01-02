@@ -51,6 +51,19 @@ function transcriptClosed(messages: readonly ModelMessage[]): boolean {
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+/** Denial receipts carry the plain message or its notice-coded form
+ * (docs/specs/permissions-and-approval.md); nothing else is a no-effect refusal. */
+function isPolicyDenialOutput(output: unknown): boolean {
+  if (isDeepStrictEqual(output,
+    { type: 'json', value: { error: POLICY_TOOL_DENIAL_MESSAGE } })) return true;
+  const error = (output as { type?: unknown; value?: { error?: unknown } })
+    ?.value?.error;
+  return (output as { type?: unknown })?.type === 'json'
+    && typeof error === 'string'
+    && /^Tool invocation denied by policy \[ocean-denial:[a-z-]+\]\. Respect this restriction; do not retry or bypass the denied operation\.$/
+      .test(error);
+}
+
 /** A refusal is not a tool journal. Bind its no-effect receipt to the
  * exact previously proposed call, with no host effect or synthetic replay. */
 function verifyPolicyDenialReceipts(messages: readonly ModelMessage[], history: readonly RuntimeEvent[]): boolean {
@@ -64,7 +77,7 @@ function verifyPolicyDenialReceipts(messages: readonly ModelMessage[], history: 
       if (!proposal || prepared.has(event.invocationId) || !pair.call || !pair.result ||
           pair.call.toolName!==event.toolName || pair.result.toolName!==event.toolName ||
           proposal.toolName!==event.toolName || digest(pair.call.input)!==proposal.inputDigest ||
-          !isDeepStrictEqual(pair.result.output,{type:'json',value:{error:POLICY_TOOL_DENIAL_MESSAGE}})) return false;
+          !isPolicyDenialOutput(pair.result.output)) return false;
     }
     return true;
   } catch { return false; }

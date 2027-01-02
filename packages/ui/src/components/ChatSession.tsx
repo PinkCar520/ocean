@@ -1183,6 +1183,8 @@ export function ChatSession({
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments,
     addFiles, retryFile, addReference, removeReference, clearAttachments,
     restoreAttachments, takeSnapshot,
+    firstSendPhase, takePendingFirstSend, completePendingFirstSend,
+    abandonPendingFirstSend, clearFirstSendDraft,
     removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
@@ -1211,6 +1213,12 @@ export function ChatSession({
       }
     },
   });
+  // Switching away before the first-send auto-submit runs
+  // abandons the in-memory send (§7); the persisted backup
+  // under the created session loads again on return.
+  useEffect(() => {
+    if (sessionId) abandonPendingFirstSend(sessionId);
+  }, [sessionId, abandonPendingFirstSend]);
   // Explore example prompts arrive as a pending prompt: prefill
   // the composer of the new-session draft, never auto-send.
   useEffect(() => {
@@ -1435,7 +1443,8 @@ export function ChatSession({
   // draft-to-first-send transition keeps the same scope.
   const online = useConnectivity();
   const sendQueue = useSendQueue(
-    isLoading, queueScope, queueMigrateFrom, !online);
+    isLoading || firstSendPhase !== null,
+    queueScope, queueMigrateFrom, !online);
   const handleSubmitRef = useRef<
     (e?: any, snapshot?: ComposerSnapshot) => Promise<boolean>
   >(async () => false);
@@ -1473,7 +1482,7 @@ export function ChatSession({
   const executeClearRef = useRef(executeClear);
   executeClearRef.current = executeClear;
   const requestClear = useCallback(() => {
-    if (isLoading) {
+    if (isLoading || firstSendPhase !== null) {
       if (!sendQueue.enqueue(
         '/clear', () => executeClearRef.current(),
         { offlineOk: local.isLocal })) {
@@ -1482,7 +1491,7 @@ export function ChatSession({
       return;
     }
     void executeClear();
-  }, [executeClear, isLoading, sendQueue, t, local.isLocal]);
+  }, [executeClear, isLoading, firstSendPhase, sendQueue, t, local.isLocal]);
 
   // Composer routing by session environment: local sessions run on the
   // Desktop runtime, cloud sessions on the Gateway. A brand-new local
@@ -1492,6 +1501,10 @@ export function ChatSession({
     e?: any, snapshot?: ComposerSnapshot,
   ): Promise<boolean> => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    // First-send creation in flight (§7): Enter and the send
+    // button both land here; duplicates neither create nor
+    // send again, edits merge into the first-send snapshot.
+    if (!snapshot && firstSendPhase === 'creating') return true;
     if (!snapshot) {
       // A draft that is exactly a system command executes it, in
       // either environment — the literal text never sends.
@@ -1512,7 +1525,8 @@ export function ChatSession({
         setLocalInput(t('chat.slash.prompt_template'));
         return true;
       }
-      if (isLoading || (!online && !local.isLocal)) {
+      if (isLoading || firstSendPhase === 'pending-send'
+          || (!online && !local.isLocal)) {
         const queued = takeSnapshot();
         if (!queued) return false;
         const label = queuedMessageLabel({
@@ -1544,21 +1558,43 @@ export function ChatSession({
         text: localInput, attachments, skill: selectedSkill,
         search: isSearchMode, knowledge: isKnowledgeMode,
       };
+      // A first-send snapshot refused by validation goes back to
+      // the composer (§7), period input winning; releasing the
+      // gate in the auto-submit must not eat it.
+      const restoreFirstSend = () => {
+        if (!snapshot?.restoreOnFailure) return;
+        setLocalInput((previous) => previous || draft.text);
+        if (draft.attachments.length) {
+          restoreDraftAttachments(draft.attachments);
+        }
+        if (draft.skill) {
+          setSelectedSkill((previous) => previous ?? draft.skill);
+        }
+        setIsLocalThinking(false);
+      };
       if (draft.attachments.some(
-        (attachment) => attachment.status === 'uploading')) {
+        (attachment) => attachment.status === 'uploading'
+          || (attachment.status === 'ready'
+            && !attachment.localDataBase64
+            && !attachment.referencePath))) {
         globalToast(t('chat.attachment_uploading_notice'));
+        restoreFirstSend();
         return false;
       }
       if (draft.attachments.some(
         (attachment) => attachment.status === 'failed'
           && !(snapshot && attachment.errorReason === 'reference'))) {
         globalToast(t('chat.attachment_failed_notice'));
+        restoreFirstSend();
         return false;
       }
       const text = draft.text.trim()
         ? draft.text : t('chat.local.attachments_only_prompt');
       if ((!draft.text.trim() && draft.attachments.length === 0)
-          || local.running) return false;
+          || local.running) {
+        restoreFirstSend();
+        return false;
+      }
       const submittedInput = draft.text;
       const submittedAttachments = draft.attachments;
       if (!snapshot) {
@@ -1602,7 +1638,10 @@ export function ChatSession({
       if (!sent && snapshot && referenceFailure) {
         snapshot.attachments = markedAttachments;
       }
-      if (!sent && !snapshot) {
+      if (sent && snapshot?.restoreOnFailure) {
+        clearFirstSendDraft(snapshot);
+      }
+      if (!sent && (!snapshot || snapshot.restoreOnFailure)) {
         setLocalInput((previous) => previous || submittedInput);
         if (markedAttachments.length) {
           restoreDraftAttachments(markedAttachments);
@@ -1616,7 +1655,8 @@ export function ChatSession({
     return onFormSubmit(e, snapshot);
   }, [attachments, clearAttachments, restoreDraftAttachments, local, localInput, onFormSubmit, selectedSkill, isSearchMode, isKnowledgeMode, localMemoryEnabled, sessionId,
     setLocalInput, setSelectedSkill, t, consumePendingUiContext,
-    isLoading, requestClear, sendQueue, takeSnapshot, online]);
+    isLoading, firstSendPhase, clearFirstSendDraft,
+    requestClear, sendQueue, takeSnapshot, online]);
   handleSubmitRef.current = handleSubmit;
 
   // Prefill a new conversation from the public homepage without automatically sending it.
@@ -2102,10 +2142,29 @@ export function ChatSession({
   const activitySources = useMemo(
     () => deriveSources(messages, local.runState.tools),
     [messages, local.runState.tools]);
-  // Context usage: measured Gateway usage when present; local turns
-  // fall back to a labeled char-based estimate.
-  const localContextEstimate = local.isLocal && messages.length > 0
+  // Context usage (§8): measured first — Gateway usage, then the
+  // local runtime's provider-reported usage — and only then a
+  // labeled estimate over the whole messages. No measured and
+  // nothing to estimate means no number.
+  const localMeasuredUsage = local.isLocal && local.measuredUsage
     && !tokenUsage?.context
+    ? {
+        context: {
+          promptTokens: local.measuredUsage.inputTokens,
+          estimatedTokens: local.measuredUsage.inputTokens
+            + (local.measuredUsage.outputTokens ?? 0),
+          contextWindow: null,
+          measured: true,
+        },
+        totals: {
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
+          cacheTrackedInputTokens: 0, unknownCalls: 0, measuredCalls: 0,
+        },
+      }
+    : null;
+  const localContextEstimate = local.isLocal && messages.length > 0
+    && !tokenUsage?.context && !localMeasuredUsage
+    && estimateContextTokens(messages) > 0
     ? {
         context: {
           promptTokens: 0,
@@ -2118,6 +2177,7 @@ export function ChatSession({
         },
       }
     : null;
+  const localContextUsage = localMeasuredUsage ?? localContextEstimate;
   // Workspace entry set (docs/specs/workspace-panels.md): a started conversation
   // shows the full list; a draft shows workspace tools only —
   // Changes / Side chat join after the first message, cloud drafts
@@ -2246,9 +2306,21 @@ export function ChatSession({
     if (sessionId && autoSubmitKey && handledAutoSubmitKeyRef.current !== autoSubmitKey) {
       handledAutoSubmitKeyRef.current = autoSubmitKey;
       navigation.clearState?.();
-      window.setTimeout(() => void handleSubmit(), 0);
+      // Send the consumed first-send snapshot (§7), not whatever
+      // the composer holds now; completion releases the queue.
+      const pending = takePendingFirstSend(sessionId);
+      window.setTimeout(() => {
+        void (async () => {
+          try {
+            await handleSubmit(undefined, pending ?? undefined);
+          } finally {
+            if (pending) completePendingFirstSend();
+          }
+        })();
+      }, 0);
     }
-  }, [sessionId, navigation, handleSubmit]);
+  }, [sessionId, navigation, handleSubmit,
+    takePendingFirstSend, completePendingFirstSend]);
 
   useEffect(() => {
     if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
@@ -2810,7 +2882,7 @@ export function ChatSession({
             sideChatsError={sideChatsError}
             sources={activitySources}
             contextUsage={tokenUsage?.context
-              ? tokenUsage : localContextEstimate}
+              ? tokenUsage : localContextUsage}
             contextEstimate={Boolean(localContextEstimate)}
             worktrees={local.isLocal ? local.worktrees : []}
             worktreeError={local.isLocal ? local.worktreeError : null}
@@ -3109,6 +3181,7 @@ export function ChatSession({
                   status="pending"
                   workspacePath={ask.workspacePath}
                   classifierNotice={ask.classifierNotice}
+                  permissionNotice={ask.permissionNotice}
                   rulePattern={ask.rulePattern}
                   ruleUnavailableScopes={ask.rulePattern ? [] : ['session', 'persistent']}
                   expiresAt={ask.expiresAt}
@@ -3286,7 +3359,7 @@ export function ChatSession({
           localEnvironment={local.isLocal}
           localSandbox={local.isLocal ? local.sandboxStatus : undefined}
           tokenUsage={local.isLocal
-            ? (tokenUsage?.context ? tokenUsage : localContextEstimate ?? undefined)
+            ? (tokenUsage?.context ? tokenUsage : localContextUsage ?? undefined)
             : tokenUsage}
           isEmpty={isEmptyConversation}
           localInput={localInput}

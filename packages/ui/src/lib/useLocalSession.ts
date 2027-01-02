@@ -82,6 +82,11 @@ export function useLocalSession({
   const [historyReading, setHistoryReading] = useState(false);
   const [turnMessages, setTurnMessages] = useState<LocalFlowMessage[]>([]);
   const [runState, setRunState] = useState<LocalRunState>(initialLocalRunState);
+  // Last provider-measured usage, keyed to its session (§8):
+  // survives the next run's started reset, never crosses sessions.
+  const [measuredUsage, setMeasuredUsage] = useState<{
+    sessionId: string; inputTokens: number; outputTokens?: number;
+  } | null>(null);
   const [worktree, setWorktreeState] = useState(false);
   const [worktreeBranch, setWorktreeBranch] = useState<string | undefined>(undefined);
   const [workspaceIsGit, setWorkspaceIsGit] = useState<boolean | null>(null);
@@ -607,6 +612,9 @@ export function useLocalSession({
         turnsRef.current = [
           ...turnsRef.current, { role: 'assistant', content: event.text },
         ];
+        if (event.usage && sessionId) {
+          setMeasuredUsage({ sessionId, ...event.usage });
+        }
       }
     });
   }, [hasBridge, reportAuditEvent, sessionId]);
@@ -933,6 +941,8 @@ export function useLocalSession({
     retryHistory,
     retryHistorySave,
     runState,
+    measuredUsage: measuredUsage?.sessionId === sessionId
+      ? measuredUsage : null,
     sandboxStatus: runState.sandbox ?? hostSandbox,
     running,
     referenceFailure,

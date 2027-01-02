@@ -329,6 +329,17 @@ export function uniquePermissionRuleIds(rules: NormalizedRule[]): NormalizedRule
 export type ClassifierNotice =
   | 'timeout' | 'unparseable' | 'unavailable' | 'disabled' | 'shadow' | 'paused';
 
+/** Why a path check asked or hard-denied (docs/specs/permissions-and-approval.md).
+ * Structured so approval and activity surfaces localize the real
+ * reason instead of calling every refusal a rule denial; the raw
+ * diagnostic stays in details. Ask notices never grant anything. */
+export type PermissionNotice =
+  | 'symlink-alias' | 'unproven-read-only' | 'validation-failed'
+  | 'rule-ask' | 'restriction-ask'
+  | 'rule-denied' | 'credential-denied' | 'protected-denied'
+  | 'outside-workspace-denied' | 'planning-denied'
+  | 'classifier-denied' | 'restriction-denied';
+
 export interface PermissionDecision {
   action: PermissionAction;
   reason: string;

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ToolActivity } from './ToolActivity';
+import { ToolActivity, ToolActivityRow } from './ToolActivity';
+import { describeToolPart } from '../../lib/tool-activity';
 import { diffCardFromToolResult } from '../../lib/diff-card';
 import zh from '../../locales/zh.json';
 
@@ -77,5 +78,74 @@ describe('ToolActivity folded run', () => {
     expect(html).toContain('已运行 1 个命令');
     expect(html).not.toContain('echo hi');
     expect(html).not.toContain('hi\n');
+  });
+});
+
+describe('ToolActivity failure summary', () => {
+  const failedBash = (id: string, description: string, error: string) => ({
+    type: 'tool-invocation', toolCallId: id, toolName: 'bash',
+    state: 'output-error', input: { command: 'npm test', description },
+    output: { error },
+  });
+
+  it('an all-failed group names the count, first title and short reason', () => {
+    const html = render([
+      failedBash('a', '运行测试', 'Command exited with code 1'),
+      failedBash('b', '构建项目', 'ENOENT: no such file'),
+    ]);
+    expect(html).toContain('2 项失败');
+    expect(html).toContain('运行测试');
+    expect(html).toContain(zh.chat.tool_activity.error_short_exit_code);
+    expect(html).toContain('等 1 项失败');
+    // Only the failure counts are red; the title and reason are not.
+    expect(html).toContain('text-destructive">2 项失败');
+    expect(html).toContain('text-destructive">等 1 项失败');
+    expect(html).not.toContain('text-destructive">运行测试');
+    // The raw command never becomes the summary title.
+    expect(html).not.toContain('npm test');
+  });
+
+  it('a single failure needs no remainder count', () => {
+    const html = render([
+      failedBash('a', '运行测试', 'Command exited with code 1'),
+    ]);
+    expect(html).toContain('1 项失败');
+    expect(html).not.toContain('等 ');
+  });
+
+  it('refused calls read as not run and stay out of the failure count', () => {
+    const html = render([
+      {
+        type: 'tool-invocation', toolCallId: 'a', toolName: 'bash',
+        state: 'output-denied',
+        input: { command: 'rm x', description: '删除 x' },
+      },
+      bashPart('echo hi', 'hi'),
+    ]);
+    expect(html).toContain('1 项未运行');
+    expect(html).not.toContain('项失败');
+    expect(html).toContain('已运行 1 个命令');
+  });
+
+  it('expanded rows list each call; not-run is written, success has no tick', () => {
+    const row = (part: unknown) => renderToStaticMarkup(
+      <ToolActivityRow
+        info={describeToolPart(part)}
+        t={t}
+        getLocalizedName={(name: string) => name}
+        sendMessage={noop}
+        setPreviewAttachment={() => undefined}
+      />,
+    );
+    const denied = row({
+      type: 'tool-invocation', toolCallId: 'a', toolName: 'bash',
+      state: 'output-denied',
+      input: { command: 'rm x', description: '删除 x' },
+    });
+    expect(denied).toContain('删除 x');
+    expect(denied).toContain(zh.chat.tool_activity.status_not_run);
+    expect(denied).toContain(zh.chat.tool_activity.error_denied_by_user);
+    const done = row(bashPart('echo hi', 'hi'));
+    expect(done).not.toContain('lucide-check');
   });
 });

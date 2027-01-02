@@ -33,6 +33,21 @@ describe('approval presentation', () => {
       .toBe('chat.tool_activity.error_hard_denied');
   });
 
+  it('names the real denial category instead of blaming a rule', () => {
+    const coded = (notice: string) =>
+      `Tool invocation denied by policy [ocean-denial:${notice}]. `
+      + 'Respect this restriction; do not retry.';
+    expect(parseHardDenial(coded('credential-denied'))?.notice)
+      .toBe('credential-denied');
+    expect(toolErrorKey(coded('credential-denied')))
+      .toBe('chat.tool_activity.error_denied_credential');
+    expect(toolErrorKey(coded('outside-workspace-denied')))
+      .toBe('chat.tool_activity.error_denied_outside_workspace');
+    expect(toolErrorKey(coded('rule-denied')))
+      .toBe('chat.tool_activity.error_hard_denied');
+    expect(isApprovalRefusal(coded('protected-denied'))).toBe(false);
+  });
+
   it('maps approval refusals to human errors with a re-approve path', () => {
     const error = 'Permission update did not authorize this tool; retry with a fresh approval';
     expect(isApprovalRefusal(error)).toBe(true);
@@ -131,7 +146,9 @@ describe('tool activity summary', () => {
       input: { command: 'rm -rf /' },
       output: { error: 'Permission Denied: bash (blocked; deny:rm; policy v1)' },
     });
-    expect(failed.status).toBe('failed');
+    // Refused before execution: not-run, counted as neither failure
+    // nor success (docs/specs/composer-message-flow.md §8).
+    expect(failed.status).toBe('not-run');
     expect(failed.errorText).toContain('deny:rm');
   });
 

@@ -19,9 +19,11 @@ import { wireModelId } from '../../lib/model-selection';
 import {
   localInquirySteps, localTurnsToMessages,
   type LocalClassifierNotice,
+  type LocalPermissionNotice,
   type LocalInquiryResponse, type LocalSessionBridge,
 } from '../../lib/local-session';
 import { groupToolParts } from '../../lib/tool-activity';
+import { ReasoningBlock, isActiveReasoningPart } from './ReasoningBlock';
 import { ToolActivity } from './ToolActivity';
 import type { ChatTransport } from '../../lib/chat-host';
 import {
@@ -117,6 +119,7 @@ interface LocalApproval {
   workspacePath?: string;
   rulePattern?: string;
   classifierNotice?: LocalClassifierNotice;
+  permissionNotice?: LocalPermissionNotice;
 }
 
 async function fileToBase64(file: File): Promise<string> {
@@ -584,6 +587,7 @@ export function SideChatPane({
           workspacePath: event.workspacePath,
           rulePattern: event.rulePattern,
           classifierNotice: event.classifierNotice,
+          permissionNotice: event.permissionNotice,
         });
       } else if (event.type === 'rewind-warning') {
         setRewindWarnings(previous => {
@@ -1082,8 +1086,12 @@ export function SideChatPane({
             ) : (
               <>
                 {message.role === 'assistant' && message.parts?.length
-                  ? groupToolParts(
-                      localTurnsToMessages(chat.id, [message])[0].parts,
+                  ? (() => {
+                    const parts = localTurnsToMessages(chat.id, [message])[0].parts;
+                    const turnStreaming = running
+                      && index === chat.messages.length - 1;
+                    return groupToolParts(
+                      parts,
                       (part: any) => part.type === 'tool-invocation',
                     ).map((group, groupIndex) => group.kind === 'tools'
                       ? (
@@ -1091,6 +1099,7 @@ export function SideChatPane({
                           key={groupIndex}
                           parts={group.parts}
                           t={t}
+                          isStreaming={turnStreaming}
                           getLocalizedName={(name: string, fallback?: string) =>
                             fallback || name}
                           sendMessage={async (msg: any) => {
@@ -1102,13 +1111,18 @@ export function SideChatPane({
                       : group.part.type === 'text'
                         ? <ChatMarkdown key={groupIndex} text={String(group.part.text ?? '')} />
                         : group.part.type === 'reasoning'
+                          && String(group.part.text ?? '').trim()
                           ? (
-                            <p key={groupIndex}
-                              className="whitespace-pre-wrap text-xs text-muted-foreground">
-                              {String(group.part.text ?? '')}
-                            </p>
+                            <ReasoningBlock
+                              key={groupIndex}
+                              text={String(group.part.text).trim()}
+                              isStreaming={isActiveReasoningPart(
+                                parts, group.start, turnStreaming)}
+                              t={t}
+                            />
                           )
-                          : null)
+                          : null);
+                  })()
                   : message.role === 'assistant'
                     ? <ChatMarkdown text={message.content} />
                     : <p className="whitespace-pre-wrap">{message.content}</p>}
@@ -1235,6 +1249,7 @@ export function SideChatPane({
                 status="pending"
                 workspacePath={localApproval.workspacePath}
                 classifierNotice={localApproval.classifierNotice}
+                permissionNotice={localApproval.permissionNotice}
                 rulePattern={localApproval.rulePattern}
                 ruleUnavailableScopes={localApproval.rulePattern
                   ? [] : ['session', 'persistent']}

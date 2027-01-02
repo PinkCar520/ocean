@@ -7,7 +7,7 @@ import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
 import { cn } from '../../lib/utils';
 import { OVERLAY_TITLE } from '../ui/overlay-styles';
-import { ReasoningBlock, ThinkingIndicator } from './ReasoningBlock';
+import { ReasoningBlock, ThinkingIndicator, isActiveReasoningPart } from './ReasoningBlock';
 import { ToolActivity } from './ToolActivity';
 import { ChangeSummaryCard } from './ChangeSummaryCard';
 import { groupToolParts, mergeToolRuns, turnHasVisibleContent } from '../../lib/tool-activity';
@@ -297,7 +297,7 @@ export const ChatMessage = React.memo(({
                         if (part?.type === 'reasoning') {
                           const text = String(part.text ?? '').trim();
                           return text ? (
-                            <ReasoningBlock key={i} text={text} isStreaming={isStreaming} t={t} />
+                            <ReasoningBlock key={i} text={text} isStreaming={isActiveReasoningPart(m.parts, i, isStreaming)} t={t} />
                           ) : null;
                         }
 
@@ -437,7 +437,8 @@ export const ChatMessage = React.memo(({
                   <div className="mb-3">
                     <ReasoningBlock
                       text={String(m.reasoning).trim()}
-                      isStreaming={isStreaming}
+                      isStreaming={isStreaming
+                        && !String(m.content ?? '').trim()}
                       t={t}
                     />
                   </div>

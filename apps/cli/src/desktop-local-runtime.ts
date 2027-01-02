@@ -147,6 +147,7 @@ export interface DesktopLocalApprovalRequest {
   rulePattern?: string;
   /** Auto classifier fallback state shown on the approval card. */
   classifierNotice?: import('@ocean/core').ClassifierNotice;
+  permissionNotice?: import('@ocean/core').PermissionNotice;
 }
 
 export interface DesktopLocalApprovalResponse {
@@ -240,7 +241,14 @@ export type DesktopLocalChatEvent =
     }
   | { type: 'history-saved'; sessionId: string }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
-  | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
+  | {
+      type: 'completed'; text: string; model: DesktopLocalModelInfo;
+      priceTier: PriceTier;
+      /** Provider-measured usage of the latest model request
+       *  (docs/specs/composer-message-flow.md §8); absent when the
+       *  provider reported none — never an estimate in disguise. */
+      usage?: { inputTokens: number; outputTokens?: number };
+    }
   | { type: 'error'; message: string; referencePath?: string };
 
 /** One display part of a stored turn (docs/specs/session-reliability.md §5):
@@ -474,7 +482,10 @@ export interface DesktopLocalRuntime {
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
     signal?: AbortSignal,
-  ): Promise<{ text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }>;
+  ): Promise<{
+    text: string; model: DesktopLocalModelInfo; priceTier: PriceTier;
+    usage?: { inputTokens: number; outputTokens?: number };
+  }>;
   /** Classifier over the shared router, as used by the authorization chain. */
   classify: ClassifyFn;
 }
@@ -959,18 +970,18 @@ export async function createDesktopLocalRuntime(
     createdAt?: string;
   }
   const pendingHistorySaves = new Map<string, PendingHistoryRecord>();
-  let pendingUnreadableCount = 0;
+  let pendingUnreadableFiles: LocalSessionScan['unreadableFiles'] = [];
   if (sessionStore) {
     try {
       const recovered = await sessionStore.listPendingHistory();
       for (const record of recovered.records) {
         pendingHistorySaves.set(record.sessionId, record);
       }
-      pendingUnreadableCount = recovered.unreadableCount;
+      pendingUnreadableFiles = recovered.unreadableFiles;
     } catch {
       // Storage itself unreadable: list/read paths surface their
       // own failures; recovery must not block runtime startup.
-      pendingUnreadableCount = 1;
+      pendingUnreadableFiles = [];
     }
   }
   const persistPending = async (
@@ -1371,8 +1382,12 @@ export async function createDesktopLocalRuntime(
         sessions: [...byId.values()].sort((a, b) =>
           b.updatedAt.localeCompare(a.updatedAt)
           || a.id.localeCompare(b.id)),
-        unreadableCount: scan.unreadableCount + pendingUnreadableCount,
+        unreadableCount: scan.unreadableCount
+          + pendingUnreadableFiles.length,
         sideUnreadableCount: scan.sideUnreadableCount,
+        unreadableFiles: [
+          ...scan.unreadableFiles, ...pendingUnreadableFiles,
+        ].sort((a, b) => a.fileName.localeCompare(b.fileName)),
       };
     },
     async searchLocalSessions(query) {
@@ -1403,8 +1418,12 @@ export async function createDesktopLocalRuntime(
         || a.id.localeCompare(b.id));
       return {
         hits: merged.slice(0, 50),
-        unreadableCount: result.unreadableCount + pendingUnreadableCount,
+        unreadableCount: result.unreadableCount
+          + pendingUnreadableFiles.length,
         sideUnreadableCount: result.sideUnreadableCount,
+        unreadableFiles: [
+          ...result.unreadableFiles, ...pendingUnreadableFiles,
+        ].sort((a, b) => a.fileName.localeCompare(b.fileName)),
         truncated: result.truncated || merged.length > 50
           || (result.truncated && pendingHits > 0),
       };
@@ -1979,6 +1998,8 @@ export async function createDesktopLocalRuntime(
                   ? { rulePattern: requestPattern } : {}),
                 ...(context.classifierNotice
                   ? { classifierNotice: context.classifierNotice } : {}),
+                ...(context.permissionNotice
+                  ? { permissionNotice: context.permissionNotice } : {}),
               };
               const review = context.toolName === 'ExitPlanMode'
                 ? planHost.reviewPlan() : undefined;
@@ -2258,6 +2279,8 @@ export async function createDesktopLocalRuntime(
         // the last publication is what lands back in the record
         // (docs/specs/session-reliability.md §5), tool activity included.
         let capturedTranscript: ModelMessage[] | undefined;
+        let measuredUsage:
+          { inputTokens: number; outputTokens?: number } | undefined;
         let result;
         try {
           result = await runEphemeral({
@@ -2299,6 +2322,7 @@ export async function createDesktopLocalRuntime(
           onTranscript: (messages) => {
             capturedTranscript = structuredClone([...messages]);
           },
+          onContextUsage: (usage) => { measuredUsage = usage; },
           maxSteps: toolWorkspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
           // Reasoning reaches the app like text does; otherwise a turn shows
@@ -2431,8 +2455,14 @@ export async function createDesktopLocalRuntime(
           workspaceBound: input.workspace !== undefined,
         }, emit);
         await mcpManager?.disconnectAll().catch(() => undefined);
-        emit({ type: 'completed', text: result.text, model, priceTier: tier });
-        return { text: result.text, model, priceTier: tier };
+        emit({
+          type: 'completed', text: result.text, model, priceTier: tier,
+          ...(measuredUsage ? { usage: measuredUsage } : {}),
+        });
+        return {
+          text: result.text, model, priceTier: tier,
+          ...(measuredUsage ? { usage: measuredUsage } : {}),
+        };
       } catch (error) {
         await mcpManager?.disconnectAll().catch(() => undefined);
         emit({

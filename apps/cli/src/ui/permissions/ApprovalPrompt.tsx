@@ -13,6 +13,7 @@ import type { ApprovalRequest } from '../../approval/types.js';
 import type { ApprovalDecision } from '../../approval/types.js';
 import type { PendingApproval } from '../../approval/ink-approval.js';
 import { classifierNoticeLine } from '../../approval/classifier-notice.js';
+import { permissionNoticeLine } from '../../approval/permission-notice.js';
 
 export type ApprovalPromptInput = Parameters<typeof useInput>[0];
 
@@ -113,6 +114,7 @@ function StandardApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalProm
       <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
     </Box>}
     {request.approvalReason && <Text dimColor>{request.approvalReason}</Text>}
+    {request.permissionNotice && <Text dimColor>{permissionNoticeLine(request.permissionNotice)}</Text>}
     {request.classifierNotice && <Text dimColor>{classifierNoticeLine(request.classifierNotice)}</Text>}
     <Text>Do you want to proceed?</Text>
     {options.map((option, index) => <Box key={option.label}>

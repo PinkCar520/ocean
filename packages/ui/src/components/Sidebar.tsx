@@ -52,7 +52,7 @@ import type {
 } from '../lib/session-reliability';
 import { cliSyncBadge } from '../lib/cli-sync';
 import {
-  applyLocalTitleOverlay, loadLocalTitles, loadLocalWorktrees,
+  loadLocalWorktrees, type LocalUnreadableFile,
 } from '../lib/local-session';
 import { isLifeConversation } from '../lib/space-filter';
 import {
@@ -837,21 +837,18 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Unified entry: one list across spaces, no scene filter. Local
-  // sessions show their deterministic first-message title from the
-  // local overlay (#3); no execution-environment badge is rendered.
-  const visibleConversations = applyLocalTitleOverlay(
-    (conversations ?? []) as ConversationSummary[],
-    loadLocalTitles(),
-  );
+  // Unified entry: one list across spaces, no scene filter.
+  // Titles come from the merged rows alone (§3 one title
+  // source): the local auto title already entered the merge,
+  // so this list and the header cannot disagree.
+  const visibleConversations =
+    (conversations ?? []) as ConversationSummary[];
   // Worktree identifier overlay: the server row has no worktree
   // info, so local worktree sessions are marked from the same local
   // record that restores their isolation on reopen.
   const localWorktrees = loadLocalWorktrees();
-  const visibleArchived = applyLocalTitleOverlay(
-    (archivedConversations ?? []) as ConversationSummary[],
-    loadLocalTitles(),
-  );
+  const visibleArchived =
+    (archivedConversations ?? []) as ConversationSummary[];
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [archivedProjectsExpanded, setArchivedProjectsExpanded] = useState(false);
   // Archived projects leave the main list for a collapsed section
@@ -925,8 +922,14 @@ export function Sidebar({
         count: error.sideUnreadableCount,
       }));
     }
+    if (error.unreadableFiles.length > 0) {
+      // §2: corrupted files are not retryable; say so plainly.
+      parts.push(t('sidebar.list_unreadable_manual'));
+    }
     return parts.join(' ');
   };
+  const unreadableReasonText = (reason: string): string =>
+    t(`sidebar.list_unreadable_reason_${reason.replace(/-/g, '_')}`);
   const actionBannerText = (error: SessionActionError): string =>
     t('sidebar.action_failed', {
       action: t(`sidebar.action_${error.kind}`),
@@ -1144,12 +1147,31 @@ export function Sidebar({
             <div className="absolute top-0 left-6 right-6 h-px bg-border -mt-2 opacity-70" />
 
             {listError && (
-              <div role="alert" className="mb-2 flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
-                <span>{listBannerText(listError)}</span>
-                {onRetryList && (
-                  <button type="button" onClick={onRetryList} className="shrink-0 font-medium underline">
-                    {t('common.retry')}
-                  </button>
+              <div role="alert" className="mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+                <div className="flex items-start justify-between gap-2">
+                  <span>{listBannerText(listError)}</span>
+                  {/* Retry only for list-level failures (§2):
+                      corrupted files need manual handling. */}
+                  {onRetryList && (listError.serverFailed
+                    || listError.localFailed) && (
+                    <button type="button" onClick={onRetryList} className="shrink-0 font-medium underline">
+                      {t('common.retry')}
+                    </button>
+                  )}
+                </div>
+                {listError.unreadableFiles.length > 0 && (
+                  <ul className="mt-1 space-y-0.5">
+                    {listError.unreadableFiles.map((file: LocalUnreadableFile) => (
+                      <li key={file.fileName} className="flex min-w-0 gap-1.5">
+                        <span className="min-w-0 truncate font-mono" title={file.fileName}>
+                          {file.fileName}
+                        </span>
+                        <span className="shrink-0">
+                          {unreadableReasonText(file.reason)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}
@@ -1281,7 +1303,7 @@ export function Sidebar({
               <div className="flex flex-col flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-[13px] font-medium text-muted-foreground group-hover:text-foreground transition-colors truncate">{user?.name?.trim() || t('user_center.tabs.account')}</span>
-                  <NodeStatusIndicator token={token} isCollapsed={false} />
+                  <NodeStatusIndicator token={token} isCollapsed={false} isDesktopApp={isElectron} />
                 </div>
                 <span className="text-[10px] text-muted-foreground truncate uppercase tracking-widest font-bold mt-0.5">{user?.department || t('sidebar.admin')}</span>
               </div>

@@ -83,9 +83,9 @@ export function normalizeApprovalHandler(handler: AnyApprovalHandler): ApprovalH
     if (isNewForm) {
       result = await handler(request);
     } else {
-      const hasContext = request.toolCallId !== undefined || request.signal !== undefined || request.skillApprovalContext !== undefined || request.skillActivationApproval !== undefined || request.classifierNotice !== undefined;
+      const hasContext = request.toolCallId !== undefined || request.signal !== undefined || request.skillApprovalContext !== undefined || request.skillActivationApproval !== undefined || request.classifierNotice !== undefined || request.permissionNotice !== undefined;
       result = hasContext
-        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal, ...(request.skillApprovalContext ? { skillApprovalContext: request.skillApprovalContext } : {}), ...(request.skillActivationApproval ? { skillActivationApproval: request.skillActivationApproval } : {}), ...(request.classifierNotice ? { classifierNotice: request.classifierNotice } : {}) })
+        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal, ...(request.skillApprovalContext ? { skillApprovalContext: request.skillApprovalContext } : {}), ...(request.skillActivationApproval ? { skillActivationApproval: request.skillActivationApproval } : {}), ...(request.classifierNotice ? { classifierNotice: request.classifierNotice } : {}), ...(request.permissionNotice ? { permissionNotice: request.permissionNotice } : {}) })
         : await handler(request.toolName, request.args);
     }
     if (typeof result === 'string') return stringDecisionToApproval(result as 'approved' | 'rejected' | 'expired' | 'cancelled');
@@ -136,8 +136,16 @@ export function applyApprovalGate(
               if (blocked) return { error: blocked };
             }
             const additional = definition.additionalPermission ? await definition.additionalPermission(args) : undefined;
-            if (additional === 'deny') return { error: 'Additional tool permission denied.' };
-            if (additional !== 'ask' && (!approvalRequired(args) ||
+            const additionalAction = additional && typeof additional === 'object'
+              ? additional.action : additional;
+            const additionalNotice = additional && typeof additional === 'object'
+              ? additional.notice : undefined;
+            if (additionalAction === 'deny') {
+              return { error: 'Additional tool permission denied'
+                + (additionalNotice ? ` [ocean-denial:${additionalNotice}]` : '')
+                + '.' };
+            }
+            if (additionalAction !== 'ask' && (!approvalRequired(args) ||
                 (definition.internalResourcePermission && await definition.internalResourcePermission(args)))) return definition.execute(args, toolOptions);
             if (!handler) {
               return {
@@ -152,6 +160,7 @@ export function applyApprovalGate(
               toolCallId: toolOptions?.toolCallId,
               args: structuredClone(snapshot),
               permissionSuggestions: definition.permissionSuggestions ? await Promise.resolve().then(() => definition.permissionSuggestions(snapshot)).catch(() => undefined) : undefined,
+              ...(additionalNotice ? { permissionNotice: additionalNotice } : {}),
               sessionId: sessionId(),
               workspace,
               policyVersion: policyVersionAtRequest,
@@ -239,10 +248,14 @@ const gatewayApprovalSchema = z.object({
   toolCallId: z.string().min(1),
   classifierNotice: z.enum(['timeout', 'unparseable', 'unavailable',
     'disabled', 'shadow', 'paused']).optional(),
+  permissionNotice: z.enum(['symlink-alias', 'unproven-read-only',
+    'validation-failed', 'rule-ask', 'restriction-ask', 'rule-denied',
+    'credential-denied', 'protected-denied', 'outside-workspace-denied',
+    'planning-denied', 'classifier-denied', 'restriction-denied']).optional(),
 });
 
 export interface GatewayPromptOptions {
-  approvalHost?: (name: string, input: Record<string, unknown>, toolCallId: string, signal?: AbortSignal, classifierNotice?: import('@ocean/core').ClassifierNotice) => Promise<PermissionHookOutcome>;
+  approvalHost?: (name: string, input: Record<string, unknown>, toolCallId: string, signal?: AbortSignal, classifierNotice?: import('@ocean/core').ClassifierNotice, permissionNotice?: import('@ocean/core').PermissionNotice) => Promise<PermissionHookOutcome>;
   gatewayUrl: string;
   apiKey: string;
   input: string;
@@ -328,7 +341,7 @@ export async function runChatLoopViaGateway(options: GatewayPromptOptions): Prom
             const approval = gatewayApprovalSchema.parse(chunk.data);
             if (!seenApprovals.has(approval.id)) {
               seenApprovals.add(approval.id);
-              const verdict = await options.approvalHost(approval.toolName, approval.args, approval.toolCallId, options.signal, approval.classifierNotice);
+              const verdict = await options.approvalHost(approval.toolName, approval.args, approval.toolCallId, options.signal, approval.classifierNotice, approval.permissionNotice);
               options.signal?.throwIfAborted();
               const allowed = verdict.permission === 'allow' && !verdict.updatedPermissions?.length;
               const decision = await fetch(`${base}/api/runs/${encodeURIComponent(approval.runId)}/approvals/${encodeURIComponent(approval.id)}/decide`, {

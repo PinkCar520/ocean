@@ -151,6 +151,7 @@ export type LocalChatEvent =
       workspacePath?: string;
       rulePattern?: string;
       classifierNotice?: LocalClassifierNotice;
+      permissionNotice?: LocalPermissionNotice;
     }
   | {
       type: 'classifier';
@@ -174,7 +175,13 @@ export type LocalChatEvent =
   | { type: 'warning'; message: string }
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
-  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
+  | {
+      type: 'completed'; text: string;
+      model: { id: string; provider: string };
+      priceTier: 'peak' | 'offPeak';
+      /** Provider-measured usage (§8); absent = not reported. */
+      usage?: { inputTokens: number; outputTokens?: number };
+    }
   | { type: 'error'; message: string; referencePath?: string };
 
 export type LocalTerminalEvent =
@@ -385,6 +392,16 @@ export interface LocalSessionSearchHit extends LocalSessionSummary {
   matchIn: 'title' | 'body';
 }
 
+/** One unreadable local session file with its reason category
+ *  (docs/specs/session-reliability.md §2); retry does not fix it,
+ *  the banner names the file for manual handling. */
+export interface LocalUnreadableFile {
+  fileName: string;
+  reason: 'too-large-or-unsafe' | 'invalid-json'
+    | 'invalid-format' | 'invalid-record';
+  child: boolean;
+}
+
 export interface LocalSideChatRecord {
   id: string;
   title: string;
@@ -491,11 +508,13 @@ export interface LocalSessionBridge {
     sessions: LocalSessionSummary[];
     unreadableCount: number;
     sideUnreadableCount?: number;
+    unreadableFiles?: LocalUnreadableFile[];
   }>;
   searchLocalSessions?: (query: string) => Promise<{
     hits: LocalSessionSearchHit[];
     unreadableCount: number;
     sideUnreadableCount?: number;
+    unreadableFiles?: LocalUnreadableFile[];
     truncated?: boolean;
   }>;
   setLocalSessionArchived?: (id: string, archived: boolean) => Promise<boolean>;
@@ -794,6 +813,11 @@ export interface LocalRewindPreview {
 export type LocalClassifierNotice =
   | 'timeout' | 'unparseable' | 'unavailable' | 'disabled' | 'shadow' | 'paused';
 
+/** Path-check reason on an approval ask (docs/specs/permissions-and-approval.md). */
+export type LocalPermissionNotice =
+  | 'symlink-alias' | 'unproven-read-only' | 'validation-failed'
+  | 'rule-ask' | 'restriction-ask';
+
 export interface LocalApprovalAsk {
   approvalId: string;
   toolName: string;
@@ -803,6 +827,7 @@ export interface LocalApprovalAsk {
   workspacePath?: string;
   rulePattern?: string;
   classifierNotice?: LocalClassifierNotice;
+  permissionNotice?: LocalPermissionNotice;
 }
 
 /** Host approval budget; mirrors DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS. */
@@ -826,6 +851,8 @@ export interface LocalRunState {
   segments: LocalRunSegment[];
   model?: { id: string; provider: string };
   priceTier?: 'peak' | 'offPeak';
+  /** Measured usage of the completed turn's latest model request. */
+  usage?: { inputTokens: number; outputTokens?: number };
   permissionMode?: 'manual' | 'auto' | 'bypass';
   worktree?: LocalWorktreeInfo;
   sandbox?: LocalSandboxStatus;
@@ -922,6 +949,7 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         expiresAt: event.expiresAt, planReview: event.planReview,
         workspacePath: event.workspacePath, rulePattern: event.rulePattern,
         classifierNotice: event.classifierNotice,
+        permissionNotice: event.permissionNotice,
       }] };
     case 'classifier':
       // Verdicts reach the audit batch through localAuditEvent; run
@@ -949,7 +977,8 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
       return state;
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,
-        model: event.model, priceTier: event.priceTier, approvals: [] };
+        model: event.model, priceTier: event.priceTier, approvals: [],
+        ...(event.usage ? { usage: event.usage } : {}) };
     case 'error':
       return { ...state, status: 'error', error: event.message, approvals: [] };
   }
