@@ -8,6 +8,10 @@
       {
         "include": "extensions/catalog-snapshot.json",
         "outDir": "dist/apps/gateway/src"
+      },
+      {
+        "include": "extensions/directory-catalog.json",
+        "outDir": "dist/apps/gateway/src"
       }
     ]
   }

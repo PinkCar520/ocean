@@ -242,7 +242,7 @@ function skillPackPreset(input: {
   });
 }
 
-export const PRESET_EXTENSIONS: ExtensionEntity[] = [
+const HAND_PRESETS: ExtensionEntity[] = [
   remotePreset({
     key: 'official.github',
     name: 'GitHub',
@@ -1887,6 +1887,143 @@ export const PRESET_EXTENSIONS: ExtensionEntity[] = [
     ["unleash", "Unleash", "Unleash", "https://www.getunleash.io", "https://www.getunleash.io", "token", "code", "local_package", "功能开关本地包", "Feature flags local package"],
     ["devcycle", "DevCycle", "DevCycle", "https://devcycle.com", "https://mcp.devcycle.com/mcp", "oauth-discovery", "code", "", "功能开关管理", "Feature flag management"],
   ]),
+];
+
+/**
+ * Directory presets: the full certified directory mapped onto the
+ * unified entity. Fixed endpoints connect as connection form;
+ * hosted or channel-specific endpoints are restricted; entries
+ * without a fixed endpoint and skill/command/agent/hook packs are
+ * instruction form with import steps, never fake-installed.
+ * Hand presets win on identical endpoints or pack names, so the
+ * directory reconciles without duplicate rows.
+ */
+interface DirectoryRow {
+  k: string; n: string; p: string; s: string; d: string; c: string;
+  e: string | null; a: string | null; r: string | null; f: string[];
+  t: string[]; comp: string[]; tier: string; h: string | null;
+}
+
+function loadDirectoryRows(): DirectoryRow[] {
+  const { existsSync, readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const candidates = [
+    join(__dirname, 'directory-catalog.json'),
+    join(process.cwd(), 'src/extensions/directory-catalog.json'),
+    join(process.cwd(), 'apps/gateway/src/extensions/directory-catalog.json'),
+  ];
+  for (const path of candidates) {
+    if (existsSync(path)) {
+      return JSON.parse(readFileSync(path, 'utf8')) as DirectoryRow[];
+    }
+  }
+  throw new Error('directory-catalog.json asset is missing');
+}
+
+const FORM_LABEL: Record<string, string> = {
+  mcp_server: 'protocol', skill: 'instruction', command: 'instruction',
+  agent: 'instruction', hook: 'instruction', hook_mod: 'instruction',
+  desktop_extension: 'interface', language_server: 'protocol',
+  cli: 'protocol', monitor: 'protocol', built_in_service: 'connection',
+};
+
+function directoryPreset(row: DirectoryRow): ExtensionEntity {
+  const forms: Record<string, unknown> = {};
+  const components = [...new Set(
+    row.f.map((f) => FORM_LABEL[f] ?? 'instruction'))];
+  if (row.e && row.a) {
+    forms.protocol = {
+      transport: 'streamable-http', endpoint: row.e,
+      endpoints: [],
+      tools: row.t.map((name) => ({ name, access: 'read' })),
+      approval: { allowedTools: [], approvalTools: [], deniedTools: [] },
+    };
+    forms.connection = {
+      accountLabel: L(`${row.n} 账号`, `${row.n} account`),
+      authMethods: [row.a], scopes: [], accessTiers: ['read', 'write'],
+    };
+    if (!components.includes('protocol')) components.push('protocol');
+    if (!components.includes('connection')) components.push('connection');
+  }
+  if (row.f.some((f) => f !== 'mcp_server') || !row.e) {
+    forms.instruction = {
+      content: `${row.n}: ${row.comp.join(', ')}`.slice(0, 4000),
+      triggers: [], parameters: [], applicablePaths: [],
+    };
+    if (!components.includes('instruction')) components.push('instruction');
+  }
+  if (row.f.includes('desktop_extension')) {
+    forms.interface = {
+      resources: [{ uri: row.h ?? `ocean://extensions/${row.k}` }],
+    };
+    if (!components.includes('interface')) components.push('interface');
+  }
+  forms.distribution = {
+    source: 'preset', packageRef: row.k, components,
+  };
+  const restriction = row.r as
+    NonNullable<RemotePresetInput['setup']>['restriction'] | null;
+  return preset({
+    key: row.k,
+    name: L(row.n, row.n),
+    summary: L(row.s, row.s),
+    publisher: row.p,
+    verified: true,
+    catalogTier: 'official',
+    homepage: row.h ?? undefined,
+    keywords: [row.n.toLowerCase().slice(0, 80)],
+    purpose: L(row.s, row.s),
+    description: L(row.d, row.d),
+    examples: [L(`用 ${row.n} 帮我处理一项日常任务。`,
+      `Use ${row.n} to help with a routine task.`)],
+    setup: restriction ? {
+      restriction,
+      steps: restriction === 'client_review' ? [
+        row.a === 'none'
+          ? L('该端点为托管或渠道专属地址，本客户端无连接路径；改用服务方自有端点经自定义服务器接入。',
+            'This is a hosted or channel-specific endpoint with no connection path from this client; use the provider endpoint via a custom server.')
+          : L('该端点为托管或渠道专属地址，仅对名单内客户端开放；点「连接」尝试授权，被拒绝时改用服务方自有端点经自定义服务器接入。',
+            'This is a hosted or channel-specific endpoint limited to catalog clients; choose Connect to attempt authorization, and if refused use the provider endpoint via a custom server.'),
+      ] : restriction === 'preregistered_oauth'
+        ? preregisteredSteps(row.n)
+        : [
+          L('该条目无固定公开端点，或为技能/命令/智能体包：按来源说明生成专属地址、安装本地包或导入技能包。',
+            'This entry has no fixed public endpoint, or is a skill/command/agent pack: generate your endpoint, install the local package, or import the pack per its source.'),
+          L('生成式地址经「添加 → 添加自定义服务器」粘贴接入；技能包经「添加 → 导入技能」导入。本条目本身不代表已连接或已安装。',
+            'Paste generated URLs via Add → Add custom server; import skill packs via Add → Import skill. This entry alone does not mean connected or installed.'),
+        ],
+    } : undefined,
+    version: '1.0.0',
+    category: row.c,
+    permissions: {
+      dataScopes: ['account data'], read: ['account data'],
+      write: ['account data'], actions: [],
+      networkDomains: row.e ? [new URL(row.e).hostname] : [],
+    },
+    forms,
+    updatedAt,
+  });
+}
+
+const normEndpoint = (u: string) => u.replace(/\/+$/, '').toLowerCase();
+const handEndpoints = new Set(HAND_PRESETS
+  .map((e) => e.forms.protocol?.endpoint).filter(Boolean)
+  .map((u) => normEndpoint(u as string)));
+const handNameHosts = new Set(HAND_PRESETS.map((e) => {
+  const ep = e.forms.protocol?.endpoint;
+  return `${e.name.en.toLowerCase()}|${ep ? new URL(ep).hostname : ''}`;
+}));
+const handNames = new Set(HAND_PRESETS
+  .map((e) => e.name.en.toLowerCase()));
+export const DIRECTORY_PRESETS: ExtensionEntity[] = loadDirectoryRows()
+  .filter((row) => !(row.e && handEndpoints.has(normEndpoint(row.e)))
+    && !(!row.e && handNames.has(row.n.toLowerCase()))
+    && !(row.e && handNameHosts.has(
+      `${row.n.toLowerCase()}|${new URL(row.e).hostname}`)))
+  .map(directoryPreset);
+
+export const PRESET_EXTENSIONS: ExtensionEntity[] = [
+  ...HAND_PRESETS, ...DIRECTORY_PRESETS,
 ];
 
 export function presetByKey(key: string): ExtensionEntity | undefined {

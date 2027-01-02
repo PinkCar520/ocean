@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ExtensionsService } from './extensions.service';
-import { PRESET_EXTENSIONS } from './extension-catalog';
+import { DIRECTORY_PRESETS, PRESET_EXTENSIONS } from './extension-catalog';
 
 function fakePrisma(rows: { skills?: any[]; servers?: any[] } = {}) {
   const grants: any[] = [];
@@ -77,7 +77,11 @@ describe('ExtensionsService', () => {
     // Official presets plus the community catalog snapshot fill
     // the directory to its 500-entry target.
     expect(items.length).toBeGreaterThanOrEqual(500); // floor, no cap
-    expect(PRESET_EXTENSIONS.length).toBe(243);
+    expect(PRESET_EXTENSIONS.length).toBe(2728);
+    // Full directory reconciliation: 2,617 entries, 132 already
+    // covered by hand presets on identical endpoint or pack name.
+    expect(DIRECTORY_PRESETS.length).toBe(2485);
+    expect(DIRECTORY_PRESETS.length + 132).toBe(2617);
     const community = items.filter(
       (i) => i.entity.catalogTier === 'community',
     );
@@ -164,7 +168,7 @@ describe('ExtensionsService', () => {
     expect(byKey.get('official.figma-remote')).toMatchObject({
       state: 'needs_attention', stateReason: 'client_review',
     });
-    expect(items.length).toBe(678);
+    expect(items.length).toBe(3163);
     // Template entries cannot fake-connect with a pasted token.
     await expect(service.connectWithToken('user-1', 'official.dingtalk', {
       token: 'anything', accessTier: 'read',
