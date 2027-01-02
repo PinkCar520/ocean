@@ -926,14 +926,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           ) : activeTab === 'library' ? (
             <ResourceLibrary resourceClient={desktopChatHost.transport.api} onMainTabChange={setActiveTab} />
           ) : activeTab === 'explore' ? (
-            <ExploreExtensions resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} localSkills={exploreLocalSkills} />
+            <ExploreExtensions resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} onNewChat={handleNewChatAndActivate} localSkills={exploreLocalSkills} />
           ) : activeTab === 'skill_studio' ? (
             <SkillManager token={token} onMainTabChange={setActiveTab} user={user} />
           ) : activeTab === 'projects' ? (
             activeProject?.id ? (
               <KnowledgeBase 
                 projectId={activeProject.id} 
-                onBack={() => handleMainTabChange('projects')} 
+                onBack={() => handleMainTabChange('projects')} onOpenSession={loadConversationAndActivate} onOpenMemory={() => setIsSettingsOpen(true)} 
               />
             ) : (
               <Projects onOpenProject={(project) => openProject(project.id)} />

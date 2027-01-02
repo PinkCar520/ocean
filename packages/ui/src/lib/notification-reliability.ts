@@ -328,3 +328,48 @@ export function webBundleDecision(input: {
   if (input.probeBuildId === input.dismissedBuildId) return 'none';
   return 'prompt';
 }
+
+// ── Pending prompt (explore example → new session prefill) ─────
+
+export const PENDING_PROMPT_KEY = 'ocean_pending_prompt';
+export const PENDING_PROMPT_EVENT = 'ocean:pending-prompt';
+
+/** Queue a prompt for the composer; it is prefilled, never sent.
+ *  Bound to a session when one was just created for it, otherwise
+ *  only a new-session draft may consume it. */
+export function queuePendingPrompt(text: string, sessionId?: string): void {
+  const payload = JSON.stringify({
+    text: text.slice(0, DRAFT_MAX_CHARS), sessionId: sessionId ?? null,
+    queuedAt: Date.now(),
+  });
+  try {
+    localStorage.setItem(PENDING_PROMPT_KEY, payload);
+  } catch { /* storage unavailable: event still carries it */ }
+  window.dispatchEvent(
+    new CustomEvent<string>(PENDING_PROMPT_EVENT, { detail: payload }),
+  );
+}
+
+export function consumePendingPrompt(
+  sessionId?: string | null,
+): string | null {
+  try {
+    const raw = localStorage.getItem(PENDING_PROMPT_KEY);
+    if (!raw) return null;
+    let parsed: { text?: string; sessionId?: string | null; queuedAt?: number };
+    try { parsed = JSON.parse(raw); } catch { parsed = { text: raw }; }
+    if (!parsed.text) { localStorage.removeItem(PENDING_PROMPT_KEY); return null; }
+    if (parsed.queuedAt && Date.now() - parsed.queuedAt > 10 * 60_000) {
+      localStorage.removeItem(PENDING_PROMPT_KEY);
+      return null;
+    }
+    const matches = parsed.sessionId
+      ? parsed.sessionId === sessionId
+      : !sessionId;
+    if (!matches) return null;
+    localStorage.removeItem(PENDING_PROMPT_KEY);
+    return parsed.text;
+  } catch {
+    return null;
+  }
+}

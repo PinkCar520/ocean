@@ -31,27 +31,30 @@ describe('global configuration controllers', () => {
     }
   });
 
-  it('members read redacted connectors; only administrators write or trigger health/sync', async () => {
+  it('members self-manage custom servers; sync and bulk health stay administrator-only', async () => {
     const service = {
-      getServers: jest.fn(async (_params: any, options: any) => [
-        { id: 's1', url: options.redact ? null : 'https://x.example.com' },
-      ]),
+      getServers: jest.fn(async () => [{ id: 's1' }]),
       checkHealth: jest.fn(async () => ({ status: 'online' })),
       syncFromConfig: jest.fn(async () => ({ synced: 0 })),
       createServer: jest.fn(async () => ({})),
+      updateServer: jest.fn(async () => ({})),
+      deleteServer: jest.fn(async () => ({ success: true })),
     };
     const ctrl = new MCPServerController(service as any, prisma as any);
     const list = await ctrl.getServers(member);
-    expect(list.canWrite).toBe(false);
-    expect(list.data[0].url).toBeNull();
-    await expect(ctrl.checkHealth(member, 's1')).rejects.toThrow(/Administrator/);
-    await expect(ctrl.checkAllHealth(member)).rejects.toThrow(/Administrator/);
-    await expect(ctrl.syncFromConfig(member)).rejects.toThrow(/Administrator/);
-    await expect(ctrl.createServer(member, {} as any)).rejects.toThrow(/Administrator/);
-    await expect(ctrl.checkHealth(admin, 's1')).resolves.toMatchObject({
+    expect(list.canWrite).toBe(true);
+    expect(list.canSync).toBe(false);
+    await expect(ctrl.createServer(member, {} as any)).resolves.toBeDefined();
+    expect(service.createServer).toHaveBeenCalledWith({}, 'u-member');
+    await expect(ctrl.updateServer(member, 's1', {} as any))
+      .resolves.toBeDefined();
+    await expect(ctrl.deleteServer(member, 's1')).resolves.toBeDefined();
+    await expect(ctrl.checkHealth(member, 's1')).resolves.toMatchObject({
       data: { status: 'online' },
     });
-    expect(service.checkHealth).toHaveBeenCalledWith('s1', 'u-admin');
+    await expect(ctrl.checkAllHealth(member)).rejects.toThrow(/Administrator/);
+    await expect(ctrl.syncFromConfig(member)).rejects.toThrow(/Administrator/);
+    await expect(ctrl.syncFromConfig(admin)).resolves.toBeDefined();
   });
 
   it('members read redacted providers; only administrators write or test', async () => {

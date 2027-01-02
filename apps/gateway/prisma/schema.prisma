@@ -35,6 +35,7 @@ model User {
   oloProactiveNotifications OloProactiveNotification[]
   oloDeviceActions  OloDeviceAction[]
   skillInstallations SkillInstallation[]
+  mcpServers         MCPServer[]
   extensionGrants    ExtensionGrant[]
   extensionInstalls  ExtensionInstall[]
   apiKeys            ApiKey[]
@@ -851,6 +852,8 @@ model KnowledgeProject {
   archivedAt     DateTime? @map("archivedAt")
   worktreePath   String?   @map("worktreePath")
   worktreeBranch String?   @map("worktreeBranch")
+  instructions   String?   @db.Text
+  folderPath     String?   @map("folderPath")
 
   spaceId String
   space   Space  @relation(fields: [spaceId], references: [id], onDelete: Restrict)
@@ -1058,10 +1061,17 @@ model MCPServer {
   spaceId String
   space   Space  @relation(fields: [spaceId], references: [id], onDelete: Restrict)
 
+  // Owner of a user-managed custom server. Null is deployment-global
+  // configuration (config sync / seed), managed by administrators
+  // and visible read-only to signed-in users.
+  ownerId String?
+  owner   User?   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([spaceId])
+  @@index([ownerId])
   @@map("mcp_servers")
 }
 

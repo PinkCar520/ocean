@@ -402,6 +402,7 @@ function AppInternal({
               resourceClient={webChatHost.transport.api}
               token={token}
               onMainTabChange={handleMainTabChange}
+              onNewChat={handleNewChatAndActivate}
               initialSkills={initialSkills}
               initialStats={initialSkillStats}
               skillActions={WEB_SKILL_ACTIONS}
@@ -415,6 +416,11 @@ function AppInternal({
                 onBack={() => {
                   handleMainTabChange('projects');
                 }}
+                onOpenSession={(id) => {
+                  handleMainTabChange('chat');
+                  loadConversationAndActivate(id);
+                }}
+                onOpenMemory={() => setIsSettingsOpen(true)}
                 initialProject={initialActiveProject?.id === activeProject.id ? initialActiveProject : undefined}
                 initialDocuments={initialActiveProject?.id === activeProject.id ? initialKnowledgeDocuments : undefined}
                 initialStats={initialActiveProject?.id === activeProject.id ? initialKnowledgeStats : undefined}

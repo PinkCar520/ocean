@@ -1275,27 +1275,59 @@
   },
   "projects": {
     "title": "Projects",
-    "subtitle": "Manage and orchestrate your enterprise knowledge assets and workflows.",
-    "new_button": "New Project",
-    "search_placeholder": "Search projects or categories...",
-    "empty": "No Projects",
-    "empty_desc": "Create a new project to start your AI collaboration journey.",
-    "create_first": "Create your first project",
-    "create_modal": {
-      "title": "Create New Project",
-      "name_label": "Project Name",
-      "name_placeholder": "e.g. Q4 Audit Compliance",
-      "category_label": "Category",
-      "description_label": "Description",
-      "description_placeholder": "Briefly describe the goal of this project...",
-      "submit": "Create Project"
-    },
+    "new_button": "New project",
+    "search_placeholder": "Search projects…",
+    "empty": "No projects yet",
+    "empty_desc": "Create a project to keep sessions, instructions and context together.",
+    "create_first": "New project",
     "sort": {
-      "newest": "Sort by Newest",
-      "assets": "Sort by Assets"
+      "newest": "Recently updated",
+      "name": "Name"
     },
-    "stats": {
-      "assets": "Assets"
+    "create_modal": {
+      "title": "New project",
+      "name_label": "What project are you working on?",
+      "name_placeholder": "Project name",
+      "goal_label": "What do you want to achieve?",
+      "goal_placeholder": "Describe the goal (optional)",
+      "folder_label": "Use a folder",
+      "folder_placeholder": "None selected (optional)",
+      "folder_browse": "Choose folder",
+      "folder_clear": "Clear",
+      "submit": "Create project",
+      "create_failed": "Creation failed. Please try again."
+    },
+    "page": {
+      "breadcrumb": "Projects",
+      "pin": "Pin",
+      "unpin": "Unpin",
+      "more": "More",
+      "edit_details": "Edit details",
+      "delete": "Delete project",
+      "composer_placeholder": "Start a new session in this project…",
+      "send": "Send",
+      "recent": "Recent sessions",
+      "recent_empty": "No sessions yet. Type above to start the first one.",
+      "instructions": "Instructions",
+      "instructions_empty": "Add project instructions every session here will follow.",
+      "instructions_add": "Add instructions",
+      "instructions_edit": "Edit instructions",
+      "instructions_placeholder": "e.g. Lead with the conclusion and cite sources…",
+      "memory": "Memory",
+      "memory_desc": "Your unified memory, visible only to you.",
+      "memory_view": "View memory",
+      "context": "Context",
+      "context_empty": "Add files or documents as reference for sessions to search.",
+      "context_add": "Add file",
+      "context_delete": "Delete",
+      "save": "Save",
+      "cancel": "Cancel",
+      "name_label": "Name",
+      "goal_label": "Goal",
+      "load_failed": "Failed to load the project.",
+      "retry": "Retry",
+      "delete_confirm": "Delete project \"{{name}}\"? Sessions remain but leave this project.",
+      "updated": "Updated {{date}}"
     }
   },
   "knowledge_base": {
@@ -2040,7 +2072,11 @@
       "authorization_pending": "Authorization is incomplete. Finish or reconnect.",
       "connection_failed": "Connection failed. Check and retry.",
       "sync_conflict": "Sync conflict. Resolve and retry.",
-      "disabled": "Disabled. Enable it to restore availability."
+      "disabled": "Disabled. Enable it to restore availability.",
+      "preregistered_oauth": "Needs a pre-registered OAuth app before connecting",
+      "admin_approval": "Needs administrator approval before connecting",
+      "client_review": "Needs client review or allowlist approval before connecting",
+      "local_app": "Needs a local app running to connect"
     },
     "detail": {
       "publisher": "Publisher",
@@ -2055,14 +2091,23 @@
       "access_tier": "Access level",
       "token_optional": "Or paste a token",
       "open_editor": "Open editor",
-      "domains": "Network domains"
+      "domains": "Network domains",
+      "examples": "Examples",
+      "setup": "Setup",
+      "components": "Included",
+      "info": "Information",
+      "capabilities": "Capabilities",
+      "developer": "Developer",
+      "category": "Category",
+      "homepage": "Homepage",
+      "license": "License",
+      "actions": "Actions"
     },
     "add": "Add",
     "add_custom_server": "Add custom server",
     "new_skill": "New skill",
     "import_skill": "Import skill",
     "sync_server_config": "Sync server configuration",
-    "admin_only": "Only administrators can manage custom servers",
     "show_all": "Show all",
     "show_less": "Show less",
     "state_filter": "Filter by state",
@@ -2110,7 +2155,7 @@
       "status": "Health",
       "last_check": "Last checked",
       "endpoint": "Endpoint",
-      "readonly": "Read-only: custom servers are global configuration and only administrators can change them. Your own OAuth connection can still be managed here.",
+      "readonly": "Read-only: this is deployment configuration managed by administrators. Your own custom servers are fully yours to manage.",
       "delete_title": "Delete custom server",
       "delete_desc": "Delete \"{{name}}\"? Sessions lose it immediately and this cannot be undone.",
       "delete_failed": "Deletion failed. Please try again.",
@@ -2171,6 +2216,35 @@
       "interface": "app",
       "protocol": "protocol service",
       "distribution": "package"
+    },
+    "capability": {
+      "interactive": "Interactive",
+      "read": "Read",
+      "write": "Write",
+      "action": "Actions"
+    },
+    "component_desc": {
+      "connection": "Connect an external account to use its tools in sessions",
+      "instruction": "Instruction content applied when triggered",
+      "interface": "Interactive interface opened in sessions",
+      "protocol": "Protocol tools and resources",
+      "distribution": "Distribution package containing the components above"
+    },
+    "categories": {
+      "code": "Developer tools",
+      "work": "Work",
+      "design": "Design",
+      "data": "Data",
+      "finance": "Finance",
+      "infra": "Infrastructure",
+      "communication": "Communication",
+      "life": "Life",
+      "pm": "Project management",
+      "cicd": "CI/CD",
+      "vc": "Version control",
+      "data_science": "Data science",
+      "custom": "Custom",
+      "general": "General"
     }
   }
 }

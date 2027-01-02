@@ -131,11 +131,14 @@ export class MCPClientPool implements OnModuleDestroy {
    * editing, disabling or deleting one rebuilds connections on the
    * next turn without a restart.
    */
-  private async databaseServers(): Promise<MCPServerConfig[]> {
+  private async databaseServers(userId: string): Promise<MCPServerConfig[]> {
     if (!this.prisma) return [];
     try {
       const rows = await this.prisma.mCPServer.findMany({
-        where: { enabled: true },
+        where: {
+          enabled: true,
+          OR: [{ ownerId: userId }, { ownerId: null }],
+        },
       });
       return rows.flatMap((row) => {
         const transport = row.transport as MCPServerConfig['transport'];
@@ -211,6 +214,8 @@ export class MCPClientPool implements OnModuleDestroy {
             decipher.final(),
           ]).toString('utf8');
           headers.authorization = `Bearer ${token}`;
+        } else if (grant.authMethod === 'oauth-preregistered') {
+          if (!this.oauth?.isRegistered(grant.extensionKey)) continue;
         } else if (grant.authMethod === 'oauth-discovery') {
           if (!this.oauth?.isRegistered(grant.extensionKey)) {
             const origin = process.env.OCEAN_PUBLIC_URL;
@@ -429,7 +434,7 @@ export class MCPClientPool implements OnModuleDestroy {
     const env = await readMCPUserEnv(userHome);
     this.assertActive();
     const databaseServers = [
-      ...await this.databaseServers(),
+      ...await this.databaseServers(scope.userId),
       ...await this.grantedPresetServers(scope.userId),
     ];
     const envVersion = createHash('sha256').update(JSON.stringify([

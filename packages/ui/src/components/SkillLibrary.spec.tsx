@@ -76,6 +76,55 @@ describe('ExploreExtensions surface', () => {
     }
     expect(Object.keys(zh.explore)).toEqual(Object.keys(en.explore));
   });
+
+  it('opens an entry as a full detail page with examples and setup', () => {
+    const entry = item({
+      key: 'official.github', origin: 'preset',
+      forms: ['protocol', 'connection', 'distribution'],
+      state: 'needs_attention', stateReason: 'client_review',
+    });
+    entry.entity.name = { 'zh-CN': 'GitHub', en: 'GitHub' };
+    entry.entity.description = {
+      'zh-CN': '长描述', en: 'Long description text',
+    };
+    entry.entity.examples = [{
+      'zh-CN': '示例问题', en: 'Example prompt here',
+    }];
+    entry.entity.setup = {
+      restriction: 'client_review',
+      steps: [{ 'zh-CN': '第一步', en: 'First setup step' }],
+    };
+    entry.entity.category = 'code';
+    entry.entity.homepage = 'https://github.com';
+    entry.entity.permissions.read = ['repositories'];
+    entry.entity.permissions.write = ['issues'];
+    entry.entity.forms = {
+      protocol: { transport: 'streamable-http', endpoint: 'https://example.com/mcp', endpoints: [] },
+      connection: { authMethods: ['oauth-discovery'] },
+      distribution: { source: 'preset', components: ['protocol', 'connection'] },
+    };
+    const client: any = {
+      get: async () => ({ data: [], canWrite: true }),
+      post: async () => ({}), put: async () => ({}),
+      delete: async () => ({}),
+    };
+    const html = renderToStaticMarkup(
+      <ExploreExtensions
+        resourceClient={client}
+        initialItems={[entry]}
+        initialSelectedKey="official.github"
+      />,
+    );
+    expect(html).toContain('Example prompt here');
+    expect(html).toContain('Long description text');
+    expect(html).toContain('First setup step');
+    expect(html).toContain('Included');
+    expect(html).toContain('Information');
+    expect(html).toContain('code');
+    expect(html).toContain('Connect');
+    // Detail replaces the catalog, it is not a dialog over it.
+    expect(html).not.toContain('Search extensions');
+  });
 });
 
 describe('buildExploreSections', () => {
@@ -93,7 +142,7 @@ describe('buildExploreSections', () => {
     key: 'mcp.1', origin: 'custom-server', forms: ['protocol'],
     state: 'unlockable', addedAt: '2027-01-01T00:00:00.000Z',
     customServer: {
-      id: '1', transport: 'stdio', status: 'unknown', enabled: true,
+      id: '1', transport: 'stdio', status: 'unknown', enabled: true, owned: true,
     },
   });
   const publicSkill = item({

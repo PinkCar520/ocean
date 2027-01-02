@@ -10,12 +10,14 @@ function controller() {
     worktreeBranch: null,
   };
   const prisma = {
+    session: { findMany: jest.fn(async () => [{ id: 's1', title: 'Hi' }]) },
     knowledgeProject: {
       findMany: jest.fn(async () => [row]),
       findFirst: jest.fn(async ({ where }: any) =>
         where.id === row.id ? row : null,
       ),
       update: jest.fn(async ({ data }: any) => Object.assign(row, data)),
+      create: jest.fn(async ({ data }: any) => ({ id: 'p2', ...data })),
     },
   };
   return {
@@ -62,5 +64,27 @@ describe('KnowledgeProjectController organisation', () => {
       /not found/,
     );
     await expect(ctrl.update('p1', {})).rejects.toThrow(/No project fields/);
+  });
+});
+
+describe('KnowledgeProjectController instructions and sessions', () => {
+  it('creates with goal and folder, edits instructions, lists own sessions', async () => {
+    const { ctrl, row, prisma } = controller();
+    const created: any = await ctrl.create({
+      name: 'Launch', category: 'general', description: 'Ship it',
+      folderPath: '/repo/launch',
+    }, { user: { dbId: 'u1' } });
+    expect(created.data).toMatchObject({
+      description: 'Ship it', folderPath: '/repo/launch', userId: 'u1',
+    });
+    await ctrl.update('p1', { instructions: 'Lead with conclusions.' });
+    expect(row.instructions).toBe('Lead with conclusions.');
+    const sessions: any = await ctrl.sessions('p1', { user: { dbId: 'u1' } });
+    expect(sessions.data).toHaveLength(1);
+    expect(prisma.session.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { projectId: 'p1', userId: 'u1' },
+      }),
+    );
   });
 });

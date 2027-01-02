@@ -12,7 +12,8 @@ import {
 import { useSendQueue } from '../lib/useSendQueue';
 import { useConnectivity } from '../lib/connectivity';
 import {
-  attentionStore, classifyNetworkError, reconnectDelay, shouldNotify,
+  attentionStore, classifyNetworkError, consumePendingPrompt,
+  PENDING_PROMPT_EVENT, reconnectDelay, shouldNotify,
 } from '../lib/notification-reliability';
 import { migratePersistedDraft } from '../lib/usePersistedDraft';
 import {
@@ -1210,6 +1211,22 @@ export function ChatSession({
       }
     },
   });
+  // Explore example prompts arrive as a pending prompt: prefill
+  // the composer of the new-session draft, never auto-send.
+  useEffect(() => {
+    // Only a new-session draft (or the session the prompt was
+    // queued for) consumes it; other drafts are never overwritten.
+    const apply = (text: string | null) => {
+      if (text) setLocalInput(text);
+    };
+    apply(consumePendingPrompt(sessionId));
+    const onPending = () => {
+      apply(consumePendingPrompt(sessionId));
+    };
+    window.addEventListener(PENDING_PROMPT_EVENT, onPending);
+    return () => window.removeEventListener(PENDING_PROMPT_EVENT, onPending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
   // Entry 7 @ file mentions: list workspace files (primary root 0,
   // additional roots 1..n) through the bridge, depth/size capped.
   const [localFileMentions, setLocalFileMentions] = useState<

@@ -88,8 +88,8 @@ export type ExtensionInterfaceForm = z.infer<typeof extensionInterfaceFormSchema
 
 export const extensionConnectionFormSchema = z.object({
   accountLabel: localizedTextSchema,
-  authMethods: z.array(z.enum(['oauth-discovery', 'oauth-preregistered', 'token']))
-    .min(1).max(3),
+  authMethods: z.array(z.enum(['oauth-discovery', 'oauth-preregistered', 'token', 'none']))
+    .min(1).max(4),
   scopes: z.array(z.string().trim().min(1).max(300)).max(128).default([]),
   accessTiers: z.array(extensionAccessTierSchema).min(1).max(3),
   revokeUrl: z.string().trim().max(2000).optional(),
@@ -114,6 +114,21 @@ export const extensionPermissionsSchema = z.object({
 }).strict().default({ dataScopes: [], read: [], write: [], actions: [], networkDomains: [] });
 export type ExtensionPermissions = z.infer<typeof extensionPermissionsSchema>;
 
+/**
+ * Setup requirements that gate connection: pre-registered OAuth,
+ * administrator approval, client review, or a local companion app.
+ * A restricted entry reads as needs_attention until authorized;
+ * it never pretends one-click connection works.
+ */
+export const extensionSetupSchema = z.object({
+  restriction: z.enum([
+    'preregistered_oauth', 'admin_approval', 'client_review', 'local_app',
+  ]).optional(),
+  steps: z.array(localizedTextSchema).max(12).default([]),
+  note: localizedTextSchema.optional(),
+}).strict();
+export type ExtensionSetup = z.infer<typeof extensionSetupSchema>;
+
 export const extensionEntitySchema = z.object({
   /** Permanent identity key, shared by local, cloud and CLI. */
   key: z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{1,127}$/),
@@ -126,6 +141,12 @@ export const extensionEntitySchema = z.object({
   license: z.string().trim().max(120).optional(),
   keywords: z.array(z.string().trim().min(1).max(80)).max(64).default([]),
   purpose: localizedTextSchema,
+  /** Long-form detail description; falls back to purpose in UI. */
+  description: localizedTextSchema.optional(),
+  /** Example prompts shown on the detail page; clicking one opens
+   * a new session with the prompt prefilled, never auto-sent. */
+  examples: z.array(localizedTextSchema).max(12).default([]),
+  setup: extensionSetupSchema.optional(),
   scenarios: z.array(localizedTextSchema).max(32).default([]),
   limitations: localizedTextSchema.optional(),
   version: z.string().trim().min(1).max(80),
@@ -204,6 +225,9 @@ export function deriveExtensionUserState(input: {
     return { state: 'needs_attention', reason: 'authorization_expired' };
   }
   if (grant?.status === 'active') return { state: 'authorized' };
+  if (entity.setup?.restriction) {
+    return { state: 'needs_attention', reason: entity.setup.restriction };
+  }
   if (entity.forms.connection) return { state: 'pending_authorization' };
   return { state: 'unlockable' };
 }

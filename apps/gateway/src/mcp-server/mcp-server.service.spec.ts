@@ -10,18 +10,27 @@ function fakePrisma() {
     rows,
     mCPServer: {
       findMany: jest.fn(async (args?: any) =>
-        [...rows.values()].filter(
-          (row) =>
-            (!args?.where?.name || row.name === args.where.name) &&
-            (!args?.where?.spaceId || row.spaceId === args.where.spaceId),
-        ),
+        [...rows.values()].filter((row) => {
+          const where = args?.where ?? {};
+          if (where.name && row.name !== where.name) return false;
+          if (where.spaceId && row.spaceId !== where.spaceId) return false;
+          if ('ownerId' in where && (row.ownerId ?? null) !== where.ownerId) {
+            return false;
+          }
+          if (where.OR && !where.OR.some(
+            (clause: any) => (row.ownerId ?? null) === clause.ownerId,
+          )) return false;
+          return true;
+        }),
       ),
-      findFirst: jest.fn(async ({ where }: any) =>
-        where.id
-          ? (rows.get(where.id) ?? null)
-          : ([...rows.values()].find((row) => row.name === where.name) ??
-            null),
-      ),
+      findFirst: jest.fn(async ({ where }: any) => {
+        if (where.id) return rows.get(where.id) ?? null;
+        return [...rows.values()].find(
+          (row) => row.name === where.name
+            && (!('ownerId' in where)
+              || (row.ownerId ?? null) === where.ownerId),
+        ) ?? null;
+      }),
       create: jest.fn(async ({ data }: any) => {
         const row = { id: `srv-${++seq}`, status: 'unknown', ...data };
         rows.set(row.id, row);
@@ -332,5 +341,65 @@ describe('MCPServerService sync de-duplication', () => {
       process.chdir(previousCwd);
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe('MCPServerService per-user ownership', () => {
+  it('ordinary users manage their own; others cannot see or touch them', async () => {
+    const prisma = fakePrisma();
+    const svc = service(prisma);
+    const alice = { userId: 'alice', isAdmin: false };
+    const bob = { userId: 'bob', isAdmin: false };
+    const created: any = await svc.createServer({
+      name: 'Alice Tracker', transport: 'http',
+      url: 'https://tracker.example.com/mcp',
+    }, 'alice');
+    expect(created.ownerId).toBe('alice');
+
+    // Bob sees neither the entry nor its existence.
+    expect(await svc.getServers(undefined, { actor: bob })).toHaveLength(0);
+    await expect(svc.getServerById(created.id, { actor: bob }))
+      .rejects.toThrow(/not found/);
+    await expect(svc.updateServer(created.id, { enabled: false }, bob))
+      .rejects.toThrow(/not found/);
+    await expect(svc.deleteServer(created.id, bob))
+      .rejects.toThrow(/not found/);
+    await expect(svc.checkHealth(created.id, 'bob', bob))
+      .rejects.toThrow(/not found/);
+
+    // Alice toggles, edits and deletes her own.
+    const toggled: any = await svc.updateServer(
+      created.id, { enabled: false }, alice,
+    );
+    expect(toggled.enabled).toBe(false);
+    expect(await svc.getServers(undefined, { actor: alice }))
+      .toHaveLength(1);
+    await svc.deleteServer(created.id, alice);
+    expect(await svc.getServers(undefined, { actor: alice }))
+      .toHaveLength(0);
+  });
+
+  it('deployment-global rows are read-only for ordinary users', async () => {
+    const prisma = fakePrisma();
+    const svc = service(prisma);
+    const global: any = await svc.createServer({
+      name: 'Global', transport: 'http',
+      url: 'https://global.example.com/mcp',
+      headers: { Authorization: 'Bearer x' },
+    });
+    const bob = { userId: 'bob', isAdmin: false };
+    const seen: any[] = await svc.getServers(undefined, { actor: bob });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBeNull();
+    await expect(svc.updateServer(global.id, { enabled: false }, bob))
+      .rejects.toThrow(/not found/);
+    await expect(svc.deleteServer(global.id, bob))
+      .rejects.toThrow(/not found/);
+    const admin = { userId: 'root', isAdmin: true };
+    const toggled: any = await svc.updateServer(
+      global.id, { enabled: false }, admin,
+    );
+    expect(toggled.enabled).toBe(false);
   });
 });

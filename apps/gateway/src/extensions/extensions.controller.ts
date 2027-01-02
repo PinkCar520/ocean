@@ -62,10 +62,10 @@ export class ExtensionsController {
     const data = await this.extensions.list(this.principal(request), {
       q, form, state, category,
     });
-    // Custom-server writes stay administrator-only; the catalog
-    // surfaces that boundary instead of offering a dead entry.
-    const canWrite = await isAdministrator(request.user, this.prisma);
-    return { success: true, data, canWrite };
+    // Custom servers are per-user self-service; only deployment
+    // config sync stays administrator-only.
+    const canSync = await isAdministrator(request.user, this.prisma);
+    return { success: true, data, canWrite: true, canSync };
   }
 
   /** Client ID metadata document; the URL itself is the client_id. */

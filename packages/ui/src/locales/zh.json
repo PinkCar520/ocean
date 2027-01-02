@@ -1290,27 +1290,59 @@
   },
   "projects": {
     "title": "项目",
-    "subtitle": "管理并编排您的企业级知识资产与工作流。",
     "new_button": "新建项目",
-    "search_placeholder": "搜索项目名称或分类...",
+    "search_placeholder": "搜索项目…",
     "empty": "暂无项目",
-    "empty_desc": "创建一个新项目，开启您的 AI 协作之旅。",
-    "create_first": "创建您的第一个项目",
-    "create_modal": {
-      "title": "创建新项目",
-      "name_label": "项目名称",
-      "name_placeholder": "例如：Q4 合规审计",
-      "category_label": "所属分类",
-      "description_label": "项目描述",
-      "description_placeholder": "简要描述该项目的目标...",
-      "submit": "立即创建"
-    },
+    "empty_desc": "创建项目，把会话、指令与上下文放在一起。",
+    "create_first": "新建项目",
     "sort": {
-      "newest": "最新创建",
-      "assets": "资产数量"
+      "newest": "最近更新",
+      "name": "名称"
     },
-    "stats": {
-      "assets": "项资产"
+    "create_modal": {
+      "title": "新建项目",
+      "name_label": "您在做什么项目？",
+      "name_placeholder": "项目名称",
+      "goal_label": "您想实现什么目标？",
+      "goal_placeholder": "描述这个项目的目标（可选）",
+      "folder_label": "使用文件夹",
+      "folder_placeholder": "未选择（可选）",
+      "folder_browse": "选择文件夹",
+      "folder_clear": "清除",
+      "submit": "新建项目",
+      "create_failed": "创建失败，请重试。"
+    },
+    "page": {
+      "breadcrumb": "项目",
+      "pin": "置顶",
+      "unpin": "取消置顶",
+      "more": "更多",
+      "edit_details": "编辑详情",
+      "delete": "删除项目",
+      "composer_placeholder": "在项目中开始新会话…",
+      "send": "发送",
+      "recent": "最近使用",
+      "recent_empty": "尚无会话，在上方输入开始第一个会话。",
+      "instructions": "指令",
+      "instructions_empty": "添加项目指令，本项目会话都会遵循。",
+      "instructions_add": "添加指令",
+      "instructions_edit": "编辑指令",
+      "instructions_placeholder": "例如：回答先给结论，引用来源…",
+      "memory": "记忆",
+      "memory_desc": "仅限本人可见的统一记忆。",
+      "memory_view": "查看记忆",
+      "context": "上下文",
+      "context_empty": "添加文件或文档作参考，会话可检索取用。",
+      "context_add": "添加文件",
+      "context_delete": "删除",
+      "save": "保存",
+      "cancel": "取消",
+      "name_label": "名称",
+      "goal_label": "目标",
+      "load_failed": "项目加载失败。",
+      "retry": "重试",
+      "delete_confirm": "删除项目「{{name}}」？会话保留但不再归属本项目。",
+      "updated": "更新于 {{date}}"
     }
   },
   "knowledge_base": {
@@ -2055,7 +2087,11 @@
       "authorization_pending": "授权未完成，请完成授权或重新连接。",
       "connection_failed": "连接失败，请检查后重试。",
       "sync_conflict": "同步冲突，请处理后重试。",
-      "disabled": "已停用，启用后恢复可用。"
+      "disabled": "已停用，启用后恢复可用。",
+      "preregistered_oauth": "需预注册授权应用后连接",
+      "admin_approval": "需管理员批准后连接",
+      "client_review": "需客户端审核或名单批准后连接",
+      "local_app": "需本地应用配合连接"
     },
     "detail": {
       "publisher": "发布者",
@@ -2070,14 +2106,23 @@
       "access_tier": "访问级别",
       "token_optional": "或粘贴令牌",
       "open_editor": "打开编辑器",
-      "domains": "网络域名"
+      "domains": "网络域名",
+      "examples": "示例",
+      "setup": "接入步骤",
+      "components": "包含",
+      "info": "信息",
+      "capabilities": "功能",
+      "developer": "开发者",
+      "category": "类别",
+      "homepage": "主页",
+      "license": "许可证",
+      "actions": "可执行动作"
     },
     "add": "添加",
     "add_custom_server": "添加自定义服务器",
     "new_skill": "新建技能",
     "import_skill": "导入技能",
     "sync_server_config": "同步服务器配置",
-    "admin_only": "仅管理员可管理自定义服务器",
     "show_all": "显示全部",
     "show_less": "收起",
     "state_filter": "状态筛选",
@@ -2125,7 +2170,7 @@
       "status": "健康状态",
       "last_check": "最近检查",
       "endpoint": "端点",
-      "readonly": "只读：自定义服务器为全局配置，仅管理员可修改；你自己的 OAuth 连接仍可在此管理。",
+      "readonly": "只读：这是部署级配置，由管理员管理。你自己的自定义服务器可完全自助管理。",
       "delete_title": "删除自定义服务器",
       "delete_desc": "删除「{{name}}」？删除后会话立即不可用，且无法撤销。",
       "delete_failed": "删除失败，请重试。",
@@ -2186,6 +2231,35 @@
       "interface": "应用",
       "protocol": "协议服务",
       "distribution": "分发包"
+    },
+    "capability": {
+      "interactive": "交互",
+      "read": "读取",
+      "write": "写入",
+      "action": "动作"
+    },
+    "component_desc": {
+      "connection": "连接外部账号后在会话中使用其工具",
+      "instruction": "指令内容，触发后按其方法执行",
+      "interface": "带交互界面，在会话中打开",
+      "protocol": "协议工具与资源",
+      "distribution": "分发包，含上述组件"
+    },
+    "categories": {
+      "code": "开发工具",
+      "work": "工作协作",
+      "design": "设计",
+      "data": "数据",
+      "finance": "财务支付",
+      "infra": "基础设施",
+      "communication": "沟通",
+      "life": "生活",
+      "pm": "项目管理",
+      "cicd": "持续集成",
+      "vc": "版本控制",
+      "data_science": "数据科学",
+      "custom": "自定义",
+      "general": "通用"
     }
   }
 }

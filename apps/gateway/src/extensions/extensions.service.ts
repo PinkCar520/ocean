@@ -38,6 +38,8 @@ export interface ExtensionListItem {
     status: string;
     enabled: boolean;
     lastCheck?: string;
+    /** True when the current user owns (and may manage) the entry. */
+    owned: boolean;
   };
   grant?: {
     accountLabel?: string;
@@ -152,7 +154,10 @@ export class ExtensionsService {
     const [skills, servers, grants, installs, skillInstalls] =
       await Promise.all([
         this.prisma.skill.findMany({ where: { OR: [{ isPublic: true }, { userId }] }, orderBy: { updatedAt: 'desc' } }),
-        this.prisma.mCPServer.findMany({ orderBy: { updatedAt: 'desc' } }),
+        this.prisma.mCPServer.findMany({
+          where: { OR: [{ ownerId: userId }, { ownerId: null }] },
+          orderBy: { updatedAt: 'desc' },
+        }),
         this.prisma.extensionGrant.findMany({ where: { userId } }),
         this.prisma.extensionInstall.findMany({ where: { userId } }),
         this.prisma.skillInstallation.findMany({ where: { userId } }),
@@ -163,7 +168,8 @@ export class ExtensionsService {
     for (const grant of grants) {
       if (grant.status === 'failed'
         && grant.failureReason === 'authorization_pending'
-        && grant.authMethod === 'oauth-discovery') {
+        && (grant.authMethod === 'oauth-discovery'
+          || grant.authMethod === 'oauth-preregistered')) {
         const status = await this.oauth.status(userId, grant.extensionKey)
           .catch(() => undefined);
         if (status?.connected) {
@@ -264,6 +270,7 @@ export class ExtensionsService {
               transport: row.transport,
               status: row.status ?? 'unknown',
               enabled: row.enabled !== false,
+              owned: row.ownerId === userId,
               lastCheck: row.lastCheck
                 ? new Date(row.lastCheck).toISOString()
                 : undefined,
@@ -418,6 +425,23 @@ export class ExtensionsService {
           'Pre-registered OAuth client is not configured for this extension; configure it in the deployment environment first.',
         );
       }
+      await this.prisma.extensionGrant.upsert({
+        where: { extensionKey_userId: { extensionKey: key, userId } },
+        create: {
+          extensionKey: key, userId,
+          accessTier: input.accessTier ?? 'read', scopes: [],
+          status: 'failed', failureReason: 'authorization_pending',
+          authMethod: 'oauth-preregistered',
+        },
+        update: item.state === 'authorized'
+          ? { accessTier: input.accessTier ?? 'read' }
+          : {
+              accessTier: input.accessTier ?? 'read',
+              status: 'failed', failureReason: 'authorization_pending',
+              authMethod: 'oauth-preregistered', revokedAt: null,
+            },
+      });
+      await this.audit(userId, key, 'grant', 'oauth-preregistered-started');
       const { authorizationUrl } = await this.oauth.authorize(userId, key);
       return { authorizationUrl, method: 'preregistered' as const };
     }
@@ -425,6 +449,22 @@ export class ExtensionsService {
       throw new BadRequestException('Extension does not accept OAuth connection');
     }
     if (this.oauth.isRegistered(key)) {
+      await this.prisma.extensionGrant.upsert({
+        where: { extensionKey_userId: { extensionKey: key, userId } },
+        create: {
+          extensionKey: key, userId,
+          accessTier: input.accessTier ?? 'read', scopes: [],
+          status: 'failed', failureReason: 'authorization_pending',
+          authMethod: 'oauth-preregistered',
+        },
+        update: item.state === 'authorized'
+          ? { accessTier: input.accessTier ?? 'read' }
+          : {
+              accessTier: input.accessTier ?? 'read',
+              status: 'failed', failureReason: 'authorization_pending',
+              authMethod: 'oauth-preregistered', revokedAt: null,
+            },
+      });
       const { authorizationUrl } = await this.oauth.authorize(userId, key);
       return { authorizationUrl, method: 'registered' as const };
     }

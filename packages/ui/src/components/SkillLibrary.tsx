@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, BadgeCheck, Check, ChevronDown, ListFilter, Loader2,
-  MoreHorizontal, Plus, Search,
+  AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronDown,
+  ChevronRight, ListFilter, Loader2, MoreHorizontal, Plus, Search,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
 import { api } from '../lib/api-client';
 import { useInstalledSkills } from '../lib/useInstalledSkills';
+import { queuePendingPrompt } from '../lib/notification-reliability';
 import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
 import { SegmentedControl } from './ui/segmented-control';
@@ -44,6 +45,15 @@ export interface ExtensionItem {
     category?: string;
     keywords: string[];
     purpose: Localized;
+    description?: Localized;
+    examples?: Localized[];
+    setup?: {
+      restriction?: string;
+      steps: Localized[];
+      note?: Localized;
+    };
+    homepage?: string;
+    license?: string;
     limitations?: Localized;
     permissions: {
       dataScopes: string[]; read: string[]; write: string[];
@@ -59,7 +69,7 @@ export interface ExtensionItem {
   skill?: { source: string; owned: boolean; featured: boolean };
   customServer?: {
     id: string; transport: string; status: string;
-    enabled: boolean; lastCheck?: string;
+    enabled: boolean; lastCheck?: string; owned?: boolean;
   };
   sourceId?: string;
   grant?: {
@@ -82,9 +92,12 @@ export type ExploreEntry =
 export interface ExploreSection { id: string; entries: ExploreEntry[] }
 
 function isYours(item: ExtensionItem): boolean {
-  return item.origin === 'custom-server'
+  // Restricted presets are not "yours" until the user actually
+  // connected/installed them; needs_attention alone is a catalog state.
+  return (item.origin === 'custom-server' && item.customServer?.owned === true)
     || item.state === 'authorized'
-    || item.state === 'needs_attention'
+    || Boolean(item.grant)
+    || (item.install !== undefined && item.origin === 'skill')
     || item.skill?.owned === true;
 }
 
@@ -293,12 +306,16 @@ export function ExploreExtensions({
   resourceClient = api,
   token,
   onMainTabChange,
+  onNewChat,
   localSkills,
   skillActions,
+  initialItems,
+  initialSelectedKey,
 }: {
   resourceClient?: typeof api;
   token?: string | null;
   onMainTabChange?: (tab: string) => void;
+  onNewChat?: () => void;
   initialSkills?: unknown;
   initialStats?: unknown;
   localSkills?: LocalSkillEntry[];
@@ -306,18 +323,23 @@ export function ExploreExtensions({
     install: (id: string) => Promise<any>;
     uninstall: (id: string) => Promise<any>;
   };
+  /** Test/deep-link seams: seed catalog and open a detail page. */
+  initialItems?: ExtensionItem[];
+  initialSelectedKey?: string;
 }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language?.startsWith('zh') ? 'zh-CN' : 'en';
-  const [items, setItems] = useState<ExtensionItem[]>([]);
-  const [canWrite, setCanWrite] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<ExtensionItem[]>(initialItems ?? []);
+  const [canSync, setCanSync] = useState(false);
+  const [loading, setLoading] = useState(!initialItems);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [facet, setFacet] = useState<Facet>('all');
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    initialSelectedKey ?? null,
+  );
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [tokenValue, setTokenValue] = useState('');
@@ -339,7 +361,7 @@ export function ExploreExtensions({
     try {
       const data = await resourceClient.get<any>('/api/extensions');
       setItems(data.data ?? []);
-      setCanWrite(data.canWrite === true);
+      setCanSync(data.canSync === true);
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
@@ -348,7 +370,7 @@ export function ExploreExtensions({
     }
   }, [resourceClient]);
 
-  useEffect(() => { void reload(); }, [reload, token]);
+  useEffect(() => { if (!initialItems) void reload(); }, [reload, token, initialItems]);
   useEffect(() => {
     const onFocus = () => { void reload(); };
     window.addEventListener('focus', onFocus);
@@ -654,7 +676,7 @@ export function ExploreExtensions({
         <DropdownMenuItem onSelect={() => openDetail(item)}>
           {t('explore.menu.details', 'View details')}
         </DropdownMenuItem>
-        {item.origin === 'custom-server' && canWrite && (
+        {item.origin === 'custom-server' && item.customServer?.owned && (
           <>
             <DropdownMenuItem
               onSelect={() => {
@@ -832,6 +854,7 @@ export function ExploreExtensions({
 
   return (
     <div className="flex-1 overflow-y-auto bg-background p-6 font-sans text-foreground sm:p-10">
+      {!selected && (
       <div className="mx-auto w-full max-w-[1100px]">
         <h2 className="mb-5 text-2xl font-medium tracking-tight">
           {t('explore.title', 'Explore')}
@@ -898,13 +921,7 @@ export function ExploreExtensions({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={!canWrite}
-                title={canWrite
-                  ? undefined
-                  : t('explore.admin_only', 'Only administrators can manage custom servers')}
-                onSelect={openNewServer}
-              >
+              <DropdownMenuItem onSelect={openNewServer}>
                 {t('explore.add_custom_server', 'Add custom server')}
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -923,7 +940,7 @@ export function ExploreExtensions({
               >
                 {t('explore.import_skill', 'Import skill')}
               </DropdownMenuItem>
-              {canWrite && (
+              {canSync && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={syncServerConfig}>
@@ -934,11 +951,6 @@ export function ExploreExtensions({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {!canWrite && !loading && (
-          <p role="status" className="mb-2 text-[13px] text-muted-foreground">
-            {t('explore.admin_only', 'Only administrators can manage custom servers')}
-          </p>
-        )}
 
         {loadError && !loading && (
           <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
@@ -1009,48 +1021,253 @@ export function ExploreExtensions({
           })
         )}
       </div>
+      )}
 
-      <Dialog
-        open={selected !== undefined}
-        onOpenChange={(open) => { if (!open) setSelectedKey(null); }}
-      >
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-          {selected && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-1.5">
-                  {selected.entity.name[lang]}
-                  {selected.entity.verified && (
-                    <BadgeCheck
-                      aria-label={t('explore.verified', 'Verified')}
-                      className="size-4 text-muted-foreground"
-                    />
-                  )}
-                </DialogTitle>
-                <DialogDescription>
-                  {selected.entity.summary[lang]}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4 text-sm">
-                <p className="text-muted-foreground">
-                  {selected.entity.purpose[lang]}
+      {selected && (
+        <div className="mx-auto w-full max-w-[880px]">
+          <nav aria-label={t('explore.title', 'Explore')}
+            className="mb-6 flex items-center gap-1.5 text-sm text-muted-foreground">
+            <button type="button" onClick={() => setSelectedKey(null)}
+              className="inline-flex items-center gap-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary">
+              <ArrowLeft className="size-4" />
+              {t('explore.title', 'Explore')}
+            </button>
+            <ChevronRight className="size-4" />
+            <span className="text-foreground">{selected.entity.name[lang]}</span>
+          </nav>
+          <div className="flex flex-wrap items-start gap-4">
+            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-muted text-2xl font-medium uppercase text-muted-foreground">
+              {selected.entity.name[lang].charAt(0)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="flex items-center gap-1.5 text-2xl font-semibold tracking-tight">
+                {selected.entity.name[lang]}
+                {selected.entity.verified && (
+                  <BadgeCheck
+                    aria-label={t('explore.verified', 'Verified')}
+                    className="size-5 text-muted-foreground"
+                  />
+                )}
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {sourceLabel(selected)}
+                {' · '}
+                {selected.entity.summary[lang]}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {selected.state === 'authorized' && (
+                <span className="inline-flex items-center gap-1 text-sm text-status-success">
+                  <Check className="size-4" />
+                  {t('explore.states.authorized', 'Authorized')}
+                </span>
+              )}
+              {entryMenu(selected)}
+              {selected.origin !== 'custom-server'
+                && selected.forms.includes('connection')
+                && selected.state !== 'authorized'
+                && (selected.entity.forms.connection.authMethods?.some(
+                  (m: string) => m.startsWith('oauth'),
+                ) || selected.entity.forms.connection.authMethods?.includes('token')) && (
+                <button
+                  type="button"
+                  disabled={busyKey === selected.entity.key}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-primary"
+                  onClick={() => {
+                    if (selected.entity.forms.connection.authMethods?.some(
+                      (m: string) => m.startsWith('oauth'),
+                    )) {
+                      void connectOAuth(selected);
+                    } else {
+                      document.getElementById('explore-token-input')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      document.getElementById('explore-token-input')?.focus();
+                    }
+                  }}
+                >
+                  <Plus className="size-4" />
+                  {t('explore.connect', 'Connect')}
+                </button>
+              )}
+              {selected.forms.includes('instruction') && selected.sourceId
+                && selected.state !== 'authorized' && (
+                <button
+                  type="button"
+                  disabled={busyKey === selected.entity.key}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-primary"
+                  onClick={() => void toggleSkill(selected)}
+                >
+                  <Plus className="size-4" />
+                  {t('library.common.install', 'Install')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {actionError && (
+            <p role="alert" className="mt-4 text-sm text-destructive">{actionError}</p>
+          )}
+          {(selected.entity.examples?.length ?? 0) > 0 && (
+            <section aria-label={t('explore.detail.examples', 'Examples')}
+              className="mt-8 rounded-2xl bg-muted/50 p-4 sm:p-6">
+              <div className="space-y-3">
+                {selected.entity.examples!.map((example, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    onClick={() => {
+                      queuePendingPrompt(example[lang]);
+                      onNewChat?.();
+                      onMainTabChange?.('chat');
+                    }}
+                    className="flex w-full items-center gap-3 rounded-2xl bg-background px-4 py-3 text-left text-sm shadow-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <span className="min-w-0 flex-1">{example[lang]}</span>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="mt-8 space-y-6 text-sm">
+                <p className="whitespace-pre-line leading-relaxed text-foreground/90">
+                  {(selected.entity.description ?? selected.entity.purpose)[lang]}
                 </p>
+                {selected.entity.setup && (
+                  <section aria-label={t('explore.detail.setup', 'Setup')}>
+                    <h3 className="mb-2 text-base font-semibold">
+                      {t('explore.detail.setup', 'Setup')}
+                    </h3>
+                    {selected.entity.setup.note && (
+                      <p className="mb-3 text-muted-foreground">
+                        {selected.entity.setup.note[lang]}
+                      </p>
+                    )}
+                    <ol className="space-y-3">
+                      {selected.entity.setup.steps.map((step, index) => (
+                        <li key={index}
+                          className="flex gap-3 rounded-xl bg-muted/50 px-4 py-3">
+                          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-background text-[13px] font-medium">
+                            {index + 1}
+                          </span>
+                          <span className="leading-relaxed">{step[lang]}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
+                <section aria-label={t('explore.detail.components', 'Included')}>
+                  <h3 className="mb-2 text-base font-semibold">
+                    {t('explore.detail.components', 'Included')}
+                    {' '}
+                    <span className="font-normal text-muted-foreground">
+                      {displayForms(selected.forms).length
+                        + (selected.entity.forms.protocol?.endpoints?.length ?? 0)}
+                    </span>
+                  </h3>
+                  <ul className="divide-y divide-border/60">
+                    {displayForms(selected.forms).map((form) => (
+                      <li key={form} className="flex items-start gap-3 py-3">
+                        <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
+                          {selected.entity.name[lang].charAt(0)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-medium">
+                            {selected.entity.name[lang]}
+                            {' · '}
+                            {t(`explore.forms.${form}`, form)}
+                          </p>
+                          <p className="text-muted-foreground">
+                            {t(`explore.component_desc.${form}`, form)}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                    {(selected.entity.forms.protocol?.endpoints ?? [])
+                      .map((endpoint: any) => (
+                        <li key={endpoint.url}
+                          className="flex items-start gap-3 py-3">
+                          <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted text-base font-medium uppercase text-muted-foreground">
+                            {endpoint.label[lang].charAt(0)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-medium">{endpoint.label[lang]}</p>
+                            <p className="truncate font-mono text-[13px] text-muted-foreground">
+                              {endpoint.url}
+                            </p>
+                          </div>
+                        </li>
+                      ))}
+                  </ul>
+                </section>
+                <section aria-label={t('explore.detail.info', 'Information')}>
+                  <h3 className="mb-2 text-base font-semibold">
+                    {t('explore.detail.info', 'Information')}
+                  </h3>
+                  <dl className="space-y-2">
+                    <div className="flex gap-4">
+                      <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.capabilities', 'Capabilities')}</dt>
+                      <dd>{[
+                        selected.forms.includes('interface')
+                          ? t('explore.capability.interactive', 'Interactive')
+                          : null,
+                        selected.entity.permissions.read.length > 0
+                          ? t('explore.capability.read', 'Read') : null,
+                        selected.entity.permissions.write.length > 0
+                          ? t('explore.capability.write', 'Write') : null,
+                        selected.entity.permissions.actions.length > 0
+                          ? t('explore.capability.action', 'Actions') : null,
+                      ].filter(Boolean).join(', ') || '—'}</dd>
+                    </div>
+                    <div className="flex gap-4">
+                      <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.developer', 'Developer')}</dt>
+                      <dd className="flex items-center gap-1.5">
+                        {selected.origin === 'custom-server'
+                          ? t('explore.custom_source', 'Custom server')
+                          : selected.entity.publisher}
+                        {selected.entity.verified && (
+                          <BadgeCheck className="size-4 text-muted-foreground" />
+                        )}
+                      </dd>
+                    </div>
+                    {selected.entity.category && (
+                      <div className="flex gap-4">
+                        <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.category', 'Category')}</dt>
+                        <dd>{t(`explore.categories.${selected.entity.category}`, selected.entity.category)}</dd>
+                      </div>
+                    )}
+                    {!['1.0.0', '0.0.0'].includes(selected.entity.version) && (
+                    <div className="flex gap-4">
+                      <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.version', 'Version')}</dt>
+                      <dd>{selected.entity.version}</dd>
+                    </div>
+                    )}
+                    {selected.entity.homepage && (
+                      <div className="flex gap-4">
+                        <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.homepage', 'Homepage')}</dt>
+                        <dd className="min-w-0 truncate">
+                          <a href={selected.entity.homepage} target="_blank"
+                            rel="noopener noreferrer" className="underline">
+                            {selected.entity.homepage}
+                          </a>
+                        </dd>
+                      </div>
+                    )}
+                    {selected.entity.license && (
+                      <div className="flex gap-4">
+                        <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.license', 'License')}</dt>
+                        <dd>{selected.entity.license}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </section>
                 {selected.entity.limitations && (
                   <p className="text-muted-foreground">
                     {selected.entity.limitations[lang]}
                   </p>
                 )}
                 <dl className="space-y-2">
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">{t('explore.detail.publisher', 'Publisher')}</dt>
-                    <dd>{selected.origin === 'custom-server'
-                      ? t('explore.custom_source', 'Custom server')
-                      : selected.entity.publisher}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">{t('explore.detail.version', 'Version')}</dt>
-                    <dd>{selected.entity.version}</dd>
-                  </div>
                   <div className="flex justify-between gap-4">
                     <dt className="text-muted-foreground">{t('explore.detail.state', 'State')}</dt>
                     <dd className={STATE_STYLE[selected.state]}>
@@ -1075,7 +1292,8 @@ export function ExploreExtensions({
                   )}
                 </dl>
                 {(selected.entity.permissions.read.length > 0
-                  || selected.entity.permissions.write.length > 0) && (
+                  || selected.entity.permissions.write.length > 0
+                  || selected.entity.permissions.actions.length > 0) && (
                   <div>
                     <h4 className="mb-1 font-medium">
                       {t('explore.detail.permissions', 'Permissions')}
@@ -1088,6 +1306,11 @@ export function ExploreExtensions({
                     {selected.entity.permissions.write.length > 0 && (
                       <p className="text-muted-foreground">
                         {t('explore.detail.write', 'Writes')}: {selected.entity.permissions.write.join(', ')}
+                      </p>
+                    )}
+                    {selected.entity.permissions.actions.length > 0 && (
+                      <p className="text-muted-foreground">
+                        {t('explore.detail.actions', 'Actions')}: {selected.entity.permissions.actions.join(', ')}
                       </p>
                     )}
                     {selected.entity.permissions.networkDomains.length > 0 && (
@@ -1111,9 +1334,9 @@ export function ExploreExtensions({
 
                 {selected.origin === 'custom-server' && selected.customServer && (
                   <div className="space-y-3 border-t border-border pt-3">
-                    {!canWrite && (
+                    {!selected.customServer.owned && (
                       <p role="status" className="text-muted-foreground">
-                        {t('explore.custom.readonly', 'Read-only: custom servers are global configuration and only administrators can change them.')}
+                        {t('explore.custom.readonly', 'Read-only: this is deployment configuration managed by administrators. Your own custom servers are fully yours to manage.')}
                       </p>
                     )}
                     <dl className="space-y-2">
@@ -1209,7 +1432,7 @@ export function ExploreExtensions({
                         )}
                       </div>
                     )}
-                    {canWrite && (
+                    {selected.customServer.owned && (
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="flex items-center gap-2">
                           <Switch
@@ -1258,7 +1481,10 @@ export function ExploreExtensions({
                 )}
                 {selected.origin !== 'custom-server'
                   && selected.forms.includes('connection')
-                  && selected.state !== 'authorized' && (
+                  && selected.state !== 'authorized'
+                  && !selected.entity.forms.connection.authMethods?.every(
+                    (m: string) => m === 'none',
+                  ) && (
                   <div className="space-y-3">
                     <label className="block">
                       <span className="mb-1 block text-muted-foreground">
@@ -1280,6 +1506,7 @@ export function ExploreExtensions({
                           {t('explore.detail.token_optional', 'Or paste a token')}
                         </span>
                         <Input
+                          id="explore-token-input"
                           type="password"
                           value={tokenValue}
                           onChange={(e) => setTokenValue(e.target.value)}
@@ -1290,7 +1517,7 @@ export function ExploreExtensions({
                   </div>
                 )}
               </div>
-              <DialogFooter className="flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 border-t border-border pt-4">
                 {selected.forms.includes('instruction') && selected.sourceId && (
                   <>
                     <button
@@ -1331,14 +1558,6 @@ export function ExploreExtensions({
                         {t('explore.connect_token', 'Connect with token')}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      disabled={busyKey === selected.entity.key}
-                      className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                      onClick={() => void connectOAuth(selected)}
-                    >
-                      {t('explore.connect', 'Connect')}
-                    </button>
                   </>
                 )}
                 {selected.origin !== 'custom-server'
@@ -1365,11 +1584,9 @@ export function ExploreExtensions({
                       : t('explore.enable', 'Enable')}
                   </button>
                 )}
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+              </div>
+        </div>
+      )}
 
       <Dialog
         open={serverForm !== null}

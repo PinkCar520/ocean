@@ -71,14 +71,53 @@ describe('ExtensionsService', () => {
     disconnect: async () => ({ connected: false }),
   };
 
-  it('lists seven preset groups as unified entities with one state', async () => {
+  it('lists the full preset catalog as unified entities with one state', async () => {
     const service = new ExtensionsService(fakePrisma() as any, {} as any, oauth);
     const items = await service.list('user-1');
     expect(items).toHaveLength(PRESET_EXTENSIONS.length);
-    expect(items.map((i) => i.entity.key)).toContain('official.notion');
-    expect(items.every((i) => i.state === 'pending_authorization')).toBe(true);
-    const google = items.find((i) => i.entity.key === 'official.google-workspace');
-    expect(google?.entity.forms.protocol?.endpoints).toHaveLength(9);
+    expect(PRESET_EXTENSIONS.length).toBeGreaterThanOrEqual(29);
+    const keys = items.map((i) => i.entity.key);
+    for (const key of [
+      'official.github', 'official.canva', 'official.supabase',
+      'official.airtable', 'official.square', 'official.paypal',
+      'official.stripe', 'official.cloudflare', 'official.asana',
+      'official.box', 'official.vercel', 'official.figma-local',
+      'official.slack', 'official.neon', 'official.posthog',
+    ]) expect(keys).toContain(key);
+    // Google Workspace products are separate entries, one identity each.
+    const google = items.filter((i) => i.entity.key.startsWith('official.google-'));
+    expect(google).toHaveLength(9);
+    expect(new Set(google.map(
+      (i) => i.entity.forms.protocol?.endpoint,
+    )).size).toBe(9);
+    // Every preset carries examples and a long description for detail.
+    expect(items.every((i) => (i.entity.examples?.length ?? 0) > 0)).toBe(true);
+    expect(items.every((i) => i.entity.description)).toBe(true);
+    // Restricted entries read as needs_attention with the real reason;
+    // unrestricted connection entries wait for authorization.
+    const byKey = new Map(items.map((i) => [i.entity.key, i]));
+    expect(byKey.get('official.github')?.state).toBe('pending_authorization');
+    expect(byKey.get('official.google-gmail')).toMatchObject({
+      state: 'needs_attention', stateReason: 'preregistered_oauth',
+    });
+    expect(byKey.get('official.square')).toMatchObject({
+      state: 'needs_attention', stateReason: 'client_review',
+    });
+    expect(byKey.get('official.box')).toMatchObject({
+      state: 'needs_attention', stateReason: 'admin_approval',
+    });
+    expect(byKey.get('official.figma-local')).toMatchObject({
+      state: 'needs_attention', stateReason: 'local_app',
+    });
+    // Auth methods match the verified provider surface.
+    const methods = (key: string) =>
+      byKey.get(key)?.entity.forms.connection?.authMethods;
+    expect(methods('official.supabase')).toContain('oauth-discovery');
+    expect(methods('official.canva')).toEqual(['oauth-preregistered']);
+    expect(methods('official.paypal')).toEqual(['token']);
+    expect(byKey.get('official.paypal')?.entity.forms.protocol?.endpoint)
+      .toBe('https://mcp.paypal.com/http');
+    expect(methods('official.figma-local')).toEqual(['none']);
   });
 
   it('token connect encrypts, authorizes, audits, and revoke clears', async () => {

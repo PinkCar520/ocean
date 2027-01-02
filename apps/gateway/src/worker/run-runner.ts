@@ -424,6 +424,42 @@ export class RunRunner {
             query: takeover.input,
           }).catch(() => undefined)
         : undefined;
+      // Project instructions + context documents ride at the system
+      // tail with memory (prefix-cache discipline). The session row
+      // is the authority for project attribution.
+      let projectBlock: string | undefined;
+      const projectSessionId = takeover.settings?.sessionId;
+      if (typeof projectSessionId === 'string' && this.prisma) {
+        try {
+          const row = await (this.prisma as any).session.findFirst({
+            where: { id: projectSessionId, userId },
+            select: { projectId: true },
+          });
+          if (row?.projectId) {
+            const project = await (this.prisma as any).knowledgeProject.findFirst({
+              where: { id: row.projectId },
+              select: { name: true, description: true, instructions: true },
+            });
+            const docs = await (this.prisma as any).document.findMany({
+              where: { projectId: row.projectId },
+              select: { title: true },
+              orderBy: { createdAt: 'desc' }, take: 50,
+            }).catch(() => []);
+            if (project) {
+              projectBlock = [
+                `## Project: ${project.name}`,
+                project.description ? `Goal: ${project.description}` : '',
+                project.instructions
+                  ? `Project instructions (follow within system rules and tool permissions):\n${String(project.instructions).slice(0, 20000)}`
+                  : '',
+                docs.length
+                  ? `Project context documents available via knowledge search: ${docs.map((d: any) => d.title).join('; ')}`
+                  : '',
+              ].filter(Boolean).join('\n\n');
+            }
+          }
+        } catch { projectBlock = undefined; }
+      }
       if (!memoryBlock || (!memoryAccess.read && !memoryAccess.write)) {
         const memoryIndex = tools.findIndex(tool => tool.name === MEMORY_TOOL_NAME);
         if (memoryIndex !== -1) tools.splice(memoryIndex, 1);
@@ -478,6 +514,7 @@ export class RunRunner {
           // semantics (SIM echo, provider fixtures, real-model turn
           // structure after tool results). System head stays byte-stable
           // for prefix caching; only this tail varies.
+          projectBlock,
           memoryBlock,
         ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
