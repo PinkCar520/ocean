@@ -211,11 +211,13 @@ async function shell(page,host,lang,theme,info,records){
  await page.mouse.move(0,0);
  await capture(page,info,prefix+'-project-detail',page.getByRole('heading',{name:'Visual review project',level:2,exact:true}),records);
  await verifyOpaqueTextContrast(page.getByRole('button',{name:tr.knowledge_base.ingest.button,exact:true}));
- await page.getByRole('button',{name:tr.sidebar.library,exact:true}).click();
- // The heading is already visible while the catalog is still rendering skeletons.
- await capture(page,info,prefix+'-skills',page.getByText(tr.library.common.no_results,{exact:true}),records);
- await page.getByRole('radio',{name:tr.library.common.mcp_servers,exact:true}).click();
- await capture(page,info,prefix+'-mcp-servers',page.getByText(tr.ui_management.mcp_empty,{exact:true}),records);
+ await page.getByRole('button',{name:tr.sidebar.explore,exact:true}).click();
+ // Explore is one catalog surface: search, facet tabs, add menu,
+ // sections; custom servers live in the same catalog, no MCP tab.
+ await capture(page,info,prefix+'-explore',page.getByRole('heading',{name:tr.explore.title,exact:true}),records);
+ await page.getByRole('button',{name:tr.explore.add,exact:true}).click();
+ await capture(page,info,prefix+'-explore-add-menu',page.getByRole('menuitem',{name:tr.explore.add_custom_server,exact:true}),records);
+ await page.keyboard.press('Escape');
  await page.getByRole('button',{name:tr.sidebar.workflows,exact:true}).click();
  // Require localized, loaded content, not just the route or shell heading.
  await capture(page,info,prefix+'-workflows',page.getByText(tr.workflows.empty,{exact:true}),records);

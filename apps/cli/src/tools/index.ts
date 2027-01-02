@@ -3,7 +3,9 @@ import { executeTool } from '@ocean/local-tools/tools/base.js';
 import { createUIKit } from '@ocean/contracts';
 import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from '@ocean/local-tools/tools/bash-approval.js';
 import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, referenceFiniteReadOperands, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
-import type { CliToolGate } from './core-tool-authorization.js';
+import type { CliToolGate, AdditionalPermissionRestriction } from './core-tool-authorization.js';
+import { classifyPathAlias, defaultPermissionPathFs } from './permission-path-evidence.js';
+import type { PermissionNotice } from '@ocean/core';
 import { SecurityEngine } from '@ocean/local-tools/utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, isExemptLaunchTarget, isProtectedDirectoryCreation, type SkillBinding } from '@ocean/core';
 import { lstat, realpath } from 'node:fs/promises';
@@ -164,12 +166,71 @@ export async function toAgentToolSet(
     additionalDirectories: context.commandAdditionalDirectories,
     sessionId: () => context.getSessionId?.() ?? context.sessionId,
   });
+  // Host filesystem evidence for every permission path resolution
+  // below (docs/specs/permissions-and-approval.md): one view of the
+  // filesystem decides alias, boundary and restriction checks.
+  const pathFs = context.permissionPathEvidence ?? defaultPermissionPathFs;
+  const securityFor = (cwd: string, roots: readonly string[] = []) =>
+    new SecurityEngine(cwd, roots, undefined, pathFs);
+  type PathRestriction = AdditionalPermissionRestriction;
+  const restrictionDeny = (notice: PermissionNotice, reason: string): PathRestriction =>
+    ({ action: 'deny', kind: 'restriction', notice, reason });
+  const restrictionAsk = (notice: PermissionNotice, reason: string): PathRestriction =>
+    ({ action: 'ask', kind: 'restriction', notice, reason });
+  const unprovenAsk = (notice: PermissionNotice, reason: string): PathRestriction =>
+    ({ action: 'ask', kind: 'unproven', notice, reason });
+  /** Classify a thrown path-validation error: hard restrictions
+   * deny, anything that merely could not be proven asks. */
+  const restrictionForError = (error: unknown): PathRestriction => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/credential-like|protected environment file/i.test(message)) {
+      return restrictionDeny('credential-denied', message);
+    }
+    if (/outside workspace|outside allowed/i.test(message)) {
+      return restrictionDeny('outside-workspace-denied', message);
+    }
+    if (/protected/i.test(message)) {
+      return restrictionDeny('protected-denied', message);
+    }
+    // Ambiguous alias spellings and dangling symlinks are a real
+    // restriction, not a validation anomaly: the spelling can name a
+    // different file than the one that was checked.
+    if (/unsafe filesystem path|dangling symlink/i.test(message)) {
+      return restrictionDeny('restriction-denied', message);
+    }
+    return unprovenAsk('validation-failed',
+      `Path validation could not be completed: ${message}`);
+  };
+  const noticeForDecision = (
+    decision: { action: string; source?: string; reason?: string },
+  ): PermissionNotice => {
+    if (decision.source === 'plan') return 'planning-denied';
+    if (decision.source === 'deny-rule' || decision.source === 'rule') {
+      return decision.action === 'deny' ? 'rule-denied' : 'rule-ask';
+    }
+    const reason = decision.reason ?? '';
+    if (/matched (?:deny|ask) rule|deny rule|ask rule/i.test(reason)) {
+      return decision.action === 'deny' ? 'rule-denied' : 'rule-ask';
+    }
+    if (/credential|\.env\b/i.test(reason)) return 'credential-denied';
+    if (/protected/i.test(reason)) return 'protected-denied';
+    if (/outside/i.test(reason)) return 'outside-workspace-denied';
+    return decision.action === 'deny'
+      ? 'restriction-denied' : 'restriction-ask';
+  };
+  const auditDeny = (reason: string | undefined): PathRestriction =>
+    restrictionDeny(
+      /protected environment file/i.test(reason ?? '')
+        ? 'credential-denied'
+        : /protected path/i.test(reason ?? '')
+          ? 'protected-denied' : 'restriction-denied',
+      reason ?? 'Command denied by the shell audit.');
   const executionContext = async () => {
     const sessionId = context.getSessionId?.() ?? context.sessionId;
     const session = planStorage ? await planStorage.load(sessionId, context.cwd) : undefined;
     if (!session?.worktree) return { ...context, sessionId };
-    const target = await new SecurityEngine(context.cwd).resolveWorkspacePath(session.worktree.path);
-    const managedRoot = path.join(await new SecurityEngine(context.cwd).resolveWorkspacePath('.ocean'), 'worktrees') + path.sep;
+    const target = await securityFor(context.cwd).resolveWorkspacePath(session.worktree.path);
+    const managedRoot = path.join(await securityFor(context.cwd).resolveWorkspacePath('.ocean'), 'worktrees') + path.sep;
     if (!target.startsWith(managedRoot)) throw new Error('Unsafe persisted worktree binding');
     const listing = await new GitTool(context.cwd).execute({ action: 'worktree_list' });
     if (!listing.success || !listing.data.some((item: any) => item.worktree === target && item.branch === session.worktree!.branch)) throw new Error('Persisted worktree is missing or its branch changed');
@@ -220,10 +281,10 @@ export async function toAgentToolSet(
     if (typeof input?.path !== 'string' || !input.path.trim()) {
       throw new Error('A filesystem path is required.');
     }
-    const workspace = await realpath(cwd);
+    const workspace = await pathFs.realpath(cwd);
     const lexical = path.resolve(workspace, input.path);
     const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
-    const security = new SecurityEngine(workspace, [...additionalWorkingDirectories.keys()]);
+    const security = securityFor(workspace, [...additionalWorkingDirectories.keys()]);
     const resolved = await security.resolvePathForPermissionCheck(input.path);
     const readable = readFileTools.has(name) || ['file_edit', 'file_patch', 'NotebookEdit'].includes(name);
     if (readable) {
@@ -235,8 +296,12 @@ export async function toAgentToolSet(
     try { workingResolved = await security.resolveWorkspacePath(input.path); }
     catch { outsideWorkingDirectory = true; }
     if (workingResolved !== undefined && workingResolved !== resolved) throw new Error('Filesystem path changed during permission evaluation.');
-    // A symlink crossing the working-root boundary never inherits a grant.
-    if (outsideWorkingDirectory && lexical !== resolved) throw new Error('Path resolves outside workspace; use the canonical target.');
+    // A case-only spelling of the same file is judged by its
+    // canonical path (docs/specs/permissions-and-approval.md); a
+    // symlink crossing the working-root boundary never inherits a grant.
+    const alias = await classifyPathAlias(lexical, resolved, pathFs);
+    const caseOnly = alias === 'case-only';
+    if (outsideWorkingDirectory && lexical !== resolved && !caseOnly) throw new Error('Path resolves outside workspace; use the canonical target.');
     // Ocean's edit tools return a full-content preview. An external Edit
     // rule must not expose content restricted by a separate Read rule.
     if (outsideWorkingDirectory && ['file_edit', 'file_patch', 'NotebookEdit'].includes(name) &&
@@ -250,14 +315,30 @@ export async function toAgentToolSet(
     const resource = allowInternalResource && !original.managedRulesOnly &&
       original.action !== 'deny' && !(original.action === 'ask' && original.source !== 'default')
       ? internalResource(name, lexical, resolved) : undefined;
+    // A credential target reached through an alias hard-denies like
+    // a credential read, instead of downgrading to a classifier
+    // ask (docs/specs/permissions-and-approval.md). Naming the
+    // credential file directly keeps its existing tier behavior;
+    // host internal resources keep their carve-out.
+    if (!readable && !resource && alias !== 'identical' && !caseOnly) {
+      security.assertReadablePath(resolved);
+    }
     const permissionContext = {
+      // Symlink/unverified alias evidence downgrades an otherwise
+      // ordinary in-workspace target to an unproven ask in the
+      // check itself, so every consumer sees the same decision
+      // (docs/specs/permissions-and-approval.md).
+      aliasNotice: alias === 'symlink' ? 'symlink-alias' as const
+        : alias === 'other' || alias === 'unproven'
+          ? 'validation-failed' as const : undefined,
       internalResources: resource ? [resource] : undefined,
-      workspace, additionalWorkingDirectories, mode: permissionPolicy.getSelectedMode(), planning: permissionPolicy.isPlanning(), autoPolicies: permissionPolicy.getAutoPolicies(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
+      workspace, additionalWorkingDirectories, mode: permissionPolicy.getSelectedMode(), planning: permissionPolicy.isPlanning(), autoPolicies: permissionPolicy.getAutoPolicies(), pathsToCheck: caseOnly ? [resolved, resolved] : [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
       evaluate: (candidate: string) => {
         const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
-        // Preserve exact session grants only for the identical non-aliased
-        // target and never override an explicit rule on an absolute path.
-        if (lexical === resolved && original.action === 'allow' && original.source === 'session' &&
+        // Preserve exact session grants only for the identical or
+        // proven case-only target and never override an explicit
+        // rule on an absolute path.
+        if ((lexical === resolved || caseOnly) && original.action === 'allow' && original.source === 'session' &&
             decision.action === 'ask' && decision.source === 'default') return original;
         return decision;
       },
@@ -267,10 +348,31 @@ export async function toAgentToolSet(
     // parent. Only inspect metadata after a default ask has produced a
     // suggestion, and never grant anything based on that metadata.
     if (result.behavior === 'ask' && result.suggestions?.length && outsideWorkingDirectory &&
-        lexical === resolved && await lstat(resolved).then(info => info.isDirectory()).catch(() => false)) {
+        (lexical === resolved || caseOnly) && await pathFs.lstat(resolved).then(info => info.isDirectory()).catch(() => false)) {
       result = check({ ...permissionContext, targetIsDirectory: true });
     }
-    return { result, resolved, outsideWorkingDirectory };
+    if (caseOnly && result.behavior !== 'deny') {
+      // Canonical judging must not launder a restriction written
+      // against the spelling the model actually used.
+      const lexicalRestriction = permissionPolicy.internalPathRestriction(
+        lexical, !readFileTools.has(name));
+      const lexicalDecision = permissionPolicy.evaluateDecision(
+        name, { ...input, path: lexical });
+      const restricted = lexicalRestriction
+        ?? (lexicalDecision.action === 'deny'
+          || (lexicalDecision.action === 'ask'
+            && lexicalDecision.source !== 'default')
+          ? lexicalDecision : undefined);
+      if (restricted?.action === 'deny') {
+        result = { behavior: 'deny', reason: restricted.reason,
+          notice: noticeForDecision(restricted) };
+      } else if (restricted?.action === 'ask'
+        && (result.behavior === 'allow' || result.defaultAsk)) {
+        result = { behavior: 'ask', reason: restricted.reason,
+          notice: noticeForDecision(restricted) };
+      }
+    }
+    return { result, resolved, outsideWorkingDirectory, alias };
   };
   // GrepTool/GlobTool in the reference delegate their getPath() to the same
   // Read decision as FileReadTool. Tool-specific restrictions remain in
@@ -295,111 +397,322 @@ export async function toAgentToolSet(
   };
   const verifyScopedBashRead = async (input: Record<string, unknown>, cwd: string): Promise<{
     decision: 'deny' | 'ask' | 'allow'; directory?: string; managed?: ManagedDirectorySearch;
+    restriction?: PathRestriction;
   } | undefined> => {
     const candidate = scopedBashRead(input);
     if (!candidate) return;
-    const security = new SecurityEngine(cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
-    let effective = await security.resolveWorkspacePath(String(input.cwd || '.'));
-    let ask = false;
+    const security = securityFor(cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    let effective: string;
+    try {
+      effective = await security.resolveWorkspacePath(String(input.cwd || '.'));
+    } catch (error) {
+      const restriction = restrictionForError(error);
+      return { decision: restriction.action, restriction };
+    }
+    // Restriction asks outrank unproven asks; a hard deny returns at once.
+    let askRestriction: PathRestriction | undefined;
+    let cdVerified = false;
+    const noteAsk = (restriction: PathRestriction) => {
+      if (!askRestriction || (askRestriction.kind === 'unproven'
+        && restriction.kind === 'restriction')) askRestriction = restriction;
+    };
     // Do not bypass an enabled OS sandbox with a host-managed traversal.
     const managed = candidate.managed && !permissionPolicy.getSandboxPolicy(effective).enabled ? candidate.managed : undefined;
-    if (candidate.managed && !managed) ask = true;
-    if (!security.auditCommand(String(input.command)).allowed) return { decision: 'deny' };
+    if (candidate.managed && !managed) {
+      noteAsk(unprovenAsk('unproven-read-only',
+        'Directory traversal cannot be proven read-only under the sandbox.'));
+    }
+    const audit = security.auditCommand(String(input.command));
+    if (!audit.allowed) {
+      const restriction = auditDeny(audit.reason);
+      return { decision: 'deny', restriction };
+    }
     for (const [i, read] of candidate.reads.entries()) {
       const segment = candidate.segments[i];
-      if (!security.auditCommand(segment.text).allowed) return { decision: 'deny' };
+      const segmentAudit = security.auditCommand(segment.text);
+      if (!segmentAudit.allowed) {
+        const restriction = auditDeny(segmentAudit.reason);
+        return { decision: 'deny', restriction };
+      }
       for (const redirect of segment.redirects ?? []) {
         if (redirect.op === '>&') continue; // exact 2>&1, proved by both parsers
         // /dev/null is the sole special target. Do not grant its parent or
         // arbitrary device paths; verify it is the real character device.
-        if (redirect.target !== '/dev/null' || await realpath('/dev/null') !== '/dev/null' ||
-            !(await lstat('/dev/null')).isCharacterDevice()) return { decision: 'deny' };
+        // Any other redirect target is judged like a path operand:
+        // hard restrictions deny, the rest merely withholds the
+        // deterministic allow instead of hard-denying.
+        if (redirect.target !== '/dev/null') {
+          const lexical = path.resolve(effective, redirect.target);
+          try {
+            const resolved = await security.resolvePathForPermissionCheck(lexical);
+            if (redirect.op === '<') {
+              security.assertReadablePath(lexical);
+              security.assertReadablePath(resolved);
+              await security.resolveWorkspacePath(lexical);
+            }
+            for (const target of new Set([lexical, resolved])) {
+              const rule = permissionPolicy.internalPathRestriction(
+                target, redirect.op !== '<');
+              if (rule?.action === 'deny') {
+                const restriction = restrictionDeny(
+                  noticeForDecision(rule), rule.reason);
+                return { decision: 'deny', restriction };
+              }
+              if (rule?.action === 'ask') {
+                noteAsk(restrictionAsk(noticeForDecision(rule), rule.reason));
+              }
+            }
+          } catch (error) {
+            const restriction = restrictionForError(error);
+            if (restriction.action === 'deny') {
+              return { decision: 'deny', restriction };
+            }
+            noteAsk(restriction);
+          }
+          noteAsk(unprovenAsk('unproven-read-only',
+            'A redirect target cannot be proven read-only.'));
+          continue;
+        }
+        if (await realpath('/dev/null') !== '/dev/null'
+            || !(await lstat('/dev/null')).isCharacterDevice()) {
+          const restriction = unprovenAsk('validation-failed',
+            'The null device could not be verified.');
+          return { decision: 'ask', restriction };
+        }
         const restriction = permissionPolicy.internalPathRestriction('/dev/null', redirect.op !== '<');
-        if (restriction?.action === 'deny') return { decision: 'deny' };
-        if (restriction?.action === 'ask') ask = true;
+        if (restriction?.action === 'deny') {
+          const deny = restrictionDeny(
+            noticeForDecision(restriction), restriction.reason);
+          return { decision: 'deny', restriction: deny };
+        }
+        if (restriction?.action === 'ask') {
+          noteAsk(restrictionAsk(
+            noticeForDecision(restriction), restriction.reason));
+        }
       }
-      if (read.requiresTraversal) ask = true;
+      if (read.requiresTraversal) {
+        noteAsk(unprovenAsk('unproven-read-only',
+          'Recursive traversal cannot be proven read-only.'));
+      }
       for (const operand of read.paths) {
         const lexical = path.resolve(effective, operand);
-        const resolved = await security.resolveReadablePath(lexical);
-        security.assertReadablePath(lexical);
+        let resolved: string;
+        try {
+          resolved = await security.resolveReadablePath(lexical);
+          security.assertReadablePath(lexical);
+        } catch (error) {
+          const restriction = restrictionForError(error);
+          if (restriction.action === 'deny') {
+            return { decision: 'deny', restriction };
+          }
+          noteAsk(restriction);
+          continue;
+        }
         for (const target of new Set([lexical, resolved])) {
           const rule = permissionPolicy.internalPathRestriction(target, false);
           const decision = permissionPolicy.evaluateDecision('file_read', {path: target});
-          if (rule?.action === 'deny' || decision.action === 'deny') return { decision: 'deny' };
-          if (rule?.action === 'ask' || decision.action === 'ask') ask = true;
+          const denied = rule?.action === 'deny' ? rule
+            : decision.action === 'deny' ? decision : undefined;
+          if (denied) {
+            const restriction = restrictionDeny(
+              noticeForDecision(denied), denied.reason);
+            return { decision: 'deny', restriction };
+          }
+          const asked = rule?.action === 'ask' ? rule
+            : decision.action === 'ask' ? decision : undefined;
+          if (asked) {
+            // An explicit ask rule is a real restriction; a plain
+            // default ask only means read-only was not proven.
+            noteAsk(asked.source === 'default'
+              ? unprovenAsk('unproven-read-only', asked.reason)
+              : restrictionAsk(noticeForDecision(asked), asked.reason));
+          }
         }
-        const info = await lstat(resolved).catch(() => undefined);
+        const info = await pathFs.lstat(resolved).catch(() => undefined);
+        // A case-only spelling of the same directory continues by
+        // its canonical path; a symlink alias withholds the
+        // deterministic allow and says so, without hard-denying a
+        // target that already passed boundary and restriction
+        // checks (docs/specs/permissions-and-approval.md). The
+        // verified canonical directory is later passed directly to
+        // the executor, avoiding CDPATH and shell lookup.
+        const alias = await classifyPathAlias(lexical, resolved, pathFs);
+        if (alias === 'symlink') {
+          noteAsk(unprovenAsk('symlink-alias',
+            'The path goes through a symbolic link, so it needs confirmation.'));
+        } else if (alias === 'other' || alias === 'unproven') {
+          noteAsk(unprovenAsk('validation-failed',
+            'The path identity could not be verified.'));
+        }
         if (segment.words[0] === 'cd') {
-          // Reject aliases: shell logical cwd and canonical cwd could differ.
-          // The verified directory is later passed directly to the executor,
-          // avoiding CDPATH and shell-dependent directory lookup.
-          if (lexical !== resolved || !info?.isDirectory()) return { decision: 'deny' };
-          effective = resolved;
+          if (!info?.isDirectory()) {
+            noteAsk(unprovenAsk('validation-failed',
+              'The target directory could not be verified.'));
+          } else {
+            effective = resolved;
+            cdVerified = true;
+          }
         } else if (managed && i===0) {
-          if (lexical!==resolved || !info?.isDirectory()) return {decision:'deny'};
-        } else if (read.filesOnly && !info?.isFile()) ask = true;
+          if (!info?.isDirectory()) {
+            noteAsk(unprovenAsk('validation-failed',
+              'The search root directory could not be verified.'));
+          }
+        } else if (read.filesOnly && !info?.isFile()) {
+          noteAsk(unprovenAsk('unproven-read-only',
+            'A read operand is not a verified regular file.'));
+        }
       }
     }
-    return { decision: ask ? 'ask' : 'allow', ...(candidate.cd && { directory: effective }), ...(managed && {managed}) };
+    return askRestriction
+      ? { decision: 'ask', restriction: askRestriction,
+          ...(candidate.cd && cdVerified && { directory: effective }),
+          ...(managed && { managed }) }
+      : { decision: 'allow', ...(candidate.cd && { directory: effective }), ...(managed && {managed}) };
   };
   // Every newly auto-approved literal read path shares the existing
   // resolved workspace and credential boundaries of the native read tools.
-  const bashPathRestriction = async (input: any, cwd: string): Promise<'deny' | 'ask' | undefined> => {
+  const bashPathRestriction = async (input: any, cwd: string): Promise<PathRestriction | undefined> => {
     const scoped = await verifyScopedBashRead(input, cwd);
-    if (scoped) return scoped.decision === 'allow' ? undefined : scoped.decision;
+    if (scoped) return scoped.decision === 'allow' ? undefined : scoped.restriction;
     const roots = [...permissionPolicy.getAdditionalWorkingDirectories().keys()];
-    const workDir = await new SecurityEngine(cwd, roots).resolveWorkspacePath(input.cwd || '.');
-    const security = new SecurityEngine(workDir, roots);
-    if (!security.auditCommand(input.command).allowed) return 'deny';
-    let ask = false;
+    let workDir: string;
+    try {
+      workDir = await securityFor(cwd, roots).resolveWorkspacePath(input.cwd || '.');
+    } catch (error) {
+      return restrictionForError(error);
+    }
+    const security = securityFor(workDir, roots);
+    const audit = security.auditCommand(input.command);
+    if (!audit.allowed) return auditDeny(audit.reason);
+    // Restriction asks outrank unproven asks; hard denies return at once.
+    let askRestriction: PathRestriction | undefined;
+    const noteAsk = (restriction: PathRestriction) => {
+      if (!askRestriction || (askRestriction.kind === 'unproven'
+        && restriction.kind === 'restriction')) askRestriction = restriction;
+    };
     const reference = analyzeReferenceBash(input.command);
+    let compoundAsk = false;
     if (reference.kind === 'simple') {
+      let compoundDeny: PathRestriction | undefined;
       const restricted=await checkBashCompoundPathRestrictions(reference.commands,workDir,{
         check:async(effective,access)=>{
-          if(/[*?\[\]{}$]/.test(access.path)||access.path.startsWith('~'))return 'ask';
+          if(/[*?\[\]{}$]/.test(access.path)||access.path.startsWith('~')){
+            noteAsk(unprovenAsk('unproven-read-only',
+              'A wildcard or dynamic path cannot be proven read-only.'));
+            return 'ask';
+          }
           const lexical=path.resolve(effective,access.path);
-          const scopedSecurity=new SecurityEngine(effective,roots);
-          const resolved=await scopedSecurity.resolvePathForPermissionCheck(access.path==='.'?effective:access.path);
+          const scopedSecurity=securityFor(effective,roots);
+          let resolved: string;
+          try {
+            resolved=await scopedSecurity.resolvePathForPermissionCheck(access.path==='.'?effective:access.path);
+          } catch (error) {
+            const restriction = restrictionForError(error);
+            if (restriction.action === 'deny') compoundDeny = restriction;
+            else noteAsk(restriction);
+            return restriction.action;
+          }
           let review=false;
           for(const target of new Set([lexical,resolved])){
-            if(access.operation==='read')security.assertReadablePath(target);
+            try {
+              if(access.operation==='read')security.assertReadablePath(target);
+            } catch (error) {
+              compoundDeny = restrictionForError(error);
+              return 'deny';
+            }
             const restriction=permissionPolicy.internalPathRestriction(target,access.operation!=='read');
-            if(restriction?.action==='deny')return 'deny';
-            if(restriction?.action==='ask')review=true;
+            if(restriction?.action==='deny'){
+              compoundDeny = restrictionDeny(
+                noticeForDecision(restriction), restriction.reason);
+              return 'deny';
+            }
+            if(restriction?.action==='ask'){
+              noteAsk(restrictionAsk(
+                noticeForDecision(restriction), restriction.reason));
+              review=true;
+            }
           }
           return review?'ask':undefined;
         },
         isDirectory:async(effective,operand)=>{
-          const resolved=await new SecurityEngine(effective,roots).resolvePathForPermissionCheck(operand);
-          return lstat(resolved).then(info=>info.isDirectory()).catch(error=>{
-            if((error as NodeJS.ErrnoException).code==='ENOENT')return false;
-            throw error;
-          });
+          try {
+            const resolved=await securityFor(effective,roots).resolvePathForPermissionCheck(operand);
+            return await pathFs.lstat(resolved)
+              .then(info=>info.isDirectory())
+              .catch(error=>{
+                if((error as NodeJS.ErrnoException).code==='ENOENT')return false;
+                throw error;
+              });
+          } catch (error) {
+            noteAsk(restrictionForError(error));
+            return false;
+          }
         },
         resolveDirectory:async(effective,operand)=>{
           const lexical=path.resolve(effective,operand);
           // Keep the outer workspace as authority. Never grant a directory
-          // merely because it is the cwd of a later command.
-          const candidate=await security.resolvePathForPermissionCheck(lexical);
-          if(candidate!==lexical)throw new Error('Shell directory alias requires explicit path validation.');
-          const info=await lstat(candidate).catch(()=>undefined);
-          if(!info?.isDirectory())return;
-          return new SecurityEngine(cwd,roots).resolveWorkspacePath(candidate);
+          // merely because it is the cwd of a later command. A case-only
+          // spelling of the same directory continues by its canonical
+          // path; a symlink alias withholds deterministic approval and
+          // says so; a target outside the workspace hard-denies
+          // (docs/specs/permissions-and-approval.md).
+          let candidate: string;
+          try {
+            candidate=await security.resolvePathForPermissionCheck(lexical);
+          } catch (error) {
+            const restriction = restrictionForError(error);
+            if (restriction.action === 'deny') compoundDeny = restriction;
+            else noteAsk(restriction);
+            return undefined;
+          }
+          const alias = await classifyPathAlias(lexical, candidate, pathFs);
+          if (alias === 'symlink') {
+            noteAsk(unprovenAsk('symlink-alias',
+              'The path goes through a symbolic link, so it needs confirmation.'));
+          } else if (alias === 'other' || alias === 'unproven') {
+            noteAsk(unprovenAsk('validation-failed',
+              'The path identity could not be verified.'));
+          }
+          const info=await pathFs.lstat(candidate).catch(()=>undefined);
+          if(!info?.isDirectory()){
+            noteAsk(unprovenAsk('validation-failed',
+              'The target directory could not be verified.'));
+            return undefined;
+          }
+          try {
+            return await securityFor(cwd,roots).resolveWorkspacePath(candidate);
+          } catch (error) {
+            compoundDeny = restrictionForError(error);
+            return undefined;
+          }
         },
       });
-      if(restricted==='deny')return 'deny';
-      if(restricted==='ask')ask=true;
+      if(compoundDeny)return compoundDeny;
+      if(restricted==='deny'){
+        return restrictionDeny('restriction-denied',
+          'The command path was denied by permission checks.');
+      }
+      if(restricted==='ask') compoundAsk = true;
     }
     for (const segment of inspectBashCommand(input).parsed) {
-      if (!security.auditCommand(segment.text).allowed) return 'deny';
+      const segmentAudit = security.auditCommand(segment.text);
+      if (!segmentAudit.allowed) return auditDeny(segmentAudit.reason);
       const searchCommand = ['find','grep','rg','fd','fdfind','tree'].includes(segment.words[0]);
       const read = literalBashReadOnly(segment) ?? (searchCommand ? literalBashReadOnly(segment,true) : undefined);
       if (!read) {
         const createPaths = referenceBashCreatePaths({mode:permissionPolicy.getSelectedMode(),autoPolicies:permissionPolicy.getAutoPolicies()},segment.words);
         if (createPaths) {
           for (const target of createPaths) {
-            const {result, resolved} = await checkFilePermission('file_write',{path:target},workDir,false);
+            let checked;
+            try {
+              checked = await checkFilePermission('file_write',{path:target},workDir,false);
+            } catch (error) {
+              const restriction = restrictionForError(error);
+              if (restriction.action === 'deny') return restriction;
+              noteAsk(restriction);
+              continue;
+            }
+            const {result, resolved} = checked;
             // Creating a root `.ocean` directory is the launch.json
             // parent step, and writing the exempt launch file is a
             // plain default ask: neither is a path restriction, so
@@ -408,28 +721,80 @@ export async function toAgentToolSet(
             if (segment.words[0] === 'mkdir'
               && !isProtectedDirectoryCreation(resolved,
                 [workDir, ...roots])) continue;
-            if (result.behavior === 'deny') return 'deny';
-            if (result.behavior !== 'allow' && !result.defaultAsk) ask = true;
+            if (result.behavior === 'deny') {
+              return restrictionDeny(
+                result.notice
+                  ?? noticeForDecision({ action: 'deny', reason: result.reason }),
+                result.reason);
+            }
+            if (result.unproven) {
+              noteAsk(unprovenAsk(result.notice!, result.reason));
+            } else if (result.behavior !== 'allow' && !result.defaultAsk) {
+              noteAsk(restrictionAsk(
+                result.notice
+                  ?? noticeForDecision({ action: 'ask', reason: result.reason }),
+                result.reason));
+            }
           }
         }
-        if (['cat','head','tail','wc','ls','grep','rg','find','fd','fdfind','tree'].includes(segment.words[0])) ask = true;
+        if (['cat','head','tail','wc','ls','grep','rg','find','fd','fdfind','tree'].includes(segment.words[0])) {
+          noteAsk(unprovenAsk('unproven-read-only',
+            'The command form cannot be proven read-only.'));
+        }
         continue;
       }
-      if (read.requiresTraversal) ask = true;
-      if (read.git && await isCurrentDirectoryBareGitRepo(workDir)) ask = true;
+      if (read.requiresTraversal) {
+        noteAsk(unprovenAsk('unproven-read-only',
+          'Recursive traversal cannot be proven read-only.'));
+      }
+      if (read.git && await isCurrentDirectoryBareGitRepo(workDir)) {
+        noteAsk(unprovenAsk('unproven-read-only',
+          'Git reads in a bare repository need confirmation.'));
+      }
       for (const operand of read.paths) {
         const lexical = path.resolve(workDir, operand);
-        const resolved = await security.resolveReadablePath(operand);
-        security.assertReadablePath(lexical);
+        let resolved: string;
+        try {
+          resolved = await security.resolveReadablePath(operand);
+          security.assertReadablePath(lexical);
+        } catch (error) {
+          const restriction = restrictionForError(error);
+          if (restriction.action === 'deny') return restriction;
+          noteAsk(restriction);
+          continue;
+        }
         for (const target of new Set([lexical, resolved])) {
           const decision = permissionPolicy.evaluateDecision('file_read', {path: target});
-          if (decision.action === 'deny') return 'deny';
-          if (decision.action === 'ask') ask = true;
+          if (decision.action === 'deny') {
+            return restrictionDeny(noticeForDecision(decision), decision.reason);
+          }
+          if (decision.action === 'ask') {
+            noteAsk(decision.source === 'default'
+              ? unprovenAsk('unproven-read-only', decision.reason)
+              : restrictionAsk(noticeForDecision(decision), decision.reason));
+          }
         }
-        if (read.filesOnly && !await lstat(resolved).then(info => info.isFile()).catch(() => false)) ask = true;
+        const alias = await classifyPathAlias(lexical, resolved, pathFs);
+        if (alias === 'symlink') {
+          noteAsk(unprovenAsk('symlink-alias',
+            'The path goes through a symbolic link, so it needs confirmation.'));
+        } else if (alias === 'other' || alias === 'unproven') {
+          noteAsk(unprovenAsk('validation-failed',
+            'The path identity could not be verified.'));
+        }
+        if (read.filesOnly && !await pathFs.lstat(resolved).then(info => info.isFile()).catch(() => false)) {
+          noteAsk(unprovenAsk('unproven-read-only',
+            'A read operand is not a verified regular file.'));
+        }
       }
     }
-    return ask ? 'ask' : undefined;
+    if (compoundAsk && !askRestriction) {
+      // The compound pass asks for any leading cd by construction;
+      // without a captured restriction that is merely unproven.
+      noteAsk(unprovenAsk('unproven-read-only',
+        'The compound command cannot be proven read-only.'));
+    }
+    return askRestriction;
   };
   const taskPlan = localToolSet.task_plan;
   const inPlan = async () => permissionPolicy.isPlanning() || await taskPlan.isPlanMode();
@@ -438,7 +803,7 @@ export async function toAgentToolSet(
   const verifiedDefaultBashCwd = async (input: any, cwd: string): Promise<boolean> => {
     if (!input?.cwd || input.cwd === '.') return true;
     if (typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd)) return false;
-    const security = new SecurityEngine(cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    const security = securityFor(cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
     const resolved = await security.resolveWorkspacePath(input.cwd);
     return resolved === await security.resolveWorkspacePath('.');
   };
@@ -448,7 +813,7 @@ export async function toAgentToolSet(
     if (typeof input.command !== 'string' || !input.command.trim()) return {behavior:'deny' as const,message:'Bash host validation failed'};
     const version = permissionPolicy.getPolicyVersion();
     const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
-    const security = new SecurityEngine(cwd,[...additionalWorkingDirectories.keys()]);
+    const security = securityFor(cwd,[...additionalWorkingDirectories.keys()]);
     if(input.cwd!==undefined&&typeof input.cwd!=='string')return {behavior:'deny' as const,message:'Bash host validation failed'};
     const workDir = await security.resolveWorkspacePath(input.cwd || '.');
     if (!security.auditCommand(input.command).allowed) return {behavior:'deny' as const,message:'Bash host validation failed'};
@@ -475,7 +840,15 @@ export async function toAgentToolSet(
                 operand.startsWith('\\\\') || operand.startsWith('//'))
               return {allowed:false,resolvedPath:operand,decisionReason:{type:'other',reason:'Unresolved shell path requires approval'}};
             const lexical=path.resolve(effective,operand);
-            const resolved=await security.resolvePathForPermissionCheck(lexical);
+            let resolved: string;
+            try {
+              resolved=await security.resolvePathForPermissionCheck(lexical);
+            } catch (error) {
+              const restriction = restrictionForError(error);
+              return {allowed:false,resolvedPath:lexical,
+                decisionReason:{type:restriction.action==='deny'?'rule':'other',
+                  reason:restriction.reason ?? 'Path validation failed.'}};
+            }
             const restrictions=[...new Set([lexical,resolved])].map(target=>permissionPolicy.internalPathRestriction(target,operation!=='read'));
             const denied=restrictions.find(d=>d?.action==='deny');
             if(denied)return {allowed:false,resolvedPath:resolved,decisionReason:{type:'rule',reason:denied.reason}};
@@ -489,12 +862,22 @@ export async function toAgentToolSet(
             // launch file there, so path validation must not deny
             // the directory itself and break the three-tier
             // treatment. Explicit deny/ask rules above still win.
-            if(operation!=='read'&&lexical===resolved
+            if(operation!=='read'
+              &&(lexical===resolved
+                || await classifyPathAlias(lexical,resolved,pathFs)==='case-only')
               &&path.basename(resolved).toLowerCase()==='.ocean'
               &&!isProtectedDirectoryCreation(resolved,
                 [cwd,...additionalWorkingDirectories.keys()]))
               return {allowed:true,resolvedPath:resolved};
-            const {result}=await checkFilePermission(operation==='read'?'file_read':'file_write',{path:lexical},cwd,false);
+            let result;
+            try {
+              ({result}=await checkFilePermission(operation==='read'?'file_read':'file_write',{path:lexical},cwd,false));
+            } catch (error) {
+              const restriction = restrictionForError(error);
+              return {allowed:false,resolvedPath:resolved,
+                decisionReason:{type:restriction.action==='deny'?'rule':'other',
+                  reason:restriction.reason ?? 'Path validation failed.'}};
+            }
             return {allowed:result.behavior==='allow'&&!result.requiresResolvedApproval,resolvedPath:resolved,
               decisionReason:result.behavior==='deny'?{type:'rule',reason:result.reason}:result.behavior==='ask'||result.requiresResolvedApproval?{type:'other',reason:result.reason}:undefined};
           },
@@ -522,8 +905,8 @@ export async function toAgentToolSet(
     if(command.envVars.length||command.redirects.length||JSON.stringify(command.argv)!==JSON.stringify(segments[0].words))return false;
     const [name,...args]=command.argv;
     if(!['rm','rmdir','cp','mv','sed'].includes(name))return false;
-    const root=await realpath(cwd);
-    const security=new SecurityEngine(root,[...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    const root=await pathFs.realpath(cwd);
+    const security=securityFor(root,[...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
     if(!security.auditCommand(String(input.command)).allowed)return false;
     const operand=(value:string)=>!!value&&!value.startsWith('-')&&!path.isAbsolute(value)&&
       !/[\x00-\x1f\x7f\\:*?\[\]{}$~%]/.test(value)&&
@@ -532,16 +915,22 @@ export async function toAgentToolSet(
       if(!operand(value))return undefined;
       const lexical=path.resolve(root,value);
       const resolved=await security.resolvePathForPermissionCheck(lexical);
-      if(resolved!==lexical||!lexical.startsWith(root+path.sep))return undefined;
-      const restriction=permissionPolicy.internalPathRestriction(lexical,operation==='write');
+      // A proven case-only spelling certifies like the canonical
+      // one; any other alias withholds certification (it does not
+      // hard-deny, the command falls back to ask/classifier).
+      if(!lexical.startsWith(root+path.sep)
+        || (resolved!==lexical
+          && await classifyPathAlias(lexical,resolved,pathFs)!=='case-only'))return undefined;
+      const restriction=[lexical,resolved].some(target=>
+        permissionPolicy.internalPathRestriction(target,operation==='write'));
       if(restriction)return undefined;
       // File mutations may reveal file content through process output. Apply
       // the same credential restriction as native reads before granting.
       security.assertReadablePath(lexical);
       const {result,outsideWorkingDirectory}=await checkFilePermission(operation==='read'?'file_read':'file_write',{path:lexical},root,false);
       if(outsideWorkingDirectory||result.behavior!=='allow'||result.requiresResolvedApproval)return undefined;
-      let info:Awaited<ReturnType<typeof lstat>>|undefined;
-      try{info=await lstat(lexical);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+      let info:Awaited<ReturnType<typeof pathFs.lstat>>|undefined;
+      try{info=await pathFs.lstat(lexical);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
       if(info?.isSymbolicLink())return undefined;
       if(info?.isFile()&&info.nlink!==1)return undefined;
       if(kind==='file'&&!info?.isFile()||kind==='directory'&&!info?.isDirectory()||
@@ -595,8 +984,8 @@ export async function toAgentToolSet(
       else if(!literalBashReadOnly(segment,true,i>0&&segments[i-1].operator==='|'))return false;
     }
     if(!hasNew)return false;
-    const root=await realpath(cwd);
-    const security=new SecurityEngine(root,[...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    const root=await pathFs.realpath(cwd);
+    const security=securityFor(root,[...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
     for(const [i,segment] of segments.entries()){
       if(!security.auditCommand(segment.text).allowed)return false;
       const read=referenceFiniteReadOperands(segment.words)??literalBashReadOnly(segment,true,i>0&&segments[i-1].operator==='|');
@@ -604,10 +993,13 @@ export async function toAgentToolSet(
       for(const operand of read.paths){
         const lexical=path.resolve(root,operand);
         const resolved=await security.resolveReadablePath(operand);
-        if(lexical!==resolved||permissionPolicy.internalPathRestriction(lexical,false))return false;
+        if((lexical!==resolved
+            && await classifyPathAlias(lexical,resolved,pathFs)!=='case-only')
+          || [lexical,resolved].some(target=>
+            permissionPolicy.internalPathRestriction(target,false)))return false;
         const {result,outsideWorkingDirectory}=await checkFilePermission('file_read',{path:lexical},root,false);
         if(outsideWorkingDirectory||result.behavior!=='allow'||result.requiresResolvedApproval)return false;
-        const info=await lstat(resolved);
+        const info=await pathFs.lstat(resolved);
         if(read.filesOnly&&(!info.isFile()||info.nlink!==1))return false;
       }
     }
@@ -622,7 +1014,16 @@ export async function toAgentToolSet(
       const reference=await evaluateReferenceBash(input,execution.cwd,signal);
       if(permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;
       return resolveHostedBashPermission(reference,evidence);
-    } catch { return 'deny' as const; }
+    } catch (error) {
+      // A validation failure that is not a hard restriction asks
+      // instead of hard-denying; the path check then classifies it
+      // for the card/classifier (docs/specs/permissions-and-approval.md).
+      // Host-state failures stay denied.
+      const message = error instanceof Error ? error.message : String(error);
+      if (/permission context changed|unsafe persisted|persisted worktree/i
+        .test(message)) return 'deny' as const;
+      return restrictionForError(error).action;
+    }
   };
   const planBashBlocked = async (input: any, cwd: string) => {
     try {
@@ -648,7 +1049,7 @@ export async function toAgentToolSet(
             const version = permissionPolicy.getPolicyVersion();
             return loadAgentMemoryPrompt(binding, context.cwd, (file, resource) => {
               if (currentSessionId() !== sessionId || permissionPolicy.getPolicyVersion() !== version) return false;
-              try { new SecurityEngine(context.cwd).assertReadablePath(file); }
+              try { securityFor(context.cwd).assertReadablePath(file); }
               catch { return false; }
               const decision = checkReadPermissionForTool({
                 workspace: context.cwd, mode: permissionPolicy.getSelectedMode(), planning: permissionPolicy.isPlanning(), autoPolicies: permissionPolicy.getAutoPolicies(),
@@ -695,7 +1096,7 @@ export async function toAgentToolSet(
             if (!permissionPolicy.allowsCommandGrant(name, input)) return false;
             try {
               const execution = await executionContext();
-              const security = new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+              const security = securityFor(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
               if (name === 'bash') {
                 if(typeof input?.command !== 'string' || parseShellCommand(input.command).type !== 'command' ||
                     !security.auditCommand(input.command).allowed || !await security.resolveWorkspacePath(input.cwd || '.')) return false;
@@ -723,7 +1124,7 @@ export async function toAgentToolSet(
             try {
               const execution = await executionContext();
               const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
-              const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
+              const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await securityFor(execution.cwd).resolveWorkspacePath(input.path) };
               if (name === 'powershell') {
                 const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
                 return !!segments && segments.every(segment => {
@@ -763,7 +1164,8 @@ export async function toAgentToolSet(
           } : {}),
           permissionSuggestions: async (input: any) => {
             const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
-            return result.behavior === 'ask' ? result.suggestions ?? [] : [];
+            return result.behavior === 'ask' && !result.unproven
+              ? result.suggestions ?? [] : [];
           },
           ...(fileTools.has(name) && !readFileTools.has(name) ? {
             classifierEligibleAsk: async (input: any) => {
@@ -783,7 +1185,19 @@ export async function toAgentToolSet(
             try {
               const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
               if (result.behavior === 'allow') return undefined;
-              if (result.behavior === 'deny' || result.requiresResolvedApproval) return 'deny';
+              if (result.behavior === 'deny') {
+                return restrictionDeny(
+                  result.notice
+                    ?? noticeForDecision({ action: 'deny', reason: result.reason }),
+                  result.reason);
+              }
+              // A symlink-alias / unverified-identity ask is unproven:
+              // Manual cards it with the real reason, Auto classifies
+              // it. It outranks an explicit search allow rule, which
+              // cannot grant a deterministic alias allow.
+              if (result.unproven) {
+                return unprovenAsk(result.notice!, result.reason);
+              }
               // A8: an explicit precise allow rule for this exact search
               // (argsHash pin) satisfies the path ask; deny still wins and
               // execution re-checks every candidate path.
@@ -791,8 +1205,12 @@ export async function toAgentToolSet(
                 const decision = permissionPolicy.evaluateDecision(name, input);
                 if (decision.action === 'allow' && decision.source === 'rule') return undefined;
               }
-              return result.behavior;
-            } catch { return 'deny'; }
+              return result.defaultAsk ? 'ask' as const
+                : restrictionAsk(
+                    result.notice
+                      ?? noticeForDecision({ action: 'ask', reason: result.reason }),
+                    result.reason);
+            } catch (error) { return restrictionForError(error); }
           },
         } : {}),
         ...(name === 'local_git' ? {
@@ -810,7 +1228,7 @@ export async function toAgentToolSet(
               const cwd = (await executionContext()).cwd;
               const roots = [cwd, ...permissionPolicy
                 .getAdditionalWorkingDirectories().keys()];
-              const security = new SecurityEngine(cwd, roots.slice(1));
+              const security = securityFor(cwd, roots.slice(1));
               if (!security.auditCommand(input.command).allowed) return false;
               if (permissionPolicy.internalPathRestriction(
                 path.join(cwd, '.ocean', 'launch.json'), true)) return false;
@@ -916,7 +1334,7 @@ export async function toAgentToolSet(
           },
           additionalPermission: async (input: any) => {
             try { return await bashPathRestriction(input, (await executionContext()).cwd); }
-            catch { return 'deny' as const; }
+            catch (error) { return restrictionForError(error); }
           },
           permissionSuggestions: async (input: any) => {
             try {
@@ -947,7 +1365,7 @@ export async function toAgentToolSet(
               const cwd = (await executionContext()).cwd;
               const roots = [cwd, ...permissionPolicy
                 .getAdditionalWorkingDirectories().keys()];
-              const security = new SecurityEngine(cwd, roots.slice(1));
+              const security = securityFor(cwd, roots.slice(1));
               if (!security.auditPowerShellCommand(input.command).allowed)
                 return false;
               if (permissionPolicy.internalPathRestriction(
@@ -1068,7 +1486,7 @@ export async function toAgentToolSet(
           if (name === 'bash') {
             try {
               const execution = await executionContext();
-              const cwd = await new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
+              const cwd = await securityFor(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
               shouldUseSandbox(input, permissionPolicy.getSandboxPolicy(cwd));
               if (await inPlan() && await planBashBlocked(input, execution.cwd)) return 'Plan mode permits only verified read-only Git commands through Bash.';
             } catch (error) { return (error as Error).message; }
@@ -1094,7 +1512,6 @@ export async function toAgentToolSet(
             try {
               const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
               if (result.behavior === 'deny') return result.reason;
-              if (result.requiresResolvedApproval) return 'Resolved filesystem path requires approval; retry with the canonical target path.';
             } catch (error) { return (error as Error).message; }
           }
           return (name === 'bash' ? await evaluateBash(input) : permissionPolicy.evaluate(name, input)) === 'deny'
@@ -1132,9 +1549,9 @@ export async function toAgentToolSet(
           if (pathPermissionTools.has(name)) {
             try {
               const { result, resolved, outsideWorkingDirectory } = await checkToolPathPermission(name, input, execution.cwd);
-              if (searchTools.has(name) && result.behavior !== 'allow') return { error: 'Search path denied by active read policy.' };
+              if (searchTools.has(name) && result.behavior !== 'allow'
+                && !result.unproven) return { error: 'Search path denied by active read policy.' };
               if (result.behavior === 'deny') return { error: result.reason };
-              if (result.requiresResolvedApproval) return { error: 'Resolved filesystem path requires approval; retry with the canonical target path.' };
               if (outsideWorkingDirectory) {
                 if (result.behavior !== 'allow') return { error: 'External path requires an explicit path rule or additional working directory approval.' };
                 const bound = (lexical: string, canonical: string) => lexical === resolved && canonical === resolved && permissionPolicy.getPolicyVersion() === policyVersion;
@@ -1171,13 +1588,25 @@ export async function toAgentToolSet(
               if (await inPlan() && await planBashBlocked(input, execution.cwd)) return { error: 'Plan mode permits only verified read-only Git commands through Bash.' };
               // Validate the original command's sandbox exception rules before
               // normalizing an approved leading cd for execution.
-              const originalCwd = await new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
+              const originalCwd = await securityFor(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
               shouldUseSandbox(input, permissionPolicy.getSandboxPolicy(originalCwd));
               const scoped = await verifyScopedBashRead(input, execution.cwd);
-              if (scoped?.decision === 'deny' || await bashPathRestriction(input, execution.cwd) === 'deny')
-                return { error: 'Bash path or command denied by active policy.' };
+              const pathRestriction = scoped?.decision === 'deny'
+                ? scoped.restriction
+                : await bashPathRestriction(input, execution.cwd);
+              if (pathRestriction?.action === 'deny') {
+                return { error: 'Bash path or command denied by active policy'
+                  + (pathRestriction.notice
+                    ? ` [ocean-denial:${pathRestriction.notice}]` : '') + '.' };
+              }
               if (scoped?.managed) {
-                if (scoped.decision !== 'allow') return {error:'Managed search root requires a permitted canonical path.'};
+                // An approved unproven root still runs the managed
+                // traversal, which re-checks every descendant; a
+                // restriction ask on the root does not.
+                if (scoped.decision !== 'allow'
+                  && scoped.restriction?.kind !== 'unproven') {
+                  return {error:'Managed search root requires a permitted canonical path.'};
+                }
                 managedSearch={plan:scoped.managed,cwd:originalCwd};
               }
               if (scoped?.directory) {

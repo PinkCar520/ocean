@@ -92,8 +92,16 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
+  /** Reasoning deltas; forwarded only to hosts that render thinking. */
+  onReasoning?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
   onAssistantMessage?: (message: ModelMessage) => void;
+  /** Provider-measured usage of the latest model request
+   *  (input includes system prompt and tool definitions);
+   *  observational only, never affects execution. */
+  onContextUsage?: (usage: {
+    inputTokens: number; outputTokens?: number;
+  }) => void;
   onTranscript?: (messages: readonly ModelMessage[]) => void;
   onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
   onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
@@ -617,12 +625,24 @@ async function executeCoreLocal(
         // cancelled, scoped or synthetic call may anchor the next request.
         let observed: ProviderContextAnchor | undefined;
         const onUsage = (usage: unknown, request: readonly ModelMessage[]) => {
-          try { observed = captureProviderContext(usage, request, requestSystemPrompt); }
+          try {
+            observed = captureProviderContext(usage, request, requestSystemPrompt);
+            if (observed) {
+              try {
+                options.onContextUsage?.({
+                  inputTokens: observed.inputTokens,
+                  ...(observed.outputTokens !== undefined
+                    ? { outputTokens: observed.outputTokens } : {}),
+                });
+              } catch { /* display only */ }
+            }
+          }
           catch { observed = undefined; } // Usage accounting cannot invalidate a completed response.
         };
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage,
               onText: delta => { if (delta) contentStarted = true; options.onText?.(delta); },
+              onReasoning: delta => options.onReasoning?.(delta),
               onStreamEvent: event => { if (event.type.startsWith('block-')) contentStarted = true; options.onStreamEvent?.(event); } })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage });
         const invoke = async (request: readonly ModelMessage[]) => {

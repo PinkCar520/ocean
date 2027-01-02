@@ -85,8 +85,8 @@
     "incognito": "无痕",
     "incognito_desc": "无痕对话：不保存历史、不读不写记忆",
     "incognito_active": "无痕对话中：本次对话不会保存到历史，也不会读取或写入记忆。",
-      "memory_saved_notice": "已保存一条记忆，可在设置-记忆中查看或删除。",
-      "memory_forgotten_notice": "已删除 {{count}} 条记忆。"
+    "memory_saved_notice": "已保存一条记忆，可在设置-记忆中查看或删除。",
+    "memory_forgotten_notice": "已删除 {{count}} 条记忆。"
   },
   "dashboard": {
     "title": "研发效能大盘",
@@ -167,7 +167,7 @@
     "mcp_active": "活跃 MCP 技能",
     "knowledge_base": "项目上下文",
     "add_knowledge": "添加知识",
-    "library": "库",
+    "library": "资料库",
     "workflows": "工作流",
     "projects": "项目",
     "console": "控制台",
@@ -181,7 +181,8 @@
     "delete": "删除",
     "delete_chat_title": "删除对话？",
     "delete_chat_desc": "这将永久删除对话 \"{{title}}\" 及其消息历史。此操作无法撤销。",
-    "admin": "管理员"
+    "admin": "管理员",
+    "explore": "探索"
   },
   "projects": {
     "title": "项目",
@@ -597,5 +598,18 @@
       "deny": "拒绝",
       "ask": "询问"
     }
+  },
+  "library_page": {
+    "title": "资料库",
+    "desc": "文件与知识文档在一处查看。",
+    "search": "搜索文档...",
+    "empty": "暂无文档",
+    "import": "从项目导入",
+    "unfiled": "未归档",
+    "load_failed": "资料库加载失败"
+  },
+  "explore": {
+    "local_skills": "本地技能",
+    "load_failed": "技能加载失败"
   }
 }

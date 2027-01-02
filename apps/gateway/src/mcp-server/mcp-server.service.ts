@@ -74,13 +74,68 @@ export class MCPServerService {
     @Optional() private readonly oauth?: MCPOAuthService,
   ) {}
 
-  // Phase 5：MCP Server 归属默认 Work Space；按 id 读写前校验归属空间。
+  // Custom servers are per-user self-service: a row with ownerId
+  // belongs to that user alone (invisible and unwritable to other
+  // ordinary users); ownerId null is deployment-global configuration
+  // managed by administrators and read-only for everyone else.
+
+  private async audit(
+    userId: string | undefined, id: string, action: string,
+  ) {
+    if (!userId) return;
+    try {
+      await (this.prisma as any).extensionAudit?.create({
+        data: { extensionKey: `mcp.${id}`, userId, action },
+      });
+    } catch { /* audit must not block the operation it records */ }
+  }
+
+  /** Rows the actor may see: own plus deployment-global. */
+  private visibleWhere(actor?: { userId?: string; isAdmin?: boolean }) {
+    if (actor?.isAdmin) return {};
+    return { OR: [{ ownerId: actor?.userId ?? '__none__' }, { ownerId: null }] };
+  }
+
+  private async ownedOrGlobal(
+    id: string,
+    actor?: { userId?: string; isAdmin?: boolean },
+  ) {
+    const server = await this.prisma.mCPServer.findFirst({
+      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+    });
+    // Another user's server does not exist as far as the actor is
+    // concerned: no existence leak through error shape.
+    if (!server
+      || (server.ownerId !== null
+        && server.ownerId !== actor?.userId
+        && !actor?.isAdmin)) {
+      throw new NotFoundException(`MCP Server ${id} not found`);
+    }
+    return server;
+  }
+
+  private async assertWritable(
+    id: string,
+    actor?: { userId?: string; isAdmin?: boolean },
+  ) {
+    const server = await this.ownedOrGlobal(id, actor);
+    if (server.ownerId === null && !actor?.isAdmin) {
+      throw new NotFoundException(`MCP Server ${id} not found`);
+    }
+    return server;
+  }
 
   async getServers(
     params?: { category?: string; enabled?: boolean },
-    options: { redact?: boolean } = {},
+    options: {
+      redact?: boolean;
+      actor?: { userId?: string; isAdmin?: boolean };
+    } = {},
   ) {
-    const where: any = { spaceId: SpaceService.DEFAULT_WORK_SPACE_ID };
+    const where: any = {
+      spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+      ...this.visibleWhere(options.actor),
+    };
     if (params?.category) {
       where.category = params.category;
     }
@@ -92,15 +147,26 @@ export class MCPServerService {
       where,
       orderBy: [{ enabled: 'desc' }, { createdAt: 'desc' }],
     });
-    return servers.map((server) => this.maskSecrets(server, options.redact));
+    return servers.map((server) => this.maskSecrets(
+      server,
+      options.redact
+        ?? (server.ownerId === null && !options.actor?.isAdmin),
+    ));
   }
 
-  async getServerById(id: string, options: { redact?: boolean } = {}) {
-    const server = await this.prisma.mCPServer.findFirst({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
-    });
-    if (!server) throw new NotFoundException(`MCP Server ${id} not found`);
-    return this.maskSecrets(server, options.redact);
+  async getServerById(
+    id: string,
+    options: {
+      redact?: boolean;
+      actor?: { userId?: string; isAdmin?: boolean };
+    } = {},
+  ) {
+    const server = await this.ownedOrGlobal(id, options.actor);
+    return this.maskSecrets(
+      server,
+      options.redact
+        ?? (server.ownerId === null && !options.actor?.isAdmin),
+    );
   }
 
   /** Header/env values never leave the gateway in list responses. */
@@ -315,7 +381,7 @@ export class MCPServerService {
     };
   }
 
-  async createServer(data: CreateMCPServerDto) {
+  async createServer(data: CreateMCPServerDto, ownerId?: string) {
     const name = typeof data.name === 'string' ? data.name.trim() : '';
     if (!name || name.length > 200) {
       throw new BadRequestException('A connector name is required.');
@@ -323,7 +389,7 @@ export class MCPServerService {
     if (data.enabled !== undefined && typeof data.enabled !== 'boolean') {
       throw new BadRequestException('enabled must be a boolean.');
     }
-    await this.assertNameAvailable(name);
+    await this.assertNameAvailable(name, undefined, ownerId ?? null);
     const server = await this.prisma.mCPServer.create({
       data: {
         name,
@@ -333,16 +399,21 @@ export class MCPServerService {
         enabled: data.enabled ?? true,
         status: 'unknown',
         spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ownerId: ownerId ?? null,
       },
     });
+    await this.audit(ownerId, server.id, 'custom-server-create');
     return this.maskSecrets(server);
   }
 
-  async updateServer(id: string, data: UpdateMCPServerDto) {
-    const existing = await this.prisma.mCPServer.findFirst({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
-    });
-    if (!existing) throw new NotFoundException(`MCP Server ${id} not found`);
+  async updateServer(
+    id: string,
+    data: UpdateMCPServerDto,
+    actor?: { userId?: string; isAdmin?: boolean },
+  ) {
+    const existing = actor
+      ? await this.assertWritable(id, actor)
+      : await this.ownedOrGlobal(id, { isAdmin: true });
     if (data.enabled !== undefined && typeof data.enabled !== 'boolean') {
       throw new BadRequestException('enabled must be a boolean.');
     }
@@ -351,7 +422,9 @@ export class MCPServerService {
       if (!name || name.length > 200) {
         throw new BadRequestException('A connector name is required.');
       }
-      if (name !== existing.name) await this.assertNameAvailable(name, id);
+      if (name !== existing.name) {
+        await this.assertNameAvailable(name, id, existing.ownerId);
+      }
     }
     // A toggle-only update (enabled) must not re-validate or clear
     // the transport fields it does not mention.
@@ -374,12 +447,21 @@ export class MCPServerService {
         ...(touchesTransport ? this.normalise(data, existing) : {}),
       },
     });
+    await this.audit(actor?.userId, id, 'custom-server-update');
     return this.maskSecrets(server);
   }
 
-  private async assertNameAvailable(name: string, exceptId?: string) {
+  private async assertNameAvailable(
+    name: string,
+    exceptId?: string,
+    ownerId: string | null = null,
+  ) {
     const clash = await this.prisma.mCPServer.findFirst({
-      where: { name, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        name,
+        spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ownerId,
+      },
     });
     if (clash && clash.id !== exceptId) {
       throw new ConflictException(
@@ -388,13 +470,23 @@ export class MCPServerService {
     }
   }
 
-  async deleteServer(id: string) {
-    // deleteMany 带 spaceId：跨 Space 删除静默不生效（防越权）
+  async deleteServer(
+    id: string,
+    actor?: { userId?: string; isAdmin?: boolean },
+  ) {
+    const existing = actor
+      ? await this.assertWritable(id, actor)
+      : await this.ownedOrGlobal(id, { isAdmin: true });
     const result = await this.prisma.mCPServer.deleteMany({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        id,
+        spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ownerId: existing.ownerId,
+      },
     });
     if (result.count === 0)
       throw new NotFoundException(`MCP Server ${id} not found`);
+    await this.audit(actor?.userId, id, 'custom-server-delete');
     return { success: true };
   }
 
@@ -408,13 +500,11 @@ export class MCPServerService {
   async checkHealth(
     id: string,
     userId?: string,
+    actor?: { userId?: string; isAdmin?: boolean },
   ): Promise<{ status: string; latency?: number; error?: string }> {
-    const server = await this.prisma.mCPServer.findFirst({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
-    });
-    if (!server) {
-      throw new NotFoundException(`MCP Server ${id} not found`);
-    }
+    const server = actor
+      ? await this.assertWritable(id, actor)
+      : await this.ownedOrGlobal(id, { isAdmin: true });
 
     if (!server.enabled) {
       await this.updateServerStatus(server.id, 'offline');
@@ -748,7 +838,10 @@ export class MCPServerService {
    */
   async checkAllServers(userId?: string) {
     const servers = await this.prisma.mCPServer.findMany({
-      where: { spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ownerId: null,
+      },
     });
     const unique = [...new Map(servers.map((srv) => [srv.id, srv])).values()];
     const results = await Promise.allSettled(
@@ -816,7 +909,11 @@ export class MCPServerService {
         );
       }
       const rows = await this.prisma.mCPServer.findMany({
-        where: { name: srv.name, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+        where: {
+          name: srv.name,
+          spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+          ownerId: null,
+        },
         orderBy: { createdAt: 'asc' },
       });
       const [existing, ...duplicates] = rows;
@@ -825,6 +922,7 @@ export class MCPServerService {
           where: {
             id: duplicate.id,
             spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+            ownerId: null,
           },
         });
         deduplicated++;

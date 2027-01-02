@@ -125,6 +125,7 @@ export type LocalChatEvent =
       delegationError?: string;
     }
   | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
   | {
       type: 'tool';
       name: string;
@@ -135,6 +136,10 @@ export type LocalChatEvent =
       path?: string;
       checkpointId?: string;
       input?: Record<string, string>;
+      /** Result phase only: bounded output text for the activity row. */
+      output?: string;
+      status?: 'success' | 'warning';
+      truncated?: boolean;
       error?: string;
     }
   | {
@@ -146,6 +151,7 @@ export type LocalChatEvent =
       workspacePath?: string;
       rulePattern?: string;
       classifierNotice?: LocalClassifierNotice;
+      permissionNotice?: LocalPermissionNotice;
     }
   | {
       type: 'classifier';
@@ -169,7 +175,13 @@ export type LocalChatEvent =
   | { type: 'warning'; message: string }
   | { type: 'history-save-error'; sessionId: string; message: string }
   | { type: 'history-saved'; sessionId: string }
-  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
+  | {
+      type: 'completed'; text: string;
+      model: { id: string; provider: string };
+      priceTier: 'peak' | 'offPeak';
+      /** Provider-measured usage (§8); absent = not reported. */
+      usage?: { inputTokens: number; outputTokens?: number };
+    }
   | { type: 'error'; message: string; referencePath?: string };
 
 export type LocalTerminalEvent =
@@ -343,6 +355,10 @@ export type LocalTurnPart =
       name: string;
       ok?: boolean;
       input?: Record<string, string>;
+      /** Bounded output text the call printed. */
+      output?: string;
+      status?: 'success' | 'warning';
+      truncated?: boolean;
       error?: string;
       structuredDiff?: unknown;
       checkpointId?: string;
@@ -374,6 +390,16 @@ export interface LocalSessionSummary {
 export interface LocalSessionSearchHit extends LocalSessionSummary {
   snippet: string;
   matchIn: 'title' | 'body';
+}
+
+/** One unreadable local session file with its reason category
+ *  (docs/specs/session-reliability.md §2); retry does not fix it,
+ *  the banner names the file for manual handling. */
+export interface LocalUnreadableFile {
+  fileName: string;
+  reason: 'too-large-or-unsafe' | 'invalid-json'
+    | 'invalid-format' | 'invalid-record';
+  child: boolean;
 }
 
 export interface LocalSideChatRecord {
@@ -482,11 +508,13 @@ export interface LocalSessionBridge {
     sessions: LocalSessionSummary[];
     unreadableCount: number;
     sideUnreadableCount?: number;
+    unreadableFiles?: LocalUnreadableFile[];
   }>;
   searchLocalSessions?: (query: string) => Promise<{
     hits: LocalSessionSearchHit[];
     unreadableCount: number;
     sideUnreadableCount?: number;
+    unreadableFiles?: LocalUnreadableFile[];
     truncated?: boolean;
   }>;
   setLocalSessionArchived?: (id: string, archived: boolean) => Promise<boolean>;
@@ -718,6 +746,10 @@ export interface LocalToolActivity {
   ok?: boolean;
   path?: string;
   input?: Record<string, string>;
+  /** Bounded output text the call printed; the row's output block. */
+  output?: string;
+  status?: 'success' | 'warning';
+  truncated?: boolean;
   error?: string;
   card?: DiffCardData;
   /** Write-tool checkpoint id; the diff-card revert target. */
@@ -781,6 +813,11 @@ export interface LocalRewindPreview {
 export type LocalClassifierNotice =
   | 'timeout' | 'unparseable' | 'unavailable' | 'disabled' | 'shadow' | 'paused';
 
+/** Path-check reason on an approval ask (docs/specs/permissions-and-approval.md). */
+export type LocalPermissionNotice =
+  | 'symlink-alias' | 'unproven-read-only' | 'validation-failed'
+  | 'rule-ask' | 'restriction-ask';
+
 export interface LocalApprovalAsk {
   approvalId: string;
   toolName: string;
@@ -790,23 +827,37 @@ export interface LocalApprovalAsk {
   workspacePath?: string;
   rulePattern?: string;
   classifierNotice?: LocalClassifierNotice;
+  permissionNotice?: LocalPermissionNotice;
 }
 
 /** Host approval budget; mirrors DESKTOP_LOCAL_APPROVAL_TIMEOUT_MS. */
 export const LOCAL_APPROVAL_TIMEOUT_MS = 300_000;
 
+/** One entry of the live turn's timeline. Text and reasoning deltas that
+ *  arrive back to back join the open segment; a tool call closes it. */
+export type LocalRunSegment =
+  | { type: 'reasoning'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; toolCallId: string };
+
 export interface LocalRunState {
   status: 'idle' | 'running' | 'completed' | 'error';
   text: string;
+  /** The model's reasoning for this turn, as it streams. Shown while the
+   *  run is live and rebuilt from the stored record after a reload, so the
+   *  two views never disagree. */
+  reasoning: string;
+  /** Timeline of the turn, in the order it happened. */
+  segments: LocalRunSegment[];
   model?: { id: string; provider: string };
   priceTier?: 'peak' | 'offPeak';
+  /** Measured usage of the completed turn's latest model request. */
+  usage?: { inputTokens: number; outputTokens?: number };
   permissionMode?: 'manual' | 'auto' | 'bypass';
   worktree?: LocalWorktreeInfo;
   sandbox?: LocalSandboxStatus;
-  toolCount: number;
   tools: LocalToolActivity[];
   approvals: LocalApprovalAsk[];
-  classifierOutcomes: Array<{ toolName: string; outcome: LocalClassifierOutcome }>;
   /** Non-blocking checkpoint capture warnings for the current turn. */
   rewindWarnings: Array<{
     turnIndex: number; status: 'partial' | 'failed'; message: string;
@@ -817,9 +868,19 @@ export interface LocalRunState {
 }
 
 export const initialLocalRunState: LocalRunState = {
-  status: 'idle', text: '', toolCount: 0, tools: [], approvals: [],
-  classifierOutcomes: [], rewindWarnings: [], warnings: [],
+  status: 'idle', text: '', reasoning: '', segments: [], tools: [], approvals: [],
+  rewindWarnings: [], warnings: [],
 };
+
+function appendSegment(
+  segments: LocalRunSegment[], next: LocalRunSegment,
+): LocalRunSegment[] {
+  const last = segments[segments.length - 1];
+  if (next.type !== 'tool' && last && last.type === next.type) {
+    return [...segments.slice(0, -1), { ...last, text: last.text + next.text }];
+  }
+  return [...segments, next];
+}
 
 /** Fold one host event into panel state. Pure; approvals stay pending
  * until the user answers (the host denies on timeout). */
@@ -831,17 +892,31 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         model: event.model, priceTier: event.priceTier,
         permissionMode: event.permissionMode, sandbox: event.sandbox,
         worktree: event.worktree,
-        toolCount: event.tools.length,
       };
     case 'text':
-      return { ...state, text: state.text + event.delta };
+      return {
+        ...state,
+        text: state.text + event.delta,
+        segments: appendSegment(state.segments, { type: 'text', text: event.delta }),
+      };
+    case 'reasoning':
+      return {
+        ...state,
+        reasoning: state.reasoning + event.delta,
+        segments: appendSegment(state.segments, { type: 'reasoning', text: event.delta }),
+      };
     case 'tool': {
       if (event.phase === 'call') {
-        return { ...state, tools: [...state.tools, {
-          toolCallId: event.toolCallId ?? `${event.name}-${state.tools.length}`,
-          name: event.name, input: event.input,
-          path: event.input?.path ?? event.input?.file_path,
-        }] };
+        const toolCallId = event.toolCallId ?? `${event.name}-${state.tools.length}`;
+        return {
+          ...state,
+          segments: appendSegment(state.segments, { type: 'tool', toolCallId }),
+          tools: [...state.tools, {
+            toolCallId,
+            name: event.name, input: event.input,
+            path: event.input?.path ?? event.input?.file_path,
+          }],
+        };
       }
       const card = diffCardFromStructuredDiff(event.path, event.structuredDiff);
       let matched = false;
@@ -852,6 +927,8 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
           return {
             ...tool, ok: event.ok === true, path: event.path ?? tool.path,
             card: card ?? undefined, checkpointId: event.checkpointId,
+            output: event.output,
+            status: event.status, truncated: event.truncated,
             error: event.error,
           };
         }
@@ -861,6 +938,8 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         toolCallId: event.toolCallId ?? `${event.name}-${tools.length}`,
         name: event.name, ok: event.ok === true, path: event.path,
         card: card ?? undefined, checkpointId: event.checkpointId,
+        output: event.output,
+        status: event.status, truncated: event.truncated,
         error: event.error,
       }] };
     }
@@ -870,11 +949,12 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
         expiresAt: event.expiresAt, planReview: event.planReview,
         workspacePath: event.workspacePath, rulePattern: event.rulePattern,
         classifierNotice: event.classifierNotice,
+        permissionNotice: event.permissionNotice,
       }] };
     case 'classifier':
-      return { ...state, classifierOutcomes: [...state.classifierOutcomes, {
-        toolName: event.record.toolName, outcome: event.record.outcome,
-      }] };
+      // Verdicts reach the audit batch through localAuditEvent; run
+      // state keeps no second copy nobody renders.
+      return state;
     case 'rewind-warning': {
       // One banner per turn: a later warning for the same turn updates
       // its status in place instead of stacking another banner.
@@ -897,7 +977,8 @@ export function applyLocalEvent(state: LocalRunState, event: LocalChatEvent): Lo
       return state;
     case 'completed':
       return { ...state, status: 'completed', text: event.text || state.text,
-        model: event.model, priceTier: event.priceTier, approvals: [] };
+        model: event.model, priceTier: event.priceTier, approvals: [],
+        ...(event.usage ? { usage: event.usage } : {}) };
     case 'error':
       return { ...state, status: 'error', error: event.message, approvals: [] };
   }
@@ -1231,6 +1312,9 @@ export function localTurnsToMessages(
                   ? {
                       output: {
                         ...(part.error ? { error: part.error } : {}),
+                        ...(part.output ? { output: part.output } : {}),
+                        ...(part.status ? { status: part.status } : {}),
+                        ...(part.truncated ? { truncated: true } : {}),
                         ...(diffCardFromStructuredDiff(
                             part.input?.path ?? part.input?.file_path,
                             part.structuredDiff)
@@ -1341,7 +1425,7 @@ export function recordSessionAdditionalDirs(
 export function localRunAssistantMessage(
   id: string, state: LocalRunState,
 ): LocalFlowMessage {
-  const parts: Array<Record<string, unknown>> = state.tools.map((tool) => ({
+  const toolPart = (tool: LocalToolActivity): Record<string, unknown> => ({
     type: 'tool-invocation',
     toolCallId: tool.toolCallId,
     toolName: tool.name,
@@ -1352,13 +1436,31 @@ export function localRunAssistantMessage(
       ? {
           output: {
             ...(tool.error ? { error: tool.error } : {}),
+            ...(tool.output ? { output: tool.output } : {}),
+            ...(tool.status ? { status: tool.status } : {}),
+            ...(tool.truncated ? { truncated: true } : {}),
             ...(tool.card ? { diff: tool.card } : { ok: tool.ok }),
             ...(tool.checkpointId ? { checkpointId: tool.checkpointId } : {}),
           },
         }
       : {}),
-  }));
-  if (state.text) parts.push({ type: 'text', text: state.text });
+  });
+  const byId = new Map(state.tools.map((tool) => [tool.toolCallId, tool]));
+  // Timeline order, so a turn reads the same live and after a reload: each
+  // reasoning stretch keeps its own place instead of being pooled at the top.
+  const parts: Array<Record<string, unknown>> = state.segments.length > 0
+    ? state.segments.flatMap((segment) => {
+        if (segment.type === 'tool') {
+          const tool = byId.get(segment.toolCallId);
+          return tool ? [toolPart(tool)] : [];
+        }
+        return segment.text ? [{ type: segment.type, text: segment.text }] : [];
+      })
+    : [
+        ...(state.reasoning ? [{ type: 'reasoning', text: state.reasoning }] : []),
+        ...state.tools.map(toolPart),
+        ...(state.text ? [{ type: 'text', text: state.text }] : []),
+      ];
   // A refused first turn (e.g. dirty checkout cannot switch to the
   // picked branch) errors before any text streams. The error must
   // land in the main flow, not only the side pane, or the send

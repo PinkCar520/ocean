@@ -346,6 +346,12 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
           // without "model" (e.g. ["app"]) is callable only from its
           // app view and must not be offered to the model.
           if (uiMeta?.visibility && !uiMeta.visibility.includes('model')) continue;
+          // Granted access tier: read exposes only tools the server
+          // marks read-only; write excludes destructive tools.
+          const tier = managed.config?.accessTier;
+          const annotations = (toolDef as any).annotations ?? {};
+          if (tier === 'read' && annotations.readOnlyHint !== true) continue;
+          if (tier === 'write' && annotations.destructiveHint === true) continue;
           const namespacedName = mcpToolName(serverId, toolDef.name);
           const aggregatedTool: Record<string, any> = tool({
             description: `[${serverId}] ${toolDef.description || toolDef.name}`,

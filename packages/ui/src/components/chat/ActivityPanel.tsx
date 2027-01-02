@@ -289,7 +289,11 @@ export function ActivityPanel({
                 <div className={ROW}>
                   <Radar className="size-4 shrink-0 text-muted-foreground" />
                   <span className="flex-1 tabular-nums">
-                    {contextEstimate
+                    {context.measured
+                      ? t('chat.activity.context_measured', {
+                          count: context.estimatedTokens.toLocaleString(),
+                        })
+                      : contextEstimate
                       ? t('chat.activity.context_estimate', {
                           count: context.estimatedTokens.toLocaleString(),
                         })

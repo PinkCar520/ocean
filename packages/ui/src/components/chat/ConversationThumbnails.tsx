@@ -14,6 +14,18 @@ interface Turn {
   reply: string;
 }
 
+/** The rail is navigation between turns: one turn has nowhere to jump
+ *  to, and a lone tick on the conversation's left edge reads as a stray
+ *  mark, so it only appears with at least two turns in a scrollable,
+ *  wide-enough conversation (docs/specs/composer-message-flow.md §8). */
+export function turnRailVisible(input: {
+  turnCount: number; width: number; height: number; scrollHeight: number;
+}): boolean {
+  return input.turnCount >= 2
+    && input.width >= 960
+    && input.scrollHeight > input.height + 1;
+}
+
 interface Props {
   scrollRef: RefObject<HTMLDivElement | null>;
   messages: readonly ThumbnailMessage[];
@@ -57,7 +69,10 @@ export function ConversationThumbnails({ scrollRef, messages, reducedMotion, lab
     const anchors = Array.from(scroller.querySelectorAll<HTMLElement>('[data-conversation-turn]'));
     const measure = () => {
       const height = scroller.clientHeight;
-      const visible = scroller.clientWidth >= 960 && scroller.scrollHeight > height + 1;
+      const visible = turnRailVisible({
+        turnCount: turns.length, width: scroller.clientWidth,
+        height, scrollHeight: scroller.scrollHeight,
+      });
       let active = -1;
       if (visible && scroller.scrollHeight - height - scroller.scrollTop <= 1) {
         active = Number(anchors.at(-1)?.dataset.conversationTurn ?? -1);
@@ -100,7 +115,7 @@ export function ConversationThumbnails({ scrollRef, messages, reducedMotion, lab
     setPreview(null);
   };
 
-  if (!layout.visible || turns.length === 0) return null;
+  if (!layout.visible || turns.length < 2) return null;
   const selected = turns.find(turn => turn.index === preview?.index);
 
   return (

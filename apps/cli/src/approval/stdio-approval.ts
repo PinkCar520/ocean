@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { ClassifierNotice } from '@ocean/core';
+import type { ClassifierNotice, PermissionNotice } from '@ocean/core';
 import { classifierNoticeLine } from './classifier-notice.js';
+import { permissionNoticeLine } from './permission-notice.js';
 import type { HookApproval } from './types.js';
 
 const responseSchema = z.object({
@@ -37,7 +38,7 @@ export class StdioApproval {
 
   constructor(private readonly write: (event: object) => void, private readonly timeoutMs = 5 * 60_000) {}
 
-  request(name: string, input: Record<string, unknown>, toolCallId: string | undefined, signal?: AbortSignal, classifierNotice?: ClassifierNotice): Promise<HookApproval> {
+  request(name: string, input: Record<string, unknown>, toolCallId: string | undefined, signal?: AbortSignal, classifierNotice?: ClassifierNotice, permissionNotice?: PermissionNotice): Promise<HookApproval> {
     if (this.closed || signal?.aborted) return Promise.resolve(deny('Permission request cancelled.'));
     const requestId = randomUUID();
     const toolUseId = toolCallId ?? requestId;
@@ -75,6 +76,10 @@ export class StdioApproval {
           ...(classifierNotice ? {
             classifier_notice: classifierNotice,
             classifier_notice_line: classifierNoticeLine(classifierNotice),
+          } : {}),
+          ...(permissionNotice ? {
+            permission_notice: permissionNotice,
+            permission_notice_line: permissionNoticeLine(permissionNotice),
           } : {}),
         },
       });

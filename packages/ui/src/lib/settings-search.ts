@@ -16,7 +16,6 @@ export const SETTINGS_TAB_KEYWORDS: Record<string, string[]> = {
   instructions: ['自定义指令', '指令', 'instructions', 'prompt'],
   permissions: ['权限', '安全', '审批', 'permissions', 'security', 'approval', 'auto', 'bypass'],
   providers: ['供应商', '模型供应商', 'api key', 'apikey', 'base url', '密钥', 'provider', 'providers', 'deepseek', 'anthropic', 'openai', 'gemini', 'dashscope', '连通'],
-  connectors: ['连接器', 'mcp', 'oauth', '远程', 'sse', 'http', 'connector', 'connectors', '工具服务'],
   memory: ['记忆', 'memory', '敏感'],
   billing: ['用量', '配额', '账单', 'billing', 'usage', 'quota'],
 };

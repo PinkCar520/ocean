@@ -1,7 +1,8 @@
 import { PermissionPolicy } from '@ocean/local-tools/utils/permission-policy.js';
 import chalk from 'chalk';
-import { skillApprovalPolicyVersion, skillPermissionContextDigest, type ClassifierNotice, type SkillActivationApproval } from '@ocean/core';
+import { skillApprovalPolicyVersion, skillPermissionContextDigest, type ClassifierNotice, type PermissionNotice, type SkillActivationApproval } from '@ocean/core';
 import { classifierNoticeLine } from './classifier-notice.js';
+import { permissionNoticeLine } from './permission-notice.js';
 import type { ApprovalDecision } from './types.js';
 
 type GatewayDecision = 'approved' | 'rejected' | 'expired' | 'cancelled';
@@ -30,7 +31,7 @@ export function createGatewayApprovalHandler(options: {
 }): (
   toolName: string,
   args: any,
-  context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval; classifierNotice?: ClassifierNotice },
+  context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval; classifierNotice?: ClassifierNotice; permissionNotice?: PermissionNotice },
 ) => Promise<GatewayDecision | ApprovalDecision> {
   const base = options.gatewayUrl.replace(/\/$/, '');
   const authHeaders = {
@@ -40,7 +41,7 @@ export function createGatewayApprovalHandler(options: {
   };
   const hintText = options.hint ?? '请在对话窗口（Web 审批面板）批准或拒绝';
 
-  return async (toolName: string, args: any, context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval; classifierNotice?: ClassifierNotice }) => {
+  return async (toolName: string, args: any, context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval; classifierNotice?: ClassifierNotice; permissionNotice?: PermissionNotice }) => {
     const signal = context?.signal;
     const currentVersion = () => {
       const host = options.policyVersion?.() ?? new PermissionPolicy(options.workspacePath ?? process.cwd()).getPolicyVersion();
@@ -104,6 +105,10 @@ export function createGatewayApprovalHandler(options: {
     // Auto fallback state line (docs/specs/permissions-and-approval.md): the external
     // approval entity does not carry it, so the terminal states why
     // this ask reached a human instead of leaving a bare prompt.
+    if (context?.permissionNotice) {
+      console.error(chalk.yellow(
+        `  ${permissionNoticeLine(context.permissionNotice)}`));
+    }
     if (context?.classifierNotice) {
       console.error(chalk.yellow(
         `  ${classifierNoticeLine(context.classifierNotice)}`));

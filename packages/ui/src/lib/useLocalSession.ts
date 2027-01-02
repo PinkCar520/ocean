@@ -76,8 +76,17 @@ export function useLocalSession({
   const [historyExists, setHistoryExists] = useState(false);
   const historyLoadSeqRef = useRef(0);
   const historyInFlightRef = useRef(false);
+  // Reactive twin of the in-flight ref: the conversation column stays blank
+  // only while a read is actually running, so a read that never starts (no
+  // bridge, skipped session) can never leave a placeholder on screen.
+  const [historyReading, setHistoryReading] = useState(false);
   const [turnMessages, setTurnMessages] = useState<LocalFlowMessage[]>([]);
   const [runState, setRunState] = useState<LocalRunState>(initialLocalRunState);
+  // Last provider-measured usage, keyed to its session (§8):
+  // survives the next run's started reset, never crosses sessions.
+  const [measuredUsage, setMeasuredUsage] = useState<{
+    sessionId: string; inputTokens: number; outputTokens?: number;
+  } | null>(null);
   const [worktree, setWorktreeState] = useState(false);
   const [worktreeBranch, setWorktreeBranch] = useState<string | undefined>(undefined);
   const [workspaceIsGit, setWorkspaceIsGit] = useState<boolean | null>(null);
@@ -368,6 +377,7 @@ export function useLocalSession({
     const load = bridgeRef.current?.loadLocalHistory;
     if (!load) return false;
     historyInFlightRef.current = true;
+    setHistoryReading(true);
     try {
       const result = await load(id);
       if (historyLoadSeqRef.current !== seq) return true;
@@ -409,6 +419,7 @@ export function useLocalSession({
     } finally {
       if (historyLoadSeqRef.current === seq) {
         historyInFlightRef.current = false;
+        setHistoryReading(false);
       }
     }
   }, []);
@@ -601,6 +612,9 @@ export function useLocalSession({
         turnsRef.current = [
           ...turnsRef.current, { role: 'assistant', content: event.text },
         ];
+        if (event.usage && sessionId) {
+          setMeasuredUsage({ sessionId, ...event.usage });
+        }
       }
     });
   }, [hasBridge, reportAuditEvent, sessionId]);
@@ -915,12 +929,20 @@ export function useLocalSession({
     setDraftEnvironment,
     bindEnvironment,
     messages,
+    /** True while the CLI bridge is reading this session's history. */
+    historyReading,
+    /** History read finished for the current session (success or explicit
+     *  failure). False while the bridge read is still in flight, so callers
+     *  never mistake "not read yet" for an empty conversation. */
+    historySettled: !sessionId || historyLoadedFor === sessionId,
     historyWorkspacePath,
     historyError,
     historySaveError,
     retryHistory,
     retryHistorySave,
     runState,
+    measuredUsage: measuredUsage?.sessionId === sessionId
+      ? measuredUsage : null,
     sandboxStatus: runState.sandbox ?? hostSandbox,
     running,
     referenceFailure,

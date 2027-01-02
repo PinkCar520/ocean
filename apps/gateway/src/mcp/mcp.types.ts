@@ -178,6 +178,8 @@ export interface MCPServerConfig {
   description?: string;
   /** 审批配置 */
   approval?: MCPApprovalConfig;
+  /** Granted access tier; read exposes only read-only tools. */
+  accessTier?: 'read' | 'write' | 'action';
 }
 
 export interface MCPServerFileConfig {

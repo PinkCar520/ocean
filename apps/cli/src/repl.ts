@@ -613,7 +613,7 @@ async function runSingleQuery(
             if (!host) {
               result = await hook;
             } else {
-              const hostDecision = host.request(toolName, input, context?.toolCallId, signal, context?.classifierNotice);
+              const hostDecision = host.request(toolName, input, context?.toolCallId, signal, context?.classifierNotice, context?.permissionNotice);
               const hookDecision = hook.then(verdict => verdict.permission || verdict.blocked ? verdict : hostDecision);
               result = await Promise.race([hookDecision, hostDecision]);
             }
@@ -656,6 +656,7 @@ async function runSingleQuery(
             skillActivationApproval: context.skillActivationApproval,
             permissionSuggestions: context.permissionSuggestions,
             classifierNotice: context.classifierNotice,
+            permissionNotice: context.permissionNotice,
             signal,
           });
           if (decision.kind === 'rejected' && decision.interrupt) {
@@ -935,6 +936,7 @@ async function runReadlineRepl(options: ReplOptions) {
               skillActivationApproval: context.skillActivationApproval,
           permissionSuggestions: context.permissionSuggestions,
               classifierNotice: context.classifierNotice,
+              permissionNotice: context.permissionNotice,
             });
             if (decision.kind === 'rejected' && decision.explicitDenial) {
               return { kind: 'explicit_denial' as const, feedback: decision.reason };

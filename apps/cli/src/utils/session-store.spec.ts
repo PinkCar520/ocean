@@ -810,3 +810,61 @@ describe('session reliability repairs (docs/specs/session-reliability.md)', () =
     }
   });
 });
+
+describe('unreadable local session files (docs/specs/session-reliability.md §2)', () => {
+  it('names each unreadable file with its reason category, split main vs child', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-unreadable-'));
+    try {
+      const dir = path.join(root, 'sessions');
+      const store = new SessionStore(dir);
+      const good = store.createDraft(root, 'Good', 'good-1');
+      await store.save(good.id, root, [{ role: 'user', content: 'hi' }]);
+      await writeFile(path.join(dir, 'bad-json.json'), '{not json');
+      await writeFile(path.join(dir, 'bad-format.json'), JSON.stringify({
+        version: 99, id: 'bad-format', workspace: root, messages: [],
+      }));
+      await writeFile(path.join(dir, 'bad-record.json'), JSON.stringify({
+        version: 1, id: 'bad-record', workspace: root,
+        title: 'x', createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        messages: [{ role: 'tool', content: [{
+          type: 'tool-result', toolCallId: 'orphan', toolName: 'bash',
+          output: { type: 'text', value: 'x' },
+        }] }],
+      }));
+      await writeFile(path.join(dir, 'bad-side.json'), JSON.stringify({
+        version: 1, id: 'bad-side', workspace: root,
+        sideChat: { parentSessionId: 'good-1' }, messages: 'nope',
+      }));
+      // Oversized: sparse content past the 20MiB cap.
+      await writeFile(path.join(dir, 'too-big.json'),
+        ' '.repeat(20 * 1024 * 1024 + 1));
+      await writeFile(path.join(dir, 'bad-pending.pending.json'), '{nope');
+
+      const scan = await new SessionStore(dir).listLocalMainSessions();
+      expect(scan.sessions.map((row) => row.id)).toEqual(['good-1']);
+      expect(scan.unreadableCount).toBe(4);
+      expect(scan.sideUnreadableCount).toBe(1);
+      const byName = Object.fromEntries(
+        scan.unreadableFiles.map((file) => [file.fileName, file]));
+      expect(byName['bad-json.json']).toMatchObject({
+        reason: 'invalid-json', child: false });
+      expect(byName['bad-format.json']).toMatchObject({
+        reason: 'invalid-format', child: false });
+      expect(byName['bad-record.json']).toMatchObject({
+        reason: 'invalid-record', child: false });
+      expect(byName['too-big.json']).toMatchObject({
+        reason: 'too-large-or-unsafe', child: false });
+      expect(byName['bad-side.json'].child).toBe(true);
+
+      const pending = await new SessionStore(dir).listPendingHistory();
+      expect(pending.unreadableCount).toBe(1);
+      expect(pending.unreadableFiles).toEqual([{
+        fileName: 'bad-pending.pending.json',
+        reason: 'invalid-json', child: false,
+      }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

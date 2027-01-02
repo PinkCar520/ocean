@@ -481,3 +481,118 @@ export function saveChangesComments(
     // Storage unavailable: comments still hold in component state.
   }
 }
+
+/**
+ * 轮询快照身份稳定化：内容未变的文件复用上一轮对象，
+ * 全部未变时复用整个数组，卡片记忆化据此跳过重渲染；
+ * 单文件变化只换该文件对象。比较以序列化内容为准。
+ */
+export function stabilizeChangesFiles<T extends ChangesFileEntry>(
+  previous: readonly T[], next: readonly T[],
+): readonly T[] {
+  if (previous === next) return previous;
+  const byKey = new Map(previous.map((file) => [file.key, file]));
+  let identical = previous.length === next.length;
+  const stabilized = next.map((file, index) => {
+    const prior = byKey.get(file.key);
+    if (prior && (prior === file
+      || JSON.stringify(prior) === JSON.stringify(file))) {
+      if (previous[index] !== prior) identical = false;
+      return prior;
+    }
+    identical = false;
+    return file;
+  });
+  return identical ? previous : stabilized;
+}
+
+/** 评论按锚点与按路径预建索引，渲染逐行查表不遍历全部评论。 */
+export interface ChangesCommentIndex {
+  byPath: Map<string, ChangesComment[]>;
+  /** 每路径一份锚点索引，卡片只拿自己那份。 */
+  anchorsByPath: Map<string, Map<string, ChangesComment[]>>;
+}
+
+export function indexChangesComments(
+  comments: readonly ChangesComment[],
+): ChangesCommentIndex {
+  const byPath = new Map<string, ChangesComment[]>();
+  const anchorsByPath = new Map<string, Map<string, ChangesComment[]>>();
+  for (const comment of comments) {
+    const pathed = byPath.get(comment.path);
+    if (pathed) pathed.push(comment);
+    else byPath.set(comment.path, [comment]);
+    let anchors = anchorsByPath.get(comment.path);
+    if (!anchors) {
+      anchors = new Map();
+      anchorsByPath.set(comment.path, anchors);
+    }
+    const anchor = commentAnchorKey(comment);
+    const anchored = anchors.get(anchor);
+    if (anchored) anchored.push(comment);
+    else anchors.set(anchor, [comment]);
+  }
+  return { byPath, anchorsByPath };
+}
+
+const EMPTY_ANCHORS = new Map<string, ChangesComment[]>();
+
+export function anchorsForPath(
+  index: ChangesCommentIndex, path: string,
+): Map<string, ChangesComment[]> {
+  return index.anchorsByPath.get(path) ?? EMPTY_ANCHORS;
+}
+
+/**
+ * 评论索引身份稳定化：某路径评论未变时复用其数组与锚点
+ * Map，增删一处评论只重渲染该文件卡片，不击穿全部 memo。
+ */
+export function stabilizeCommentIndex(
+  previous: ChangesCommentIndex, next: ChangesCommentIndex,
+): ChangesCommentIndex {
+  if (previous === next) return previous;
+  const byPath = new Map<string, ChangesComment[]>();
+  const anchorsByPath = new Map<string, Map<string, ChangesComment[]>>();
+  for (const [path, comments] of next.byPath) {
+    const prior = previous.byPath.get(path);
+    if (prior && JSON.stringify(prior) === JSON.stringify(comments)) {
+      byPath.set(path, prior);
+      anchorsByPath.set(
+        path, previous.anchorsByPath.get(path) ?? EMPTY_ANCHORS);
+    } else {
+      byPath.set(path, comments);
+      anchorsByPath.set(
+        path, next.anchorsByPath.get(path) ?? EMPTY_ANCHORS);
+    }
+  }
+  return { byPath, anchorsByPath };
+}
+
+const EMPTY_COMMENTS: ChangesComment[] = [];
+
+/** 单文件评论（无评论时共享空数组，保持引用稳定）。 */
+export function commentsForPath(
+  byPath: Map<string, ChangesComment[]>, path: string,
+): ChangesComment[] {
+  return byPath.get(path) ?? EMPTY_COMMENTS;
+}
+
+/**
+ * 屏外卡片占位高度估算（content-visibility）：文件头约 37px，
+ * diff 行高约 22px（leading-5 加行内边距），评论块每块约
+ * 64px，另加边框与内边距。折叠只剩文件头；统计型卡片
+ * （无逐行 diff）约 70px。
+ */
+export function estimateChangesCardHeight(options: {
+  expanded: boolean;
+  visibleLines: number;
+  statsOnly?: boolean;
+  hasLoadMore?: boolean;
+  commentBlocks?: number;
+}): number {
+  if (!options.expanded) return 37;
+  if (options.statsOnly) return 72;
+  return 37 + 9 + options.visibleLines * 22
+    + (options.commentBlocks ?? 0) * 64
+    + (options.hasLoadMore ? 44 : 0);
+}

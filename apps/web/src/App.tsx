@@ -35,7 +35,8 @@ const WEB_SKILL_ACTIONS = { install: installSkill, uninstall: uninstallSkill };
 const AllChatsManager = dynamic(() => import('@ocean/ui/components/AllChatsManager').then(module => module.AllChatsManager));
 const KnowledgeBase = dynamic(() => import('@ocean/ui/components/KnowledgeBase').then(module => module.KnowledgeBase));
 const Projects = dynamic(() => import('@ocean/ui/components/Projects').then(module => module.Projects));
-const SkillLibrary = dynamic(() => import('@ocean/ui/components/SkillLibrary').then(module => module.SkillLibrary));
+const ExploreExtensions = dynamic(() => import('@ocean/ui/components/SkillLibrary').then(module => module.ExploreExtensions));
+const ResourceLibrary = dynamic(() => import('@ocean/ui/components/ResourceLibrary').then(module => module.ResourceLibrary));
 const SkillManager = dynamic(() => import('@ocean/ui/components/SkillManager').then(module => module.SkillManager));
 const SettingsDialog = dynamic(() => import('@ocean/ui/components/Settings/SettingsDialog').then(module => module.SettingsDialog));
 const SettingsModal = dynamic(() => import('@ocean/ui/components/SettingsModal').then(module => module.SettingsModal));
@@ -172,7 +173,8 @@ function AppInternal({
     }, 250);
   }, [cancelAccountMenuClose]);
   useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
-  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
+  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined); // Used for Settings Dialog Modal
   // Settings-page mode = new-session default (#2); saving in settings
   // updates it here so the next draft stamps the new value.
   const [defaultPermissionMode, setDefaultPermissionMode] = useState<string>(
@@ -275,11 +277,16 @@ function AppInternal({
     return null;
   }
 
-  if (!isInitialized) {
+  // The first paint is covered by the layout Suspense fallback, which streams
+  // before the bootstrap resolves. This branch only covers the identity-switch
+  // window (a different account than the server bootstrap), where the client
+  // must reload before the shell can render.
+  if (!isInitialized && !isServerBootstrapped) {
     return (
       <WorkspaceShellSkeleton
         page={activeProject?.id || routeProjectId ? 'project_detail' : activeTab}
         label={t('app_status.loading')}
+        sidebarCollapsed={isSidebarCollapsed}
       />
     );
   }
@@ -330,7 +337,10 @@ function AppInternal({
       </ErrorBoundary>
       {/* 2. 主区域 (Fluid Workspace) */}
       <main className={cn(
-        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden transition-all duration-300",
+        // No width transition: the margin below carries the sidebar's space, so
+        // animating it re-wraps the conversation text on every frame. The
+        // sidebar itself snaps too, keeping the whole switch instantaneous.
+        "flex-1 flex flex-col relative h-screen max-w-full overflow-hidden",
         isSidebarCollapsed ? "md:ml-0" : "md:ml-64"
       )}>
         {/* Mobile Header */}
@@ -387,10 +397,13 @@ function AppInternal({
               onRetryAction={() => { void retryAction(); }}
             />
           ) : activeTab === 'library' ? (
-            <SkillLibrary
+            <ResourceLibrary resourceClient={webChatHost.transport.api} onMainTabChange={handleMainTabChange} />
+          ) : activeTab === 'explore' ? (
+            <ExploreExtensions
               resourceClient={webChatHost.transport.api}
               token={token}
               onMainTabChange={handleMainTabChange}
+              onNewChat={handleNewChatAndActivate}
               initialSkills={initialSkills}
               initialStats={initialSkillStats}
               skillActions={WEB_SKILL_ACTIONS}
@@ -404,6 +417,11 @@ function AppInternal({
                 onBack={() => {
                   handleMainTabChange('projects');
                 }}
+                onOpenSession={(id) => {
+                  handleMainTabChange('chat');
+                  loadConversationAndActivate(id);
+                }}
+                onOpenMemory={() => { setSettingsInitialTab('memory'); setIsMainSettingsOpen(true); }}
                 initialProject={initialActiveProject?.id === activeProject.id ? initialActiveProject : undefined}
                 initialDocuments={initialActiveProject?.id === activeProject.id ? initialKnowledgeDocuments : undefined}
                 initialStats={initialActiveProject?.id === activeProject.id ? initialKnowledgeStats : undefined}
@@ -448,7 +466,8 @@ function AppInternal({
       />}
       {isMainSettingsOpen && <SettingsDialog
         isOpen={isMainSettingsOpen}
-        onClose={() => setIsMainSettingsOpen(false)}
+        initialTab={settingsInitialTab}
+        onClose={() => { setIsMainSettingsOpen(false); setSettingsInitialTab(undefined); }}
         token={token}
         onProfileUpdate={(updatedUser: any) => setUser(updatedUser)}
         onSignOut={() => {

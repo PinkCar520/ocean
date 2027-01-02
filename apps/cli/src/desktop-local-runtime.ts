@@ -147,6 +147,7 @@ export interface DesktopLocalApprovalRequest {
   rulePattern?: string;
   /** Auto classifier fallback state shown on the approval card. */
   classifierNotice?: import('@ocean/core').ClassifierNotice;
+  permissionNotice?: import('@ocean/core').PermissionNotice;
 }
 
 export interface DesktopLocalApprovalResponse {
@@ -182,6 +183,10 @@ export type DesktopLocalChatEvent =
     }
   | { type: 'text'; delta: string }
   | {
+      type: 'reasoning';
+      delta: string;
+    }
+  | {
       type: 'tool';
       name: string;
       phase: 'call' | 'result';
@@ -199,6 +204,13 @@ export type DesktopLocalChatEvent =
       checkpointId?: string;
       /** Bounded display fields of the proposed call (command/path/...). */
       input?: Record<string, string>;
+      /** Result phase only: bounded output text for the activity row. */
+      output?: string;
+      /** Result phase only: the tool's own bounded status; 'warning'
+       *  (e.g. shell stderr with exit 0) still counts as success. */
+      status?: 'success' | 'warning';
+      /** Result phase only: the tool cut its result list short. */
+      truncated?: boolean;
       /** Bounded failure text for the activity row. */
       error?: string;
     }
@@ -229,7 +241,14 @@ export type DesktopLocalChatEvent =
     }
   | { type: 'history-saved'; sessionId: string }
   | ({ type: 'approval-request' } & DesktopLocalApprovalRequest)
-  | { type: 'completed'; text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }
+  | {
+      type: 'completed'; text: string; model: DesktopLocalModelInfo;
+      priceTier: PriceTier;
+      /** Provider-measured usage of the latest model request
+       *  (docs/specs/composer-message-flow.md §8); absent when the
+       *  provider reported none — never an estimate in disguise. */
+      usage?: { inputTokens: number; outputTokens?: number };
+    }
   | { type: 'error'; message: string; referencePath?: string };
 
 /** One display part of a stored turn (docs/specs/session-reliability.md §5):
@@ -247,6 +266,10 @@ export type DesktopLocalTurnPart =
        *  (interrupted turn): shown unfinished, never as success. */
       ok?: boolean;
       input?: Record<string, string>;
+      /** Bounded output text the call printed. */
+      output?: string;
+      status?: 'success' | 'warning';
+      truncated?: boolean;
       error?: string;
       structuredDiff?: unknown;
       checkpointId?: string;
@@ -459,7 +482,10 @@ export interface DesktopLocalRuntime {
     input: DesktopLocalChatInput,
     onEvent: (event: DesktopLocalChatEvent) => void,
     signal?: AbortSignal,
-  ): Promise<{ text: string; model: DesktopLocalModelInfo; priceTier: PriceTier }>;
+  ): Promise<{
+    text: string; model: DesktopLocalModelInfo; priceTier: PriceTier;
+    usage?: { inputTokens: number; outputTokens?: number };
+  }>;
   /** Classifier over the shared router, as used by the authorization chain. */
   classify: ClassifyFn;
 }
@@ -582,12 +608,49 @@ function structuredDiffOf(result: unknown): unknown {
   }
 }
 
+/** Longest tool output text carried to the renderer or a display turn; the
+ *  rest is cut. Same order as the other bounded display fields. */
+const MAX_TOOL_OUTPUT_CHARS = 4000;
+
+/** Text a call printed, for the activity row's output block. Only a tool's
+ *  code-block output is meant to be read as command output (shell, search,
+ *  glob); file payloads stay out — a write already shows its diff card. */
+function toolOutputText(result: unknown): string | undefined {
+  const output = (result as { ui?: { props?: { output?: unknown } } } | null)
+    ?.ui?.props?.output;
+  if (typeof output !== 'string') return undefined;
+  const text = output.trim();
+  if (!text) return undefined;
+  return text.length <= MAX_TOOL_OUTPUT_CHARS
+    ? text : text.slice(0, MAX_TOOL_OUTPUT_CHARS);
+}
+
+/** Bounded result marks for the activity row, read in one place so the
+ *  live event and the reopened-history projection can never disagree:
+ *  the tool's own status enum (whitelisted, never free text) and whether
+ *  it cut its result list short. */
+function toolResultMarks(result: unknown): {
+  status?: 'success' | 'warning'; truncated?: boolean;
+} {
+  const record = result && typeof result === 'object'
+    ? result as { ui?: { props?: { status?: unknown } };
+        data?: { truncated?: unknown } } : undefined;
+  const status = record?.ui?.props?.status;
+  return {
+    ...(status === 'success' || status === 'warning' ? { status } : {}),
+    ...(record?.data?.truncated === true ? { truncated: true } : {}),
+  };
+}
+
 const denyAllAuthorization: ToolAuthorization = {
   evaluate: async () => 'deny',
 };
 
-/** Display fields of a tool input, same bounded shape the live
- * run emits on tool call events. */
+/** Display fields of a tool input. Both the live run event and the stored
+ * turn projection go through this one list: `description` carries the human
+ * sentence the model writes for a call, and a second copy of the list drifts
+ * silently (a live call then shows the bare command while the reopened
+ * history shows its title). */
 function toolDisplayInput(input: unknown): Record<string, string> | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const display: Record<string, string> = {};
@@ -617,6 +680,12 @@ function applyToolResult(part: ToolTurnPart, output: unknown): void {
       : undefined;
   part.ok = !errorText && valueRecord?.success !== false;
   if (errorText) part.error = errorText.slice(0, 1000);
+  // Output is projected from the record on read, never stored twice: the
+  // stored messages already carry the full result. A failed call keeps only
+  // its failure reason, so the row never prints the same text twice.
+  const outputText = part.ok ? toolOutputText(value) : undefined;
+  if (outputText !== undefined) part.output = outputText;
+  Object.assign(part, toolResultMarks(value));
   const diff = structuredDiffOf(value);
   if (diff !== undefined) part.structuredDiff = diff;
   const rawCheckpointId = (valueRecord?.data as
@@ -901,18 +970,18 @@ export async function createDesktopLocalRuntime(
     createdAt?: string;
   }
   const pendingHistorySaves = new Map<string, PendingHistoryRecord>();
-  let pendingUnreadableCount = 0;
+  let pendingUnreadableFiles: LocalSessionScan['unreadableFiles'] = [];
   if (sessionStore) {
     try {
       const recovered = await sessionStore.listPendingHistory();
       for (const record of recovered.records) {
         pendingHistorySaves.set(record.sessionId, record);
       }
-      pendingUnreadableCount = recovered.unreadableCount;
+      pendingUnreadableFiles = recovered.unreadableFiles;
     } catch {
       // Storage itself unreadable: list/read paths surface their
       // own failures; recovery must not block runtime startup.
-      pendingUnreadableCount = 1;
+      pendingUnreadableFiles = [];
     }
   }
   const persistPending = async (
@@ -1313,8 +1382,12 @@ export async function createDesktopLocalRuntime(
         sessions: [...byId.values()].sort((a, b) =>
           b.updatedAt.localeCompare(a.updatedAt)
           || a.id.localeCompare(b.id)),
-        unreadableCount: scan.unreadableCount + pendingUnreadableCount,
+        unreadableCount: scan.unreadableCount
+          + pendingUnreadableFiles.length,
         sideUnreadableCount: scan.sideUnreadableCount,
+        unreadableFiles: [
+          ...scan.unreadableFiles, ...pendingUnreadableFiles,
+        ].sort((a, b) => a.fileName.localeCompare(b.fileName)),
       };
     },
     async searchLocalSessions(query) {
@@ -1345,8 +1418,12 @@ export async function createDesktopLocalRuntime(
         || a.id.localeCompare(b.id));
       return {
         hits: merged.slice(0, 50),
-        unreadableCount: result.unreadableCount + pendingUnreadableCount,
+        unreadableCount: result.unreadableCount
+          + pendingUnreadableFiles.length,
         sideUnreadableCount: result.sideUnreadableCount,
+        unreadableFiles: [
+          ...result.unreadableFiles, ...pendingUnreadableFiles,
+        ].sort((a, b) => a.fileName.localeCompare(b.fileName)),
         truncated: result.truncated || merged.length > 50
           || (result.truncated && pendingHits > 0),
       };
@@ -1921,6 +1998,8 @@ export async function createDesktopLocalRuntime(
                   ? { rulePattern: requestPattern } : {}),
                 ...(context.classifierNotice
                   ? { classifierNotice: context.classifierNotice } : {}),
+                ...(context.permissionNotice
+                  ? { permissionNotice: context.permissionNotice } : {}),
               };
               const review = context.toolName === 'ExitPlanMode'
                 ? planHost.reviewPlan() : undefined;
@@ -2200,6 +2279,8 @@ export async function createDesktopLocalRuntime(
         // the last publication is what lands back in the record
         // (docs/specs/session-reliability.md §5), tool activity included.
         let capturedTranscript: ModelMessage[] | undefined;
+        let measuredUsage:
+          { inputTokens: number; outputTokens?: number } | undefined;
         let result;
         try {
           result = await runEphemeral({
@@ -2241,8 +2322,13 @@ export async function createDesktopLocalRuntime(
           onTranscript: (messages) => {
             capturedTranscript = structuredClone([...messages]);
           },
+          onContextUsage: (usage) => { measuredUsage = usage; },
           maxSteps: toolWorkspace !== undefined ? 50 : 8,
           onText: delta => { if (delta) emit({ type: 'text', delta }); },
+          // Reasoning reaches the app like text does; otherwise a turn shows
+          // its thinking only after a reload, when the stored record is read
+          // back — the live view and the reopened one must agree.
+          onReasoning: delta => { if (delta) emit({ type: 'reasoning', delta }); },
           onToolCall: (name, toolInput, toolCallId) => {
             const rawPath = (toolInput as { path?: unknown; file_path?: unknown } | null)?.path
               ?? (toolInput as { file_path?: unknown } | null)?.file_path;
@@ -2259,18 +2345,12 @@ export async function createDesktopLocalRuntime(
                   sessionId, workspace: sessionWorkspace, turnIndex,
                 })));
             }
-            const displayInput: Record<string, string> = {};
-            if (toolInput && typeof toolInput === 'object') {
-              for (const field of ['command', 'path', 'file_path', 'cwd', 'url',
-                'query', 'pattern', 'action', 'skill_name'] as const) {
-                const value = (toolInput as Record<string, unknown>)[field];
-                if (typeof value === 'string' && value) {
-                  displayInput[field] = value.slice(0, 500);
-                }
-              }
-            }
+            // Same display fields as the stored turn projection below: one
+            // whitelist for both, so a live call and its reopened history can
+            // never disagree about what the transcript shows.
+            const displayInput = toolDisplayInput(toolInput);
             emit({ type: 'tool', name, phase: 'call', toolCallId,
-              ...(Object.keys(displayInput).length ? { input: displayInput } : {}) });
+              ...(displayInput ? { input: displayInput } : {}) });
           },
           onToolResult: (name, toolResult, toolCallId) => {
             const record = toolResult as { error?: unknown; success?: unknown } | null;
@@ -2313,12 +2393,18 @@ export async function createDesktopLocalRuntime(
                   + 'View or delete it in Settings - Memory.',
               });
             }
+            const ok = !record?.error && record?.success !== false;
+            // A failed call's text is its failure reason, which the row
+            // already shows: repeating it as output would print it twice.
+            const output = ok ? toolOutputText(toolResult) : undefined;
             emit({
               type: 'tool',
               name,
               phase: 'result',
               toolCallId,
-              ok: !record?.error && record?.success !== false,
+              ok,
+              ...(output !== undefined ? { output } : {}),
+              ...toolResultMarks(toolResult),
               ...(toolCallId && toolPaths.has(toolCallId)
                 ? { path: toolPaths.get(toolCallId) } : {}),
               ...(structuredDiff !== undefined ? { structuredDiff } : {}),
@@ -2369,8 +2455,14 @@ export async function createDesktopLocalRuntime(
           workspaceBound: input.workspace !== undefined,
         }, emit);
         await mcpManager?.disconnectAll().catch(() => undefined);
-        emit({ type: 'completed', text: result.text, model, priceTier: tier });
-        return { text: result.text, model, priceTier: tier };
+        emit({
+          type: 'completed', text: result.text, model, priceTier: tier,
+          ...(measuredUsage ? { usage: measuredUsage } : {}),
+        });
+        return {
+          text: result.text, model, priceTier: tier,
+          ...(measuredUsage ? { usage: measuredUsage } : {}),
+        };
       } catch (error) {
         await mcpManager?.disconnectAll().catch(() => undefined);
         emit({

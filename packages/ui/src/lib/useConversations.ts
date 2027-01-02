@@ -12,7 +12,9 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { api } from './api-client';
 import { NEW_SESSION_SPACE_ID } from './space-filter';
-import type { LocalSessionBridge } from './local-session';
+import {
+  loadLocalTitles, type LocalSessionBridge,
+} from './local-session';
 import {
   cloudSessionGate,
   downloadMarkdownExport,
@@ -166,9 +168,12 @@ export function useConversations({
   useEffect(() => { onUserProfileRef.current = onUserProfile; }, [onUserProfile]);
 
   const applyMerge = useCallback(() => {
+    // One title source (§3): the local auto-title overlay enters
+    // the merged rows here, so sidebar and header agree.
     const merged = mergeConversationLists(
       serverRowsRef.current,
       localRowsRef.current,
+      loadLocalTitles(),
     );
     setConversations(merged.active);
     setArchivedConversations(merged.archived);
@@ -194,6 +199,7 @@ export function useConversations({
   const listErrorRef = useRef<SessionListError>({
     serverFailed: false, localFailed: false,
     localUnreadableCount: 0, sideUnreadableCount: 0,
+    unreadableFiles: [],
   });
   const applyListError = useCallback(() => {
     const error = listErrorRef.current;
@@ -258,6 +264,8 @@ export function useConversations({
             value.unreadableCount;
           listErrorRef.current.sideUnreadableCount =
             value.sideUnreadableCount ?? 0;
+          listErrorRef.current.unreadableFiles =
+            value.unreadableFiles ?? [];
         } else {
           setScan('absent');
         }
@@ -320,18 +328,34 @@ export function useConversations({
   }), [localScan]);
 
   // ── Current session messages (refresh recovery) ─────────────────
+  // Messages belong to the session they were read for. Switching must not
+  // render the previous conversation's turns under the new header, and the
+  // new session's not-yet-read history is not an empty conversation (that
+  // flashes the new-chat welcome surface). Resetting during render keeps the
+  // first committed frame of the new session in its loading state, and the
+  // dropped fetch key lets the effect below read that session again.
+  const [messagesSessionId, setMessagesSessionId] = useState<string | null>(sessionId);
+  if (messagesSessionId !== sessionId) {
+    setMessagesSessionId(sessionId);
+    setCurrentMessages([]);
+    setIsLoadingMessages(Boolean(sessionId));
+    fetchedMessagesKeyRef.current = null;
+  }
   useEffect(() => {
     if (!sessionId || !token) {
       setCurrentMessages([]);
       setMessagesError(false);
+      setIsLoadingMessages(false);
       return;
     }
     if (hasConsumedServerMessagesRef.current) {
       hasConsumedServerMessagesRef.current = false;
+      setIsLoadingMessages(false);
       return;
     }
     if (justCreatedSessionIdRef.current === sessionId) {
       justCreatedSessionIdRef.current = null;
+      setIsLoadingMessages(false);
       return;
     }
     // Source gate (§6): a local-only session never reads server

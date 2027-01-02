@@ -467,6 +467,7 @@ export function InkApp(props: InkAppProps) {
             skillActivationApproval: context.skillActivationApproval,
             permissionSuggestions: context.permissionSuggestions,
             classifierNotice: context.classifierNotice,
+            permissionNotice: context.permissionNotice,
             signal: abortController.signal,
           });
           if(inquiry && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!questions.recordAnswer(context,version,decision.inquiryResponse)))return false;

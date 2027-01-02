@@ -35,6 +35,9 @@ model User {
   oloProactiveNotifications OloProactiveNotification[]
   oloDeviceActions  OloDeviceAction[]
   skillInstallations SkillInstallation[]
+  mcpServers         MCPServer[]
+  extensionGrants    ExtensionGrant[]
+  extensionInstalls  ExtensionInstall[]
   apiKeys            ApiKey[]
   loginSessions      LoginSession[]
   skills             Skill[]
@@ -849,6 +852,8 @@ model KnowledgeProject {
   archivedAt     DateTime? @map("archivedAt")
   worktreePath   String?   @map("worktreePath")
   worktreeBranch String?   @map("worktreeBranch")
+  instructions   String?   @db.Text
+  folderPath     String?   @map("folderPath")
 
   spaceId String
   space   Space  @relation(fields: [spaceId], references: [id], onDelete: Restrict)
@@ -1056,11 +1061,98 @@ model MCPServer {
   spaceId String
   space   Space  @relation(fields: [spaceId], references: [id], onDelete: Restrict)
 
+  // Owner of a user-managed custom server. Null is deployment-global
+  // configuration (config sync / seed), managed by administrators
+  // and visible read-only to signed-in users.
+  ownerId String?
+  owner   User?   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([spaceId])
+  @@index([ownerId])
   @@map("mcp_servers")
+}
+
+// Unified extension grant: one record per user per extension key,
+// regardless of which forms the entry carries. Token material is
+// stored only as AES-256-GCM ciphertext plus a last-four hint.
+model ExtensionGrant {
+  id              String    @id @default(uuid())
+  extensionKey    String
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountLabel    String?
+  accessTier      String    @default("read") // 'read' | 'write' | 'action'
+  scopes          String[]
+  status          String    @default("active") // 'active' | 'expired' | 'revoked' | 'failed'
+  failureReason   String?
+  authMethod      String    @default("oauth-discovery") // 'oauth-discovery' | 'oauth-preregistered' | 'token'
+  tokenCiphertext String?   @db.Text
+  tokenHint       String?
+  expiresAt       DateTime?
+  grantedAt       DateTime  @default(now())
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([extensionKey, userId])
+  @@index([userId])
+  @@map("extension_grants")
+}
+
+// Unified extension install/enable state per user, one row per key.
+model ExtensionInstall {
+  id               String    @id @default(uuid())
+  extensionKey     String
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installedVersion String?
+  enabled          Boolean   @default(true)
+  health           String    @default("unknown") // 'online' | 'degraded' | 'offline' | 'unknown'
+  lastCheckedAt    DateTime?
+  syncState        String    @default("synced") // 'synced' | 'pending' | 'conflict' | 'offline'
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([extensionKey, userId])
+  @@index([userId])
+  @@map("extension_installs")
+}
+
+// Append-only audit for grant/install lifecycle actions.
+model ExtensionAudit {
+  id           String   @id @default(uuid())
+  extensionKey String
+  userId       String
+  action       String // 'grant' | 'revoke' | 'install' | 'enable' | 'disable' | 'fail' | 'recover'
+  detail       String?
+  createdAt    DateTime @default(now())
+
+  @@index([extensionKey, userId])
+  @@map("extension_audits")
+}
+
+// Community catalog entries synced from the public protocol
+// registry (second layer under official presets). The entity
+// payload is the unified extension shape; health and delisting
+// are driven by endpoint probes.
+model ExtensionCatalogEntry {
+  id            String    @id @default(uuid())
+  key           String    @unique
+  registryName  String    @unique
+  category      String
+  entity        Json
+  health        String    @default("unknown") // 'online' | 'degraded' | 'offline' | 'unknown'
+  lastCheckedAt DateTime?
+  delisted      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([category])
+  @@index([delisted])
+  @@map("extension_catalog_entries")
 }
 
 // MCP 提示词模板

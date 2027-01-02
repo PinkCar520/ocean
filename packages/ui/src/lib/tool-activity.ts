@@ -1,15 +1,21 @@
 import {
-  baseName, callLineDelta, presentToolCall, shellWrittenFiles,
+  baseName, callLineDelta, isApprovalRefusal, parseHardDenial,
+  presentToolCall, shellWrittenFiles, toolErrorKey,
   type ToolPresentation,
 } from './approval-presentation';
 
-export type ToolPartStatus = 'running' | 'done' | 'failed';
+export type ToolPartStatus = 'running' | 'done' | 'failed' | 'not-run';
 
 export interface ToolPartInfo {
   part: any;
   toolName: string;
   presentation: ToolPresentation;
   status: ToolPartStatus;
+  /** The tool finished but flagged its own result (shell stderr, exit 0):
+   *  still done, never counted as failed. */
+  warning?: boolean;
+  /** The tool cut its result list short (search/glob limit). */
+  truncated?: boolean;
   errorText?: string;
   result: unknown;
 }
@@ -46,15 +52,50 @@ export function describeToolPart(part: any): ToolPartInfo {
   const toolName = toolPartName(part);
   const result = part?.output ?? part?.result;
   const errorText = toolPartError(part);
-  const failed = part?.state === 'input-error' || part?.state === 'output-error'
-    || part?.state === 'output-denied' || errorText !== undefined;
-  const completed = failed || part?.state === 'output-available'
+  // Refused or never entered execution: not a failure and not a success
+  // (docs/specs/composer-message-flow.md §8). Only a call that ran and
+  // then errored counts as failed.
+  const notRun = part?.state === 'output-denied'
+    || part?.state === 'input-error'
+    || isApprovalRefusal(errorText)
+    || parseHardDenial(errorText) !== null
+    || /rejected by user|user rejected/i.test(errorText ?? '');
+  const failed = !notRun && (part?.state === 'output-error'
+    || errorText !== undefined);
+  const completed = notRun || failed || part?.state === 'output-available'
     || part?.output !== undefined || part?.result !== undefined;
+  const presentation = presentToolCall(toolName, toolPartArgs(part));
+  const marks = result && typeof result === 'object'
+    ? result as { status?: unknown; truncated?: unknown } : undefined;
   return {
     part, toolName, result, errorText,
-    presentation: presentToolCall(toolName, toolPartArgs(part)),
-    status: failed ? 'failed' : completed ? 'done' : 'running',
+    // Search/glob also self-report 'warning' for zero matches; that is an
+    // empty result, not a warning worth an icon. Only shell stderr is.
+    ...(marks?.status === 'warning'
+      && presentation.kind === 'command'
+      ? { warning: true } : {}),
+    ...(marks?.truncated === true ? { truncated: true } : {}),
+    presentation,
+    status: notRun ? 'not-run' : failed ? 'failed' : completed ? 'done' : 'running',
   };
+}
+
+/** Localized reason line for a failed or not-run call. A denied or
+ *  invalid call may carry no error text; its state names the reason. */
+export function toolPartReasonKey(info: ToolPartInfo): string {
+  if (info.errorText) return toolErrorKey(info.errorText);
+  if (info.part?.state === 'output-denied') {
+    return 'chat.tool_activity.error_denied_by_user';
+  }
+  if (info.part?.state === 'input-error') {
+    return 'chat.tool_activity.error_invalid';
+  }
+  return toolErrorKey(undefined);
+}
+
+/** Short form of the reason, for the folded summary line. */
+export function toolPartShortReasonKey(info: ToolPartInfo): string {
+  return toolPartReasonKey(info).replace('.error_', '.error_short_');
 }
 
 export interface ToolActivitySummary {
@@ -68,8 +109,12 @@ export interface ToolActivitySummary {
   deletions: number;
   failedCount: number;
   doneCount: number;
-  /** done: all succeeded; failed: all failed; mixed: both present. */
-  outcome: 'done' | 'failed' | 'mixed';
+  notRunCount: number;
+  /** First failed call, for the folded summary's title and short reason. */
+  firstFailed?: ToolPartInfo;
+  /** done: no failure; failed: failures and no success; mixed: both;
+   *  not-run: nothing ran. Not-run calls count in none of these. */
+  outcome: 'done' | 'failed' | 'mixed' | 'not-run';
   running?: ToolPartInfo;
 }
 
@@ -79,11 +124,15 @@ export function summarizeToolActivity(infos: ToolPartInfo[]): ToolActivitySummar
   const summary: ToolActivitySummary = {
     editedFiles: [], writtenFiles: [], readCount: 0, commandCount: 0,
     searchCount: 0, otherCount: 0, additions: 0, deletions: 0,
-    failedCount: 0, doneCount: 0, outcome: 'done',
+    failedCount: 0, doneCount: 0, notRunCount: 0, outcome: 'done',
   };
   for (const info of infos) {
     if (info.status === 'running') summary.running = info;
-    if (info.status === 'failed') summary.failedCount += 1;
+    if (info.status === 'failed') {
+      summary.failedCount += 1;
+      summary.firstFailed ??= info;
+    }
+    if (info.status === 'not-run') summary.notRunCount += 1;
     const { kind, path, target } = info.presentation;
     if (info.status === 'done') {
       summary.doneCount += 1;
@@ -105,8 +154,11 @@ export function summarizeToolActivity(infos: ToolPartInfo[]): ToolActivitySummar
   }
   summary.editedFiles = [...edited];
   summary.writtenFiles = [...written];
-  summary.outcome = summary.failedCount === 0 ? 'done'
-    : summary.doneCount === 0 ? 'failed' : 'mixed';
+  summary.outcome = summary.failedCount > 0 && summary.doneCount > 0
+    ? 'mixed'
+    : summary.failedCount > 0 ? 'failed'
+    : summary.doneCount > 0 ? 'done'
+    : summary.notRunCount > 0 ? 'not-run' : 'done';
   return summary;
 }
 
@@ -123,4 +175,46 @@ export function groupToolParts<T>(
     else groups.push({ kind: 'part', part, start: index });
   });
   return groups;
+}
+
+/**
+ * Join tool runs that only a step with no output separates: reasoning (shown
+ * once above the answer) and empty text never reach the transcript, so they
+ * must not split a run into one summary line per step.
+ */
+export function mergeToolRuns<T>(
+  groups: Array<{ kind: 'tools'; parts: T[]; start: number } | { kind: 'part'; part: T; start: number }>,
+  isSilent: (part: T) => boolean,
+): Array<{ kind: 'tools'; parts: T[]; start: number } | { kind: 'part'; part: T; start: number }> {
+  const merged: typeof groups = [];
+  for (const group of groups) {
+    if (group.kind === 'part') {
+      if (isSilent(group.part)) continue;
+      merged.push(group);
+      continue;
+    }
+    const last = merged[merged.length - 1];
+    if (last?.kind === 'tools') last.parts.push(...group.parts);
+    else merged.push({ ...group, parts: [...group.parts] });
+  }
+  return merged;
+}
+
+/**
+ * Whether a turn already shows something of its own — reasoning, a tool
+ * call (running or finished), text, or a card asking the user to decide.
+ * The wait indicator only belongs to the gap before any of these; letting
+ * it overlap them puts "thinking" above a question that is already on
+ * screen.
+ */
+export function turnHasVisibleContent(
+  parts: any[],
+  options: { reasoning?: string; approvalPending?: boolean } = {},
+): boolean {
+  if (options.reasoning?.trim() || options.approvalPending) return true;
+  return (parts ?? []).some((part: any) => (
+    part?.type === 'tool-invocation' || part?.toolName
+    || String(part?.type ?? '').startsWith('tool-')
+    || (part?.type === 'text' && String(part?.text ?? '').trim())
+  ));
 }

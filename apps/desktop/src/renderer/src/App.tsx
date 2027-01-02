@@ -23,7 +23,8 @@ import {
   validateModelSelection,
 } from '@ocean/ui/lib/model-selection';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
-import { SkillLibrary } from '@ocean/ui/components/SkillLibrary';
+import { ExploreExtensions } from '@ocean/ui/components/SkillLibrary';
+import { ResourceLibrary } from '@ocean/ui/components/ResourceLibrary';
 import { KnowledgeBase } from '@ocean/ui/components/KnowledgeBase';
 import { Projects } from '@ocean/ui/components/Projects';
 import { AllChatsManager } from '@ocean/ui/components/AllChatsManager';
@@ -40,7 +41,7 @@ import { SkillManager } from '@ocean/ui/components/SkillManager';
 import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
-import type { LocalSessionBridge } from '@ocean/ui/lib/local-session';
+import type { LocalChatEvent, LocalSessionBridge } from '@ocean/ui/lib/local-session';
 
 
 declare const __OCEAN_WEB_URL__: string
@@ -72,57 +73,6 @@ interface LocalWorktreeEntry {
   missing: boolean;
 }
 
-type LocalChatEvent =
-  | {
-      type: 'started';
-      model: { id: string; provider: string };
-      priceTier: 'peak' | 'offPeak';
-      classifier: { wired: true; triggered: boolean };
-      tools: string[];
-      sandbox: LocalSandboxStatus;
-      permissionMode?: 'manual' | 'auto' | 'bypass';
-      worktree?: LocalWorktreeInfo;
-    }
-  | { type: 'text'; delta: string }
-  | {
-      type: 'tool';
-      name: string;
-      phase: 'call' | 'result';
-      toolCallId?: string;
-      ok?: boolean;
-      structuredDiff?: unknown;
-      path?: string;
-    }
-  | {
-      type: 'approval-request'; approvalId: string; toolName: string; input: unknown;
-      expiresAt?: number;
-      planReview?: { text: string; digest: string };
-      workspacePath?: string;
-      rulePattern?: string;
-      classifierNotice?: 'timeout' | 'unparseable' | 'unavailable'
-        | 'disabled' | 'shadow' | 'paused';
-    }
-  | {
-      type: 'classifier';
-      record: {
-        toolName: string;
-        outcome: 'allow' | 'block' | 'fallback-ask' | 'shadow-allow' | 'shadow-block' | 'shadow-fallback';
-        reason: string;
-        model?: string;
-        latencyMs: number;
-        paused: boolean;
-        consecutiveBlocks: number;
-        totalBlocks: number;
-        consecutiveNoVerdict?: number;
-        stage?: 1 | 2;
-      };
-    }
-  | { type: 'rewind-warning'; turnIndex: number; status: 'partial' | 'failed'; message: string }
-  | { type: 'warning'; message: string }
-  | { type: 'history-save-error'; sessionId: string; message: string }
-  | { type: 'history-saved'; sessionId: string }
-  | { type: 'completed'; text: string; model: { id: string; provider: string }; priceTier: 'peak' | 'offPeak' }
-  | { type: 'error'; message: string; referencePath?: string };
 
 interface LocalRuntimeStatus {
   model?: { id: string; provider: string };
@@ -343,6 +293,15 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     if (saved === 'code') return 'workflows';
     return saved || 'chat';
   });
+  const [exploreLocalSkills, setExploreLocalSkills] = useState<Array<{ name: string; description: string; source?: string }>>([]);
+  useEffect(() => {
+    if (activeTab !== 'explore') return;
+    const bridge = getWorkspaceHostBridge();
+    if (!bridge?.listLocalSkills) return;
+    let active = true;
+    void bridge.listLocalSkills().then(skills => { if (active) setExploreLocalSkills(skills); }).catch(() => { if (active) setExploreLocalSkills([]); });
+    return () => { active = false; };
+  }, [activeTab]);
   const handleMainTabChange = useCallback((id: string) => {
     if (id === 'projects') setActiveProjectId(null);
     setActiveTab(id);
@@ -375,8 +334,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     }, 250);
   }, [cancelAccountMenuClose]);
   useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
-  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined); // Used for Settings Dialog Modal
+  // Seeded by the preload's synchronous read: a window that is already
+  // fullscreen (reload, dev refresh) paints at the fullscreen position on the
+  // first frame instead of sliding there once the IPC round trip resolves.
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => (window as any).api?.initialWindowState?.fullscreen === true
+  );
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     const saved = localStorage.getItem('ocean_sidebar_collapsed');
@@ -828,6 +793,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
       <WorkspaceShellSkeleton
         page={activeProject?.id ? 'project_detail' : activeTab}
         label={t('app_status.loading')}
+        isElectron
+        isFullscreen={isFullscreen}
+        sidebarCollapsed={isSidebarCollapsed}
       />
     );
   }
@@ -847,6 +815,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
         isFullscreen={isFullscreen}
+        isElectron
         onToggle={toggleSidebar}
         activeMainTab={activeTab}
         onMainTabChange={handleMainTabChange}
@@ -875,9 +844,11 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         token={token}
       />
       </ErrorBoundary>
-      {/* Reserve the fixed navigation's space in the app layout. */}
+      {/* Reserve the fixed navigation's space in the app layout. The width
+          snaps: an animated spacer re-wraps the conversation text on every
+          frame while the sidebar opens or closes. */}
       <div aria-hidden="true" className={cn(
-        "hidden shrink-0 transition-[width] duration-300 md:block",
+        "hidden shrink-0 md:block",
         isSidebarCollapsed ? "w-0" : "w-64",
       )} />
       {/* 2. 主区域 (Fluid Workspace) */}
@@ -954,14 +925,16 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           ) : activeTab === 'workflows' ? (
             <WorkProjection token={token} />
           ) : activeTab === 'library' ? (
-            <SkillLibrary resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} />
+            <ResourceLibrary resourceClient={desktopChatHost.transport.api} onMainTabChange={setActiveTab} />
+          ) : activeTab === 'explore' ? (
+            <ExploreExtensions resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} onNewChat={handleNewChatAndActivate} localSkills={exploreLocalSkills} />
           ) : activeTab === 'skill_studio' ? (
             <SkillManager token={token} onMainTabChange={setActiveTab} user={user} />
           ) : activeTab === 'projects' ? (
             activeProject?.id ? (
               <KnowledgeBase 
                 projectId={activeProject.id} 
-                onBack={() => handleMainTabChange('projects')} 
+                onBack={() => handleMainTabChange('projects')} onOpenSession={loadConversationAndActivate} onOpenMemory={() => { setSettingsInitialTab('memory'); setIsMainSettingsOpen(true); }} 
               />
             ) : (
               <Projects onOpenProject={(project) => openProject(project.id)} />
@@ -987,8 +960,9 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         user={user}
       />
       <SettingsDialog 
-        isOpen={isMainSettingsOpen} 
-        onClose={() => setIsMainSettingsOpen(false)} 
+        isOpen={isMainSettingsOpen}
+        initialTab={settingsInitialTab}
+        onClose={() => { setIsMainSettingsOpen(false); setSettingsInitialTab(undefined); }} 
         token={token} 
         onProfileUpdate={(updatedUser: any) => setUser(updatedUser)}
         onSignOut={() => {

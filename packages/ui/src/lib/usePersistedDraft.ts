@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
+  DRAFT_MAX_CHARS,
   draftStorageKey,
   parseDraft,
   serializeDraft,
@@ -24,8 +25,13 @@ export function usePersistedDraft(input: {
   setText: (text: string) => void;
   skill: { name: string; provider: string } | null;
   setSkill: (skill: { name: string; provider: string } | null) => void;
+  /** Scope holds a first-send backup (§7): do not load it into
+   *  the composer and do not erase it on the empty save. */
+  suppressLoad?: (scope: string) => boolean;
 }): void {
-  const { scope, text, setText, skill, setSkill } = input;
+  const { scope, text, setText, skill, setSkill, suppressLoad } = input;
+  const suppressRef = useRef(suppressLoad);
+  suppressRef.current = suppressLoad;
   const loadedScopeRef = useRef<string | null | undefined>(undefined);
   // State (not just the ref) so the save effect of the mount commit
   // cannot erase the stored draft before the load lands.
@@ -41,7 +47,7 @@ export function usePersistedDraft(input: {
     if (loadedScopeRef.current === scope) return;
     loadedScopeRef.current = scope;
     setLoadedScope(scope);
-    if (!scope) {
+    if (!scope || suppressRef.current?.(scope)) {
       settersRef.current.setText('');
       settersRef.current.setSkill(null);
       return;
@@ -65,7 +71,7 @@ export function usePersistedDraft(input: {
         Date.now());
       if (serialized) {
         localStorage.setItem(draftStorageKey(scope), serialized);
-      } else {
+      } else if (!suppressRef.current?.(scope)) {
         localStorage.removeItem(draftStorageKey(scope));
       }
     } catch { /* quota / privacy mode: keep typing, memory-only */ }
@@ -85,4 +91,75 @@ export function migratePersistedDraft(
     }
     localStorage.removeItem(draftStorageKey(fromScope));
   } catch { /* storage unavailable */ }
+}
+
+
+/** Write one scope's persisted draft outright (empty text and no
+ *  skill clears the slot). Used when the composer draft must land
+ *  under the session a first send just created, ahead of the
+ *  scope-change load that would otherwise read a stale backup. */
+export function writePersistedDraft(
+  scope: string | null | undefined,
+  draft: {
+    text: string;
+    skill: { name: string; provider: string } | null;
+  },
+): void {
+  if (!scope) return;
+  try {
+    const serialized = serializeDraft(
+      { text: draft.text, skill: draft.skill
+        ? { name: draft.skill.name, provider: draft.skill.provider }
+        : null },
+      Date.now());
+    if (serialized) {
+      localStorage.setItem(draftStorageKey(scope), serialized);
+    } else {
+      localStorage.removeItem(draftStorageKey(scope));
+    }
+  } catch { /* storage unavailable */ }
+}
+
+/** Is the stored draft exactly the backup of this sent snapshot
+ *  (same text, same skill chip)? A draft typed while the first
+ *  send was in flight overwrites the backup slot, so anything
+ *  that differs is newer user input, not the backup. */
+export function persistedDraftMatchesSnapshot(
+  stored: PersistedDraft | null,
+  snapshot: {
+    text: string;
+    skill: { name: string; provider: string } | null;
+  },
+): boolean {
+  if (!stored) return false;
+  if (stored.text !== snapshot.text.slice(0, DRAFT_MAX_CHARS)) {
+    return false;
+  }
+  if (!stored.skill || !snapshot.skill) {
+    return stored.skill === null && snapshot.skill === null;
+  }
+  return stored.skill.name === snapshot.skill.name
+    && stored.skill.provider === snapshot.skill.provider;
+}
+
+/** Drop one scope's persisted draft only when it is still the
+ *  sent snapshot's backup (§7): a newer draft typed during the
+ *  first send keeps its persisted copy. */
+export function clearPersistedDraftIfMatches(
+  scope: string | null | undefined,
+  snapshot: {
+    text: string;
+    skill: { name: string; provider: string } | null;
+  },
+): boolean {
+  if (!scope) return false;
+  try {
+    const stored = parseDraft(
+      localStorage.getItem(draftStorageKey(scope)), Date.now());
+    if (!persistedDraftMatchesSnapshot(stored, snapshot)) return false;
+    localStorage.removeItem(draftStorageKey(scope));
+    return true;
+  } catch {
+    return false;
+  }
 }

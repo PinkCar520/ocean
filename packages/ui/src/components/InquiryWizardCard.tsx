@@ -153,13 +153,13 @@ export function InquiryWizardCard({
     <div className="w-full bg-card border border-border/80 rounded-[20px] mt-0 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300">
       {/* Header */}
       <div className="px-5 py-3 flex flex-col gap-1">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <h4 className="text-[14px] font-bold text-foreground">{step.question}</h4>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1 mr-4">
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-1 mr-4 shrink-0">
               <button
                 onClick={goToPrev}
                 disabled={currentStep === 0}
@@ -170,7 +170,10 @@ export function InquiryWizardCard({
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="text-[11px] text-muted-foreground font-mono px-1">
+              {/* The counter never wraps: a long question used to squeeze this
+                  flex item down to its min-content width, breaking "1 of 1"
+                  over two lines. */}
+              <span className="text-[11px] text-muted-foreground font-mono px-1 whitespace-nowrap">
                 {currentStep + 1} of {inquiries.length}
               </span>
               <button

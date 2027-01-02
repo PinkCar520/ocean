@@ -190,10 +190,36 @@ export function approvalConsequenceKey(kind: ToolKind): string {
  * A hard policy denial carried in a tool error: the rule that matched, when
  * the host named one. Hard denials never offer an allow path.
  */
-export interface HardDenial { ruleId?: string; reason?: string }
+export type DenialNotice =
+  | 'rule-denied' | 'credential-denied' | 'protected-denied'
+  | 'outside-workspace-denied' | 'planning-denied' | 'classifier-denied'
+  | 'restriction-denied';
+
+export interface HardDenial {
+  ruleId?: string;
+  reason?: string;
+  /** Denial category carried by the host; separates a rule denial from
+   * a safety restriction so the main line names the real reason. */
+  notice?: DenialNotice;
+}
+
+const DENIAL_KEY: Record<DenialNotice, string> = {
+  'rule-denied': 'chat.tool_activity.error_hard_denied',
+  'credential-denied': 'chat.tool_activity.error_denied_credential',
+  'protected-denied': 'chat.tool_activity.error_denied_protected',
+  'outside-workspace-denied':
+    'chat.tool_activity.error_denied_outside_workspace',
+  'planning-denied': 'chat.tool_activity.error_denied_planning',
+  'classifier-denied': 'chat.tool_activity.error_denied_classifier',
+  'restriction-denied': 'chat.tool_activity.error_denied_restriction',
+};
 
 export function parseHardDenial(errorText: string | undefined): HardDenial | null {
   if (!errorText) return null;
+  const coded = /\[ocean-denial:([a-z-]+)\]/.exec(errorText)?.[1];
+  if (coded && coded in DENIAL_KEY) {
+    return { notice: coded as DenialNotice };
+  }
   if (/denied by policy|Permission Denied:|policy denial/i.test(errorText)) {
     const match = /Permission Denied: [^(]+\(([^)]*)\)/.exec(errorText);
     const parts = match?.[1]?.split(';').map(part => part.trim()).filter(Boolean) ?? [];
@@ -216,7 +242,12 @@ export function isApprovalRefusal(errorText: string | undefined): boolean {
  */
 export function toolErrorKey(errorText: string | undefined): string {
   if (!errorText) return 'chat.tool_activity.error_generic';
-  if (parseHardDenial(errorText)) return 'chat.tool_activity.error_hard_denied';
+  const denial = parseHardDenial(errorText);
+  if (denial) {
+    return denial.notice
+      ? DENIAL_KEY[denial.notice]
+      : 'chat.tool_activity.error_hard_denied';
+  }
   if (/Permission denied by user|rejected by user|user rejected/i.test(errorText)) {
     return 'chat.tool_activity.error_denied_by_user';
   }
@@ -253,19 +284,6 @@ export function toolErrorKey(errorText: string | undefined): string {
     return 'chat.tool_activity.error_server';
   }
   return 'chat.tool_activity.error_generic';
-}
-
-export interface ToolActivitySummary {
-  editedFiles: string[];
-  writtenFiles: string[];
-  readFiles: string[];
-  commands: number;
-  searches: number;
-  other: number;
-  additions: number;
-  deletions: number;
-  running?: ToolPresentation & { toolName: string };
-  failed: number;
 }
 
 function countLines(text: string): number {

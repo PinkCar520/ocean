@@ -67,7 +67,11 @@ export class SessionController {
       (body.repositoryId !== undefined &&
         (typeof body.repositoryId !== 'string' ||
           !body.repositoryId.trim() ||
-          body.repositoryId.length > 200))
+          body.repositoryId.length > 200)) ||
+      (body.projectId !== undefined &&
+        (typeof body.projectId !== 'string' ||
+          !body.projectId.trim() ||
+          body.projectId.length > 200))
     ) {
       throw new BadRequestException(
         'Invalid permissionMode, executionEnvironment, memoryEnabled or repositoryId',
@@ -88,6 +92,7 @@ export class SessionController {
         // Optional cloud-draft repository: bound atomically with the
         // session insert; absent means send unbound, as before.
         repositoryId: body.repositoryId,
+        projectId: body.projectId,
       },
     );
     return { success: true, data: session };

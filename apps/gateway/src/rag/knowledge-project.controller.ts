@@ -9,6 +9,7 @@ import {
   Param,
   Inject,
   NotFoundException,
+  Req,
 } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { SpaceService } from '../space/space.service';
@@ -26,10 +27,14 @@ export class KnowledgeProjectController {
   ) {}
 
   @Get()
-  async findAll() {
+  async findAll(@Req() req?: any) {
     const spaceId = SpaceService.DEFAULT_WORK_SPACE_ID;
+    const userId = req?.user?.dbId;
     const projects = await this.prisma.knowledgeProject.findMany({
-      where: { spaceId },
+      where: {
+        spaceId,
+        ...(userId ? { OR: [{ isPublic: true }, { userId }] } : {}),
+      },
       include: {
         _count: {
           select: { documents: true },
@@ -64,7 +69,10 @@ export class KnowledgeProjectController {
       description?: string;
       iconUrl?: string;
       color?: string;
+      instructions?: string;
+      folderPath?: string | null;
     },
+    @Req() req?: any,
   ) {
     const name = typeof data?.name === 'string' ? data.name.trim() : '';
     if (!name || name.length > 200) {
@@ -83,10 +91,35 @@ export class KnowledgeProjectController {
           typeof data.description === 'string' ? data.description : null,
         iconUrl: typeof data.iconUrl === 'string' ? data.iconUrl : null,
         color: typeof data.color === 'string' ? data.color : null,
+        instructions: typeof data.instructions === 'string'
+          ? data.instructions.slice(0, 20000) : null,
+        folderPath: typeof data.folderPath === 'string' && data.folderPath
+          ? data.folderPath.slice(0, 4096) : null,
+        userId: req?.user?.dbId ?? null,
         spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
       },
     });
     return { success: true, data: project };
+  }
+
+  @Get(':id/sessions')
+  async sessions(@Param('id') id: string, @Req() req?: any) {
+    const project = await this.prisma.knowledgeProject.findFirst({
+      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      select: { id: true },
+    });
+    if (!project) throw new NotFoundException('Project not found');
+    const userId = req?.user?.dbId;
+    const sessions = await this.prisma.session.findMany({
+      where: { projectId: id, ...(userId ? { userId } : {}) },
+      select: {
+        id: true, title: true, updatedAt: true, createdAt: true,
+        pinned: true, status: true,
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    });
+    return { success: true, data: sessions };
   }
 
   /**
@@ -101,25 +134,49 @@ export class KnowledgeProjectController {
     @Body()
     data: {
       name?: string;
+      description?: string | null;
+      instructions?: string | null;
+      folderPath?: string | null;
       pinned?: boolean;
       archived?: boolean;
       worktreePath?: string | null;
       worktreeBranch?: string | null;
     },
+    @Req() req?: any,
   ) {
     const existing = await this.prisma.knowledgeProject.findFirst({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ...(req?.user?.dbId
+          ? { OR: [{ userId: req.user.dbId }, { userId: null }] } : {}),
+      },
       select: { id: true },
     });
     if (!existing) throw new NotFoundException('Project not found');
 
     const patch: Record<string, unknown> = {};
     if (data.name !== undefined) {
-      const name = data.name.trim();
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
       if (!name || name.length > 200) {
         throw new BadRequestException('Project name must not be empty.');
       }
       patch.name = name;
+    }
+    for (const field of ['description', 'instructions'] as const) {
+      if (data[field] !== undefined) {
+        const value = data[field];
+        if (value !== null && (typeof value !== 'string' || value.length > 20000)) {
+          throw new BadRequestException(`${field} is invalid.`);
+        }
+        patch[field] = value;
+      }
+    }
+    if (data.folderPath !== undefined) {
+      const value = data.folderPath;
+      if (value !== null && (typeof value !== 'string' || !value || value.length > 4096)) {
+        throw new BadRequestException('folderPath is invalid.');
+      }
+      patch.folderPath = value;
     }
     if (data.pinned !== undefined) {
       if (typeof data.pinned !== 'boolean') {
@@ -166,9 +223,13 @@ export class KnowledgeProjectController {
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @Req() req?: any) {
     const result = await this.prisma.knowledgeProject.deleteMany({
-      where: { id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },
+      where: {
+        id, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID,
+        ...(req?.user?.dbId
+          ? { OR: [{ userId: req.user.dbId }, { userId: null }] } : {}),
+      },
     });
     if (result.count === 0) throw new NotFoundException('Project not found');
     return { success: true };

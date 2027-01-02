@@ -20,12 +20,26 @@ export interface SecurityAuditResult {
  * Mature Security Engine - Inspired by Claude Code
  * Responsible for path validation and command auditing.
  */
+/** Host filesystem evidence for permission path resolution. The
+ * default is the real filesystem; a host may supply its own view
+ * (for example a case-insensitive volume) — model input never can. */
+export interface SecurityPathFs {
+  realpath(target: string): Promise<string>;
+  lstat(target: string): Promise<{
+    dev: number; ino: number; nlink: number;
+    isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean;
+  }>;
+}
+
 export class SecurityEngine {
   private workspaceRoot: string;
+  private readonly pathFs: SecurityPathFs;
 
   constructor(workspaceRoot: string = process.cwd(), private readonly additionalWorkingDirectories: readonly string[] = [],
-    private readonly authorizeExactExternalTarget?: (lexical: string, resolved: string) => boolean) {
+    private readonly authorizeExactExternalTarget?: (lexical: string, resolved: string) => boolean,
+    pathFs?: SecurityPathFs) {
     this.workspaceRoot = path.resolve(workspaceRoot);
+    this.pathFs = pathFs ?? fs;
   }
 
   /**
@@ -46,7 +60,7 @@ export class SecurityEngine {
   /** Resolve an existing path or a new file path while enforcing the real workspace boundary. */
   public async resolveWorkspacePath(targetPath: string): Promise<string> {
     if (!targetPath.trim()) throw new Error('Path must not be empty');
-    const workspace = await fs.realpath(this.workspaceRoot);
+    const workspace = await this.pathFs.realpath(this.workspaceRoot);
     const lexical = path.resolve(workspace, targetPath);
     const inside = (root: string, candidate: string) => {
       const relative = path.relative(root, candidate);
@@ -58,7 +72,7 @@ export class SecurityEngine {
     for (const candidate of this.additionalWorkingDirectories) {
       if (!path.isAbsolute(candidate) || candidate === path.parse(candidate).root) continue;
       try {
-        if (await fs.realpath(candidate) === candidate && (await fs.lstat(candidate)).isDirectory()) roots.push(candidate);
+        if (await this.pathFs.realpath(candidate) === candidate && (await this.pathFs.lstat(candidate)).isDirectory()) roots.push(candidate);
       } catch { /* Missing or inaccessible roots grant nothing. */ }
     }
     const root = roots.find(candidate => inside(candidate, lexical));
@@ -79,18 +93,18 @@ export class SecurityEngine {
   public async resolvePathForPermissionCheck(targetPath: string): Promise<string> {
     if (!targetPath.trim() || targetPath.includes('\0') || hasSuspiciousWindowsPathPattern(targetPath) ||
         targetPath.startsWith('//') || targetPath.startsWith('\\\\')) throw new Error('Unsafe filesystem path.');
-    const lexical = path.resolve(await fs.realpath(this.workspaceRoot), targetPath);
+    const lexical = path.resolve(await this.pathFs.realpath(this.workspaceRoot), targetPath);
     let ancestor = lexical;
     const suffix: string[] = [];
     while (true) {
       try {
-        const realAncestor = await fs.realpath(ancestor);
+        const realAncestor = await this.pathFs.realpath(ancestor);
         return path.resolve(realAncestor, ...suffix.reverse());
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         // A dangling symlink is not proof of a new file at the lexical path.
         try {
-          if ((await fs.lstat(ancestor)).isSymbolicLink()) throw new Error('Cannot resolve dangling symlink.');
+          if ((await this.pathFs.lstat(ancestor)).isSymbolicLink()) throw new Error('Cannot resolve dangling symlink.');
         } catch (failure) {
           if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') throw failure;
         }

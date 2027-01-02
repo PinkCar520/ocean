@@ -3,7 +3,11 @@ import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/c
 import { PrismaClient } from '@prisma/client';
 import { ModuleRef } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'crypto';
+import { createDecipheriv, createHash } from 'crypto';
+import { presetByKey } from '../extensions/extension-catalog';
+import { isTemplateRestriction } from '@ocean/contracts';
+import { loadCatalogEntities } from '../extensions/catalog-store';
+import { OAuthDiscoveryService } from '../extensions/oauth-discovery.service';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -129,11 +133,14 @@ export class MCPClientPool implements OnModuleDestroy {
    * editing, disabling or deleting one rebuilds connections on the
    * next turn without a restart.
    */
-  private async databaseServers(): Promise<MCPServerConfig[]> {
+  private async databaseServers(userId: string): Promise<MCPServerConfig[]> {
     if (!this.prisma) return [];
     try {
       const rows = await this.prisma.mCPServer.findMany({
-        where: { enabled: true },
+        where: {
+          enabled: true,
+          OR: [{ ownerId: userId }, { ownerId: null }],
+        },
       });
       return rows.flatMap((row) => {
         const transport = row.transport as MCPServerConfig['transport'];
@@ -162,6 +169,142 @@ export class MCPClientPool implements OnModuleDestroy {
     } catch {
       // Storage unreachable: file-configured connectors keep serving.
       this.logger.warn('Database connectors could not be loaded.');
+      return [];
+    }
+  }
+
+  /**
+   * Preset entries the user has granted join the session tool set on
+   * the next turn; revoking or disabling changes the scope
+   * fingerprint, so the manager rebuilds without them. Token grants
+   * decrypt in-process only; OAuth grants re-register through
+   * discovery after a restart when a public URL is configured.
+   */
+  private async grantedPresetServers(
+    userId: string,
+  ): Promise<MCPServerConfig[]> {
+    if (!this.prisma) return [];
+    try {
+      const grants = await (this.prisma as any).extensionGrant.findMany({
+        where: { userId, status: 'active' },
+      });
+      const installs = await (this.prisma as any).extensionInstall.findMany({
+        where: { userId },
+      });
+      const disabled = new Set(
+        installs.filter((i: any) => !i.enabled).map((i: any) => i.extensionKey),
+      );
+      const catalogByKey = new Map(
+        (await loadCatalogEntities(this.prisma))
+          .map((entity) => [entity.key, entity]),
+      );
+      const servers: MCPServerConfig[] = [];
+      for (const grant of grants) {
+       try {
+        // Official presets and community catalog entries inject
+        // through the same granted-connector path.
+        const preset = presetByKey(grant.extensionKey)
+          ?? catalogByKey.get(grant.extensionKey);
+        const endpoint = preset?.forms.protocol?.endpoint;
+        if (!preset || !endpoint || disabled.has(grant.extensionKey)) continue;
+        if (preset.health === 'offline') continue;
+        // Template/generated/local-package entries never inject:
+        // their catalog endpoint is not a real server address.
+        if (isTemplateRestriction(preset.setup?.restriction)) continue;
+        const headers: Record<string, string> = {};
+        let tokenQuery: { name: string; value: string } | undefined;
+        if (grant.authMethod === 'token' && grant.tokenCiphertext) {
+          const key = Buffer.from(
+            process.env.OCEAN_MCP_OAUTH_KEY ?? '', 'base64',
+          );
+          if (key.length !== 32) continue;
+          const bytes = Buffer.from(grant.tokenCiphertext, 'base64');
+          const decipher = createDecipheriv(
+            'aes-256-gcm', key, bytes.subarray(0, 12),
+          );
+          decipher.setAuthTag(bytes.subarray(12, 28));
+          const token = Buffer.concat([
+            decipher.update(bytes.subarray(28)),
+            decipher.final(),
+          ]).toString('utf8');
+          const placement = preset.forms.connection?.tokenPlacement;
+          if (placement?.kind === 'query') {
+            tokenQuery = { name: placement.name, value: token };
+          } else if (placement?.kind === 'header') {
+            headers[placement.name.toLowerCase()] = token;
+          } else {
+            headers.authorization = `Bearer ${token}`;
+          }
+        } else if (grant.authMethod === 'none') {
+          // Public endpoint: no credential to inject.
+        } else if (grant.authMethod === 'oauth-preregistered') {
+          if (!this.oauth?.isRegistered(grant.extensionKey)) continue;
+        } else if (grant.authMethod === 'oauth-discovery') {
+          if (!this.oauth?.isRegistered(grant.extensionKey)) {
+            const origin = process.env.OCEAN_PUBLIC_URL;
+            if (!origin || !this.oauth) continue;
+            const discovery = new OAuthDiscoveryService();
+            const discovered = await discovery.discover(endpoint);
+            const client = await discovery.registerClient({
+              discovered,
+              redirectUri: `${origin}/api/mcp-oauth/callback`,
+              clientMetadataUrl:
+                `${origin}/api/extensions/oauth/client-metadata.json`,
+            });
+            this.oauth.registerDynamicServer(grant.extensionKey, {
+              serverUrl: discovered.resource,
+              authorizationUrl: discovered.authorizationUrl,
+              tokenUrl: discovered.tokenUrl,
+              redirectUri: `${origin}/api/mcp-oauth/callback`,
+              clientId: client.clientId,
+              clientSecret: client.clientSecret,
+              scope: discovered.scopes.join(' ') || undefined,
+            });
+          }
+        } else {
+          continue;
+        }
+        const tier = grant.accessTier as 'read' | 'write' | 'action';
+        const extra = preset.forms.protocol?.endpoints ?? [];
+        // Read tier uses a declared read-only endpoint when present;
+        // multi-endpoint entries inject each endpoint under one key.
+        const readOnly = extra.find((e) => e.url.endsWith('/readonly'));
+        const urls = tier === 'read' && readOnly
+          ? [readOnly.url]
+          : extra.length > 1
+            ? extra.map((e) => e.url)
+            : [endpoint];
+        urls.forEach((rawUrl, index) => {
+          let url = rawUrl;
+          if (tokenQuery) {
+            const parsed = new URL(rawUrl);
+            parsed.searchParams.set(tokenQuery.name, tokenQuery.value);
+            url = parsed.toString();
+          }
+          servers.push({
+            id: urls.length > 1 ? `${grant.extensionKey}.${index}` : grant.extensionKey,
+            name: preset.name.en,
+            description: preset.summary.en,
+            transport: preset.forms.protocol?.transport === 'sse'
+              ? 'sse' : 'http',
+            url,
+            headers: Object.keys(headers).length ? headers : undefined,
+            enabled: true,
+            approved: true,
+            accessTier: tier,
+          });
+        });
+       } catch (error) {
+         this.logger.warn(
+           `Granted connector "${grant.extensionKey}" skipped (${error instanceof Error ? error.message : 'unknown error'}). Other connectors are unaffected.`,
+         );
+       }
+      }
+      return servers;
+    } catch (error) {
+      this.logger.warn(
+        `Granted preset connectors could not be loaded (${error instanceof Error ? error.message : 'unknown error'}).`,
+      );
       return [];
     }
   }
@@ -320,7 +463,10 @@ export class MCPClientPool implements OnModuleDestroy {
     // Read before cache reuse so atomic replacement/removal revokes old credentials.
     const env = await readMCPUserEnv(userHome);
     this.assertActive();
-    const databaseServers = await this.databaseServers();
+    const databaseServers = [
+      ...await this.databaseServers(scope.userId),
+      ...await this.grantedPresetServers(scope.userId),
+    ];
     const envVersion = createHash('sha256').update(JSON.stringify([
       Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
       databaseServers,

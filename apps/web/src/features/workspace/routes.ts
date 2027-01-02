@@ -2,7 +2,8 @@
 const TAB_PATHS = {
   chat: '/app',
   all_chats: '/app/chats',
-  library: '/app/skills',
+  library: '/app/library',
+  explore: '/app/skills',
   skill_studio: '/app/skills/studio',
   projects: '/app/projects',
   workflows: '/app/workflows',
@@ -33,6 +34,7 @@ export function resolveWorkspaceRoute(pathname: string, sessionIdFromUrl?: strin
     matches(TAB_PATHS.all_chats) ? 'all_chats'
       : matches(TAB_PATHS.skill_studio) ? 'skill_studio'
         : matches(TAB_PATHS.library) ? 'library'
+          : matches(TAB_PATHS.explore) ? 'explore'
           : matches(TAB_PATHS.projects) ? 'projects'
             : matches(TAB_PATHS.workflows) ? 'workflows'
               : 'chat'

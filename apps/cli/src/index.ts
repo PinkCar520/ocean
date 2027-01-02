@@ -69,6 +69,8 @@ import { runDaemon } from './daemon.js';
 import { registerMcpCommands } from './commands/mcp.js';
 import { registerTaskCommands } from './commands/tasks.js';
 import { registerPluginCommands } from './commands/plugins.js';
+import { registerSkillCommands } from './commands/skills.js';
+import { registerExtensionCommands } from './commands/extensions.js';
 import { registerVoiceCommands } from './commands/voice.js';
 import { registerRemoteCommands } from './commands/remote.js';
 import { registerSessionCommands } from './commands/sessions.js';
@@ -431,6 +433,8 @@ program
 registerMcpCommands(program);
 registerTaskCommands(program);
 registerPluginCommands(program);
+registerSkillCommands(program);
+registerExtensionCommands(program);
 registerVoiceCommands(program);
 registerRemoteCommands(program);
 registerSessionCommands(program);

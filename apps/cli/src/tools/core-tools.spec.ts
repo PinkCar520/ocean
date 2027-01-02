@@ -128,7 +128,7 @@ describe('CLI file_read tool', () => {
     const other = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'external-other' });
     const input = { path: file };
     try {
-      expect(await tools.file_read.additionalPermission?.(input)).toBe('ask');
+      expect(await tools.file_read.additionalPermission?.(input)).toMatchObject({ action: 'ask' });
       const read = await tools.file_read.permissionSuggestions?.(input);
       expect(read).toEqual([createReadRuleSuggestion(external)]);
       await expect(tools.file_read.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
@@ -138,7 +138,7 @@ describe('CLI file_read tool', () => {
       await expect(tools.file_read.execute(input, {})).resolves.toMatchObject({ data: { content: 'external note' } });
       await expect(other.file_read.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
       const write = { path: file, content: 'changed' };
-      expect(await tools.file_write.additionalPermission?.(write)).toBe('ask');
+      expect(await tools.file_write.additionalPermission?.(write)).toMatchObject({ action: 'ask' });
       await expect(tools.file_write.execute(write, {})).resolves.toMatchObject({ error: expect.any(String) });
       const updates = await tools.file_write.permissionSuggestions?.(write);
       expect(updates).toEqual([
@@ -184,14 +184,14 @@ describe('CLI file_read tool', () => {
       await expect(tools.file_write.execute({ path: sibling, content: 'no' }, {})).resolves.toMatchObject({ error: expect.any(String) });
       expect(await readFile(sibling, 'utf8')).toBe('unrelated');
       policy.applySessionUpdates([update('deny', [{ toolName: 'Read', ruleContent }])]);
-      expect(await tools.file_read.additionalPermission?.({ path: target })).toBe('deny');
+      expect(await tools.file_read.additionalPermission?.({ path: target })).toMatchObject({ action: 'deny' });
       await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
       await expect(tools.file_edit.execute({ path: target, old_string: 'modified', new_string: 'no' }, {})).resolves.toMatchObject({ error: expect.any(String) });
       policy.applySessionUpdates([update('deny', []), update('ask', [{ toolName: 'Read', ruleContent }])]);
-      expect(await tools.file_read.additionalPermission?.({ path: target })).toBe('ask');
+      expect(await tools.file_read.additionalPermission?.({ path: target })).toMatchObject({ action: 'ask' });
       await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
       policy.clearSessionUpdates();
-      expect(await tools.file_write.additionalPermission?.({ path: target, content: 'revoked' })).toBe('ask');
+      expect(await tools.file_write.additionalPermission?.({ path: target, content: 'revoked' })).toMatchObject({ action: 'ask' });
       await expect(tools.file_write.execute({ path: target, content: 'revoked' }, {})).resolves.toMatchObject({ error: expect.any(String) });
       expect(await readFile(target, 'utf8')).toBe('modified');
     } finally { policy.clearSessionUpdates(); }
@@ -290,11 +290,14 @@ describe('CLI file_read tool', () => {
     await writeFile(path.join(workspace, 'private', 'hidden.txt'), 'private content');
     await symlink(path.join(workspace, 'private', 'hidden.txt'), path.join(workspace, 'alias.txt'));
     const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'file-policy-test' });
-    expect(await tools.file_read.additionalPermission?.({ path: 'alias.txt' })).toBe('deny');
-    expect(await tools.file_write.additionalPermission?.({ path: 'alias.txt', content: 'changed' })).toBe('deny');
+    expect(await tools.file_read.additionalPermission?.({ path: 'alias.txt' }))
+      .toMatchObject({ action: 'deny', kind: 'restriction', notice: 'rule-denied' });
+    expect(await tools.file_write.additionalPermission?.({ path: 'alias.txt', content: 'changed' }))
+      .toMatchObject({ action: 'deny', kind: 'restriction', notice: 'rule-denied' });
     await expect(tools.file_read.execute({ path: 'alias.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
     await expect(tools.file_write.execute({ path: 'alias.txt', content: 'changed' }, {})).resolves.toMatchObject({ error: expect.any(String) });
-    expect(await tools.file_write.additionalPermission?.({ path: '.gitconfig', content: 'config' })).toBe('ask');
+    expect(await tools.file_write.additionalPermission?.({ path: '.gitconfig', content: 'config' }))
+      .toMatchObject({ action: 'ask', kind: 'restriction', notice: 'restriction-ask' });
     expect(await tools.file_write.additionalPermission?.({ path: 'public.txt', content: 'ok' })).toBeUndefined();
   });
 
@@ -361,7 +364,7 @@ describe('CLI file_read tool', () => {
     if (suggested?.type !== 'addRules') throw new Error('Expected rooted suggestion');
     const scoped = (name: string) => ({ toolName: 'Read', ruleContent: suggested.rules[0].ruleContent.replace(/\/\*\*$/, '/' + name) });
     try {
-      expect(await tools.glob.additionalPermission?.(input)).toBe('ask');
+      expect(await tools.glob.additionalPermission?.(input)).toMatchObject({ action: 'ask' });
       expect(await tools.glob.permissionSuggestions?.(input)).toEqual([suggested]);
       expect(await tools.grep.permissionSuggestions?.({ path: outside, pattern: 'needle' })).toEqual([suggested]);
       await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });

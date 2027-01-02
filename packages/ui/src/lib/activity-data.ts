@@ -324,8 +324,11 @@ export function normalizePreviewUrl(input: string): string | null {
 }
 
 /**
- * Local context estimate when the Gateway has no measured usage for
- * the session (local turns): ~4 chars per token over message text.
+ * Local context estimate when no measured usage exists for the
+ * session (docs/specs/composer-message-flow.md §9): ~4 chars per
+ * token over the whole message — text, reasoning, tool input
+ * and tool output — not message text alone. System prompt and
+ * tool definitions are not in the messages and are not claimed.
  * Callers label it as an estimate, never as measured usage.
  */
 export function estimateContextTokens(
@@ -333,11 +336,17 @@ export function estimateContextTokens(
 ): number {
   let chars = 0;
   for (const message of messages) {
-    if (typeof message.content === 'string') chars += message.content.length;
-    if (Array.isArray(message.parts)) {
-      for (const part of message.parts as Array<{ text?: unknown }>) {
-        if (typeof part?.text === 'string') chars += part.text.length;
-      }
+    if (Array.isArray(message.parts) && message.parts.length > 0) {
+      // Parts are the whole turn; content repeats their text.
+      try {
+        chars += JSON.stringify(message.parts)?.length ?? 0;
+      } catch { /* unserializable part: skip, never throw */ }
+    } else if (typeof message.content === 'string') {
+      chars += message.content.length;
+    } else if (message.content !== undefined) {
+      try {
+        chars += JSON.stringify(message.content)?.length ?? 0;
+      } catch { /* skip */ }
     }
   }
   return Math.ceil(chars / 4);

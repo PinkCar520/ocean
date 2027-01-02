@@ -297,7 +297,68 @@ export const PATH_EXTRACTORS: Record<
   file: filterOutFlags,
   stat: filterOutFlags,
   diff: filterOutFlags,
-  awk: filterOutFlags,
+  // awk: the program text is not a path operand and must not be
+  // judged as a path wildcard (docs/specs/permissions-and-approval.md);
+  // program files (-f/-i) and input files are read paths, field
+  // separators, assignments and variable operands are not.
+  awk: args => {
+    const paths: string[] = []
+    let programFromOption = false
+    let programSeen = false
+    let options = true
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]
+      if (options && arg === '--') { options = false; continue }
+      if (options && arg.startsWith('-') && arg !== '-') {
+        const attached = (flag: string) =>
+          arg.startsWith(flag) && arg.length > flag.length
+            ? arg.slice(flag.length) : undefined
+        const separated = (flag: string) =>
+          arg === flag ? args[++i] : undefined
+        const programFile = attached('-f') ?? separated('-f')
+          ?? attached('--file=') ?? separated('--file')
+          ?? attached('-i') ?? separated('-i')
+          ?? attached('--include=') ?? separated('--include')
+        if (programFile !== undefined) {
+          if (programFile) paths.push(programFile)
+          programFromOption = true
+          continue
+        }
+        const programText = attached('-e') ?? separated('-e')
+          ?? attached('--source=') ?? separated('--source')
+        if (programText !== undefined) {
+          programFromOption = true
+          continue
+        }
+        if (attached('-F') !== undefined || separated('-F') !== undefined
+          || attached('--field-separator=') !== undefined
+          || separated('--field-separator') !== undefined
+          || attached('-v') !== undefined || separated('-v') !== undefined
+          || attached('--assign=') !== undefined
+          || separated('--assign') !== undefined
+          || attached('-W') !== undefined || separated('-W') !== undefined) {
+          continue
+        }
+        // Known no-value flags; an unknown option keeps the
+        // conservative reading (operands stay path evidence).
+        if (/^-[bcCgLMnNOrsStV]+$/.test(arg)
+          || ['--traditional', '--posix', '--lint', '--non-decimal-data',
+            '--re-interval', '--use-lc-numeric', '--sandbox',
+            '--characters-as-bytes', '--help', '--version',
+            '--bignum', '--csv'].includes(arg)) continue
+        if (/^-[dDoOp]/.test(arg)) continue // optional attached dump file
+        options = false
+        // Fall through: judge this and later operands as paths.
+      }
+      if (!programFromOption && !programSeen) {
+        programSeen = true
+        continue // program text, never a path
+      }
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) continue // assignment operand
+      paths.push(arg)
+    }
+    return paths
+  },
   strings: filterOutFlags,
   hexdump: filterOutFlags,
   od: filterOutFlags,

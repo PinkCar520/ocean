@@ -37,6 +37,8 @@ export interface ApprovalRequest {
   skillActivationApproval?: SkillActivationApproval;
   /** Auto classifier fallback state shown on the approval surface. */
   classifierNotice?: import('@ocean/core').ClassifierNotice;
+  /** Path-check reason shown on the approval surface. */
+  permissionNotice?: import('@ocean/core').PermissionNotice;
   signal?: AbortSignal;
   /** Deadline in ms from request creation; defaults to a sane per-mode value. */
   timeoutMs?: number;

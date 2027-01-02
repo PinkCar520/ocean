@@ -3,7 +3,7 @@ import {
   approvalTitleKey, foldCdPrefix, isApprovalRefusal, parseHardDenial,
   presentToolCall, shellWrittenFiles, toolErrorKey,
 } from './approval-presentation';
-import { describeToolPart, groupToolParts, summarizeToolActivity } from './tool-activity';
+import { describeToolPart, groupToolParts, mergeToolRuns, summarizeToolActivity } from './tool-activity';
 
 describe('approval presentation', () => {
   it('asks in human words with the file target, never the tool name', () => {
@@ -31,6 +31,21 @@ describe('approval presentation', () => {
     expect(isApprovalRefusal('Permission Denied: bash (x)')).toBe(false);
     expect(toolErrorKey('Tool invocation denied by policy. Respect this restriction'))
       .toBe('chat.tool_activity.error_hard_denied');
+  });
+
+  it('names the real denial category instead of blaming a rule', () => {
+    const coded = (notice: string) =>
+      `Tool invocation denied by policy [ocean-denial:${notice}]. `
+      + 'Respect this restriction; do not retry.';
+    expect(parseHardDenial(coded('credential-denied'))?.notice)
+      .toBe('credential-denied');
+    expect(toolErrorKey(coded('credential-denied')))
+      .toBe('chat.tool_activity.error_denied_credential');
+    expect(toolErrorKey(coded('outside-workspace-denied')))
+      .toBe('chat.tool_activity.error_denied_outside_workspace');
+    expect(toolErrorKey(coded('rule-denied')))
+      .toBe('chat.tool_activity.error_hard_denied');
+    expect(isApprovalRefusal(coded('protected-denied'))).toBe(false);
   });
 
   it('maps approval refusals to human errors with a re-approve path', () => {
@@ -131,7 +146,9 @@ describe('tool activity summary', () => {
       input: { command: 'rm -rf /' },
       output: { error: 'Permission Denied: bash (blocked; deny:rm; policy v1)' },
     });
-    expect(failed.status).toBe('failed');
+    // Refused before execution: not-run, counted as neither failure
+    // nor success (docs/specs/composer-message-flow.md §8).
+    expect(failed.status).toBe('not-run');
     expect(failed.errorText).toContain('deny:rm');
   });
 
@@ -165,5 +182,44 @@ describe('tool activity summary', () => {
     const groups = groupToolParts(parts, part => part.type === 'tool-invocation');
     expect(groups.map(group => group.kind)).toEqual(['tools', 'part', 'tools']);
     expect(groups[0].kind === 'tools' && groups[0].parts).toHaveLength(2);
+  });
+});
+
+describe('mergeToolRuns', () => {
+  const isTool = (part: { type: string }) => part.type === 'tool-invocation';
+  const isSilent = (part: { type: string; text?: string }) => part.type === 'reasoning'
+    || (part.type === 'text' && !(part.text ?? '').trim());
+
+  it('merges runs separated only by reasoning and empty text', () => {
+    const parts = [
+      { type: 'tool-invocation' },
+      { type: 'reasoning', text: 'thinking' },
+      { type: 'tool-invocation' },
+      { type: 'text', text: '' },
+      { type: 'tool-invocation' },
+    ];
+    const runs = mergeToolRuns(groupToolParts(parts, isTool), isSilent);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].kind === 'tools' && runs[0].parts).toHaveLength(3);
+  });
+
+  it('keeps a real answer between runs', () => {
+    const parts = [
+      { type: 'tool-invocation' },
+      { type: 'text', text: 'Here is the result.' },
+      { type: 'tool-invocation' },
+    ];
+    const runs = mergeToolRuns(groupToolParts(parts, isTool), isSilent);
+    expect(runs.map(run => run.kind)).toEqual(['tools', 'part', 'tools']);
+  });
+
+  it('drops a silent step that trails the last run', () => {
+    const parts = [
+      { type: 'tool-invocation' },
+      { type: 'reasoning', text: 'done' },
+    ];
+    const runs = mergeToolRuns(groupToolParts(parts, isTool), isSilent);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].kind).toBe('tools');
   });
 });

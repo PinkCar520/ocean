@@ -21,8 +21,23 @@ const pluginOptionSchema=z.object({
 const manifestSchema = z.object({
   id: pluginId,
   version: z.string().min(1).max(80),
+  name: z.string().min(1).max(200).optional(),
   description: z.string().max(1000).optional(),
+  publisher: z.string().min(1).max(200).optional(),
+  homepage: z.string().max(2000).optional(),
+  license: z.string().max(120).optional(),
+  keywords: z.array(z.string().min(1).max(80)).max(64).optional(),
   skills: z.string().min(1).max(512).optional(),
+  // Protocol form contribution: bundled MCP server declarations,
+  // same entry shape as local MCP configuration.
+  mcpServers: z.array(z.object({
+    id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+    name: z.string().min(1).max(200).optional(),
+    type: z.enum(['stdio', 'http', 'sse']).optional(),
+    command: z.string().min(1).max(500).optional(),
+    args: z.array(z.string().max(500)).max(64).optional(),
+    url: z.string().min(1).max(2000).optional(),
+  }).strict()).max(32).optional(),
   commands: z.union([z.string().min(1).max(512),z.array(z.string().min(1).max(512)).max(32)]).optional(),
   agents: z.string().min(1).max(512).optional(),
   hooks: z.union([z.string().min(1).max(512),z.array(z.string().min(1).max(512)).max(32)]).optional(),
@@ -169,4 +184,11 @@ export function readPluginSource(directory: string) {
   const source = realpathSync(directory);
   const manifest = pluginManifest(source);
   return { id: manifest.id, version: manifest.version, source };
+}
+
+/** Full manifest of an installed plugin, for unified projection. */
+export function installedPluginManifest(id: string, home = homedir()) {
+  const entry = listPlugins(home).find((plugin) => plugin.id === id);
+  if (!entry) throw new Error(`Unknown plugin: ${id}`);
+  return { entry, manifest: pluginManifest(entry.source) };
 }

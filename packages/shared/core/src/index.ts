@@ -36,6 +36,7 @@ export type {
   PermissionSettings,
   PermissionDecision,
   ClassifierNotice,
+  PermissionNotice,
 } from './permission-policy.js';
 export {
   resolveAutoDecision,

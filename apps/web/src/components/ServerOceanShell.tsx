@@ -12,7 +12,7 @@ export default async function ServerOceanShell({
   const bootstrap = await getOceanServerBootstrap({
     includeModels: preloadAll || initialTab === 'chat',
     includeProjects: preloadAll || initialTab === 'projects',
-    includeSkills: preloadAll || initialTab === 'library',
+    includeSkills: preloadAll || initialTab === 'explore',
   });
   if (!bootstrap) redirect('/auth');
 

@@ -1,6 +1,8 @@
-import type {
-  LocalSessionSearchHit,
-  LocalSessionSummary,
+import {
+  applyLocalTitleOverlay,
+  type LocalSessionSearchHit,
+  type LocalSessionSummary,
+  type LocalUnreadableFile,
 } from './local-session';
 import type { ConversationSummary } from './useConversations';
 
@@ -40,14 +42,34 @@ const byUpdatedDesc = (
 ): number =>
   b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
 
-/** Merge server rows (active + archived) with the local scan. */
+const DEFAULT_SESSION_TITLES = new Set(['New Chat', '新对话', 'New session']);
+
+/**
+ * Merge server rows (active + archived) with the local scan.
+ * The server row wins a shared id (§3) — with one title
+ * exception, so the sidebar, the header and the document title
+ * all read the same merged title: while the server title is
+ * still the default and the session executes locally, the
+ * local auto title (first-message overlay) or the stored local
+ * file title names the row. A manual rename (non-default
+ * server title) always wins over both.
+ */
 export function mergeConversationLists(
   serverRows: readonly ConversationSummary[],
   localRows: readonly LocalSessionSummary[],
+  localTitles: Record<string, string> = {},
 ): { active: ConversationSummary[]; archived: ConversationSummary[] } {
   const serverIds = new Set(serverRows.map((row) => row.id));
+  // Stored local file titles first, first-message overlay on
+  // top; applyLocalTitleOverlay holds the one replacement rule.
+  const titles: Record<string, string> = {};
+  for (const row of localRows) {
+    if (!DEFAULT_SESSION_TITLES.has(row.title)) titles[row.id] = row.title;
+  }
+  Object.assign(titles, localTitles);
   const merged = [
-    ...serverRows.map((row) => ({ ...row, source: 'server' as const })),
+    ...applyLocalTitleOverlay(serverRows, titles)
+      .map((row) => ({ ...row, source: 'server' as const })),
     ...localRows
       .filter((row) => !serverIds.has(row.id))
       .map(localRow),
@@ -187,6 +209,9 @@ export interface SessionListError {
   localUnreadableCount: number;
   /** Corrupt side-chat/subagent files, counted apart from main. */
   sideUnreadableCount: number;
+  /** Each unreadable file with its reason (§2): named for manual
+   *  handling, never presented as retryable. */
+  unreadableFiles: LocalUnreadableFile[];
 }
 
 /** Download one exported Markdown file; empty content is a failure,

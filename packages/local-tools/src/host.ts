@@ -1,5 +1,5 @@
 import type { Attributes } from '@opentelemetry/api';
-import type { SecurityAuditResult } from './utils/security.js';
+import type { SecurityAuditResult, SecurityPathFs } from './utils/security.js';
 
 /**
  * Host contract for the shared local tool layer.
@@ -27,6 +27,10 @@ export interface ToolContext {
   referenceDiscovery?: boolean;
   /** Native interactive Host trust guard, never supplied by model arguments. */
   verifyWorkspaceTrust?: () => void;
+  /** Host filesystem evidence for permission path resolution
+   * (docs/specs/permissions-and-approval.md); defaults to the real
+   * filesystem and is never supplied by model arguments. */
+  permissionPathEvidence?: SecurityPathFs;
   /** Canonical additional roots supplied by the trusted Host. */
   additionalWorkingRoots?: readonly string[];
   /** Host-only exact external Read authorization; never a working-root grant. */

@@ -3,6 +3,16 @@
   "collection": "@nestjs/schematics",
   "sourceRoot": "src",
   "compilerOptions": {
-    "deleteOutDir": true
+    "deleteOutDir": true,
+    "assets": [
+      {
+        "include": "extensions/catalog-snapshot.json",
+        "outDir": "dist/apps/gateway/src"
+      },
+      {
+        "include": "extensions/directory-catalog.json",
+        "outDir": "dist/apps/gateway/src"
+      }
+    ]
   }
 }

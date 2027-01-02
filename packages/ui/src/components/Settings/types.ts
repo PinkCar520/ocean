@@ -56,4 +56,5 @@ export interface SettingsDialogProps {
    * switch, so the one switch governs local turns too. Absent on
    * Web, where the switch writes the cloud preference only. */
   localMemorySettings?: LocalMemorySensitiveTopicsBridge;
+  initialTab?: string;
 }

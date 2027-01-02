@@ -148,12 +148,6 @@ interface ChatInputProps {
    *  from the "+" menu entry instead. */
   environmentInContextBar?: boolean;
   hideContextControls?: boolean;
-  /** After the first message (and on reopening a session) the
-   * environment / folder / branch pickers hide entirely — no
-   * disabled read-only chips, no empty row. Permission (composer
-   * bottom row, right of "+") and model (context bar right) stay
-   * visible and changeable. Drafts show all three pickers. */
-  hideContextPickers?: boolean;
   /** No local host: menu shows the connect-Desktop hint. */
   environmentConnectHint?: boolean;
   /** Cloud folder slot (repository binding chip); local uses the
@@ -498,7 +492,6 @@ export const ChatInput = React.memo(({
   environmentOptions,
   environmentInContextBar = false,
   hideContextControls = false,
-  hideContextPickers = false,
   environmentConnectHint,
   cloudFolderControl,
   branchControl,
@@ -1247,11 +1240,11 @@ export const ChatInput = React.memo(({
                           </DropdownMenuItem>
                         ))}
                         {installedSkills.length > 0 && <DropdownMenuSeparator className="bg-border my-1" />}
-                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
+                        <DropdownMenuItem onClick={() => onMainTabChange?.('explore')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
                           <Archive className="w-4 h-4 text-muted-foreground shrink-0" />
                           <span className="text-sm font-medium text-foreground">{t('chat.menu_manage_skills')}</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
+                        <DropdownMenuItem onClick={() => onMainTabChange?.('explore')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
                           <Plus className="w-4 h-4 text-muted-foreground shrink-0" />
                           <span className="text-sm font-medium text-foreground">{t('chat.menu_add_skill')}</span>
                         </DropdownMenuItem>
@@ -1409,19 +1402,17 @@ export const ChatInput = React.memo(({
             Desktop: environment (where it runs) -> folder
             (workspace) -> branch (git folders) on the left, model
             at the right; environment a single selector switchable
-            only before the first message; after sending,
-            environment/folder/branch hide and only the model
-            remains in this row. Web: folder on the left, model at
-            the right, environment not resident (defaults to
-            cloud, "+" menu entry). Permission is not in this row:
-            it sits in the composer bottom row, left side, right
-            of "+". */}
+            only before the first message. The three pickers stay
+            resident for the whole session — only the model and the
+            permission control remain editable after sending.
+            Web: folder on the left, model at the right, environment
+            not resident (defaults to cloud, "+" menu entry).
+            Permission is not in this row: it sits in the composer
+            bottom row, left side, right of "+". */}
         {/* contain: the unwrapped row must never widen the chat column. */}
         <div ref={observeContextBar} data-context-bar
           className="relative mx-2 mt-2 flex items-center gap-x-1 px-1 text-[11px] [contain:inline-size]">
           {!hideContextControls && (
-            <>
-          {!hideContextPickers && (
             <>
           {environmentInContextBar && (
             <>
@@ -1553,8 +1544,6 @@ export const ChatInput = React.memo(({
                 <span data-context-label="folder" aria-hidden="true">{t('chat.workspace_folder_none')}</span>
               </span>
             )
-          )}
-            </>
           )}
             </>
           )}

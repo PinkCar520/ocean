@@ -2,8 +2,8 @@
 
 import React from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, RotateCcw, Sparkles } from 'lucide-react';
-import { ThinkingList } from '../ThinkingList';
+import { AlertCircle, RotateCcw } from 'lucide-react';
+import { ThinkingIndicator } from './ReasoningBlock';
 import { ChatMessage } from './ChatMessage';
 
 type MessageProps = Omit<React.ComponentProps<typeof ChatMessage>, 'message' | 'idx' | 'isLast' | 'isLoading'>;
@@ -21,6 +21,7 @@ export function ChatMessageList({ messages, visibleMessages, pendingApproval, pe
                         idx={idx}
                         isLast={idx === arr.length - 1}
                         isLoading={isLoading && !pendingApproval && !pendingInquiry}
+                        approvalPending={Boolean(pendingApproval) || Boolean(pendingInquiry)}
                         {...messageProps}
                       />
                     ))}
@@ -56,12 +57,11 @@ export function ChatMessageList({ messages, visibleMessages, pendingApproval, pe
 
                   {/* 当正在提交但 messages 列表还没更新出 assistant 回复时的"先行占位" */}
                   {!pendingApproval && !pendingInquiry && (isLoading || isLocalThinking) && (messages.length === 0 || messages[messages.length - 1]?.role === 'user') && (
-                    <motion.div {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } })} className="flex w-full gap-4 items-start mb-8">
-                      <div aria-hidden="true" className="w-8 h-8 flex items-center justify-center text-primary shrink-0 mt-1">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
+                    <motion.div {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } })} className="flex w-full items-start mb-8">
+                      {/* Same left edge as the answers it precedes: the thinking
+                          row used to sit behind a 32px avatar gutter. */}
                       <div className="flex-1 min-w-0">
-                        <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
+                        <ThinkingIndicator t={t} />
                       </div>
                     </motion.div>
                   )}

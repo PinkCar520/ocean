@@ -52,7 +52,6 @@ describe('local session state', () => {
     expect(state.tools[0].ok).toBe(true);
     expect(state.tools[0].card?.files[0].path).toBe('src/a.ts');
     expect(state.tools[0].card?.totalAdditions).toBe(1);
-    expect(state.classifierOutcomes).toEqual([{ toolName: 'file_edit', outcome: 'allow' }]);
     expect(state.approvals).toEqual([]);
   });
 
@@ -86,7 +85,6 @@ describe('local session state', () => {
       type: 'warning', message: 'Skill discovery failed: EACCES',
     });
     expect(state.warnings).toEqual(['Skill discovery failed: EACCES']);
-    expect(state.toolCount).toBe(2);
     const batch = localAuditEvents([
       { ...started, tools: ['file_edit', 'delegate_task'] },
     ], []);
@@ -204,6 +202,28 @@ describe('local session state', () => {
     // Diff rides as the tool result diff field for the shared inline card.
     expect((tool?.output as any).diff.files[0].path).toBe('src/a.ts');
     expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'done' });
+  });
+
+  it('live and stored projections carry the same warning/truncated marks', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, { type: 'tool', name: 'bash', phase: 'call', toolCallId: 'c1' });
+    state = applyLocalEvent(state, {
+      type: 'tool', name: 'bash', phase: 'result', toolCallId: 'c1', ok: true,
+      output: 'w', status: 'warning', truncated: true,
+    });
+    const live = localRunAssistantMessage('m1', state).parts
+      .find((part) => part.type === 'tool-invocation');
+    expect(live?.output).toMatchObject({ status: 'warning', truncated: true });
+
+    const history = localTurnsToMessages('s1', [{
+      role: 'assistant', content: '',
+      parts: [{
+        type: 'tool', toolCallId: 'c1', name: 'bash', ok: true,
+        output: 'w', status: 'warning', truncated: true,
+      }],
+    }]);
+    expect(history[0].parts[0].output)
+      .toMatchObject({ status: 'warning', truncated: true });
   });
 
   it('maps a stored rich turn to text and tool-invocation parts in order', () => {
@@ -601,5 +621,52 @@ describe('local user message skill part (issue 12)', () => {
       ]);
     expect(localUserMessage('m2', 'hi').parts)
       .toEqual([{ type: 'text', text: 'hi' }]);
+  });
+});
+
+describe('local reasoning stream', () => {
+  it('accumulates reasoning deltas into the live turn', () => {
+    const events = [
+      { type: 'reasoning', delta: '先看目录' },
+      { type: 'reasoning', delta: '结构。' },
+      { type: 'text', delta: '完成' },
+    ] as const;
+    const state = events.reduce(applyLocalEvent, initialLocalRunState);
+    expect(state.reasoning).toBe('先看目录结构。');
+    expect(state.text).toBe('完成');
+  });
+
+  it('leads the turn with reasoning, the same order the stored record has', () => {
+    const state = applyLocalEvent(
+      applyLocalEvent(initialLocalRunState, { type: 'reasoning', delta: '想一想' }),
+      { type: 'text', delta: '答案' },
+    );
+    const message = localRunAssistantMessage('m1', state);
+    expect(message.parts?.[0]).toMatchObject({ type: 'reasoning', text: '想一想' });
+    expect(message.parts?.map((part: any) => part.type))
+      .toEqual(['reasoning', 'text']);
+  });
+});
+
+describe('measured local context usage (docs/specs/composer-message-flow.md §8)', () => {
+  it('completed event carries measured usage into run state', () => {
+    let state = applyLocalEvent(initialLocalRunState, started);
+    state = applyLocalEvent(state, {
+      type: 'completed', text: 'done',
+      model: { id: 'deepseek-flash', provider: 'deepseek' },
+      priceTier: 'offPeak',
+      usage: { inputTokens: 18234, outputTokens: 512 },
+    });
+    expect(state.usage).toEqual({ inputTokens: 18234, outputTokens: 512 });
+  });
+
+  it('a new run does not inherit the previous measured usage', () => {
+    let state = applyLocalEvent(initialLocalRunState, {
+      type: 'completed', text: 'done',
+      model: { id: 'm', provider: 'p' }, priceTier: 'peak',
+      usage: { inputTokens: 100, outputTokens: 10 },
+    });
+    state = applyLocalEvent(state, started);
+    expect(state.usage).toBeUndefined();
   });
 });

@@ -66,9 +66,9 @@
     "incognito": "Incognito",
     "incognito_desc": "Incognito chat: no history saved, no memory read or written",
     "incognito_active": "Incognito chat: this conversation is not saved to history and memory is neither read nor written.",
-      "memory_saved_notice": "Saved a memory. View or delete it in Settings - Memory.",
-      "memory_forgotten_notice_one": "Deleted {{count}} memory.",
-      "memory_forgotten_notice_other": "Deleted {{count}} memories."
+    "memory_saved_notice": "Saved a memory. View or delete it in Settings - Memory.",
+    "memory_forgotten_notice_one": "Deleted {{count}} memory.",
+    "memory_forgotten_notice_other": "Deleted {{count}} memories."
   },
   "dashboard": {
     "title": "Engineering Insights",
@@ -162,7 +162,8 @@
     "delete": "Delete",
     "delete_chat_title": "Delete Chat?",
     "delete_chat_desc": "This will permanently delete the conversation \"{{title}}\" and its message history. This action cannot be undone.",
-    "admin": "Admin"
+    "admin": "Admin",
+    "explore": "Explore"
   },
   "projects": {
     "title": "Projects",
@@ -578,5 +579,18 @@
       "deny": "Deny",
       "ask": "Ask"
     }
+  },
+  "library_page": {
+    "title": "Library",
+    "desc": "Files and knowledge documents in one place.",
+    "search": "Search documents...",
+    "empty": "No documents yet",
+    "import": "Import from a project",
+    "unfiled": "Unfiled",
+    "load_failed": "Failed to load library"
+  },
+  "explore": {
+    "local_skills": "Local skills",
+    "load_failed": "Failed to load skills"
   }
 }

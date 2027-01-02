@@ -182,6 +182,33 @@ describe('desktop local runtime', () => {
     expect(router.getModel).toHaveBeenCalledWith(undefined, 'agent', 'max');
   });
 
+  test('measured provider usage rides the completed event (§8)', async () => {
+    const runtime = await createDesktopLocalRuntime({
+      env: {},
+      router: fakeRouter(),
+      classify: vi.fn(async () => 'allow'),
+      runEphemeral: vi.fn(async (options: {
+        onText?: (delta: string) => void;
+        onContextUsage?: (usage: {
+          inputTokens: number; outputTokens?: number;
+        }) => void;
+      }) => {
+        options.onContextUsage?.({ inputTokens: 18234, outputTokens: 512 });
+        options.onText?.('done');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      }) as never,
+      now: () => OFF_PEAK,
+    });
+    const events: DesktopLocalChatEvent[] = [];
+    const result = await runtime.runChat(
+      { prompt: 'hi' }, event => events.push(event));
+    expect(result.usage).toEqual({ inputTokens: 18234, outputTokens: 512 });
+    expect(events.at(-1)).toMatchObject({
+      type: 'completed',
+      usage: { inputTokens: 18234, outputTokens: 512 },
+    });
+  });
+
   test('off-peak tier outside peak windows', async () => {
     const runtime = await createDesktopLocalRuntime({
       env: {},
@@ -296,10 +323,10 @@ describe('desktop local host message dispatch', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -542,6 +569,95 @@ describe('desktop local runtime with a bound workspace', () => {
       userId: 'tester',
     });
   }
+
+  test('live tool call events carry the same display fields as stored turns', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const runEphemeral = vi.fn(async (options: any) => {
+        // A shell call with the human sentence the prompt asks the model for,
+        // plus a field the transcript must never carry.
+        options.onToolCall('bash', {
+          command: 'git status', description: '查看工作区状态', content: 'secret',
+        }, 'call-sh');
+        options.onToolCall('bash', { command: 'git log' }, 'call-bare');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'inspect', workspace, permissionMode: 'manual', approve: vi.fn(async () => ({ approved: true })) },
+        event => events.push(event),
+      );
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'call', toolCallId: 'call-sh',
+        input: { command: 'git status', description: '查看工作区状态' },
+      });
+      // description stays optional: a call without one keeps the bare command.
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'call', toolCallId: 'call-bare',
+        input: { command: 'git log' },
+      });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('live tool result events carry bounded output text for the row', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
+    try {
+      const long = 'x'.repeat(5000);
+      const runEphemeral = vi.fn(async (options: any) => {
+        options.onToolCall('bash', { command: 'echo hi' }, 'call-out');
+        options.onToolResult('bash', {
+          data: { stdout: 'hi\n', stderr: '', exitCode: 0 },
+          ui: { props: { command: 'echo hi', output: 'hi\n' } },
+        }, 'call-out');
+        options.onToolCall('bash', { command: 'ls missing' }, 'call-warn');
+        options.onToolResult('bash', {
+          data: { stdout: '', stderr: 'warn\n', exitCode: 0 },
+          ui: { props: { output: '[stderr]\nwarn', status: 'warning' } },
+        }, 'call-warn');
+        options.onToolCall('grep', { pattern: 'x' }, 'call-trunc');
+        options.onToolResult('grep', {
+          data: { truncated: true, nextOffset: 100 },
+          ui: { props: { output: 'a.ts:1:x', status: 'bogus' } },
+        }, 'call-trunc');
+        options.onToolCall('bash', { command: 'seq 1 90000' }, 'call-long');
+        options.onToolResult('bash', {
+          data: { stdout: long, stderr: '', exitCode: 0 },
+          ui: { props: { output: long } },
+        }, 'call-long');
+        return { text: 'done', snapshot: { state: 'completed' } };
+      });
+      const runtime = await workspaceRuntime(runEphemeral);
+      const events: DesktopLocalChatEvent[] = [];
+      await runtime.runChat(
+        { prompt: 'run', workspace, permissionMode: 'manual', approve: vi.fn(async () => ({ approved: true })) },
+        event => events.push(event),
+      );
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'result', toolCallId: 'call-out',
+        ok: true, output: 'hi',
+      });
+      // stderr with exit 0: warning mark rides along, ok stays true.
+      expect(events).toContainEqual({
+        type: 'tool', name: 'bash', phase: 'result', toolCallId: 'call-warn',
+        ok: true, output: '[stderr]\nwarn', status: 'warning',
+      });
+      // Truncation is a bounded boolean; a non-enum status never crosses.
+      expect(events).toContainEqual({
+        type: 'tool', name: 'grep', phase: 'result', toolCallId: 'call-trunc',
+        ok: true, output: 'a.ts:1:x', truncated: true,
+      });
+      const bounded = events.find(event =>
+        event.type === 'tool' && event.phase === 'result'
+        && event.toolCallId === 'call-long');
+      // The channel is bounded: the row shows the head of the output.
+      expect((bounded as { output?: string }).output).toHaveLength(4000);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
 
   test('manual mode registers tools and asks before a write; approval executes', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'ocean-desktop-ws-'));
@@ -1485,10 +1601,10 @@ describe('desktop local host approval and branch protocol', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -1568,10 +1684,10 @@ describe('desktop local host approval and branch protocol', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -2026,10 +2142,10 @@ describe('desktop local rewind (#5)', () => {
         turns: [], workspacePath: null, exists: false,
       })),
       listLocalSessions: vi.fn(async () => ({
-        sessions: [], unreadableCount: 0, sideUnreadableCount: 0,
+        sessions: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [],
       })),
       searchLocalSessions: vi.fn(async () => ({
-        hits: [], unreadableCount: 0, sideUnreadableCount: 0, truncated: false,
+        hits: [], unreadableCount: 0, sideUnreadableCount: 0, unreadableFiles: [], truncated: false,
       })),
       setLocalSessionArchived: vi.fn(async () => true),
       deleteLocalSession: vi.fn(async () => true),
@@ -2285,6 +2401,50 @@ describe('desktop session reliability (docs/specs/session-reliability.md)', () =
       const exported = await runtime.exportLocalSession('rich-1');
       expect(exported.markdown).toContain('[Tool call: file_read]');
       expect(exported.markdown).toContain('[Tool call: bash]');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test('stored tool output projects into the reopened activity row', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ocean-rel-home-'));
+    const workspace = mkdtempSync(join(tmpdir(), 'ocean-rel-ws-'));
+    try {
+      const store = new SessionStore(join(home, '.ocean', 'sessions'));
+      const draft = store.createDraft(workspace, 'Out', 'out-1');
+      await store.save(draft.id, workspace, [
+        { role: 'user', content: 'run it' },
+        {
+          role: 'assistant',
+          content: [{
+            type: 'tool-call', toolCallId: 'c1',
+            toolName: 'bash', input: { command: 'echo hi' },
+          }],
+        },
+        {
+          role: 'tool',
+          content: [{
+            type: 'tool-result', toolCallId: 'c1', toolName: 'bash',
+            output: {
+              type: 'json',
+              value: {
+                data: { stdout: 'hi\n', stderr: 'w', exitCode: 0, truncated: true },
+                ui: { props: { command: 'echo hi', output: 'hi\n', status: 'warning' } },
+              },
+            },
+          }],
+        },
+        { role: 'assistant', content: 'done' },
+      ] as never, { title: 'Out' });
+      const runtime = await makeRuntime(home, workspace, store);
+      const loaded = await runtime.loadHistory('out-1', workspace);
+      // Same bounded output block the live run emits, rebuilt from the record.
+      expect(loaded.turns[1].parts).toContainEqual({
+        type: 'tool', toolCallId: 'c1', name: 'bash', ok: true,
+        input: { command: 'echo hi' }, output: 'hi',
+        status: 'warning', truncated: true,
+      });
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });

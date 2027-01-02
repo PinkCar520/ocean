@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ChangesPane } from './ChangesPane';
+import { ChangesPane, highlightLineCached } from './ChangesPane';
 import type { ChangesCardEntry } from '../../lib/changes-pane';
 import type { GitChangesSnapshot } from '@ocean/contracts';
 import zh from '../../locales/zh.json';
@@ -125,6 +125,31 @@ describe('ChangesPane', () => {
     );
     expect(html).toContain('分支（相对 main）');
     expect(html).toContain('src/a.ts');
+  });
+
+  it('card placeholder height is estimated from lines, not fixed 600px', () => {
+    const html = renderToStaticMarkup(
+      <ChangesPane entries={entries} workingTree={workingTree} t={t} />,
+    );
+    expect(html).not.toContain('600px');
+    expect(html).toContain('contain-intrinsic-size:auto 112px');
+  });
+
+  it('line highlight is computed once per language and content', () => {
+    let calls = 0;
+    const highlighter = {
+      getLoadedLanguages: () => ['typescript'],
+      codeToHtml: (code: string) => {
+        calls += 1;
+        return `<pre><code><span>${code}</span>\n</code></pre>`;
+      },
+    };
+    const line = 'export const perfCacheProbe = 1;';
+    expect(highlightLineCached(highlighter, 'typescript', line))
+      .toContain('perfCacheProbe');
+    expect(highlightLineCached(highlighter, 'typescript', line))
+      .toContain('perfCacheProbe');
+    expect(calls).toBe(1);
   });
 
   it('chat.changes locale keys align zh/en and zh menu is localized', () => {

@@ -29,10 +29,16 @@ export interface ToolPolicyContext {
   /** Host-derived Auto classifier fallback state for the approval
    * card; never provided by model input. */
   classifierNotice?: import('./permission-policy.js').ClassifierNotice;
+  /** Host-derived path-check reason for the approval card
+   * (docs/specs/permissions-and-approval.md); never model input. */
+  permissionNotice?: import('./permission-policy.js').PermissionNotice;
 }
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
   evaluate(context: ToolPolicyContext): Promise<'allow' | 'deny' | 'ask'>;
+  /** Structured reason for a deny from evaluate(), when the host
+   * classified it; surfaces localize it instead of guessing a rule. */
+  denialNotice?(context: ToolPolicyContext): Promise<import('./permission-policy.js').PermissionNotice | undefined>;
   approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial'; readonly feedback?: string } | { readonly kind: 'command_allow' } | { readonly kind: 'skill_activation_allow' } | { readonly kind: 'permission_update_allow'; readonly apply: () => Promise<void> }>;
   /** Only default approval gates may be satisfied by a previously confirmed command grant. */
   canReuseCommandGrant?(context: ToolPolicyContext): Promise<boolean>;
@@ -66,7 +72,14 @@ export class InvalidToolInput extends Error {}
 /** A policy refusal before host execution is a known no-effect result. */
 export const POLICY_TOOL_DENIAL_MESSAGE = 'Tool invocation denied by policy. Respect this restriction; do not retry or bypass the denied operation.';
 export class PolicyToolDenial extends Error {
-  constructor() { super(POLICY_TOOL_DENIAL_MESSAGE); }
+  constructor(notice?: import('./permission-policy.js').PermissionNotice) {
+    // The notice code rides in the message so activity surfaces can
+    // localize the real reason (rule vs safety restriction); the
+    // model-facing instruction is unchanged.
+    super(notice
+      ? `Tool invocation denied by policy [ocean-denial:${notice}]. Respect this restriction; do not retry or bypass the denied operation.`
+      : POLICY_TOOL_DENIAL_MESSAGE);
+  }
 }
 
 /** A confirmed denial from the approval host may be recorded as a tool result. */
@@ -113,7 +126,10 @@ export class ToolRuntime {
     if (decision === 'deny') {
       // An interactive host with a durable transcript may settle a known
       // refusal as a tool error. Never prepare/execute this invocation.
-      if (this.reportPolicyDenials) throw new PolicyToolDenial();
+      if (this.reportPolicyDenials) {
+        throw new PolicyToolDenial(
+          await this.authorization.denialNotice?.(context).catch(() => undefined));
+      }
       await this.rejected(runId, invocationId, descriptor.name, 'policy');
       throw new Error('Tool invocation denied by policy');
     }
@@ -148,8 +164,10 @@ export class ToolRuntime {
         await update.apply();
         policyVersion = await this.authorization.policyVersion(context);
       }
-      if (await this.authorization.evaluate(context) === 'deny')
-        throw new PolicyToolDenial();
+      if (await this.authorization.evaluate(context) === 'deny') {
+        throw new PolicyToolDenial(
+          await this.authorization.denialNotice?.(context).catch(() => undefined));
+      }
     }
     if (JSON.stringify(input) !== inputFingerprint) throw new Error('Tool input changed before execution');
     if (policyVersion !== await this.authorization.policyVersion?.(context)) throw new Error('Tool policy changed before execution');

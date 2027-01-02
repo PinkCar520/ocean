@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
-import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
-import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
-import { HeaderIconButton } from './chat/HeaderIconButton';
+import { SidebarToggle } from './chat/SidebarToggle';
 import { UI_LAYER } from './ui/layers';
 import { ConfirmDialog } from './ui/confirm-dialog';
 import {
@@ -14,11 +12,11 @@ import { Input } from './ui/input';
 import {
   Plus,
   FolderOpen,
+  Compass,
   FolderRoot,
   GitBranch,
   GitMerge,
   BookOpen,
-  Sparkles,
   MoreHorizontal,
   Star,
   Pin,
@@ -26,16 +24,10 @@ import {
   ChevronDown,
   Pencil,
   Trash2,
-  Check,
   X,
-  Settings,
-  LogOut,
-  HelpCircle,
-  Globe,
   ChevronUp,
   History,
   Search,
-  Puzzle,
   Terminal,
   Archive,
   ArchiveRestore,
@@ -53,20 +45,14 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuPortal,
 } from './ui/dropdown-menu';
-import type {
-  ConversationSearchResult, ConversationSummary,
-} from '../lib/useConversations';
+import type { ConversationSummary } from '../lib/useConversations';
 import type {
   SessionActionError, SessionListError,
 } from '../lib/session-reliability';
 import { cliSyncBadge } from '../lib/cli-sync';
 import {
-  applyLocalTitleOverlay, loadLocalTitles, loadLocalWorktrees,
+  loadLocalWorktrees, type LocalUnreadableFile,
 } from '../lib/local-session';
 import { isLifeConversation } from '../lib/space-filter';
 import {
@@ -700,6 +686,7 @@ function ProjectRow({
 }
 
 function ProjectQuickAddDropdown({ onCreated, client = api }: { onCreated?: (project: { id: string; name: string }) => void; client?: typeof api }) {
+  const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [isNaming, setIsNaming] = useState(false);
 
@@ -743,11 +730,7 @@ function ProjectQuickAddDropdown({ onCreated, client = api }: { onCreated?: (pro
         <DropdownMenuContent align="start" side="right" className="w-56">
           <DropdownMenuItem onClick={() => { setMenuOpen(false); setIsNaming(true); }} className="gap-3 py-2 cursor-pointer font-medium">
             <FolderRoot className="w-4 h-4 text-muted-foreground" />
-            <span>New Project</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={handlePickLocalPath} className="gap-3 py-2 cursor-pointer font-medium">
-            <FolderOpen className="w-4 h-4 text-muted-foreground" />
-            <span>Quick Start (Open Folder)</span>
+            <span>{t('projects.new_button', 'New project')}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -776,6 +759,7 @@ export function Sidebar({
   onClose,
   isCollapsed,
   isFullscreen = false,
+  isElectron: isElectronProp,
   onToggle,
   activeMainTab,
   onMainTabChange,
@@ -815,12 +799,16 @@ export function Sidebar({
     else onMainTabChange('chat');
   };
   const [isDesktop, setIsDesktop] = useState(false);
-  const [isElectron, setIsElectron] = useState(false);
+  const [detectedElectron, setDetectedElectron] = useState(false);
+  // Host-provided wins: the Electron host knows its surface on the first frame,
+  // so the toggle paints straight at 90/20px instead of jumping from 22px.
+  const isElectron = isElectronProp ?? detectedElectron;
   const sidebarPreview = useSidebarPreview(isDesktop && isCollapsed);
   const visuallyCollapsed = isCollapsed && !sidebarPreview.open;
 
+  // Fallback for hosts that do not pass isElectron.
   useEffect(() => {
-    setIsElectron(!!(window as any).electron);
+    setDetectedElectron(!!(window as any).electron);
   }, []);
 
   // 桌面端视口检测（避免 SSR 时读取 window.innerWidth 导致 hydration mismatch）
@@ -849,21 +837,18 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Unified entry: one list across spaces, no scene filter. Local
-  // sessions show their deterministic first-message title from the
-  // local overlay (#3); no execution-environment badge is rendered.
-  const visibleConversations = applyLocalTitleOverlay(
-    (conversations ?? []) as ConversationSummary[],
-    loadLocalTitles(),
-  );
+  // Unified entry: one list across spaces, no scene filter.
+  // Titles come from the merged rows alone (§3 one title
+  // source): the local auto title already entered the merge,
+  // so this list and the header cannot disagree.
+  const visibleConversations =
+    (conversations ?? []) as ConversationSummary[];
   // Worktree identifier overlay: the server row has no worktree
   // info, so local worktree sessions are marked from the same local
   // record that restores their isolation on reopen.
   const localWorktrees = loadLocalWorktrees();
-  const visibleArchived = applyLocalTitleOverlay(
-    (archivedConversations ?? []) as ConversationSummary[],
-    loadLocalTitles(),
-  );
+  const visibleArchived =
+    (archivedConversations ?? []) as ConversationSummary[];
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [archivedProjectsExpanded, setArchivedProjectsExpanded] = useState(false);
   // Archived projects leave the main list for a collapsed section
@@ -937,8 +922,14 @@ export function Sidebar({
         count: error.sideUnreadableCount,
       }));
     }
+    if (error.unreadableFiles.length > 0) {
+      // §2: corrupted files are not retryable; say so plainly.
+      parts.push(t('sidebar.list_unreadable_manual'));
+    }
     return parts.join(' ');
   };
+  const unreadableReasonText = (reason: string): string =>
+    t(`sidebar.list_unreadable_reason_${reason.replace(/-/g, '_')}`);
   const actionBannerText = (error: SessionActionError): string =>
     t('sidebar.action_failed', {
       action: t(`sidebar.action_${error.kind}`),
@@ -985,6 +976,7 @@ export function Sidebar({
 
   const navItems = [
     { id: 'library', icon: FolderOpen, label: t('sidebar.library') },
+    { id: 'explore', icon: Compass, label: t('sidebar.explore', 'Explore') },
     { id: 'workflows', icon: GitMerge, label: t('sidebar.workflows') },
     { id: 'projects', icon: FolderRoot, label: t('sidebar.projects') || 'Projects' },
   ];
@@ -1004,41 +996,29 @@ export function Sidebar({
         <div className={cn(UI_LAYER.navigation, "hidden md:flex fixed top-0 left-[130px] right-0 h-14 titlebar-drag")} />
       )}
 
-      {/* Keep the fixed toggle above the conversation header when the sidebar is collapsed. */}
-      <div
-        className={cn(
-          'z-[230]',
-          "hidden md:flex fixed titlebar-no-drag transition-all duration-300",
-          !isElectron && "left-3 top-[4px]",
-          isElectron && "top-0 h-14 items-center border-b border-transparent pointer-events-none",
-          isElectron && (isFullscreen ? "left-[20px]" : "left-[90px]"),
-        )}
-        style={{ WebkitAppRegion: 'no-drag' } as any}
-      >
-        <Tooltip disableHoverableContent>
-          <TooltipTrigger asChild>
-            <HeaderIconButton
-              style={{ WebkitAppRegion: 'no-drag' } as any}
-              onPointerEnter={sidebarPreview.begin}
-              onPointerLeave={sidebarPreview.leave}
-              onClick={() => {
-                sidebarPreview.reset();
-                onToggle();
-              }}
-              aria-label={t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}
-            >
-              <SidebarToggleIcon side="left" expanded={!visuallyCollapsed} />
-            </HeaderIconButton>
-          </TooltipTrigger>
-          <TooltipContent variant="inverse" side="bottom">{t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}</TooltipContent>
-        </Tooltip>
-      </div>
+      {/* Geometry lives in SidebarToggle so the loading skeleton can render the
+          same placeholder in the same place. */}
+      <SidebarToggle
+        isElectron={isElectron}
+        isFullscreen={isFullscreen}
+        collapsed={visuallyCollapsed}
+        label={t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}
+        onPointerEnter={sidebarPreview.begin}
+        onPointerLeave={sidebarPreview.leave}
+        onToggle={() => {
+          sidebarPreview.reset();
+          onToggle();
+        }}
+      />
 
       <aside
         onPointerEnter={sidebarPreview.keep}
         onPointerLeave={sidebarPreview.leave}
         className={cn(
-          "fixed left-0 top-0 h-screen bg-muted flex flex-col shrink-0 z-50 transition-all duration-300 ease-in-out overflow-hidden border-r border-border/60",
+          // Width changes snap: a width transition re-wraps the conversation
+          // column's text on every frame, which reads as the middle pane
+          // "retyping" itself. Only the mobile slide stays animated.
+          "fixed left-0 top-0 h-screen bg-muted flex flex-col shrink-0 z-50 transition-transform duration-300 ease-in-out overflow-hidden border-r border-border/60",
           isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
           visuallyCollapsed && "md:border-r-0",
           sidebarPreview.open && "shadow-xl"
@@ -1167,12 +1147,31 @@ export function Sidebar({
             <div className="absolute top-0 left-6 right-6 h-px bg-border -mt-2 opacity-70" />
 
             {listError && (
-              <div role="alert" className="mb-2 flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
-                <span>{listBannerText(listError)}</span>
-                {onRetryList && (
-                  <button type="button" onClick={onRetryList} className="shrink-0 font-medium underline">
-                    {t('common.retry')}
-                  </button>
+              <div role="alert" className="mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+                <div className="flex items-start justify-between gap-2">
+                  <span>{listBannerText(listError)}</span>
+                  {/* Retry only for list-level failures (§2):
+                      corrupted files need manual handling. */}
+                  {onRetryList && (listError.serverFailed
+                    || listError.localFailed) && (
+                    <button type="button" onClick={onRetryList} className="shrink-0 font-medium underline">
+                      {t('common.retry')}
+                    </button>
+                  )}
+                </div>
+                {listError.unreadableFiles.length > 0 && (
+                  <ul className="mt-1 space-y-0.5">
+                    {listError.unreadableFiles.map((file: LocalUnreadableFile) => (
+                      <li key={file.fileName} className="flex min-w-0 gap-1.5">
+                        <span className="min-w-0 truncate font-mono" title={file.fileName}>
+                          {file.fileName}
+                        </span>
+                        <span className="shrink-0">
+                          {unreadableReasonText(file.reason)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}
@@ -1304,7 +1303,7 @@ export function Sidebar({
               <div className="flex flex-col flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-[13px] font-medium text-muted-foreground group-hover:text-foreground transition-colors truncate">{user?.name?.trim() || t('user_center.tabs.account')}</span>
-                  <NodeStatusIndicator token={token} isCollapsed={false} />
+                  <NodeStatusIndicator token={token} isCollapsed={false} isDesktopApp={isElectron} />
                 </div>
                 <span className="text-[10px] text-muted-foreground truncate uppercase tracking-widest font-bold mt-0.5">{user?.department || t('sidebar.admin')}</span>
               </div>

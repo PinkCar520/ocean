@@ -130,10 +130,22 @@ describe('activity panel data', () => {
     expect(normalizePreviewUrl('')).toBeNull();
   });
 
-  it('estimates context tokens from message text', () => {
-    expect(estimateContextTokens([
+  it('estimates context tokens from text, reasoning and tool input/output', () => {
+    const textOnly = estimateContextTokens([{ content: '12345678' }]);
+    expect(textOnly).toBe(2);
+    // Tool input/output and reasoning count too: a first round with
+    // a long tool result must not estimate like bare message text.
+    const withTools = estimateContextTokens([
       { content: '12345678' },
-      { parts: [{ text: 'abcd' }, { type: 'tool' }] },
-    ])).toBe(3);
+      { parts: [
+        { type: 'reasoning', text: 'r'.repeat(400) },
+        { type: 'tool', toolName: 'bash',
+          input: { command: 'c'.repeat(400) },
+          output: 'o'.repeat(4000) },
+        { type: 'text', text: 'abcd' },
+      ] },
+    ]);
+    expect(withTools).toBeGreaterThan(1000);
+    expect(estimateContextTokens([])).toBe(0);
   });
 });

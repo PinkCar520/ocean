@@ -184,16 +184,55 @@ export interface LocalSessionSummary {
  *  Counts split main vs child (side chat / subagent): a corrupt
  *  child file must not inflate the main list's unreadable count,
  *  and a file too corrupt to classify counts as main (unknown). */
+/** Why one local session file could not be read
+ *  (docs/specs/session-reliability.md §2): the banner names the
+ *  file and this category; retrying the read fixes none of them,
+ *  so the file needs manual handling. */
+export type LocalSessionUnreadableReason =
+  | 'too-large-or-unsafe'
+  | 'invalid-json'
+  | 'invalid-format'
+  | 'invalid-record';
+
+export interface LocalSessionUnreadableFile {
+  fileName: string;
+  reason: LocalSessionUnreadableReason;
+  /** Side chat / subagent file, counted apart from main. */
+  child: boolean;
+}
+
+/** Read failure carrying its §2 reason category; message and
+ *  ENOENT behaviour stay as before for existing callers. */
+export class SessionFileUnreadableError extends Error {
+  constructor(
+    message: string,
+    readonly reason: LocalSessionUnreadableReason,
+  ) {
+    super(message);
+    this.name = 'SessionFileUnreadableError';
+  }
+}
+
+export function unreadableReasonOf(
+  error: unknown,
+): LocalSessionUnreadableReason {
+  if (error instanceof SessionFileUnreadableError) return error.reason;
+  if (error instanceof SyntaxError) return 'invalid-json';
+  return 'invalid-record';
+}
+
 export interface LocalSessionScan {
   sessions: LocalSessionSummary[];
   unreadableCount: number;
   sideUnreadableCount: number;
+  unreadableFiles: LocalSessionUnreadableFile[];
 }
 
 export interface LocalSessionSearchResult {
   hits: LocalSessionSearchHit[];
   unreadableCount: number;
   sideUnreadableCount: number;
+  unreadableFiles: LocalSessionUnreadableFile[];
   /** More hits matched than the limit returned; never present a
    *  truncated result as the complete set. */
   truncated: boolean;
@@ -490,13 +529,14 @@ export class SessionStore {
   /** Every local main session for the sidebar merge (docs/specs/session-reliability.md), active
    *  and archived. Side chats and subagent sessions never enter. */
   async listLocalMainSessions(): Promise<LocalSessionScan> {
-    const { sessions, unreadableCount, sideUnreadableCount } =
+    const { sessions, unreadableCount, sideUnreadableCount, unreadableFiles } =
       await this.scanSessionsDetailed(
         session => !session.sideChat && !session.subagent);
     return {
       sessions: sessions.map(localSessionSummary),
       unreadableCount,
       sideUnreadableCount,
+      unreadableFiles,
     };
   }
 
@@ -509,10 +549,10 @@ export class SessionStore {
     if (!needle) {
       return {
         hits: [], unreadableCount: 0, sideUnreadableCount: 0,
-        truncated: false,
+        unreadableFiles: [], truncated: false,
       };
     }
-    const { sessions, unreadableCount, sideUnreadableCount } =
+    const { sessions, unreadableCount, sideUnreadableCount, unreadableFiles } =
       await this.scanSessionsDetailed(
         session => !session.sideChat && !session.subagent);
     const hits: LocalSessionSearchHit[] = [];
@@ -541,6 +581,7 @@ export class SessionStore {
       hits: hits.slice(0, cap),
       unreadableCount,
       sideUnreadableCount,
+      unreadableFiles,
       truncated: hits.length > cap,
     };
   }
@@ -740,23 +781,33 @@ export class SessionStore {
   async listPendingHistory(): Promise<{
     records: PendingHistoryRecord[];
     unreadableCount: number;
+    unreadableFiles: LocalSessionUnreadableFile[];
   }> {
     await this.ensureDirectory();
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
     const records: PendingHistoryRecord[] = [];
-    let unreadableCount = 0;
+    const unreadableFiles: LocalSessionUnreadableFile[] = [];
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.pending.json')) continue;
       const id = entry.name.slice(0, -'.pending.json'.length);
       try {
         const record = await this.readPendingHistory(id);
         if (record) records.push(record);
-      } catch {
-        unreadableCount += 1;
+      } catch (error) {
+        unreadableFiles.push({
+          fileName: entry.name,
+          reason: unreadableReasonOf(error),
+          child: false,
+        });
       }
     }
     records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return { records, unreadableCount };
+    unreadableFiles.sort((a, b) => a.fileName.localeCompare(b.fileName));
+    return {
+      records,
+      unreadableCount: unreadableFiles.length,
+      unreadableFiles,
+    };
   }
 
   /** Side chats owned by one main session, oldest first. Workspace
@@ -930,12 +981,12 @@ export class SessionStore {
     sessions: StoredSession[];
     unreadableCount: number;
     sideUnreadableCount: number;
+    unreadableFiles: LocalSessionUnreadableFile[];
   }> {
     await this.ensureDirectory();
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
     const sessions: StoredSession[] = [];
-    let unreadableCount = 0;
-    let sideUnreadableCount = 0;
+    const unreadableFiles: LocalSessionUnreadableFile[] = [];
     for (const entry of entries) {
       // Tool journals and pending-save records share the directory;
       // they are not sessions and must not count as unreadable
@@ -947,17 +998,28 @@ export class SessionStore {
       try {
         const session = await this.readFile(file);
         if (include(session)) sessions.push(session);
-      } catch {
-        // Keep other sessions available; the counts let callers say
-        // the list is partial instead of presenting it as complete.
-        // Split main vs child by the manifest marker when it is
-        // still parseable; unclassifiable counts as main.
-        if (await this.isChildManifest(file)) sideUnreadableCount += 1;
-        else unreadableCount += 1;
+      } catch (error) {
+        // Keep other sessions available; the named files with
+        // their reason let callers say the list is partial and
+        // which file needs manual handling (§2), instead of
+        // presenting it as complete or as retryable. Split main
+        // vs child by the manifest marker when it is still
+        // parseable; unclassifiable counts as main.
+        unreadableFiles.push({
+          fileName: entry.name,
+          reason: unreadableReasonOf(error),
+          child: await this.isChildManifest(file),
+        });
       }
     }
     sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return { sessions, unreadableCount, sideUnreadableCount };
+    unreadableFiles.sort((a, b) => a.fileName.localeCompare(b.fileName));
+    return {
+      sessions,
+      unreadableCount: unreadableFiles.filter((file) => !file.child).length,
+      sideUnreadableCount: unreadableFiles.filter((file) => file.child).length,
+      unreadableFiles,
+    };
   }
 
   /** Best-effort child classification of an unreadable manifest. */
@@ -1487,16 +1549,66 @@ export class SessionStore {
   }
 
   private async readFile(filePath: string): Promise<StoredSession> {
-    const stats = await fs.lstat(filePath);
-    if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_SESSION_BYTES) {
-      throw new Error('Session file is unsafe or too large.');
+    // Open once without following symlinks and stat/read the same handle,
+    // so the checked file is the file that gets parsed.
+    const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+    let handle: Awaited<ReturnType<typeof fs.open>>;
+    try {
+      handle = await fs.open(filePath, fsConstants.O_RDONLY | noFollow);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+        throw new SessionFileUnreadableError(
+          'Session file is unsafe or too large.', 'too-large-or-unsafe');
+      }
+      throw error;
     }
-    const session = hydrateSessionTranscript(filePath, JSON.parse(await fs.readFile(filePath, 'utf-8')) as StoredSession);
-    if (session.version !== SESSION_VERSION || typeof session.id !== 'string'
-      || typeof session.workspace !== 'string' || !Array.isArray(session.messages)
-      || session.id !== path.basename(filePath, '.json')) {
-      throw new Error('Invalid session file format.');
+    let text: string;
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) {
+        throw new SessionFileUnreadableError(
+          'Session file is unsafe or too large.', 'too-large-or-unsafe');
+      }
+      text = await handle.readFile('utf-8');
+    } finally {
+      await handle.close();
     }
+    let parsed: StoredSession;
+    try {
+      parsed = JSON.parse(text) as StoredSession;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new SessionFileUnreadableError(
+          'Session file is not valid JSON.', 'invalid-json');
+      }
+      throw error;
+    }
+    // Format first (identity shape), then record validation:
+    // the banner category must say which layer rejected the file.
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+      || parsed.version !== SESSION_VERSION
+      || typeof parsed.id !== 'string'
+      || typeof parsed.workspace !== 'string'
+      || parsed.id !== path.basename(filePath, '.json')
+      || (parsed.messages !== undefined
+        && !Array.isArray(parsed.messages))) {
+      throw new SessionFileUnreadableError(
+        'Invalid session file format.', 'invalid-format');
+    }
+    let session: StoredSession;
+    try {
+      session = hydrateSessionTranscript(filePath, parsed);
+    } catch (error) {
+      throw new SessionFileUnreadableError(
+        error instanceof Error ? error.message
+          : 'Invalid session transcript.',
+        'invalid-record');
+    }
+    if (!Array.isArray(session.messages)) {
+      throw new SessionFileUnreadableError(
+        'Invalid session file format.', 'invalid-format');
+    }
+    try {
     if (session.revision !== undefined && (!Number.isSafeInteger(session.revision) || session.revision < 0)) throw new Error('Invalid session revision.');
     if (session.coreTurn !== undefined && (!session.coreTurn ||
       typeof session.coreTurn.runId !== 'string' || !session.coreTurn.runId || session.coreTurn.runId.length > 256 ||
@@ -1555,6 +1667,15 @@ export class SessionStore {
     }
     if (session.usage !== undefined && (!isTokenUsageSnapshot(session.usage) || session.usage.messageCount > session.messages.length)) {
       throw new Error('Invalid session usage snapshot.');
+    }
+    } catch (error) {
+      // Every check above is record validation (§2): keep the
+      // specific message, tag the category for the banner.
+      if (error instanceof SessionFileUnreadableError) throw error;
+      throw new SessionFileUnreadableError(
+        error instanceof Error ? error.message
+          : 'Invalid session record.',
+        'invalid-record');
     }
     return session;
   }
@@ -1639,14 +1760,16 @@ async function readBoundedTextFile(
       fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
-      throw new Error(unsafeMessage);
+      throw new SessionFileUnreadableError(
+        unsafeMessage, 'too-large-or-unsafe');
     }
     throw error;
   }
   try {
     const stats = await handle.stat();
     if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) {
-      throw new Error(unsafeMessage);
+      throw new SessionFileUnreadableError(
+        unsafeMessage, 'too-large-or-unsafe');
     }
     return await handle.readFile('utf-8');
   } finally {
@@ -1657,15 +1780,18 @@ async function readBoundedTextFile(
 function parsePendingHistory(
   raw: string, expectedId: string,
 ): PendingHistoryRecord {
-  const invalid = () => new Error('Invalid pending history record.');
+  const invalid = () => new SessionFileUnreadableError(
+    'Invalid pending history record.', 'invalid-record');
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw invalid();
+    throw new SessionFileUnreadableError(
+      'Pending history file is not valid JSON.', 'invalid-json');
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw invalid();
+    throw new SessionFileUnreadableError(
+      'Invalid pending history format.', 'invalid-format');
   }
   const record = parsed as PendingHistoryRecord;
   if (record.version !== 1 || record.sessionId !== expectedId

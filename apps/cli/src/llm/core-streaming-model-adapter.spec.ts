@@ -182,3 +182,25 @@ it('rejects a provider attempt to invoke the legacy checkpoint-dependent Git com
   await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Internal shell tool alias is not a model tool');
   expect(execute).not.toHaveBeenCalled();
 });
+
+it('hands reasoning text to the dedicated observer only', async () => {
+  stream.mockReset();
+  const signed = { anthropic: { signature: 'signature-fixture' } };
+  stream.mockReturnValueOnce({ fullStream: chunks(
+    { type: 'reasoning-start', id: 'r', providerMetadata: signed },
+    { type: 'reasoning-delta', id: 'r', text: 'opaque', providerMetadata: signed },
+    { type: 'reasoning-end', id: 'r', providerMetadata: signed },
+    { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', text: 'answer' }, { type: 'text-end', id: 't' }),
+    toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
+  const reasoning: string[] = [];
+  const events: ContentStreamEvent[] = [];
+  const port = createAiSdkStreamingModelPort({
+    model: { provider: 'anthropic.messages' } as any, systemPrompt: '', tools: {},
+    onReasoning: delta => reasoning.push(delta),
+    onStreamEvent: event => events.push(event),
+  });
+  await port.next([]);
+  expect(reasoning).toEqual(['opaque']);
+  // The general stream stays free of reasoning text, as before.
+  expect(JSON.stringify(events)).not.toMatch(/opaque/);
+});
