@@ -152,11 +152,11 @@ function googlePreset(input: {
 type BulkRow = [string, string, string, string, string,
   RemotePresetInput['authMethods'][number], string,
   NonNullable<RemotePresetInput['setup']>['restriction'] | '',
-  string, string];
+  string, string, (string | undefined)?];
 
 function bulkPresets(rows: BulkRow[]): ExtensionEntity[] {
   return rows.map(([slug, name, publisher, homepage, endpoint,
-    auth, category, restriction, zh, en]) => remotePreset({
+    auth, category, restriction, zh, en, tokenHeader]) => remotePreset({
     key: `official.${slug}`,
     name,
     summary: L(zh, en),
@@ -169,6 +169,8 @@ function bulkPresets(rows: BulkRow[]): ExtensionEntity[] {
     homepage,
     endpoint,
     authMethods: [auth],
+    tokenPlacement: tokenHeader
+      ? { kind: 'header' as const, name: tokenHeader } : undefined,
     category,
     keywords: [slug],
     read: ['account data'],
@@ -189,6 +191,55 @@ function bulkPresets(rows: BulkRow[]): ExtensionEntity[] {
       steps: preregisteredSteps(name),
     } : undefined,
   }));
+}
+
+/**
+ * Skill-pack presets: instruction-form entries. The pack content is
+ * not bundled; the entry lists the pack and its components and
+ * points at importing it, never pretending it is installed.
+ */
+function skillPackPreset(input: {
+  key: string; name: string; publisher: string; homepage: string;
+  category: string; summary: Localized; components: string[];
+}): ExtensionEntity {
+  return preset({
+    key: input.key,
+    name: L(input.name, input.name),
+    summary: input.summary,
+    publisher: input.publisher,
+    verified: true,
+    catalogTier: 'official',
+    homepage: input.homepage,
+    keywords: [input.key.replace('official.', '')],
+    purpose: input.summary,
+    description: L(
+      `技能包，包含：${input.components.join('、')}。内容未随目录内置；从来源导入后按技能形态在会话中生效。`,
+      `Skill pack containing: ${input.components.join(', ')}. Content is not bundled with the catalog; import it from the source and it applies in sessions as skills.`),
+    examples: [L(`用 ${input.name} 的方法处理这项任务。`,
+      `Use the ${input.name} approach for this task.`)],
+    setup: {
+      restriction: 'local_package',
+      steps: [
+        L('打开来源页取得技能包，在「添加 → 导入技能」中导入。',
+          'Get the skill pack from the source page and import it via Add → Import skill.'),
+        L('导入后在技能分区启用；本条目本身不代表已安装。',
+          'Enable it in the Skills section after import; this entry alone does not mean it is installed.'),
+      ],
+    },
+    version: '1.0.0',
+    category: input.category,
+    permissions: { dataScopes: [], read: [], write: [], actions: [], networkDomains: [] },
+    forms: {
+      instruction: {
+        content: `${input.name}: ${input.components.join(', ')}`,
+        triggers: [], parameters: [], applicablePaths: [],
+      },
+      distribution: {
+        source: 'preset', packageRef: input.key, components: ['instruction'],
+      },
+    },
+    updatedAt,
+  });
 }
 
 export const PRESET_EXTENSIONS: ExtensionEntity[] = [
@@ -1597,6 +1648,81 @@ export const PRESET_EXTENSIONS: ExtensionEntity[] = [
     },
   }),
 
+  skillPackPreset({
+    key: 'official.superpowers', name: 'Superpowers', publisher: 'obra',
+    homepage: 'https://github.com/obra/superpowers', category: 'code',
+    summary: L('工程协作技能包', 'Engineering collaboration skill pack'),
+    components: ["brainstorming", "diagnosing-superpowers", "dispatching-parallel-agents", "executing-plans", "finishing-a-development-branch", "receiving-code-review", "requesting-code-review", "subagent-driven-development", "systematic-debugging", "test-driven-development", "using-git-worktrees", "using-superpowers", "verification-before-completion", "writing-plans", "writing-skills", "SessionStart"],
+  }),
+  skillPackPreset({
+    key: 'official.frontend-design', name: 'frontend-design', publisher: 'Anthropic',
+    homepage: 'https://github.com/anthropics/claude-plugins-official', category: 'design',
+    summary: L('界面设计技能', 'Frontend design skill'),
+    components: ["frontend-design"],
+  }),
+  skillPackPreset({
+    key: 'official.design-pack', name: 'Design', publisher: 'Anthropic',
+    homepage: 'https://github.com/anthropics/knowledge-work-plugins', category: 'design',
+    summary: L('设计工作流技能包', 'Design workflow skill pack'),
+    components: ["accessibility-review", "design-critique", "design-handoff", "design-system", "research-synthesis", "user-research", "ux-copy", "asana", "atlassian", "figma", "gmail", "google calendar", "intercom", "linear", "notion", "slack"],
+  }),
+  skillPackPreset({
+    key: 'official.small-business', name: 'Small Business', publisher: 'Anthropic',
+    homepage: 'https://github.com/anthropics/knowledge-work-plugins', category: 'work',
+    summary: L('小企业运营技能包', 'Small business operations skill pack'),
+    components: ["ad-manager", "ap-processor", "brand-style", "build-agent", "build-connector", "business-pulse", "call-list", "canva-creator", "cash-flow-snapshot", "close-month", "content-strategy", "contract-review", "crm-autopilot", "grant-rfp-writer", "grow-pipeline", "growth-pulse", "hiring-screener", "inbox-manager", "inventory-planner", "invoice-chase", "job-post-builder", "lead-finder", "lead-triage", "marketing-monday", "monday-brief", "month-end-prep", "outreach-composer", "pay-the-bills", "payroll-prep", "plan-payroll", "proposal-builder", "reactivate", "report-builder", "report-pack", "restock", "review-reputation", "seo-ai-visibility", "smb-onboard", "smb-router", "social-content-engine", "speed-to-lead", "tax-prep", "tax-season-organizer", "ticket-deflector", "airwallex", "apollo-io", "atlassian", "canva", "clay", "docusign", "emergent", "expensify", "gmail", "google-calendar", "google-drive", "gusto", "hubspot", "intuit-mailchimp", "intuit-quickbooks", "monday-com", "myob", "notion", "paypal", "ramp", "ringex-chat", "shopify", "slack", "square", "stripe", "tiktok", "trello", "wix", "xero", "zapier", "zoho-books", "zoho-crm", "zoho-desk", "zoho-projects", "zoom"],
+  }),
+  remotePreset({
+    key: 'official.pubmed',
+    name: 'PubMed',
+    summary: L('生物医学文献检索', 'Biomedical literature search'),
+    description: L('文献数据由美国国家医学图书馆维护；其官方开放接口可检索摘要与引文，但服务方未提供可直接连接的远程协议端点。本条目不假连：经自定义服务器接入自建或社区实现时，数据来源仍为官方开放接口。',
+      'Literature data is maintained by the U.S. National Library of Medicine; its official open API searches abstracts and citations, but the provider offers no directly connectable remote protocol endpoint. This entry does not fake a connection: connect a self-hosted or community implementation as a custom server, with data still sourced from the official open API.'),
+    examples: [L('检索近三年相关临床研究的摘要。',
+      'Search abstracts of related clinical studies from the last three years.')],
+    publisher: 'U.S. National Library of Medicine',
+    homepage: 'https://pubmed.ncbi.nlm.nih.gov',
+    endpoint: 'https://pubmed.ncbi.nlm.nih.gov',
+    authMethods: ['none'],
+    category: 'data',
+    keywords: ['pubmed', 'literature', 'biomedical'],
+    read: ['literature'],
+    write: [],
+    setup: {
+      restriction: 'generated_endpoint',
+      steps: [
+        L('服务方未提供远程协议端点；不要把本页地址当连接地址。',
+          'The provider offers no remote protocol endpoint; do not use this page address as a connection URL.'),
+        L('自建或选用社区实现后，经「添加 → 添加自定义服务器」粘贴其地址接入。',
+          'After self-hosting or choosing a community implementation, paste its URL via Add → Add custom server.'),
+      ],
+    },
+  }),
+  remotePreset({
+    key: 'official.figma-remote',
+    name: 'Figma（远程）',
+    nameEn: 'Figma (remote)',
+    summary: L('远程设计文件读写', 'Remote design file read and write'),
+    description: L('服务方托管的远程服务，可读设计上下文并写回画布；仅对名单内客户端开放，本客户端不在名单时授权会被拒绝。席位与套餐决定调用额度。',
+      'Provider-hosted remote service that reads design context and writes back to the canvas; limited to catalog clients, so authorization is refused when this client is not listed. Seat and plan set the call quota.'),
+    examples: [L('读取这个设计文件的变量并生成对应代码。',
+      'Read this design file variables and generate matching code.')],
+    publisher: 'Figma',
+    homepage: 'https://www.figma.com',
+    endpoint: 'https://mcp.figma.com/mcp',
+    authMethods: ['oauth-discovery'],
+    category: 'design',
+    keywords: ['figma', 'design'],
+    read: ['design files'],
+    write: ['design files'],
+    setup: {
+      restriction: 'client_review',
+      steps: [
+        L('点「连接」尝试授权；若被拒绝，说明本客户端不在服务方名单内，改用桌面本地条目。',
+          'Choose Connect to attempt authorization; if refused, this client is not in the provider catalog — use the desktop local entry instead.'),
+      ],
+    },
+  }),
   ...bulkPresets([
     ["aws", "AWS", "Amazon Web Services", "https://aws.amazon.com", "https://aws-mcp.us-east-1.api.aws/mcp", "oauth-discovery", "infra", "", "以 IAM 权限操作云资源", "Operate cloud resources with IAM permissions"],
     ["azure", "Azure", "Microsoft", "https://azure.microsoft.com", "https://azure.microsoft.com", "token", "infra", "local_package", "本地包管理 Azure 资源", "Manage Azure resources via local package"],
@@ -1711,6 +1837,55 @@ export const PRESET_EXTENSIONS: ExtensionEntity[] = [
     ["tianyancha", "天眼查", "天眼查", "https://www.tianyancha.com", "https://mcp.tianyancha.com/mcp", "oauth-discovery", "data", "", "企业信息查询", "Company information query"],
     ["esign", "e签宝", "e签宝", "https://open.esign.cn", "https://open.esign.cn", "token", "work", "local_package", "电子签署本地包", "E-signature local package"],
     ["caiyun-weather", "彩云天气", "彩云天气", "https://platform.caiyunapp.com", "https://mcp-weather.caiyunapp.com/mcp", "token", "life", "", "天气预报查询", "Weather forecast query"],
+    ["vidiq", "vidIQ", "vidIQ", "https://vidiq.com", "https://mcp.vidiq.com/mcp", "oauth-discovery", "sales-marketing", "", "视频频道选题与数据研究", "Video channel research and analytics"],
+    ["metricool", "Metricool", "Metricool", "https://metricool.com", "https://ai.metricool.com/mcp", "oauth-discovery", "sales-marketing", "", "社媒排期与数据分析", "Social scheduling and analytics"],
+    ["context7", "Context7", "Upstash", "https://context7.com", "https://mcp.context7.com/mcp", "oauth-discovery", "code", "", "最新开发文档检索", "Up-to-date developer docs"],
+    ["indeed", "Indeed", "Indeed", "https://docs.indeed.com/mcp", "https://mcp.indeed.com/claude/mcp", "oauth-discovery", "work", "", "职位搜索与公司信息", "Job search and company info"],
+    ["strava", "Strava", "Strava", "https://www.strava.com", "https://mcp.strava.com/mcp", "oauth-discovery", "life", "", "运动记录分析", "Activity analysis"],
+    ["windsor-ai", "Windsor.ai", "Windsor.ai", "https://windsor.ai", "https://mcp.windsor.ai/", "oauth-discovery", "sales-marketing", "", "广告与分析数据汇总", "Ads and analytics data"],
+    ["windsor-social", "Windsor.ai 社媒", "Windsor.ai", "https://windsor.ai", "https://mcp.windsor.ai/social_media", "oauth-discovery", "sales-marketing", "", "社媒内容分析与发布", "Social content analytics and posting"],
+    ["buffer", "Buffer", "Buffer", "https://buffer.com", "https://mcp.buffer.com/mcp", "oauth-discovery", "sales-marketing", "", "社媒排期与分析", "Social scheduling and analytics"],
+    ["wispr-flow", "Wispr Flow", "Wispr Flow", "https://wisprflow.ai", "https://api.wisprflow.ai/connect/mcp", "oauth-discovery", "communication", "", "会议笔记与任务", "Meeting notes and tasks"],
+    ["adobe-creativity", "Adobe 创意", "Adobe", "https://www.adobe.com", "https://adobe-creativity.adobe.io/mcp", "oauth-discovery", "design", "", "设计与媒体编辑工具", "Design and media editing tools"],
+    ["shopify-store", "Shopify 店铺", "Shopify", "https://www.shopify.com", "https://setup.shopify.com/mcp", "oauth-discovery", "sales-marketing", "", "店铺建设与运营管理", "Store building and operations"],
+    ["playwright", "Playwright", "Microsoft", "https://playwright.dev", "https://playwright.dev", "none", "code", "local_package", "浏览器自动化本地包", "Browser automation local package"],
+    ["postman", "Postman", "Postman", "https://www.postman.com", "https://mcp.postman.com/mcp", "token", "code", "", "接口集合与测试管理", "API collections and testing"],
+    ["terraform", "Terraform", "HashiCorp", "https://www.hashicorp.com", "https://www.hashicorp.com", "token", "infra", "local_package", "基础设施即代码本地包", "Infrastructure as code local package"],
+    ["prisma", "Prisma", "Prisma", "https://www.prisma.io", "https://mcp.prisma.io/mcp", "oauth-discovery", "data", "", "数据库与数据模型管理", "Database and schema management"],
+    ["perplexity", "Perplexity", "Perplexity", "https://www.perplexity.ai", "https://www.perplexity.ai", "token", "work", "local_package", "联网问答检索本地包", "Web answer search local package"],
+    ["exa", "Exa", "Exa", "https://exa.ai", "https://mcp.exa.ai/mcp", "oauth-discovery", "work", "", "联网搜索与内容抓取", "Web search and content fetch"],
+    ["brave-search", "Brave Search", "Brave", "https://brave.com", "https://brave.com", "token", "work", "local_package", "联网搜索本地包", "Web search local package"],
+    ["apify", "Apify", "Apify", "https://apify.com", "https://mcp.apify.com/", "token", "data", "", "网页抓取任务运行", "Web scraping actors"],
+    ["webflow", "Webflow", "Webflow", "https://webflow.com", "https://mcp.webflow.com/mcp", "oauth-discovery", "design", "", "站点建设与内容管理", "Site building and CMS"],
+    ["paddle", "Paddle", "Paddle", "https://www.paddle.com", "https://mcp.paddle.com/mcp", "oauth-discovery", "finance", "", "订阅计费与收入查询", "Billing and revenue query"],
+    ["close", "Close", "Close", "https://close.com", "https://mcp.close.com/mcp", "oauth-discovery", "sales-marketing", "", "销售客户关系管理", "Sales CRM"],
+    ["beehiiv", "beehiiv", "beehiiv", "https://www.beehiiv.com", "https://mcp.beehiiv.com/mcp", "oauth-discovery", "sales-marketing", "", " newsletter 运营", "Newsletter operations"],
+    ["basecamp", "Basecamp", "Basecamp", "https://basecamp.com", "https://mcp.basecamp.com/mcp", "oauth-discovery", "work", "", "项目协作管理", "Project collaboration"],
+    ["twelve-data", "Twelve Data", "Twelve Data", "https://twelvedata.com", "https://mcp.twelvedata.com/mcp", "oauth-discovery", "finance", "", "金融行情数据查询", "Market data query"],
+    ["clerk", "Clerk", "Clerk", "https://clerk.com", "https://mcp.clerk.com/mcp", "oauth-discovery", "infra", "", "用户认证与账号管理", "User authentication management"],
+    ["workos", "WorkOS", "WorkOS", "https://workos.com", "https://mcp.workos.com/mcp", "oauth-discovery", "infra", "", "企业单点登录管理", "Enterprise SSO management"],
+    ["productboard", "Productboard", "Productboard", "https://www.productboard.com", "https://mcp.productboard.com", "oauth-discovery", "work", "", "产品反馈与路线图", "Product feedback and roadmap"],
+    ["rootly", "Rootly", "Rootly", "https://rootly.com", "https://mcp.rootly.com/mcp", "oauth-discovery", "infra", "", "事故响应管理", "Incident management"],
+    ["lottiefiles", "LottieFiles", "LottieFiles", "https://lottiefiles.com", "https://creator.mcp.lottiefiles.com/mcp", "oauth-discovery", "design", "", "动效资产创作", "Motion asset creation"],
+    ["gitkraken", "GitKraken", "GitKraken", "https://www.gitkraken.com", "https://www.gitkraken.com", "none", "code", "local_app", "本地仓库图形管理", "Local repository management"],
+    ["sonatype", "Sonatype", "Sonatype", "https://www.sonatype.com", "https://mcp.guide.sonatype.com/mcp", "oauth-discovery", "code", "", "依赖安全与版本指导", "Dependency security guidance"],
+    ["checkmarx", "Checkmarx", "Checkmarx", "https://checkmarx.com", "https://your-tenant.checkmarx.com/api/security-mcp/mcp/your-tenant", "oauth-discovery", "code", "tenant_endpoint", "代码安全扫描结果", "Code security scan results"],
+    ["jumpcloud", "JumpCloud", "JumpCloud", "https://jumpcloud.com", "https://mcp.jumpcloud.com/v1", "oauth-discovery", "infra", "", "设备与身份目录管理", "Device and identity directory"],
+    ["culture-amp", "Culture Amp", "Culture Amp", "https://www.cultureamp.com", "https://mcp.cultureamp.com/mcp", "oauth-discovery", "work", "", "员工体验数据查询", "Employee experience data"],
+    ["avalara", "Avalara", "Avalara", "https://www.avalara.com", "https://mcp.avalara.com/avatax", "oauth-discovery", "finance", "", "销售税计算与申报", "Sales tax calculation"],
+    ["openweather", "OpenWeather", "OpenWeather", "https://openweathermap.org", "https://mcp.openweathermap.org/mcp", "token", "life", "", "天气数据查询", "Weather data query"],
+    ["descope", "Descope", "Descope", "https://www.descope.com", "https://mcp.descope.com", "oauth-discovery", "infra", "", "用户认证流程管理", "Auth flow management"],
+    ["typeform", "Typeform", "Typeform", "https://www.typeform.com", "https://api.typeform.com/mcp", "oauth-discovery", "work", "", "表单建设与回复查询", "Form building and responses"],
+    ["hey", "HEY", "37signals", "https://www.hey.com", "https://mcp.hey.com/mcp", "oauth-discovery", "communication", "", "邮件收件箱管理", "Email inbox management"],
+    ["guru", "Guru", "Guru", "https://www.getguru.com", "https://mcp.api.getguru.com/mcp", "oauth-discovery", "work", "", "企业知识库查询", "Company knowledge query"],
+    ["mintlify", "Mintlify", "Mintlify", "https://www.mintlify.com", "https://mcp.mintlify.com", "oauth-discovery", "code", "", "文档站点管理", "Docs site management"],
+    ["svelte", "Svelte", "Svelte", "https://svelte.dev", "https://mcp.svelte.dev/mcp", "none", "code", "", "框架文档与代码修复", "Framework docs and autofix"],
+    ["pnpm", "pnpm", "pnpm", "https://pnpm.io", "https://pnpm.io/mcp", "none", "code", "", "包管理文档检索", "Package manager docs"],
+    ["make", "Make", "Make", "https://www.make.com", "https://mcp.make.com/v2", "oauth-discovery", "work", "", "自动化场景运行", "Automation scenarios"],
+    ["ifttt", "IFTTT", "IFTTT", "https://ifttt.com", "https://ifttt.com/mcp", "oauth-discovery", "life", "", "生活自动化触发", "Life automation triggers"],
+    ["snaplogic", "SnapLogic", "SnapLogic", "https://www.snaplogic.com", "https://elastic.snaplogic.com/api/1/rest/public/platform_mcp/mcp", "oauth-discovery", "infra", "tenant_endpoint", "数据集成管道管理", "Integration pipeline management"],
+    ["unleash", "Unleash", "Unleash", "https://www.getunleash.io", "https://www.getunleash.io", "token", "code", "local_package", "功能开关本地包", "Feature flags local package"],
+    ["devcycle", "DevCycle", "DevCycle", "https://devcycle.com", "https://mcp.devcycle.com/mcp", "oauth-discovery", "code", "", "功能开关管理", "Feature flag management"],
   ]),
 ];
 

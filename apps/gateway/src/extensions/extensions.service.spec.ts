@@ -77,7 +77,7 @@ describe('ExtensionsService', () => {
     // Official presets plus the community catalog snapshot fill
     // the directory to its 500-entry target.
     expect(items.length).toBeGreaterThanOrEqual(500); // floor, no cap
-    expect(PRESET_EXTENSIONS.length).toBe(188);
+    expect(PRESET_EXTENSIONS.length).toBe(243);
     const community = items.filter(
       (i) => i.entity.catalogTier === 'community',
     );
@@ -150,7 +150,21 @@ describe('ExtensionsService', () => {
       expect((byKey.get(key)?.entity.setup?.steps.length ?? 0))
         .toBeGreaterThan(0);
     }
-    expect(items.length).toBe(623);
+    // Certified-directory reconciliation: all 48 entries visible.
+    for (const slug of ["google-drive", "google-gmail", "google-calendar", "google-sheets", "microsoft-365", "canva", "slack", "github", "notion", "google-docs", "atlassian", "figma-remote", "superpowers", "elevenlabs", "supabase", "frontend-design", "google-slides", "shopify-store", "vidiq", "vercel", "pubmed", "hubspot", "linear", "granola", "metricool", "firecrawl", "adobe-creativity", "spotify", "dropbox", "context7", "asana", "cloudflare", "indeed", "clickup", "zoom", "strava", "design-pack", "zapier", "monday", "playwright", "windsor-ai", "netlify", "small-business", "windsor-social", "buffer", "datadog", "miro", "wispr-flow"]) {
+      expect(keys).toContain(`official.${slug}`);
+    }
+    // Skill packs are instruction-form; hosted-only entries are
+    // restricted rather than fake-connectable.
+    expect(byKey.get('official.superpowers')?.entity.forms.instruction)
+      .toBeTruthy();
+    expect(byKey.get('official.pubmed')).toMatchObject({
+      state: 'needs_attention', stateReason: 'generated_endpoint',
+    });
+    expect(byKey.get('official.figma-remote')).toMatchObject({
+      state: 'needs_attention', stateReason: 'client_review',
+    });
+    expect(items.length).toBe(678);
     // Template entries cannot fake-connect with a pasted token.
     await expect(service.connectWithToken('user-1', 'official.dingtalk', {
       token: 'anything', accessTier: 'read',
