@@ -337,6 +337,22 @@ export class MCPOAuthService {
     return Object.hasOwn(this.options.servers, serverId);
   }
 
+  /**
+   * Register a server discovered at runtime (authorization discovery
+   * plus dynamic registration or a client metadata document). The
+   * same authorize/callback/token storage path then applies; a
+   * changed configuration invalidates stored tokens via binding.
+   */
+  registerDynamicServer(serverId: string, config: MCPOAuthServer): void {
+    if (!/^[a-z0-9][a-z0-9._-]{1,127}$/.test(serverId)) {
+      throw new BadRequestException('Invalid OAuth server id');
+    }
+    const existing = this.options.servers[serverId];
+    if (existing && existing.serverUrl === config.serverUrl) return;
+    this.options.servers[serverId] = config;
+    this.server(serverId);
+  }
+
   async accessToken(userId: string, serverId: string): Promise<string> {
     const config = this.server(serverId);
     const id = this.tokenId(userId, serverId);

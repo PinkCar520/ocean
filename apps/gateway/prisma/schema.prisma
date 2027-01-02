@@ -35,6 +35,8 @@ model User {
   oloProactiveNotifications OloProactiveNotification[]
   oloDeviceActions  OloDeviceAction[]
   skillInstallations SkillInstallation[]
+  extensionGrants    ExtensionGrant[]
+  extensionInstalls  ExtensionInstall[]
   apiKeys            ApiKey[]
   loginSessions      LoginSession[]
   skills             Skill[]
@@ -1061,6 +1063,65 @@ model MCPServer {
 
   @@index([spaceId])
   @@map("mcp_servers")
+}
+
+// Unified extension grant: one record per user per extension key,
+// regardless of which forms the entry carries. Token material is
+// stored only as AES-256-GCM ciphertext plus a last-four hint.
+model ExtensionGrant {
+  id              String    @id @default(uuid())
+  extensionKey    String
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountLabel    String?
+  accessTier      String    @default("read") // 'read' | 'write' | 'action'
+  scopes          String[]
+  status          String    @default("active") // 'active' | 'expired' | 'revoked' | 'failed'
+  failureReason   String?
+  authMethod      String    @default("oauth-discovery") // 'oauth-discovery' | 'oauth-preregistered' | 'token'
+  tokenCiphertext String?   @db.Text
+  tokenHint       String?
+  expiresAt       DateTime?
+  grantedAt       DateTime  @default(now())
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([extensionKey, userId])
+  @@index([userId])
+  @@map("extension_grants")
+}
+
+// Unified extension install/enable state per user, one row per key.
+model ExtensionInstall {
+  id               String    @id @default(uuid())
+  extensionKey     String
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installedVersion String?
+  enabled          Boolean   @default(true)
+  health           String    @default("unknown") // 'online' | 'degraded' | 'offline' | 'unknown'
+  lastCheckedAt    DateTime?
+  syncState        String    @default("synced") // 'synced' | 'pending' | 'conflict' | 'offline'
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([extensionKey, userId])
+  @@index([userId])
+  @@map("extension_installs")
+}
+
+// Append-only audit for grant/install lifecycle actions.
+model ExtensionAudit {
+  id           String   @id @default(uuid())
+  extensionKey String
+  userId       String
+  action       String // 'grant' | 'revoke' | 'install' | 'enable' | 'disable' | 'fail' | 'recover'
+  detail       String?
+  createdAt    DateTime @default(now())
+
+  @@index([extensionKey, userId])
+  @@map("extension_audits")
 }
 
 // MCP 提示词模板

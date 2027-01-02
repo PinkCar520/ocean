@@ -19,6 +19,7 @@ import { AttachmentModule } from './attachment/attachment.module';
 import { SessionModule } from './session/session.module';
 import { SkillRegistryModule } from './skill-registry/skill-registry.module';
 import { MCPServerModule } from './mcp-server/mcp-server.module';
+import { ExtensionsModule } from './extensions/extensions.module';
 import { SsoAuthGuard } from './auth/sso.guard';
 import { TracingModule } from './tracing/tracing.module';
 import { RAGModule } from './rag/rag.module';
@@ -56,6 +57,7 @@ import { AppService } from './app.service';
     SkillRegistryModule, // 技能注册中心
     SkillModule, // ← Agent Skills 编排核心
     MCPServerModule, // MCP Server 管理
+    ExtensionsModule, // 探索统一实体目录与逐用户授权
     ProviderConfigModule, // 设置页供应商配置（覆盖环境变量）
     RunModule, // Ocean v2 持久化执行 API
     CodeModule, // Phase 6 6c：Code 投影（仓库/Diff/Review）

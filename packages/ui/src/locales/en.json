@@ -2004,7 +2004,66 @@
     "load_failed": "Failed to load library"
   },
   "explore": {
-    "local_skills": "Local skills",
-    "load_failed": "Failed to load skills"
+      "local_skills": "Local skills",
+      "load_failed": "Failed to load extensions",
+      "title": "Explore",
+      "navigation": "Explore navigation",
+      "catalog": "Catalog",
+      "custom_servers": "Custom servers",
+      "description": "Discover, connect and manage extensions in one place.",
+      "search": "Search extensions",
+      "count": "{{count}} extensions",
+      "verified": "Verified",
+      "connect": "Connect",
+      "connect_token": "Connect with token",
+      "connect_failed": "Connection failed",
+      "revoke": "Revoke authorization",
+      "disable": "Disable",
+      "enable": "Enable",
+      "uninstall": "Uninstall",
+      "no_results": "No matching extensions",
+      "empty": "No extensions yet",
+      "filters": {
+          "all": "All",
+          "all_states": "All states"
+      },
+      "forms": {
+          "instruction": "Skills",
+          "connection": "Connectors",
+          "protocol": "Protocol",
+          "interface": "Apps",
+          "distribution": "Packages"
+      },
+      "states": {
+          "authorized": "Authorized",
+          "unlockable": "Available",
+          "pending_authorization": "Needs authorization",
+          "needs_attention": "Needs attention"
+      },
+      "tiers": {
+          "read": "Read only",
+          "write": "Read and write",
+          "action": "Read, write and actions"
+      },
+      "reasons": {
+          "authorization_expired": "Authorization expired. Reconnect to continue.",
+          "authorization_pending": "Authorization is incomplete. Finish or reconnect.",
+          "connection_failed": "Connection failed. Check and retry.",
+          "sync_conflict": "Sync conflict. Resolve and retry."
+      },
+      "detail": {
+          "publisher": "Publisher",
+          "version": "Version",
+          "state": "State",
+          "forms": "Forms",
+          "account": "Account",
+          "token": "Token",
+          "permissions": "Permissions",
+          "read": "Reads",
+          "write": "Writes",
+          "access_tier": "Access level",
+          "token_optional": "Or paste a token",
+          "open_editor": "Open editor"
+      }
   }
 }

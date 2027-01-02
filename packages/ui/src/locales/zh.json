@@ -2019,7 +2019,66 @@
     "load_failed": "资料库加载失败"
   },
   "explore": {
-    "local_skills": "本地技能",
-    "load_failed": "技能加载失败"
+      "local_skills": "本地技能",
+      "load_failed": "扩展加载失败",
+      "title": "探索",
+      "navigation": "探索导航",
+      "catalog": "目录",
+      "custom_servers": "自定义服务器",
+      "description": "在一处发现、连接与管理扩展。",
+      "search": "搜索扩展",
+      "count": "{{count}} 个扩展",
+      "verified": "已验证",
+      "connect": "连接",
+      "connect_token": "用令牌连接",
+      "connect_failed": "连接失败",
+      "revoke": "撤销授权",
+      "disable": "停用",
+      "enable": "启用",
+      "uninstall": "卸载",
+      "no_results": "没有匹配的扩展",
+      "empty": "暂无扩展",
+      "filters": {
+          "all": "全部",
+          "all_states": "全部状态"
+      },
+      "forms": {
+          "instruction": "技能",
+          "connection": "连接器",
+          "protocol": "协议",
+          "interface": "应用",
+          "distribution": "分发包"
+      },
+      "states": {
+          "authorized": "已授权",
+          "unlockable": "可解锁",
+          "pending_authorization": "待授权",
+          "needs_attention": "需要处理"
+      },
+      "tiers": {
+          "read": "只读",
+          "write": "读写",
+          "action": "读写与动作"
+      },
+      "reasons": {
+          "authorization_expired": "授权已过期，请重新连接。",
+          "authorization_pending": "授权未完成，请完成授权或重新连接。",
+          "connection_failed": "连接失败，请检查后重试。",
+          "sync_conflict": "同步冲突，请处理后重试。"
+      },
+      "detail": {
+          "publisher": "发布者",
+          "version": "版本",
+          "state": "状态",
+          "forms": "形态",
+          "account": "账号",
+          "token": "令牌",
+          "permissions": "权限",
+          "read": "读取",
+          "write": "写入",
+          "access_tier": "访问级别",
+          "token_optional": "或粘贴令牌",
+          "open_editor": "打开编辑器"
+      }
   }
 }
