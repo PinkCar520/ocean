@@ -212,12 +212,6 @@ export class UploadController {
         select: { id: true },
       });
       if (!project) {
-        // Discard by server-generated basename inside the rag dir.
-        const stored = join(
-          defaultUploadsDir(), 'rag',
-          file.filename.replace(/[^A-Za-z0-9._-]/g, ''),
-        );
-        if (fs.existsSync(stored)) fs.unlinkSync(stored);
         throw new NotFoundException('Project not found');
       }
     }
