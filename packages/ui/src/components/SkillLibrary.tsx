@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronDown,
   ChevronRight, ListFilter, Loader2, MoreHorizontal, Plus, Search,
@@ -342,7 +342,6 @@ export function ExploreExtensions({
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [catalogScrolled, setCatalogScrolled] = useState(false);
   const [tokenValue, setTokenValue] = useState('');
   const [accessTier, setAccessTier] = useState<'read' | 'write' | 'action'>('read');
   const [serverForm, setServerForm] = useState<CustomServerForm | null>(null);
@@ -507,7 +506,19 @@ export function ExploreExtensions({
     fetchInstalledSkills();
   });
 
+  const catalogScrollRef = useRef<HTMLDivElement>(null);
+  const catalogScrollTop = useRef(0);
+
+  // Returning from a detail page restores the catalog scroll
+  // position; facet, search and filter state never unmount.
+  useEffect(() => {
+    if (!selectedKey && catalogScrollRef.current) {
+      catalogScrollRef.current.scrollTop = catalogScrollTop.current;
+    }
+  }, [selectedKey]);
+
   const openDetail = (item: ExtensionItem) => {
+    catalogScrollTop.current = catalogScrollRef.current?.scrollTop ?? 0;
     setSelectedKey(item.entity.key);
     setActionError(null);
     setTokenValue('');
@@ -854,21 +865,18 @@ export function ExploreExtensions({
   ];
 
   return (
-    <div className="flex-1 overflow-y-auto bg-background px-6 pb-6 font-sans text-foreground sm:px-10 sm:pb-10"
-      onScroll={(e) => setCatalogScrolled(e.currentTarget.scrollTop > 8)}>
+    <div className="flex min-h-0 flex-1 flex-col bg-background font-sans text-foreground">
       {!selected && (
-      <div className="mx-auto w-full max-w-[1100px]">
-        {/* Sticky header: title shrinks in place on the left, the
-            toolbar never scrolls away; solid background with a
-            hairline once scrolled. Height follows toolbar wrapping. */}
-        <div className={cn(
-          'sticky top-0 z-30 -mx-6 bg-background px-6 pb-3 pt-6 sm:-mx-10 sm:px-10 sm:pt-10',
-          catalogScrolled && 'border-b border-border/60',
-        )}>
-        <h2 className={cn(
-          'origin-left font-medium tracking-tight transition-all duration-200',
-          catalogScrolled ? 'mb-2 text-lg' : 'mb-5 text-2xl',
-        )}>
+      <>
+        {/* Fixed header outside the scroll region: constant height
+            and control positions while the list scrolls below it.
+            Solid background, constant hairline, title never resizes. */}
+        <div
+          data-testid="explore-header"
+          className="shrink-0 border-b border-border/60 bg-background px-6 sm:px-10"
+        >
+        <div className="mx-auto w-full max-w-[1100px] pb-3 pt-6 sm:pt-10">
+        <h2 className="mb-5 text-2xl font-medium tracking-tight">
           {t('explore.title', 'Explore')}
         </h2>
 
@@ -963,8 +971,14 @@ export function ExploreExtensions({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-
         </div>
+        </div>
+        <div
+          ref={catalogScrollRef}
+          data-testid="explore-scroll"
+          className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 sm:px-10 sm:pb-10"
+        >
+        <div className="mx-auto w-full max-w-[1100px]">
         {loadError && !loading && (
           <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
             <span>{t('explore.load_failed', 'Failed to load extensions')}: {loadError}</span>
@@ -1033,13 +1047,26 @@ export function ExploreExtensions({
             );
           })
         )}
-      </div>
+        </div>
+        </div>
+      </>
       )}
 
       {selected && (
-        <div className="mx-auto w-full max-w-[880px] pt-6 sm:pt-10">
+      <>
+        {/* Fixed detail header outside the scroll region: breadcrumb
+            and connect action keep constant height and position.
+            The breadcrumb row sits above the desktop titlebar drag
+            strip (z-200, top 56px) and opts out of window dragging,
+            otherwise the drag region swallows the back click. */}
+        <div
+          data-testid="explore-detail-header"
+          className="shrink-0 border-b border-border/60 bg-background px-6 sm:px-10"
+        >
+        <div className="mx-auto w-full max-w-[1100px] pb-4 pt-6 sm:pt-10">
           <nav aria-label={t('explore.title', 'Explore')}
-            className="mb-6 flex items-center gap-1.5 text-sm text-muted-foreground">
+            className="titlebar-no-drag relative z-[210] mb-6 flex items-center gap-1.5 text-sm text-muted-foreground"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
             <button type="button" onClick={() => setSelectedKey(null)}
               className="inline-flex items-center gap-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary">
               <ArrowLeft className="size-4" />
@@ -1068,7 +1095,8 @@ export function ExploreExtensions({
                 {selected.entity.summary[lang]}
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="titlebar-no-drag relative z-[210] flex shrink-0 items-center gap-2"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
               {selected.state === 'authorized' && (
                 <span className="inline-flex items-center gap-1 text-sm text-status-success">
                   <Check className="size-4" />
@@ -1116,7 +1144,13 @@ export function ExploreExtensions({
               )}
             </div>
           </div>
-
+        </div>
+        </div>
+        <div
+          data-testid="explore-detail-scroll"
+          className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 sm:px-10 sm:pb-10"
+        >
+        <div className="mx-auto w-full max-w-[1100px]">
           {actionError && (
             <p role="alert" className="mt-4 text-sm text-destructive">{actionError}</p>
           )}
@@ -1595,6 +1629,8 @@ export function ExploreExtensions({
                 )}
               </div>
         </div>
+        </div>
+      </>
       )}
 
       <Dialog

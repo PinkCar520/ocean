@@ -57,6 +57,31 @@ describe('ExploreExtensions surface', () => {
     expect(html).not.toContain('Catalog');
   });
 
+  it('keeps the header outside the scroll region at constant size', () => {
+    const client: any = {
+      get: async () => ({ data: [], canWrite: true }),
+      post: async () => ({}),
+      put: async () => ({}),
+      delete: async () => ({}),
+    };
+    const html = renderToStaticMarkup(
+      <ExploreExtensions resourceClient={client} />,
+    );
+    const headerAt = html.indexOf('data-testid="explore-header"');
+    const scrollAt = html.indexOf('data-testid="explore-scroll"');
+    expect(headerAt).toBeGreaterThanOrEqual(0);
+    expect(scrollAt).toBeGreaterThan(headerAt);
+    // Title and toolbar live in the fixed header, not the scroller,
+    // so scrolling cannot move or resize them.
+    const header = html.slice(headerAt, scrollAt);
+    expect(header).toContain('Explore');
+    expect(header).toContain('Search extensions');
+    expect(header).toContain('text-2xl');
+    expect(header).toContain('border-b');
+    expect(html).not.toContain('sticky');
+    expect(html).not.toContain('transition-all');
+  });
+
   it('keeps explore copy complete in both languages', () => {
     for (const locale of [en, zh]) {
       expect(locale.explore.title).toBeTruthy();
@@ -124,6 +149,24 @@ describe('ExploreExtensions surface', () => {
     expect(html).toContain('Connect');
     // Detail replaces the catalog, it is not a dialog over it.
     expect(html).not.toContain('Search extensions');
+    // Breadcrumb and header live in the fixed header outside the
+    // scroll region, above the desktop titlebar drag strip
+    // (z-200) and opted out of window dragging, so the back
+    // click cannot be swallowed by the drag region.
+    const headerAt = html.indexOf('data-testid="explore-detail-header"');
+    const scrollAt = html.indexOf('data-testid="explore-detail-scroll"');
+    expect(headerAt).toBeGreaterThanOrEqual(0);
+    expect(scrollAt).toBeGreaterThan(headerAt);
+    const header = html.slice(headerAt, scrollAt);
+    expect(header).toContain('GitHub');
+    expect(header).toContain('Connect');
+    expect(header).toContain('titlebar-no-drag');
+    expect(header).toContain('z-[210]');
+    expect(html.slice(scrollAt)).toContain('Example prompt here');
+    // Same content width and side padding as the catalog page,
+    // so switching pages does not shift the content edges.
+    expect(html).toContain('max-w-[1100px]');
+    expect(html).not.toContain('max-w-[880px]');
   });
 });
 
