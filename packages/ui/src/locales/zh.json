@@ -2407,6 +2407,12 @@
     "state": "状态",
     "show_more": "显示更多",
     "results": "结果",
-    "clear_filters": "清除筛选"
+    "clear_filters": "清除筛选",
+    "featured": "精选",
+    "featured_prev": "上一张精选",
+    "featured_next": "下一张精选",
+    "featured_pause": "暂停轮播",
+    "featured_play": "继续轮播",
+    "featured_count": "{{count}} 个条目"
   }
 }

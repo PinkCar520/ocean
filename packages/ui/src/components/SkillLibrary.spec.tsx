@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  ExploreExtensions, buildExploreSections, customServerPayload,
+  ExploreExtensions, buildExploreSections, buildFeaturedSlides,
+  customServerPayload,
   displayForms, emptyCustomServerForm, facetValuesOf, type ExtensionItem,
 } from './SkillLibrary';
 import en from '../locales/en.json';
@@ -112,6 +113,37 @@ describe('ExploreExtensions surface', () => {
     expect(html).toContain('src="https://example.com/stripe.png"');
     expect(html).not.toContain('Catalog · Community');
     expect(html).not.toContain('Other sources');
+  });
+
+  it('builds featured slides from verified catalog entries only', () => {
+    const mk = (key: string, dept: string, verified = true) => {
+      const entry = item({ key, origin: 'preset', forms: ['connection'] });
+      entry.entity.verified = verified;
+      entry.entity.catalogTier = 'official';
+      entry.entity.icon = `https://example.com/${key}.png`;
+      entry.entity.facets = { department: [dept] };
+      return entry;
+    };
+    const slides = buildFeaturedSlides([
+      mk('a', 'finance'), mk('b', 'finance'), mk('c', 'engineering'),
+      mk('d', 'finance', false),
+    ]);
+    expect(slides[0]).toMatchObject({ axis: 'department', value: 'finance', count: 3 });
+    expect(slides.flatMap((slide) => slide.entries.map((e) => e.entity.key)))
+      .not.toContain('d');
+    const client: any = {
+      get: async () => ({ data: [], canWrite: true }),
+      post: async () => ({}), put: async () => ({}),
+      delete: async () => ({}),
+    };
+    const html = renderToStaticMarkup(
+      <ExploreExtensions
+        resourceClient={client}
+        initialItems={[mk('a', 'finance'), mk('b', 'finance')]}
+      />,
+    );
+    expect(html).toContain('data-testid="explore-featured"');
+    expect(html).toContain('Featured');
   });
 
   it('keeps explore copy complete in both languages', () => {

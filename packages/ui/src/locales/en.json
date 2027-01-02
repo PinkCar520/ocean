@@ -2392,6 +2392,12 @@
     "state": "State",
     "show_more": "Show more",
     "results": "Results",
-    "clear_filters": "Clear filters"
+    "clear_filters": "Clear filters",
+    "featured": "Featured",
+    "featured_prev": "Previous featured",
+    "featured_next": "Next featured",
+    "featured_pause": "Pause carousel",
+    "featured_play": "Resume carousel",
+    "featured_count": "{{count}} entries"
   }
 }

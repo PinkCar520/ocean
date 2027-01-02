@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronDown,
-  ChevronRight, Loader2, MoreHorizontal, Plus, Search,
+  ChevronLeft, ChevronRight, Loader2, MoreHorizontal, Pause, Play, Plus,
+  Search,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
@@ -401,6 +402,192 @@ interface OAuthStatus {
   connected: boolean;
   expired: boolean;
   error?: string | null;
+}
+
+export interface FeaturedSlide {
+  axis: FacetAxis;
+  value: string;
+  count: number;
+  entries: ExtensionItem[];
+}
+
+/** Featured topics are derived from the live catalog: the largest
+ * categories across department, industry and life, each illustrated
+ * by its own verified entries. No invented entries or counts. */
+export function buildFeaturedSlides(items: ExtensionItem[]): FeaturedSlide[] {
+  const slides: FeaturedSlide[] = [];
+  for (const axis of ['department', 'industry', 'life'] as const) {
+    const byValue = new Map<string, ExtensionItem[]>();
+    for (const item of items) {
+      for (const value of new Set(facetValuesOf(item, axis))) {
+        const list = byValue.get(value) ?? [];
+        list.push(item);
+        byValue.set(value, list);
+      }
+    }
+    const ranked = [...byValue.entries()]
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+      .slice(0, 2);
+    for (const [value, list] of ranked) {
+      slides.push({
+        axis, value, count: list.length,
+        entries: list.filter((item) => item.entity.icon && item.entity.verified
+          && item.entity.catalogTier === 'official').slice(0, 5),
+      });
+    }
+  }
+  return slides.filter((slide) => slide.entries.length > 0);
+}
+
+function FeaturedCarousel({ slides, lang, onOpen }: {
+  slides: FeaturedSlide[];
+  lang: 'zh-CN' | 'en';
+  onOpen: (slide: FeaturedSlide) => void;
+}) {
+  const { t } = useTranslation();
+  const [index, setIndex] = useState(0);
+  const [manualPaused, setManualPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = manualPaused || hovered || focused;
+  const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const count = slides.length;
+  const go = useCallback((next: number, focusCard = false) => {
+    const target = ((next % count) + count) % count;
+    setManualPaused(true);
+    setIndex(target);
+    if (focusCard) {
+      requestAnimationFrame(() => cardRefs.current[target]?.focus());
+    }
+  }, [count]);
+
+  useEffect(() => { if (index >= count) setIndex(0); }, [count, index]);
+  useEffect(() => {
+    if (paused || count < 2) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(
+      () => setIndex((prev) => (prev + 1) % count), 5000,
+    );
+    return () => window.clearInterval(timer);
+  }, [paused, count]);
+
+  if (count === 0) return null;
+  return (
+    <div
+      data-testid="explore-featured"
+      role="region"
+      aria-roledescription="carousel"
+      aria-label={t('explore.featured', 'Featured')}
+      className="relative mt-4"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocused(false); }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(index - 1, true); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(index + 1, true); }
+      }}
+    >
+      <div className="overflow-hidden">
+        <div
+          className="flex gap-4 transition-transform duration-500 ease-out"
+          style={{ transform: `translateX(calc(${-index} * (92% + 1rem)))` }}
+        >
+          {slides.map((slide, i) => (
+            <button
+              key={`${slide.axis}:${slide.value}`}
+              ref={(el) => { cardRefs.current[i] = el; }}
+              type="button"
+              aria-hidden={i !== index}
+              tabIndex={i === index ? 0 : -1}
+              onClick={() => onOpen(slide)}
+              className="flex w-[92%] shrink-0 flex-col gap-4 rounded-2xl border border-border/60 bg-muted/40 p-6 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary sm:flex-row sm:items-center sm:justify-between sm:p-8"
+            >
+              <span className="min-w-0">
+                <span className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  {t('explore.featured', 'Featured')}
+                  {' · '}
+                  {t(`explore.facet_axes.${slide.axis}`, slide.axis)}
+                </span>
+                <span className="mt-2 block truncate text-2xl font-semibold tracking-tight">
+                  {t(`explore.facet_values.${slide.value}`,
+                    slide.value.replace(/-/g, ' '))}
+                </span>
+                <span className="mt-1 block text-sm text-muted-foreground">
+                  {t('explore.featured_count', '{{count}} entries',
+                    { count: slide.count })}
+                  {' · '}
+                  {slide.entries
+                    .map((item) => item.entity.name[lang]).join(' · ')}
+                </span>
+              </span>
+              <span className="flex shrink-0 -space-x-3" aria-hidden="true">
+                {slide.entries.map((item) => (
+                  <EntryIcon
+                    key={item.entity.key}
+                    name={item.entity.name[lang]}
+                    icon={item.entity.icon}
+                    className="size-10 rounded-xl text-base ring-2 ring-background sm:size-14 sm:rounded-2xl sm:text-xl"
+                  />
+                ))}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {count > 1 && (
+        <div className="mt-3 flex items-center justify-between">
+          <div className="flex gap-1.5" role="tablist"
+            aria-label={t('explore.featured', 'Featured')}>
+            {slides.map((slide, i) => (
+              <button
+                key={`${slide.axis}:${slide.value}`}
+                type="button"
+                role="tab"
+                aria-selected={i === index}
+                aria-label={`${t(`explore.facet_values.${slide.value}`,
+                  slide.value.replace(/-/g, ' '))} ${i + 1}/${count}`}
+                onClick={() => go(i)}
+                className={cn(
+                  'h-2 rounded-full transition-[width] focus-visible:outline-2 focus-visible:outline-primary',
+                  i === index ? 'w-6 bg-foreground' : 'w-2 bg-muted-foreground/40 hover:bg-muted-foreground',
+                )}
+              />
+            ))}
+          </div>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              aria-label={manualPaused
+                ? t('explore.featured_play', 'Resume carousel')
+                : t('explore.featured_pause', 'Pause carousel')}
+              aria-pressed={manualPaused}
+              onClick={() => setManualPaused((prev) => !prev)}
+              className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              {manualPaused ? <Play className="size-4" /> : <Pause className="size-4" />}
+            </button>
+            <button
+              type="button"
+              aria-label={t('explore.featured_prev', 'Previous featured')}
+              onClick={() => go(index - 1)}
+              className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('explore.featured_next', 'Next featured')}
+              onClick={() => go(index + 1)}
+              className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ExploreExtensions({
@@ -1379,6 +1566,16 @@ export function ExploreExtensions({
           </div>
         )}
 
+        {!loading && !searching && facet === 'all' && (
+          <FeaturedCarousel
+            slides={buildFeaturedSlides(items)}
+            lang={lang}
+            onOpen={(slide) => {
+              setFacetFilters({ [slide.axis]: slide.value });
+              catalogScrollRef.current?.scrollTo({ top: 0 });
+            }}
+          />
+        )}
         {loading ? (
           <div className="grid gap-x-10 sm:grid-cols-2" aria-busy="true">
             {Array.from({ length: 6 }).map((_, i) => (
