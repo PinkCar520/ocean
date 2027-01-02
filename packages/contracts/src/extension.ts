@@ -183,6 +183,16 @@ export const extensionEntitySchema = z.object({
   limitations: localizedTextSchema.optional(),
   version: z.string().trim().min(1).max(80),
   category: z.string().trim().max(120).optional(),
+  /** Multi-axis classification facets; counts are computed from
+   * the live catalog, never stored. */
+  facets: z.object({
+    object: z.array(z.string().trim().min(1).max(80)).max(32).default([]),
+    department: z.array(z.string().trim().min(1).max(80)).max(32).default([]),
+    industry: z.array(z.string().trim().min(1).max(80)).max(32).default([]),
+    life: z.array(z.string().trim().min(1).max(80)).max(32).default([]),
+    subject: z.array(z.string().trim().min(1).max(80)).max(32).default([]),
+    type: z.array(z.string().trim().min(1).max(80)).max(32).default([]),
+  }).strict().optional(),
   tags: z.array(z.string().trim().min(1).max(80)).max(64).default([]),
   screenshots: z.array(z.string().trim().min(1).max(2000)).max(16).default([]),
   rating: z.number().min(0).max(5).optional(),

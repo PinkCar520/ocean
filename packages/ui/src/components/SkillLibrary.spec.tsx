@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ExploreExtensions, buildExploreSections, customServerPayload,
-  displayForms, emptyCustomServerForm, type ExtensionItem,
+  displayForms, emptyCustomServerForm, facetValuesOf, type ExtensionItem,
 } from './SkillLibrary';
 import en from '../locales/en.json';
 import zh from '../locales/zh.json';
@@ -167,6 +167,22 @@ describe('ExploreExtensions surface', () => {
     // so switching pages does not shift the content edges.
     expect(html).toContain('max-w-[1100px]');
     expect(html).not.toContain('max-w-[880px]');
+  });
+});
+
+describe('facet axes', () => {
+  it('derives type values and reads stored axes', () => {
+    const entry = item({ key: 'a', forms: ['interface'] });
+    entry.entity.verified = true;
+    entry.entity.updatedAt = '2027-01-01T00:00:00.000Z';
+    entry.entity.catalogTier = 'official';
+    entry.entity.facets = {
+      department: ['engineering'], industry: ['legal'],
+      type: ['desktop_extension', 'latest'],
+    };
+    expect(facetValuesOf(entry, 'department')).toEqual(['engineering']);
+    expect(facetValuesOf(entry, 'type'))
+      .toEqual(['certified', 'desktop', 'latest']);
   });
 });
 

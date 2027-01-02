@@ -1902,6 +1902,7 @@ interface DirectoryRow {
   k: string; n: string; p: string; s: string; d: string; c: string;
   e: string | null; a: string | null; r: string | null; f: string[];
   t: string[]; comp: string[]; tier: string; h: string | null;
+  added: string | null; tax: Record<string, string[]>;
 }
 
 function loadDirectoryRows(): DirectoryRow[] {
@@ -1995,13 +1996,21 @@ function directoryPreset(row: DirectoryRow): ExtensionEntity {
     } : undefined,
     version: '1.0.0',
     category: row.c,
+    facets: {
+      object: row.tax.object_acted_on ?? [],
+      department: row.tax.work_department ?? [],
+      industry: row.tax.industry ?? [],
+      life: row.tax.life_area ?? [],
+      subject: row.tax.subject ?? [],
+      type: latestKeys.has(row.k) ? [...row.f, 'latest'] : row.f,
+    },
     permissions: {
       dataScopes: ['account data'], read: ['account data'],
       write: ['account data'], actions: [],
       networkDomains: row.e ? [new URL(row.e).hostname] : [],
     },
     forms,
-    updatedAt,
+    updatedAt: row.added ?? updatedAt,
   });
 }
 
@@ -2015,15 +2024,35 @@ const handNameHosts = new Set(HAND_PRESETS.map((e) => {
 }));
 const handNames = new Set(HAND_PRESETS
   .map((e) => e.name.en.toLowerCase()));
-export const DIRECTORY_PRESETS: ExtensionEntity[] = loadDirectoryRows()
+const directoryRows = loadDirectoryRows();
+const latestKeys = new Set(directoryRows
+  .filter((row) => row.added)
+  .sort((a, b) => (b.added as string).localeCompare(a.added as string))
+  .slice(0, 300).map((row) => row.k));
+export const DIRECTORY_PRESETS: ExtensionEntity[] = directoryRows
   .filter((row) => !(row.e && handEndpoints.has(normEndpoint(row.e)))
     && !(!row.e && handNames.has(row.n.toLowerCase()))
     && !(row.e && handNameHosts.has(
       `${row.n.toLowerCase()}|${new URL(row.e).hostname}`)))
   .map(directoryPreset);
 
+const CATEGORY_DEPARTMENT: Record<string, string> = {
+  code: 'engineering', work: 'operations', data: 'data',
+  'sales-marketing': 'marketing', finance: 'finance',
+  communication: 'customer-support', design: 'design', infra: 'it-security',
+};
 export const PRESET_EXTENSIONS: ExtensionEntity[] = [
-  ...HAND_PRESETS, ...DIRECTORY_PRESETS,
+  ...HAND_PRESETS.map((e) => e.facets ? e : {
+    ...e,
+    facets: {
+      object: [], industry: [], subject: [],
+      department: e.category && CATEGORY_DEPARTMENT[e.category]
+        ? [CATEGORY_DEPARTMENT[e.category]] : [],
+      life: [],
+      type: Object.keys(e.forms),
+    },
+  }),
+  ...DIRECTORY_PRESETS,
 ];
 
 export function presetByKey(key: string): ExtensionEntity | undefined {

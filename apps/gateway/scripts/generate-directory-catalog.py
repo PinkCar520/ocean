@@ -87,6 +87,9 @@ def main():
             'e': endpoint, 'a': auth, 'r': restriction, 'f': types,
             't': tools, 'comp': [c['name'] for c in comps][:80],
             'tier': e.get('verified_tier'), 'h': home,
+            'added': e.get('added_time'),
+            'tax': {k: (v if isinstance(v, list) else [v] if v else [])
+                    for k, v in (e.get('taxonomy') or {}).items()},
         })
     json.dump(rows, open(sys.argv[2], 'w'), ensure_ascii=False, separators=(',', ':'))
     print(len(rows), collections.Counter(r['r'] for r in rows))

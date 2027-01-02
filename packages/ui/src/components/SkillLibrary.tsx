@@ -17,7 +17,8 @@ import { Textarea } from './ui/textarea';
 import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -46,6 +47,8 @@ export interface ExtensionItem {
     lastCheckedAt?: string;
     version: string;
     category?: string;
+    facets?: Record<string, string[]>;
+    updatedAt?: string;
     keywords: string[];
     purpose: Localized;
     description?: Localized;
@@ -194,6 +197,34 @@ export function displayForms(forms: string[]): string[] {
     shown.push('distribution');
   }
   return shown;
+}
+
+export const FACET_AXES = [
+  'object', 'department', 'industry', 'life', 'subject', 'type',
+] as const;
+export type FacetAxis = typeof FACET_AXES[number];
+
+/** Type-axis values are derived, never stored as catalog data. */
+export function typeFacetValues(item: ExtensionItem): string[] {
+  const values: string[] = [];
+  if (item.entity.verified && item.entity.catalogTier === 'official') {
+    values.push('certified');
+  }
+  if (item.entity.catalogTier === 'community') values.push('community');
+  if ((item.entity.facets?.type ?? []).includes('desktop_extension')) {
+    values.push('desktop');
+  }
+  if ((item.entity.facets?.type ?? []).includes('latest')) {
+    values.push('latest');
+  }
+  return values;
+}
+
+export function facetValuesOf(
+  item: ExtensionItem, axis: FacetAxis,
+): string[] {
+  if (axis === 'type') return typeFacetValues(item);
+  return item.entity.facets?.[axis] ?? [];
 }
 
 export interface CustomServerForm {
@@ -352,7 +383,7 @@ export function ExploreExtensions({
   const [searchQuery, setSearchQuery] = useState('');
   const [facet, setFacet] = useState<Facet>('all');
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [facetFilters, setFacetFilters] = useState<Partial<Record<FacetAxis, string>>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(
@@ -432,8 +463,36 @@ export function ExploreExtensions({
     return () => { active = false; };
   }, [resourceClient, selectedServerId, selectedTransport]);
 
+  // Counts reflect the current tab, search, state and other axes,
+  // so a labelled count matches what selecting it would show.
+  const facetCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    const q = searchQuery.trim().toLowerCase();
+    for (const axis of FACET_AXES) {
+      for (const item of items) {
+        if (facet === 'skills' && !item.forms.includes('instruction')) continue;
+        if (facet === 'connectors' && !item.forms.includes('connection')
+          && !item.forms.includes('protocol')) continue;
+        if (stateFilter !== 'all' && item.state !== stateFilter) continue;
+        if (q && !`${item.entity.name.en} ${item.entity.publisher}`
+          .toLowerCase().includes(q)) continue;
+        let ok = true;
+        for (const [other, value] of Object.entries(facetFilters)) {
+          if (other === axis) continue;
+          if (!facetValuesOf(item, other as FacetAxis)
+            .includes(value as string)) { ok = false; break; }
+        }
+        if (!ok) continue;
+        for (const value of new Set(facetValuesOf(item, axis))) {
+          const key = `${axis}:${value}`;
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [items, facet, searchQuery, stateFilter, facetFilters]);
   const searching = searchQuery.trim() !== '' || stateFilter !== 'all'
-    || categoryFilter !== 'all';
+    || Object.keys(facetFilters).length > 0;
   const sections = useMemo(() => {
     if (!searching) {
       return buildExploreSections(items, facet, localSkills ?? []);
@@ -443,14 +502,17 @@ export function ExploreExtensions({
       .flatMap((section) => section.entries)
       .filter((entry) => {
         if (entry.kind === 'local') {
-          return stateFilter === 'all'
+          return Object.keys(facetFilters).length === 0
+            && stateFilter === 'all'
             && (!q || `${entry.skill.name} ${entry.skill.description}`
               .toLowerCase().includes(q));
         }
         const { item } = entry;
         if (stateFilter !== 'all' && item.state !== stateFilter) return false;
-        if (categoryFilter !== 'all'
-          && item.entity.category !== categoryFilter) return false;
+        for (const [axis, value] of Object.entries(facetFilters)) {
+          if (!facetValuesOf(item, axis as FacetAxis)
+            .includes(value as string)) return false;
+        }
         if (!q) return true;
         return [
           item.entity.key, item.entity.name['zh-CN'], item.entity.name.en,
@@ -461,7 +523,7 @@ export function ExploreExtensions({
         ].join(' ').toLowerCase().includes(q);
       });
     return matched.length > 0 ? [{ id: 'results', entries: matched }] : [];
-  }, [items, facet, localSkills, searching, searchQuery, stateFilter, categoryFilter, t]);
+  }, [items, facet, localSkills, searching, searchQuery, stateFilter, facetFilters, t]);
 
   const run = async (key: string, action: () => Promise<void>) => {
     if (busyKey) return;
@@ -949,7 +1011,7 @@ export function ExploreExtensions({
                 aria-label={t('explore.state_filter', 'Filter by state')}
                 className={cn(
                   'inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary',
-                  stateFilter !== 'all' || categoryFilter !== 'all'
+                  stateFilter !== 'all' || Object.keys(facetFilters).length > 0
                     ? 'bg-muted text-foreground'
                     : 'text-muted-foreground',
                 )}
@@ -968,20 +1030,55 @@ export function ExploreExtensions({
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              {['all', 'code', 'work', 'data', 'sales-marketing', 'finance',
-                'communication', 'life', 'design'].map((category) => (
-                <DropdownMenuItem
-                  key={category}
-                  onSelect={() => setCategoryFilter(category)}
-                >
-                  <span className="flex-1">
-                    {category === 'all'
-                      ? t('explore.filters.all_categories', 'All categories')
-                      : t(`explore.categories.${category}`, category)}
-                  </span>
-                  {categoryFilter === category && <Check className="size-4" />}
-                </DropdownMenuItem>
-              ))}
+              {FACET_AXES.map((axis) => {
+                const values = [...facetCounts.entries()]
+                  .filter(([key]) => key.startsWith(`${axis}:`))
+                  .map(([key, count]) => [key.slice(axis.length + 1), count] as const)
+                  .sort((a, b) => b[1] - a[1]);
+                if (values.length === 0) return null;
+                return (
+                  <DropdownMenuSub key={axis}>
+                    <DropdownMenuSubTrigger>
+                      <span className="flex-1">
+                        {t(`explore.facet_axes.${axis}`, axis)}
+                        {facetFilters[axis]
+                          ? ` · ${t(`explore.facet_values.${facetFilters[axis]}`, facetFilters[axis])}`
+                          : ''}
+                      </span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+                      <DropdownMenuItem onSelect={() => setFacetFilters(
+                        (prev) => {
+                          const next = { ...prev };
+                          delete next[axis];
+                          return next;
+                        })}>
+                        <span className="flex-1">
+                          {t('explore.filters.all', 'All')}
+                        </span>
+                        {!facetFilters[axis] && <Check className="size-4" />}
+                      </DropdownMenuItem>
+                      {values.map(([value, count]) => (
+                        <DropdownMenuItem
+                          key={value}
+                          onSelect={() => setFacetFilters(
+                            (prev) => ({ ...prev, [axis]: value }))}
+                        >
+                          <span className="flex-1">
+                            {t(`explore.facet_values.${value}`,
+                              value.replace(/-/g, ' '))}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {count}
+                          </span>
+                          {facetFilters[axis] === value
+                            && <Check className="size-4" />}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                );
+              })}
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu>
@@ -1082,6 +1179,9 @@ export function ExploreExtensions({
                   <div className="flex items-center justify-between gap-4">
                     <h3 className="text-base font-semibold">
                       {t(`explore.sections.${section.id}`, section.id)}
+                      <span className="ml-2 text-sm font-normal text-muted-foreground">
+                        {section.entries.length}
+                      </span>
                     </h3>
                     {section.entries.length > SECTION_PAGE && (
                       <button
