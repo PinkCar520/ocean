@@ -2048,7 +2048,8 @@
     "empty": "No extensions yet",
     "filters": {
       "all": "All",
-      "all_states": "All states"
+      "all_states": "All states",
+      "all_categories": "All categories"
     },
     "forms": {
       "instruction": "Skills",
@@ -2102,7 +2103,10 @@
       "category": "Category",
       "homepage": "Homepage",
       "license": "License",
-      "actions": "Actions"
+      "actions": "Actions",
+      "source_tier": "Source",
+      "health": "Health",
+      "last_checked": "Last checked {{time}}"
     },
     "add": "Add",
     "add_custom_server": "Add custom server",
@@ -2120,7 +2124,8 @@
       "project": "Project",
       "personal": "Personal",
       "recommended": "Recommended",
-      "other_sources": "Other sources"
+      "other_sources": "Other sources",
+      "catalog": "Catalog · Community"
     },
     "provided_by": "Provided by {{publisher}}",
     "custom_source": "Custom server",
@@ -2237,6 +2242,7 @@
       "design": "Design",
       "data": "Data",
       "finance": "Finance",
+      "sales-marketing": "Sales & marketing",
       "infra": "Infrastructure",
       "communication": "Communication",
       "life": "Life",
@@ -2246,6 +2252,14 @@
       "data_science": "Data science",
       "custom": "Custom",
       "general": "General"
-    }
+    },
+    "community_source": "Community · {{publisher}}",
+    "health": {
+      "online": "Online",
+      "degraded": "Degraded",
+      "offline": "Offline",
+      "unknown": "Unknown"
+    },
+    "sync_catalog": "Sync community catalog"
   }
 }

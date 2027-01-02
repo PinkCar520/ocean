@@ -5,6 +5,7 @@ import { ModuleRef } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { createDecipheriv, createHash } from 'crypto';
 import { presetByKey } from '../extensions/extension-catalog';
+import { loadCatalogEntities } from '../extensions/catalog-store';
 import { OAuthDiscoveryService } from '../extensions/oauth-discovery.service';
 import * as os from 'os';
 import * as path from 'path';
@@ -192,13 +193,22 @@ export class MCPClientPool implements OnModuleDestroy {
       const disabled = new Set(
         installs.filter((i: any) => !i.enabled).map((i: any) => i.extensionKey),
       );
+      const catalogByKey = new Map(
+        (await loadCatalogEntities(this.prisma))
+          .map((entity) => [entity.key, entity]),
+      );
       const servers: MCPServerConfig[] = [];
       for (const grant of grants) {
        try {
-        const preset = presetByKey(grant.extensionKey);
+        // Official presets and community catalog entries inject
+        // through the same granted-connector path.
+        const preset = presetByKey(grant.extensionKey)
+          ?? catalogByKey.get(grant.extensionKey);
         const endpoint = preset?.forms.protocol?.endpoint;
         if (!preset || !endpoint || disabled.has(grant.extensionKey)) continue;
+        if (preset.health === 'offline') continue;
         const headers: Record<string, string> = {};
+        let tokenQuery: { name: string; value: string } | undefined;
         if (grant.authMethod === 'token' && grant.tokenCiphertext) {
           const key = Buffer.from(
             process.env.OCEAN_MCP_OAUTH_KEY ?? '', 'base64',
@@ -213,7 +223,16 @@ export class MCPClientPool implements OnModuleDestroy {
             decipher.update(bytes.subarray(28)),
             decipher.final(),
           ]).toString('utf8');
-          headers.authorization = `Bearer ${token}`;
+          const placement = preset.forms.connection?.tokenPlacement;
+          if (placement?.kind === 'query') {
+            tokenQuery = { name: placement.name, value: token };
+          } else if (placement?.kind === 'header') {
+            headers[placement.name.toLowerCase()] = token;
+          } else {
+            headers.authorization = `Bearer ${token}`;
+          }
+        } else if (grant.authMethod === 'none') {
+          // Public endpoint: no credential to inject.
         } else if (grant.authMethod === 'oauth-preregistered') {
           if (!this.oauth?.isRegistered(grant.extensionKey)) continue;
         } else if (grant.authMethod === 'oauth-discovery') {
@@ -251,12 +270,19 @@ export class MCPClientPool implements OnModuleDestroy {
           : extra.length > 1
             ? extra.map((e) => e.url)
             : [endpoint];
-        urls.forEach((url, index) => {
+        urls.forEach((rawUrl, index) => {
+          let url = rawUrl;
+          if (tokenQuery) {
+            const parsed = new URL(rawUrl);
+            parsed.searchParams.set(tokenQuery.name, tokenQuery.value);
+            url = parsed.toString();
+          }
           servers.push({
             id: urls.length > 1 ? `${grant.extensionKey}.${index}` : grant.extensionKey,
             name: preset.name.en,
             description: preset.summary.en,
-            transport: 'http',
+            transport: preset.forms.protocol?.transport === 'sse'
+              ? 'sse' : 'http',
             url,
             headers: Object.keys(headers).length ? headers : undefined,
             enabled: true,

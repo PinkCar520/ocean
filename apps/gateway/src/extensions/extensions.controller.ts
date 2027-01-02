@@ -79,6 +79,25 @@ export class ExtensionsController {
     });
   }
 
+  @Get('catalog/status')
+  async catalogStatus(@Req() request: any) {
+    this.principal(request);
+    return { success: true, data: this.extensions.catalogStatus() };
+  }
+
+  /** Administrator-triggered community catalog sync. */
+  @Post('catalog/sync')
+  async syncCatalog(@Req() request: any) {
+    this.principal(request);
+    if (!await isAdministrator(request.user, this.prisma)) {
+      throw new UnauthorizedException(
+        'Catalog sync is administrator-only.',
+      );
+    }
+    const report = await this.extensions.syncCatalog(this.principal(request));
+    return { success: true, data: report };
+  }
+
   @Get(':key')
   async detail(@Req() request: any, @Param('key') key: string) {
     return {
@@ -98,6 +117,21 @@ export class ExtensionsController {
       data: await this.extensions.connectWithToken(
         this.principal(request), key,
         { ...body, accessTier: this.tier(body?.accessTier) },
+      ),
+    };
+  }
+
+  @Post(':key/connect/public')
+  async connectPublic(
+    @Req() request: any,
+    @Param('key') key: string,
+    @Body() body: { accessTier?: any },
+  ) {
+    return {
+      success: true,
+      data: await this.extensions.connectPublic(
+        this.principal(request), key,
+        { accessTier: this.tier(body?.accessTier) },
       ),
     };
   }

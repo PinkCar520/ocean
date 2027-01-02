@@ -12,6 +12,10 @@ import {
   type ExtensionEntity,
 } from '@ocean/contracts';
 import { PRESET_EXTENSIONS, presetByKey } from './extension-catalog';
+import {
+  loadCatalogEntities, snapshotMeta, syncCatalog,
+  type CatalogSyncReport,
+} from './catalog-store';
 import { OAuthDiscoveryService } from './oauth-discovery.service';
 import { MCPOAuthService } from '../mcp/mcp-oauth.service';
 
@@ -28,7 +32,7 @@ export interface ExtensionListItem {
   state: string;
   stateReason?: string;
   /** Where the entry comes from; drives catalog sections. */
-  origin: 'preset' | 'skill' | 'custom-server';
+  origin: 'preset' | 'catalog' | 'skill' | 'custom-server';
   /** When the entry joined the catalog (ISO); latest-section order. */
   addedAt: string;
   skill?: { source: string; owned: boolean; featured: boolean };
@@ -154,7 +158,7 @@ export class ExtensionsService {
   async list(userId: string, query?: {
     q?: string; form?: string; state?: string; category?: string;
   }): Promise<ExtensionListItem[]> {
-    const [skills, servers, grants, installs, skillInstalls] =
+    const [skills, servers, grants, installs, skillInstalls, catalog] =
       await Promise.all([
         this.prisma.skill.findMany({ where: { OR: [{ isPublic: true }, { userId }] }, orderBy: { updatedAt: 'desc' } }),
         this.prisma.mCPServer.findMany({
@@ -164,6 +168,7 @@ export class ExtensionsService {
         this.prisma.extensionGrant.findMany({ where: { userId } }),
         this.prisma.extensionInstall.findMany({ where: { userId } }),
         this.prisma.skillInstallation.findMany({ where: { userId } }),
+        loadCatalogEntities(this.prisma),
       ]);
     // Reconcile pending discovery grants with the shared OAuth token
     // store: callback completion activates the grant on next read, so
@@ -216,6 +221,7 @@ export class ExtensionsService {
       row?: any;
     }> = [
       ...PRESET_EXTENSIONS.map((entity) => ({ entity, origin: 'preset' as const })),
+      ...catalog.map((entity) => ({ entity, origin: 'catalog' as const })),
       ...project(skills, (s: any) => this.skillEntity(s))
         .map(({ entity, row }) => ({ entity, origin: 'skill' as const, row })),
       ...project(servers, (s: any) => this.serverEntity(s, userId))
@@ -265,11 +271,17 @@ export class ExtensionsService {
       // A disabled custom server is unavailable in sessions; say so
       // in the one state口径 instead of reading as merely unlockable.
       const serverDisabled = origin === 'custom-server' && row?.enabled === false;
+      const catalogOffline = origin === 'catalog'
+        && (entity.health === 'offline' || entity.health === 'degraded')
+        && derived.state !== 'authorized';
       return {
         entity,
         forms: Object.keys(entity.forms),
-        state: serverDisabled ? 'needs_attention' : derived.state,
-        stateReason: serverDisabled ? 'disabled' : derived.reason,
+        state: serverDisabled || catalogOffline
+          ? 'needs_attention' : derived.state,
+        stateReason: serverDisabled
+          ? 'disabled'
+          : catalogOffline ? 'connection_failed' : derived.reason,
         origin,
         addedAt: row?.createdAt
           ? new Date(row.createdAt).toISOString()
@@ -341,6 +353,15 @@ export class ExtensionsService {
     return item;
   }
 
+  private assertTier(item: { entity: ExtensionEntity }, tier?: ExtensionAccessTier) {
+    const tiers = item.entity.forms.connection?.accessTiers ?? ['read'];
+    if (tier && !tiers.includes(tier)) {
+      throw new BadRequestException(
+        `Access tier ${tier} is not offered by this extension`,
+      );
+    }
+  }
+
   private async audit(
     userId: string, key: string, action: string, detail?: string,
   ) {
@@ -379,6 +400,7 @@ export class ExtensionsService {
     },
   ) {
     const item = await this.detail(userId, key);
+    this.assertTier(item, input.accessTier);
     if (!item.entity.forms.connection) {
       throw new BadRequestException('Extension has no connection form');
     }
@@ -418,6 +440,38 @@ export class ExtensionsService {
     return { connected: true, tokenHint: grant.tokenHint };
   }
 
+  /** Public endpoint connect: no credential, grant records opt-in. */
+  async connectPublic(
+    userId: string,
+    key: string,
+    input: { accessTier?: ExtensionAccessTier },
+  ) {
+    const item = await this.detail(userId, key);
+    this.assertTier(item, input.accessTier);
+    if (!item.entity.forms.connection?.authMethods.includes('none')
+      || item.entity.setup?.restriction) {
+      // Restricted entries (e.g. a local companion app that is not
+      // wired yet) must never read as connected.
+      throw new BadRequestException('Extension is not a public endpoint');
+    }
+    await this.prisma.extensionGrant.upsert({
+      where: { extensionKey_userId: { extensionKey: key, userId } },
+      create: {
+        extensionKey: key, userId,
+        accessTier: input.accessTier ?? 'read', scopes: [],
+        status: 'active', authMethod: 'none',
+      },
+      update: {
+        accessTier: input.accessTier ?? 'read',
+        status: 'active', failureReason: null,
+        authMethod: 'none', tokenCiphertext: null, tokenHint: null,
+        revokedAt: null, grantedAt: new Date(),
+      },
+    });
+    await this.audit(userId, key, 'grant', 'public');
+    return { connected: true };
+  }
+
   /**
    * Discovery-based connect: discover, register a client (CIMD or
    * DCR), hand the flow to the shared OAuth service, and record the
@@ -430,6 +484,7 @@ export class ExtensionsService {
     input: { redirectUri: string; clientMetadataUrl?: string; accessTier?: ExtensionAccessTier },
   ) {
     const item = await this.detail(userId, key);
+    this.assertTier(item, input.accessTier);
     const endpoint = item.entity.forms.protocol?.endpoint;
     if (!endpoint || !item.entity.forms.connection) {
       throw new BadRequestException('Extension has no remote connection form');
@@ -582,6 +637,31 @@ export class ExtensionsService {
     return {
       enabled: install.enabled,
       installedVersion: install.installedVersion,
+    };
+  }
+
+  private catalogSyncing = false;
+  async syncCatalog(userId?: string): Promise<CatalogSyncReport> {
+    if (this.catalogSyncing) {
+      throw new BadRequestException('Catalog sync already in progress');
+    }
+    this.catalogSyncing = true;
+    try {
+      const report = await syncCatalog(this.prisma);
+      if (userId) {
+        await this.audit(userId, 'catalog', 'sync',
+          `${report.communityCount} community entries`);
+      }
+      return report;
+    } finally {
+      this.catalogSyncing = false;
+    }
+  }
+
+  catalogStatus() {
+    return {
+      ...snapshotMeta(),
+      presetCount: PRESET_EXTENSIONS.length,
     };
   }
 

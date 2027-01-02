@@ -2063,7 +2063,8 @@
     "empty": "暂无扩展",
     "filters": {
       "all": "全部",
-      "all_states": "全部状态"
+      "all_states": "全部状态",
+      "all_categories": "全部类别"
     },
     "forms": {
       "instruction": "技能",
@@ -2117,7 +2118,10 @@
       "category": "类别",
       "homepage": "主页",
       "license": "许可证",
-      "actions": "可执行动作"
+      "actions": "可执行动作",
+      "source_tier": "来源",
+      "health": "健康状态",
+      "last_checked": "最后探活 {{time}}"
     },
     "add": "添加",
     "add_custom_server": "添加自定义服务器",
@@ -2135,7 +2139,8 @@
       "project": "项目",
       "personal": "个人",
       "recommended": "推荐",
-      "other_sources": "其他来源"
+      "other_sources": "其他来源",
+      "catalog": "目录 · 社区"
     },
     "provided_by": "由 {{publisher}} 提供",
     "custom_source": "自定义服务器",
@@ -2252,6 +2257,7 @@
       "design": "设计",
       "data": "数据",
       "finance": "财务支付",
+      "sales-marketing": "销售营销",
       "infra": "基础设施",
       "communication": "沟通",
       "life": "生活",
@@ -2261,6 +2267,14 @@
       "data_science": "数据科学",
       "custom": "自定义",
       "general": "通用"
-    }
+    },
+    "community_source": "社区 · {{publisher}}",
+    "health": {
+      "online": "在线",
+      "degraded": "降级",
+      "offline": "离线",
+      "unknown": "未知"
+    },
+    "sync_catalog": "同步社区目录"
   }
 }

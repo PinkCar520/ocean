@@ -214,6 +214,20 @@ describe('buildExploreSections', () => {
     expect(keysOf([sections[2]])).toEqual(['skill.a']);
   });
 
+  it('community catalog entries section separately from presets', () => {
+    const community = item({
+      key: 'catalog.io.github.example-server', origin: 'catalog',
+      forms: ['protocol', 'connection', 'distribution'],
+      addedAt: '2027-01-02T00:00:00.000Z',
+    });
+    const sections = buildExploreSections(
+      [preset, community], 'connectors', [],
+    );
+    expect(sections.map((s) => s.id)).toEqual(['popular', 'catalog']);
+    expect(keysOf([sections[1]]))
+      .toEqual(['catalog.io.github.example-server']);
+  });
+
   it('connectors facet excludes pure skills and local skills', () => {
     const sections = buildExploreSections(
       [preset, publicSkill], 'connectors',

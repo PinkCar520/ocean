@@ -74,8 +74,17 @@ describe('ExtensionsService', () => {
   it('lists the full preset catalog as unified entities with one state', async () => {
     const service = new ExtensionsService(fakePrisma() as any, {} as any, oauth);
     const items = await service.list('user-1');
-    expect(items).toHaveLength(PRESET_EXTENSIONS.length);
-    expect(PRESET_EXTENSIONS.length).toBeGreaterThanOrEqual(29);
+    // Official presets plus the community catalog snapshot fill
+    // the directory to its 500-entry target.
+    expect(items.length).toBeGreaterThanOrEqual(500);
+    expect(PRESET_EXTENSIONS.length).toBeGreaterThanOrEqual(65);
+    const community = items.filter(
+      (i) => i.entity.catalogTier === 'community',
+    );
+    expect(community.length).toBeGreaterThan(0);
+    expect(community.every((i) => !i.entity.verified)).toBe(true);
+    expect(items.filter((i) => i.origin === 'preset'))
+      .toHaveLength(PRESET_EXTENSIONS.length);
     const keys = items.map((i) => i.entity.key);
     for (const key of [
       'official.github', 'official.canva', 'official.supabase',
@@ -91,8 +100,9 @@ describe('ExtensionsService', () => {
       (i) => i.entity.forms.protocol?.endpoint,
     )).size).toBe(9);
     // Every preset carries examples and a long description for detail.
-    expect(items.every((i) => (i.entity.examples?.length ?? 0) > 0)).toBe(true);
-    expect(items.every((i) => i.entity.description)).toBe(true);
+    const presets = items.filter((i) => i.origin === 'preset');
+    expect(presets.every((i) => (i.entity.examples?.length ?? 0) > 0)).toBe(true);
+    expect(presets.every((i) => i.entity.description)).toBe(true);
     // Restricted entries read as needs_attention with the real reason;
     // unrestricted connection entries wait for authorization.
     const byKey = new Map(items.map((i) => [i.entity.key, i]));

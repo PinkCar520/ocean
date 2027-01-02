@@ -41,6 +41,9 @@ export interface ExtensionItem {
     summary: Localized;
     publisher: string;
     verified: boolean;
+    catalogTier?: 'official' | 'community';
+    health?: string;
+    lastCheckedAt?: string;
     version: string;
     category?: string;
     keywords: string[];
@@ -64,7 +67,7 @@ export interface ExtensionItem {
   forms: string[];
   state: ExtensionState;
   stateReason?: string;
-  origin?: 'preset' | 'skill' | 'custom-server';
+  origin?: 'preset' | 'catalog' | 'skill' | 'custom-server';
   addedAt?: string;
   skill?: { source: string; owned: boolean; featured: boolean };
   customServer?: {
@@ -156,8 +159,12 @@ export function buildExploreSections(
   const popular = scoped.filter(
     (item) => !yours.includes(item) && item.origin === 'preset',
   );
+  const catalog = scoped.filter(
+    (item) => !yours.includes(item) && item.origin === 'catalog',
+  );
   const latest = scoped
-    .filter((item) => !yours.includes(item) && !popular.includes(item))
+    .filter((item) => !yours.includes(item) && !popular.includes(item)
+      && !catalog.includes(item))
     .sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? ''));
   const localEntries: ExploreEntry[] = facet === 'all'
     ? localSkills.map((skill) => ({ kind: 'local' as const, skill }))
@@ -165,6 +172,7 @@ export function buildExploreSections(
   return nonEmpty([
     { id: 'yours', entries: [...wrap(yours), ...localEntries] },
     { id: 'popular', entries: wrap(popular) },
+    { id: 'catalog', entries: wrap(catalog) },
     { id: 'latest', entries: wrap(latest) },
   ]);
 }
@@ -336,6 +344,7 @@ export function ExploreExtensions({
   const [searchQuery, setSearchQuery] = useState('');
   const [facet, setFacet] = useState<Facet>('all');
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(
     initialSelectedKey ?? null,
@@ -414,7 +423,8 @@ export function ExploreExtensions({
     return () => { active = false; };
   }, [resourceClient, selectedServerId, selectedTransport]);
 
-  const searching = searchQuery.trim() !== '' || stateFilter !== 'all';
+  const searching = searchQuery.trim() !== '' || stateFilter !== 'all'
+    || categoryFilter !== 'all';
   const sections = useMemo(() => {
     if (!searching) {
       return buildExploreSections(items, facet, localSkills ?? []);
@@ -430,15 +440,19 @@ export function ExploreExtensions({
         }
         const { item } = entry;
         if (stateFilter !== 'all' && item.state !== stateFilter) return false;
+        if (categoryFilter !== 'all'
+          && item.entity.category !== categoryFilter) return false;
         if (!q) return true;
         return [
           item.entity.key, item.entity.name['zh-CN'], item.entity.name.en,
           item.entity.summary['zh-CN'], item.entity.summary.en,
           item.entity.publisher, ...item.entity.keywords,
+          item.entity.category ?? '',
+          t(`explore.categories.${item.entity.category}`, ''),
         ].join(' ').toLowerCase().includes(q);
       });
     return matched.length > 0 ? [{ id: 'results', entries: matched }] : [];
-  }, [items, facet, localSkills, searching, searchQuery, stateFilter]);
+  }, [items, facet, localSkills, searching, searchQuery, stateFilter, categoryFilter, t]);
 
   const run = async (key: string, action: () => Promise<void>) => {
     if (busyKey) return;
@@ -469,6 +483,13 @@ export function ExploreExtensions({
       popup?.close();
       throw err;
     }
+  });
+
+  const connectPublic = (item: ExtensionItem) => run(item.entity.key, async () => {
+    await resourceClient.post<any>(
+      `/api/extensions/${encodeURIComponent(item.entity.key)}/connect/public`,
+      { accessTier },
+    );
   });
 
   const connectToken = (item: ExtensionItem) => run(item.entity.key, async () => {
@@ -638,6 +659,10 @@ export function ExploreExtensions({
     await resourceClient.post<any>('/api/mcp-servers/sync');
   });
 
+  const syncCatalog = () => void run('catalog-sync', async () => {
+    await resourceClient.post<any>('/api/extensions/catalog/sync');
+  });
+
   const importSkill = async () => {
     const payload: Record<string, unknown> = { source: importSource };
     if (importSource === 'openclaw-hub') payload.skillId = importValue;
@@ -666,6 +691,11 @@ export function ExploreExtensions({
   const sourceLabel = (item: ExtensionItem) => {
     if (item.origin === 'custom-server') {
       return t('explore.custom_source', 'Custom server');
+    }
+    if (item.origin === 'catalog') {
+      return t('explore.community_source', 'Community · {{publisher}}', {
+        publisher: item.entity.publisher,
+      });
     }
     return t('explore.provided_by', 'Provided by {{publisher}}', {
       publisher: item.entity.publisher,
@@ -910,7 +940,7 @@ export function ExploreExtensions({
                 aria-label={t('explore.state_filter', 'Filter by state')}
                 className={cn(
                   'inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary',
-                  stateFilter !== 'all'
+                  stateFilter !== 'all' || categoryFilter !== 'all'
                     ? 'bg-muted text-foreground'
                     : 'text-muted-foreground',
                 )}
@@ -926,6 +956,21 @@ export function ExploreExtensions({
                 >
                   <span className="flex-1">{filter.label}</span>
                   {stateFilter === filter.id && <Check className="size-4" />}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              {['all', 'code', 'work', 'data', 'sales-marketing', 'finance',
+                'communication', 'life', 'design'].map((category) => (
+                <DropdownMenuItem
+                  key={category}
+                  onSelect={() => setCategoryFilter(category)}
+                >
+                  <span className="flex-1">
+                    {category === 'all'
+                      ? t('explore.filters.all_categories', 'All categories')
+                      : t(`explore.categories.${category}`, category)}
+                  </span>
+                  {categoryFilter === category && <Check className="size-4" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -965,6 +1010,9 @@ export function ExploreExtensions({
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={syncServerConfig}>
                     {t('explore.sync_server_config', 'Sync server configuration')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={syncCatalog}>
+                    {t('explore.sync_catalog', 'Sync community catalog')}
                   </DropdownMenuItem>
                 </>
               )}
@@ -1109,7 +1157,9 @@ export function ExploreExtensions({
                 && selected.state !== 'authorized'
                 && (selected.entity.forms.connection.authMethods?.some(
                   (m: string) => m.startsWith('oauth'),
-                ) || selected.entity.forms.connection.authMethods?.includes('token')) && (
+                ) || selected.entity.forms.connection.authMethods?.includes('token')
+                || (selected.entity.forms.connection.authMethods?.includes('none')
+                  && !selected.entity.setup?.restriction)) && (
                 <button
                   type="button"
                   disabled={busyKey === selected.entity.key}
@@ -1119,6 +1169,11 @@ export function ExploreExtensions({
                       (m: string) => m.startsWith('oauth'),
                     )) {
                       void connectOAuth(selected);
+                    } else if (selected.entity.forms.connection.authMethods
+                      ?.includes('none')
+                      && !selected.entity.forms.connection.authMethods
+                        ?.includes('token')) {
+                      void connectPublic(selected);
                     } else {
                       document.getElementById('explore-token-input')
                         ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1306,6 +1361,25 @@ export function ExploreExtensions({
                         <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.license', 'License')}</dt>
                         <dd>{selected.entity.license}</dd>
                       </div>
+                    )}
+                    {selected.origin === 'catalog' && (
+                      <>
+                        <div className="flex gap-4">
+                          <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.source_tier', 'Source')}</dt>
+                          <dd>{t('explore.community_source', 'Community · {{publisher}}', { publisher: selected.entity.publisher })}</dd>
+                        </div>
+                        <div className="flex gap-4">
+                          <dt className="w-28 shrink-0 text-muted-foreground">{t('explore.detail.health', 'Health')}</dt>
+                          <dd>
+                            {t(`explore.health.${selected.entity.health ?? 'unknown'}`, selected.entity.health ?? 'unknown')}
+                            {selected.entity.lastCheckedAt && (
+                              <> · {t('explore.detail.last_checked', 'Last checked {{time}}', {
+                                time: new Date(selected.entity.lastCheckedAt).toLocaleString(),
+                              })}</>
+                            )}
+                          </dd>
+                        </div>
+                      </>
                     )}
                   </dl>
                 </section>
@@ -1524,10 +1598,7 @@ export function ExploreExtensions({
                 )}
                 {selected.origin !== 'custom-server'
                   && selected.forms.includes('connection')
-                  && selected.state !== 'authorized'
-                  && !selected.entity.forms.connection.authMethods?.every(
-                    (m: string) => m === 'none',
-                  ) && (
+                  && selected.state !== 'authorized' && (
                   <div className="space-y-3">
                     <label className="block">
                       <span className="mb-1 block text-muted-foreground">
@@ -1538,9 +1609,12 @@ export function ExploreExtensions({
                         onChange={(e) => setAccessTier(e.target.value as typeof accessTier)}
                         className="h-9 w-full rounded-lg border border-border bg-background px-2"
                       >
-                        <option value="read">{t('explore.tiers.read', 'Read only')}</option>
-                        <option value="write">{t('explore.tiers.write', 'Read and write')}</option>
-                        <option value="action">{t('explore.tiers.action', 'Read, write and actions')}</option>
+                        {(selected.entity.forms.connection.accessTiers
+                          ?? ['read']).map((tier: string) => (
+                          <option key={tier} value={tier}>
+                            {t(`explore.tiers.${tier}`, tier)}
+                          </option>
+                        ))}
                       </select>
                     </label>
                     {selected.entity.forms.connection.authMethods?.includes('token') && (

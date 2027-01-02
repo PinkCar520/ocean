@@ -92,12 +92,25 @@ export const extensionConnectionFormSchema = z.object({
     .min(1).max(4),
   scopes: z.array(z.string().trim().min(1).max(300)).max(128).default([]),
   accessTiers: z.array(extensionAccessTierSchema).min(1).max(3),
+  /** Where a pasted token travels: Bearer header by default, a raw
+   * named header, or a query parameter some providers require. */
+  tokenPlacement: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('bearer') }).strict(),
+    z.object({
+      kind: z.literal('header'),
+      name: z.string().trim().min(1).max(80),
+    }).strict(),
+    z.object({
+      kind: z.literal('query'),
+      name: z.string().trim().min(1).max(80),
+    }).strict(),
+  ]).optional(),
   revokeUrl: z.string().trim().max(2000).optional(),
 }).strict();
 export type ExtensionConnectionForm = z.infer<typeof extensionConnectionFormSchema>;
 
 export const extensionDistributionFormSchema = z.object({
-  source: z.enum(['preset', 'local-directory', 'remote']),
+  source: z.enum(['preset', 'local-directory', 'remote', 'catalog']),
   packageRef: z.string().trim().min(1).max(2000),
   signature: z.string().trim().max(2000).optional(),
   changelog: localizedTextSchema.optional(),
@@ -155,6 +168,12 @@ export const extensionEntitySchema = z.object({
   screenshots: z.array(z.string().trim().min(1).max(2000)).max(16).default([]),
   rating: z.number().min(0).max(5).optional(),
   installCount: z.number().int().nonnegative().default(0),
+  /** Catalog layer: official presets carry the verified badge;
+   * community entries synced from the public registry never do. */
+  catalogTier: z.enum(['official', 'community']).optional(),
+  /** Last endpoint probe result for catalog entries. */
+  health: z.enum(['online', 'degraded', 'offline', 'unknown']).optional(),
+  lastCheckedAt: z.string().datetime().optional(),
   permissions: extensionPermissionsSchema,
   forms: z.object({
     instruction: extensionInstructionFormSchema.optional(),

@@ -1134,6 +1134,27 @@ model ExtensionAudit {
   @@map("extension_audits")
 }
 
+// Community catalog entries synced from the public protocol
+// registry (second layer under official presets). The entity
+// payload is the unified extension shape; health and delisting
+// are driven by endpoint probes.
+model ExtensionCatalogEntry {
+  id            String    @id @default(uuid())
+  key           String    @unique
+  registryName  String    @unique
+  category      String
+  entity        Json
+  health        String    @default("unknown") // 'online' | 'degraded' | 'offline' | 'unknown'
+  lastCheckedAt DateTime?
+  delisted      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([category])
+  @@index([delisted])
+  @@map("extension_catalog_entries")
+}
+
 // MCP 提示词模板
 model MCPPrompt {
   id          String   @id @default(uuid())
